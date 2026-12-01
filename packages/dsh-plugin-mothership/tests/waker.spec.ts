@@ -157,7 +157,7 @@ describe('合并、幂等、去重', () => {
     expect(logs.some(l => l.ev === 'bell.exhausted')).toBe(true)
   })
 
-  it('通知没被确认时母体会重发门铃：最多放进对话 maxNoticeWakesPerMessage 次（默认 2），不反复刷主人的对话；任务不受这个限制', async () => {
+  it('通知没被确认时母体会重发门铃：最多放进对话 maxNoticeWakesPerMessage 次（可调，默认 1；这里设 2 验证），不反复刷主人的对话；任务不受这个限制', async () => {
     const w = make()
     for (let i = 0; i < 4; i += 1) {
       w.onBell(bell('n1', 'notify'))

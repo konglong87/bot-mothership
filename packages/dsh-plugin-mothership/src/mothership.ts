@@ -122,6 +122,23 @@ export class MothershipClient {
     return this.call('directory', '/v1/directory', { token })
   }
 
+  // ---- 收件箱状态 ----
+  /**
+   * 这些消息还要不要提醒（GET /v1/inbox/status）。返回还要提醒的 id；母体太旧（404）或接口不认（405）= 不知道，返回 undefined（调用方照常提醒）。
+   * 其它错误（网络、5xx、401）照常抛。
+   */
+  async inboxOpen(token: string, ids: readonly string[]): Promise<Set<string> | undefined> {
+    try {
+      const r = await this.call<{ messages: Array<{ id: string; open: boolean }> }>('inbox/status', `/v1/inbox/status?ids=${ids.map(encodeURIComponent).join(',')}`, { token })
+      const seen = new Map((r?.messages ?? []).map(m => [m.id, m.open]))
+      // 母体没列出来的（不是发给自己的 / 不存在）：不确定，当作还要提醒
+      return new Set(ids.filter(id => seen.get(id) !== false))
+    } catch (error) {
+      if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return undefined
+      throw error
+    }
+  }
+
   // ---- 团队记忆 ----
   teamPull(token: string, after: number, limit = 200): Promise<{ entries: TeamEntry[]; next: number }> {
     return this.call('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`, { token })
