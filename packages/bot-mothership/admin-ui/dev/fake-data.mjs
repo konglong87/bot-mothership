@@ -254,6 +254,14 @@ export function buildSampleState(nowMs) {
       format: 'md',
       summary: '报告页改版的设计稿：趋势图、导出入口、空状态。',
       link: { url: 'https://docs.example.com/design/report-v2', title: '报告页改版设计稿（在线文档）', registeredAt: at(15 * MIN) }
+    },
+    {
+      ...art('REQ-0012', 'requirement', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 9, ''),
+      format: 'md',
+      summary: '导出功能的需求说明（在线文档，附 Markdown 快照）。',
+      link: { url: 'https://docs.example.com/req/export', title: '导出功能需求（在线文档）', registeredAt: at(9 * MIN) },
+      snapshot: { format: 'markdown', sha256: 'c'.repeat(64), bytes: 2048, capturedAt: at(9 * MIN), sourceTitle: '导出功能需求' },
+      snapshotContent: '# 导出功能需求\n\n1. 支持导出 PDF。\n2. 默认导出最近 30 天。'
     }
   )
 

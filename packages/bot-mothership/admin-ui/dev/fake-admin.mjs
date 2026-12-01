@@ -538,7 +538,7 @@ export async function startFakeAdmin(options = {}) {
   })
 
   // ---------- 产物、bot 详情、对话（方案 16.5） ----------
-  const artifactView = ({ content: _c, ...a }) => ({ ...a, summary: a.summary ?? null, link: a.link ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
@@ -563,8 +563,8 @@ export async function startFakeAdmin(options = {}) {
     const reason = String(body?.reason ?? '').trim()
     if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
     const a = findArtifact(params.workItem, params.type, params.version)
-    writeAudit('admin.artifact.viewed', { ref: a.ref, reason })
-    return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null }
+    writeAudit('admin.artifact.viewed', { ref: a.ref, reason, ...(a.snapshot ? { snapshot: true, snapshotBytes: a.snapshot.bytes } : {}) })
+    return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null, snapshot: a.snapshot ? { ...a.snapshot, content: a.snapshotContent } : null }
   })
 
   const DAYMS = 86_400_000

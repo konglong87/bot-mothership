@@ -67,7 +67,12 @@ export const ManifestSchema = z.object({
   /** ≤500 字的摘要（给人和 bot 一眼看出这份产物是什么）。 */
   summary: z.string().max(500).optional(),
   /** 链接产物：内容在别处（在线文档、claude.ai artifact……），母体只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母体（内联）。 */
-  link: z.object({ url: z.string(), title: z.string().optional(), registeredAt: z.string() }).optional()
+  link: z.object({ url: z.string(), title: z.string().optional(), registeredAt: z.string() }).optional(),
+  /**
+   * 快照：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 正文，和 link（来源）配套。母体只记哈希和大小，正文单独存（snapshot.md），
+   * 只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由 + 审计）读得到；别人只看到这份 manifest（标题、摘要、来源链接、快照大小和时间）。
+   */
+  snapshot: z.object({ format: z.literal('markdown'), sha256: z.string().length(64), bytes: z.number().int().min(1), capturedAt: z.string(), sourceTitle: z.string().optional() }).optional()
 })
 export type Manifest = z.infer<typeof ManifestSchema>
 

@@ -14,7 +14,7 @@ export function startWaker(opts) {
     const localDone = new Set();
     /** 正在唤醒中的消息 id：门铃重发在唤醒还没结束时不叠加。 */
     const inflight = new Set();
-    /** 每条消息：唤醒了几次、上次唤醒的时刻。幂等键带次数：「再唤醒一次」不会被 DS Bot 当成重复请求吞掉；同一次唤醒内部的重试仍用同一个键。 */
+    /** 每条消息：成功唤醒了几次（n）、上次的时刻（at）、试过几次（tries，失败的也算；幂等键用它，「再唤醒一次」不会被 DS Bot 当成重复请求吞掉；同一次唤醒内部的重试仍用同一个键）。 */
     const woken = new Map();
     const windowStarts = [];
     /** 公告：自己的队列和计数（1 = 放过一次，2 = 也提醒过了）。不进 pending、不占通知次数和每分钟名额。 */
@@ -116,19 +116,40 @@ export function startWaker(opts) {
         }
         return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) };
     }
+    /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
+    async function onlyOpen(batch) {
+        if (!opts.stillOpen || batch.length === 0)
+            return batch;
+        let open;
+        try {
+            open = await opts.stillOpen(batch.map(b => b.id));
+        }
+        catch (error) {
+            log({ ev: 'status.failed', error: error.message });
+        }
+        if (!open)
+            return batch;
+        const skipped = batch.filter(b => !open.has(b.id));
+        if (skipped.length > 0)
+            log({ ev: 'wake.skipped', why: 'already-handled', messages: skipped.map(b => b.id), kinds: skipped.map(b => b.kind) });
+        return batch.filter(b => open.has(b.id));
+    }
     async function wakeBatch(mode, batch) {
         const round = Math.max(...batch.map(b => {
-            const w = woken.get(b.id) ?? { n: 0, at: 0 };
-            woken.set(b.id, { n: w.n + 1, at: now() });
-            return w.n + 1;
+            const w = woken.get(b.id) ?? { n: 0, at: 0, tries: 0 };
+            woken.set(b.id, { ...w, tries: w.tries + 1 });
+            return w.tries + 1;
         }));
         const key = `mothership-${mode === 'task' ? 'wake' : 'note'}-${opts.motherBotId}-${batch[batch.length - 1].id}-${round}`;
         const env = await textEnv(batch);
         const text = mode === 'task' ? taskWakeText(env, batch) : noticeText(env, batch);
         const title = mode === 'task' ? taskTitle(env, batch) : undefined;
-        if (await deliver(mode, text, key, title, { messages: batch.map(b => b.id), kinds: batch.map(b => b.kind) }))
+        if (await deliver(mode, text, key, title, { messages: batch.map(b => b.id), kinds: batch.map(b => b.kind) })) {
+            for (const b of batch)
+                woken.set(b.id, { ...woken.get(b.id), n: woken.get(b.id).n + 1, at: now() });
             return;
-        // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）
+        }
+        // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）；失败的不算「放过了」
         log({ ev: 'wake.gave-up', mode, messages: batch.map(b => b.id) });
     }
     /** 本机通知：一次放进对话里（多条合在一起）。放不进去就算了，只记日志——这不是母体消息，没有人会重发。 */
@@ -175,7 +196,11 @@ export function startWaker(opts) {
                 for (const b of batch)
                     inflight.add(b.id);
                 try {
-                    await wakeBatch(mode, batch);
+                    const open = await onlyOpen(batch);
+                    if (open.length === 0)
+                        windowStarts.pop(); // 都已经处理过了，没有发出去，把占的名额还回去
+                    else
+                        await wakeBatch(mode, open);
                 }
                 finally {
                     for (const b of batch)
@@ -195,11 +220,14 @@ export function startWaker(opts) {
         bloop = (async () => {
             await sleep(opts.coalesceMs);
             while (bpending.size > 0 && !stopped) {
-                const batch = [...bpending.values()];
+                const queued = [...bpending.values()];
                 bpending.clear();
-                for (const b of batch)
+                for (const b of queued)
                     binflight.add(b.id);
+                const batch = await onlyOpen(queued);
                 try {
+                    if (batch.length === 0)
+                        continue;
                     // 新公告和提醒分开发：同一批里两种都有时先发新的，提醒留给下一轮
                     const fresh = batch.filter(b => !bshown.has(b.id));
                     const send = fresh.length > 0 ? fresh : batch;
@@ -217,7 +245,7 @@ export function startWaker(opts) {
                         log({ ev: 'wake.gave-up', mode: 'chat', broadcast: ids });
                 }
                 finally {
-                    for (const b of batch)
+                    for (const b of queued)
                         binflight.delete(b.id);
                 }
             }

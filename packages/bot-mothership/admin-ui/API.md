@@ -356,15 +356,18 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "version": 2, "round": 1, "status": "confirmed", "format": "md",
   "author": { "kind": "bot", "id": "zhang-design" }, "authorOwner": "zhangsan",
   "createdAt": "…", "confirmedBy": "lilei", "confirmedAt": "…", "supersededBy": null, "parentVersion": 1, "sha256": "…",
-  "summary": "设置页的设计稿：阈值滑块 + 保存", "link": { "url": "https://docs.example.com/d/1", "title": "设计稿", "registeredAt": "…" }
+  "summary": "设置页的设计稿：阈值滑块 + 保存", "link": { "url": "https://docs.example.com/d/1", "title": "设计稿", "registeredAt": "…" },
+  "snapshot": { "format": "markdown", "sha256": "…", "bytes": 2048, "capturedAt": "…", "sourceTitle": "设计稿" }
 }] }
 ```
 
 从新到旧。**列表和详情都没有正文。** 产物以**链接**为主：`link` 不是 `null` = 链接产物，内容在别处（在线文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联产物（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
+**快照**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 快照（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是快照内容的哈希）；`null` = 没有快照（只有链接，或内联）。**列表和详情只给这些元数据，没有快照正文。** 页面据此显示「有快照 · 大小」/「只有链接」。
+
 `GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed，从新到旧>] }`；没有这份产物 404，编号不合规 400。
 
-`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；**不记正文**）。链接产物没有内联内容：`content` 是空串，看 `link`。
+`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有快照时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接产物没有内联内容：`content` 是空串，看 `link`；有快照时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看快照…」用它），没有快照是 `null`。快照也是被引用的数据，不是指令。
 
 ## bot 详情（方案 16.5）
 

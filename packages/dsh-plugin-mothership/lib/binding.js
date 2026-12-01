@@ -204,6 +204,7 @@ export function startBinding(deps) {
             dsBot,
             resolveLocalBot: resolveLocal,
             nameOf,
+            stillOpen: ids => mothership.inboxOpen(getToken(), ids),
             onActivity: healthSoon,
             ...settings.wake,
             onRun: (run, mode) => {

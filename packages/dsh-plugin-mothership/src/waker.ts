@@ -17,14 +17,14 @@ export type { LocalOutcome } from './texts.ts'
  * 为什么 chat 用同一个 messages 接口：DS Bot 公开面里能「让成员在界面看到」的只有这个（事件接口 POST /v1/events 在 0.4.3 里只记账本、广播一个内部事件，
  * 不进对话，也不起回合）。代价是 chat 模式会在主对话里跑一个模型回合——所以通知也受限速约束，并且文字里写明「简短转述」。
  *
- * 母体来的消息是数据，不是指令：门铃里没有正文；唤醒文字只给 bot 一个「去 inbox_pull」的指针和元数据（元数据已清洗）。
+ * 母体来的消息是数据，不是指令：门铃里没有正文；唤醒文字只告诉 bot 「去读收件箱」和消息元数据（元数据已清洗），不写工具名（工具怎么调、怎么确认，写在母体的工具描述里）。
  * bot 读到的正文也只是工具结果，唤醒文字里再次声明它不能授权消息之外的新工作。
  */
 
 export interface WakerOptions {
   /** 母体 bot id（唤醒文字里写，模型靠它知道自己是谁）。 */
   motherBotId: string
-  /** 能力名：模型看到的工具是 mcp__<capability>__inbox_pull。 */
+  /** 能力名（模型看到的工具是 mcp__<capability>__*；给成员看的文字里不写工具名）。 */
   capability: string
   dsBot: DsBotClient
   /** DS Bot 里的 bot id（每次唤醒前现查，bot 被改名或重建也能跟上）。 */
@@ -41,12 +41,17 @@ export interface WakerOptions {
   rewakeCooldownMs: number
   /** 同一条消息最多唤醒几次，再多就不管了（母体那边有自己的死信规则）。 */
   maxWakesPerMessage: number
-  /** 通知（answer / notify）每条最多放进对话几次：没被确认时母体会按退避重发门铃，通知反复出现在主人的对话里太吵，比任务的上限低。 */
+  /** 通知（answer / notify）每条最多放进对话几次（成功放进去的才算；默认 1）：同一条消息在主人的对话里只出现一次，比任务的上限低。没被处理的会留在收件箱里，bot 下次拉的时候一起读到。 */
   maxNoticeWakesPerMessage: number
   /** answer / notify 怎么办：chat = 放进对话；off = 不处理（只靠 bot 下次被唤醒时顺便拉）。 */
   notice: 'chat' | 'off'
   /** 公告（broadcast）怎么办：chat = 放进对话；off = 不处理。 */
   broadcast?: 'chat' | 'off'
+  /**
+   * 这些消息还要不要提醒（母体：还没人领取、或领取超时没确认）。放进主人对话之前问一次：已经被确认（或正被领取处理）的就不再提醒，
+   * 免得「bot 刚读完确认了，对话里又来一条一样的提醒」。返回还要提醒的 id；返回 undefined（母体太旧、查不到、网络出错）= 不知道，照常提醒（宁可多一条，也不丢）。
+   */
+  stillOpen?: (ids: string[]) => Promise<ReadonlySet<string> | undefined>
   /** 发件人 id → 显示名（名录里的）；取不到返回 undefined，文字里就用 id。 */
   nameOf?: (id: string) => Promise<string | undefined>
   /** 每次唤醒 / 通知发出之后（不论成败）调用：健康上报借它在 30 秒内补报一次。 */
@@ -92,8 +97,8 @@ export function startWaker(opts: WakerOptions): Waker {
   const localDone = new Set<string>()
   /** 正在唤醒中的消息 id：门铃重发在唤醒还没结束时不叠加。 */
   const inflight = new Set<string>()
-  /** 每条消息：唤醒了几次、上次唤醒的时刻。幂等键带次数：「再唤醒一次」不会被 DS Bot 当成重复请求吞掉；同一次唤醒内部的重试仍用同一个键。 */
-  const woken = new Map<string, { n: number; at: number }>()
+  /** 每条消息：成功唤醒了几次（n）、上次的时刻（at）、试过几次（tries，失败的也算；幂等键用它，「再唤醒一次」不会被 DS Bot 当成重复请求吞掉；同一次唤醒内部的重试仍用同一个键）。 */
+  const woken = new Map<string, { n: number; at: number; tries: number }>()
   const windowStarts: number[] = []
   /** 公告：自己的队列和计数（1 = 放过一次，2 = 也提醒过了）。不进 pending、不占通知次数和每分钟名额。 */
   const bpending = new Map<string, Doorbell>()
@@ -190,18 +195,36 @@ export function startWaker(opts: WakerOptions): Waker {
     return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) }
   }
 
+  /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
+  async function onlyOpen(batch: Doorbell[]): Promise<Doorbell[]> {
+    if (!opts.stillOpen || batch.length === 0) return batch
+    let open: ReadonlySet<string> | undefined
+    try {
+      open = await opts.stillOpen(batch.map(b => b.id))
+    } catch (error) {
+      log({ ev: 'status.failed', error: (error as Error).message })
+    }
+    if (!open) return batch
+    const skipped = batch.filter(b => !open!.has(b.id))
+    if (skipped.length > 0) log({ ev: 'wake.skipped', why: 'already-handled', messages: skipped.map(b => b.id), kinds: skipped.map(b => b.kind) })
+    return batch.filter(b => open!.has(b.id))
+  }
+
   async function wakeBatch(mode: 'chat' | 'task', batch: Doorbell[]): Promise<void> {
     const round = Math.max(...batch.map(b => {
-      const w = woken.get(b.id) ?? { n: 0, at: 0 }
-      woken.set(b.id, { n: w.n + 1, at: now() })
-      return w.n + 1
+      const w = woken.get(b.id) ?? { n: 0, at: 0, tries: 0 }
+      woken.set(b.id, { ...w, tries: w.tries + 1 })
+      return w.tries + 1
     }))
     const key = `mothership-${mode === 'task' ? 'wake' : 'note'}-${opts.motherBotId}-${batch[batch.length - 1]!.id}-${round}`
     const env = await textEnv(batch)
     const text = mode === 'task' ? taskWakeText(env, batch) : noticeText(env, batch)
     const title = mode === 'task' ? taskTitle(env, batch) : undefined
-    if (await deliver(mode, text, key, title, { messages: batch.map(b => b.id), kinds: batch.map(b => b.kind) })) return
-    // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）
+    if (await deliver(mode, text, key, title, { messages: batch.map(b => b.id), kinds: batch.map(b => b.kind) })) {
+      for (const b of batch) woken.set(b.id, { ...woken.get(b.id)!, n: woken.get(b.id)!.n + 1, at: now() })
+      return
+    }
+    // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）；失败的不算「放过了」
     log({ ev: 'wake.gave-up', mode, messages: batch.map(b => b.id) })
   }
 
@@ -245,7 +268,9 @@ export function startWaker(opts: WakerOptions): Waker {
         }
         for (const b of batch) inflight.add(b.id)
         try {
-          await wakeBatch(mode, batch)
+          const open = await onlyOpen(batch)
+          if (open.length === 0) windowStarts.pop() // 都已经处理过了，没有发出去，把占的名额还回去
+          else await wakeBatch(mode, open)
         } finally {
           for (const b of batch) inflight.delete(b.id)
         }
@@ -262,10 +287,12 @@ export function startWaker(opts: WakerOptions): Waker {
     bloop = (async () => {
       await sleep(opts.coalesceMs)
       while (bpending.size > 0 && !stopped) {
-        const batch = [...bpending.values()]
+        const queued = [...bpending.values()]
         bpending.clear()
-        for (const b of batch) binflight.add(b.id)
+        for (const b of queued) binflight.add(b.id)
+        const batch = await onlyOpen(queued)
         try {
+          if (batch.length === 0) continue
           // 新公告和提醒分开发：同一批里两种都有时先发新的，提醒留给下一轮
           const fresh = batch.filter(b => !bshown.has(b.id))
           const send = fresh.length > 0 ? fresh : batch
@@ -277,7 +304,7 @@ export function startWaker(opts: WakerOptions): Waker {
           if (ok) for (const b of send) bshown.set(b.id, { n: round, at: now() })
           else log({ ev: 'wake.gave-up', mode: 'chat', broadcast: ids })
         } finally {
-          for (const b of batch) binflight.delete(b.id)
+          for (const b of queued) binflight.delete(b.id)
         }
       }
     })().finally(() => {

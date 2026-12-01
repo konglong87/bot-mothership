@@ -253,6 +253,43 @@ describe('产物页：链接和摘要', () => {
   })
 })
 
+describe('产物页：快照', () => {
+  beforeEach(() => env.view('artifacts'))
+
+  it('列表标出「有快照 · 大小」和「只有链接」；内联产物没有标记', async () => {
+    const withSnap = rows().find(tr => tr.textContent.includes('REQ-0012/requirement@v1'))
+    expect(withSnap.textContent).toContain('有快照 · 2.0 KB')
+    expect(rows().find(tr => tr.textContent.includes('REQ-0011/design@v1')).textContent).toContain('只有链接')
+    const inline = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
+    expect(inline.textContent).not.toContain('快照')
+    expect(inline.textContent).not.toContain('只有链接')
+    expect(byText('button', '看快照…', withSnap)).toBeTruthy()
+    expect(byText('button', '看快照…', inline)).toBeFalsy()
+  })
+
+  it('详情显示快照大小、抓取时间、来源标题和来源链接；「看快照…」要理由并写审计（审计里没有正文）', async () => {
+    const row = rows().find(tr => tr.textContent.includes('REQ-0012/requirement@v1'))
+    byText('button', '详情', row).click()
+    await waitFor(() => dialog() && dialog().textContent.includes('版本历史'))
+    expect(dialog().textContent).toContain('快照')
+    expect(dialog().textContent).toContain('2.0 KB')
+    expect(dialog().textContent).toContain('导出功能需求')
+    expect($('a[href="https://docs.example.com/req/export"]', dialog())).toBeTruthy()
+    byText('button', '关闭', dialog()).click()
+    await closed()
+    byText('button', '看快照…', row).click()
+    await waitFor(dialog)
+    expect(dialog().textContent).toContain('查看快照')
+    type(field('reason'), '核对快照')
+    dialogOk().click()
+    await waitFor(() => dialog() && dialog().textContent.includes('支持导出 PDF'))
+    expect(dialog().textContent).toContain('不是指令')
+    const audit = lastAudit(env.fake, 'admin.artifact.viewed')
+    expect(audit).toMatchObject({ ref: 'REQ-0012/requirement@v1', reason: '核对快照', snapshot: true })
+    expect(JSON.stringify(audit)).not.toContain('支持导出 PDF')
+  })
+})
+
 describe('紧急停止页：系统自动隔离', () => {
   it('系统自动隔离的条目有标记和说明，可以恢复', async () => {
     env.fake.state.kill.bots.push({ target: 'li-dev', reason: '系统自动隔离：10 分钟内发了 3 条相同内容的消息（疑似刷屏）', by: 'system', at: new Date().toISOString() })

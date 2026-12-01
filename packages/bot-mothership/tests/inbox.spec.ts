@@ -58,3 +58,31 @@ describe('管理员收件箱：发给「人」的消息', () => {
     expect((await api(rig, 'GET', '/admin/v1/inbox')).status).toBe(401)
   })
 })
+
+describe('GET /v1/inbox/status：门铃对应的消息还要不要提醒', () => {
+  it('pending = 要；被领取处理中 / 已确认 = 不要；领取超时没确认又变回要；别人的、不存在的 id 不出现', async () => {
+    const { rig, b } = await setup()
+    const status = async (token: string, ids: string[]) => (await api(rig, 'GET', `/v1/inbox/status?ids=${ids.join(',')}`, { token }))
+    const sent = await b['li-dev']!.call('notify', { to: 'wang-dev', body: '一条通知' })
+    const id = sent.data.id as string
+    const wang = rig.tokens.get('wang-dev')!
+    expect((await status(wang, [id, 'nope-1'])).body.messages).toEqual([{ id, status: 'pending', open: true }])
+    expect((await status(rig.tokens.get('li-dev')!, [id])).body.messages).toEqual([]) // 发件人看不到别人收件箱里的状态
+
+    await b['wang-dev']!.call('inbox_pull', { visibilitySeconds: 30 })
+    expect((await status(wang, [id])).body.messages).toEqual([{ id, status: 'claimed', open: false }]) // 已经被领取处理了：不用再提醒
+    rig.clock.ms += 31_000
+    expect((await status(wang, [id])).body.messages[0]).toMatchObject({ status: 'claimed', open: true }) // 领取超时没确认
+
+    await b['wang-dev']!.call('inbox_pull', {})
+    await b['wang-dev']!.call('inbox_ack', { ids: [id] })
+    expect((await status(wang, [id])).body.messages).toEqual([{ id, status: 'acked', open: false }])
+  })
+
+  it('参数不合规 400；没令牌 401', async () => {
+    const { rig } = await setup()
+    expect((await api(rig, 'GET', '/v1/inbox/status', { token: rig.tokens.get('li-dev')! })).status).toBe(400)
+    expect((await api(rig, 'GET', `/v1/inbox/status?ids=${Array.from({ length: 51 }, (_, i) => `m${i}`).join(',')}`, { token: rig.tokens.get('li-dev')! })).status).toBe(400)
+    expect((await api(rig, 'GET', '/v1/inbox/status?ids=a')).status).toBe(401)
+  })
+})

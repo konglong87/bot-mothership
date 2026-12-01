@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { SECRET_NAME, defaultSecretName } from "./dsfiles.js";
 export const DEFAULT_SETTINGS = {
-    wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 2, notice: 'chat', broadcast: 'chat' },
+    wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 1, notice: 'chat', broadcast: 'chat' },
     memory: { personal: true, team: true, intervalMs: 30_000, teamPullIntervalMs: 300_000, proposalCheckMs: 10_000, proposeExisting: false },
     token: { refreshBeforeMs: null, checkIntervalMs: 60_000 },
     janitor: { intervalMs: 600_000, staleRunMs: 1_800_000 },

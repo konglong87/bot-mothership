@@ -49,6 +49,10 @@ export interface FakeMothership {
   memoryBell: (botId: string, bell: MemoryBell) => boolean
   /** 任意门铃事件（paused / resumed 之类）。 */
   emit: (botId: string, event: string, data: unknown) => boolean
+  /** 消息的投递状态（GET /v1/inbox/status 用）：没设过的 id 不出现在返回里（插件当作「还要提醒」）；status 为 pending（或领取超时）才算 open。 */
+  setMessageStatus: (id: string, status: 'pending' | 'claimed' | 'acked' | 'dead' | 'expired' | 'withdrawn', open?: boolean) => void
+  /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母体太旧 404 / 出错 500）；不传 = 恢复。 */
+  failInboxStatus: (status?: number) => void
   /** 名录（GET /v1/directory 返回的 bots）：测试里直接改。 */
   directory: Array<{ id: string; displayName: string }>
   /** 收到的健康上报（POST /v1/health），最新的在最后。 */
@@ -99,6 +103,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   const requests: RecordedRequest[] = []
   let seq = 0
   let counter = 0
+  const messageStatuses = new Map<string, { status: string; open: boolean }>()
+  let inboxStatusFailure: number | undefined
   let refreshes = 0
 
   const mint = (): string => `mst_fake_${++counter}_${Math.random().toString(36).slice(2, 10)}`
@@ -222,6 +228,12 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         }
 
         if (path === '/v1/directory' && req.method === 'GET') return json(res, 200, { bots: api.directory })
+
+        if (path === '/v1/inbox/status' && req.method === 'GET') {
+          if (inboxStatusFailure) return json(res, inboxStatusFailure, { error: 'fail' })
+          const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean)
+          return json(res, 200, { messages: ids.filter(id => messageStatuses.has(id)).map(id => ({ id, ...messageStatuses.get(id)! })) })
+        }
 
         if (path === '/v1/token/refresh' && req.method === 'POST') {
           if (superseded.has(auth.token)) return json(res, 409, { error: 'conflict', message: '这个令牌已经续过期了，旧令牌只在宽限期内能用，不能再续' })
@@ -354,6 +366,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     ring: (botId, bell) => push(botId, 'message', { hop: 1, from: 'someone', createdAt: new Date().toISOString(), ...bell }, bell.id),
     memoryBell: (botId, bell) => push(botId, 'memory', bell),
     emit: (botId, event, data) => push(botId, event, data),
+    setMessageStatus: (id, status, open) => void messageStatuses.set(id, { status, open: open ?? status === 'pending' }),
+    failInboxStatus: status => {
+      inboxStatusFailure = status
+    },
     directory: [],
     healthReports: botId => healths.get(botId) ?? [],
     dropPush: botId => {
