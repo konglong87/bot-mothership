@@ -40,6 +40,18 @@ export type MothershipAuditKind =
   | 'memory.apply.self_declared'
   | 'memory.reject'
   | 'memory.denied'
+  | 'profile.update'
+  | 'role.request'
+  | 'role.approve'
+  | 'role.reject'
+  | 'settings.update'
+  | 'contact.request'
+  | 'contact.respond'
+  | 'bot.block'
+  | 'bot.unblock'
+  | 'bot.report'
+  | 'bot.quarantine'
+  | 'message.withdrawn'
   | `admin.${string}`
 
 export type MothershipEntry = Omit<AuditEntry, 'kind'> & { kind: MothershipAuditKind | AuditKind }

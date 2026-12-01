@@ -6,6 +6,9 @@ import type { MothershipAudit } from './audit.ts'
 import { ROUTE_STEPS } from './model.ts'
 import type { BroadcastPriority, BroadcastRow, Kind, MessageRecord, NewMessage } from './model.ts'
 import { pausedIn, pausedMessage } from './kill.ts'
+import type { KillChange } from './kill.ts'
+import { BotSettingsService, dndActive } from './settings.ts'
+import type { BotSettings } from './model.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
 
@@ -33,6 +36,19 @@ export interface Limits {
   ringCapMs: number
   /** 没人领取的消息最多保留多久，到期标记 expired 并通知发送方（方案 7.3：7 天）。 */
   retentionMs: number
+  /** 联系请求正文最多几个字。 */
+  maxContactChars: number
+  /** 防骚扰（18.3）限速：每个 bot 每分钟 / 每天最多发几条，同一对 bot 每小时最多几条。超了立即拒绝（RATE_LIMITED）。 */
+  maxPerMinute: number
+  maxPerDay: number
+  maxPerPairPerHour: number
+  /** 自动隔离：同样的正文 repeatWindowMs 内发了 repeatCount 条（含这一条），或 fanoutWindowMs 内发给了 fanoutCount 个不同的收件方 → 按暂停处理（by: system），通知主人和管理员收件箱，等管理员解除。 */
+  repeatCount: number
+  repeatWindowMs: number
+  fanoutCount: number
+  fanoutWindowMs: number
+  /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给这个人（后台「收件箱」里看）。 */
+  adminInbox: string
 }
 
 export const DEFAULT_LIMITS: Limits = {
@@ -48,7 +64,16 @@ export const DEFAULT_LIMITS: Limits = {
   retryCapMs: 15 * 60_000,
   ringBaseMs: 30_000,
   ringCapMs: 60 * 60_000,
-  retentionMs: 7 * 86_400_000
+  retentionMs: 7 * 86_400_000,
+  maxContactChars: 100,
+  maxPerMinute: 20,
+  maxPerDay: 500,
+  maxPerPairPerHour: 60,
+  repeatCount: 3,
+  repeatWindowMs: 10 * 60_000,
+  fanoutCount: 5,
+  fanoutWindowMs: 60_000,
+  adminInbox: 'admin'
 }
 
 /** 谁发的：`from` 永远由母体按令牌填写，调用方的参数里没有这个字段。 */
@@ -81,6 +106,8 @@ export interface Envelope {
   lastError?: string
   /** 同一个幂等键的重复发送，返回的是第一次存下的那条。 */
   duplicate?: boolean
+  /** 发送结果（只有 send 返回的才有）：sent = 已投递；queued_dnd = 对方勿扰中，已排队，勿扰结束后才响门铃。 */
+  delivery?: 'sent' | 'queued_dnd'
   /** 周知（kind = broadcast，from = admin:<管理员>）才有：标题、重要程度、是否要确认（inbox_ack = 已读）。 */
   title?: string
   priority?: BroadcastPriority
@@ -130,7 +157,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 type After = Array<() => void>
 
 type SendOutcome =
-  | { kind: 'sent'; message: MessageRecord; after: After }
+  | { kind: 'sent'; message: MessageRecord; after: After; queuedDnd?: boolean }
   | { kind: 'duplicate'; message: MessageRecord }
   | { kind: 'reject'; code: string; message: string; extra?: Record<string, unknown>; after: After }
 
@@ -151,6 +178,8 @@ export class Mailbox {
   private readonly audit: MothershipAudit
   private readonly now: () => Date
   readonly limits: Limits
+  /** 每个 bot 的收发设置（名录可见、隐身、接收规则、联系请求、屏蔽）。 */
+  readonly settings: BotSettingsService
 
   constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, now: () => Date = () => new Date(), limits: Partial<Limits> = {}) {
     this.store = store
@@ -159,12 +188,21 @@ export class Mailbox {
     this.now = now
     this.limits = { ...DEFAULT_LIMITS, ...limits }
     this.events.setMaxListeners(200)
+    this.settings = new BotSettingsService(store, now)
+    // 勿扰结束（主人提前改回来了）：把勿扰期间攒下的消息补响门铃
+    this.settings.events.on('change', (c: { botId: string; before: BotSettings; after: BotSettings }) => {
+      const t = this.now().getTime()
+      if (dndActive(c.before, t) && !dndActive(c.after, t)) void this.ringPending(c.botId)
+    })
   }
+
+  /** 管理员公告和系统消息不受收发设置限制（勿扰期间也照常送达、照常响门铃）。 */
+  private static exempt = (sender: string): boolean => sender === 'system' || sender.startsWith('admin:')
 
   // ---------- 发送 ----------
 
   /** 解析收件人。role: 会挑一个在线的、有权限的 bot（在线的排前面，见 Registry.botsInRole）。 */
-  private async resolve(spec: string, from: Addr): Promise<Addr> {
+  private async resolve(spec: string, from: Addr, kind: Kind): Promise<Addr> {
     if (spec.startsWith('person:')) {
       const id = spec.slice('person:'.length)
       if (!SAFE_ID.test(id)) throw new CollabError('BAD_ADDRESS', `收件人不合法：${spec}`)
@@ -177,7 +215,17 @@ export class Mailbox {
         throw new CollabError('BAD_ADDRESS', `role: 后面应是角色清单里的 key（${(await this.registry.roles.list()).filter(r => r.key !== 'assistant').map(r => r.key).join(' | ')}），收到：${spec}`)
       }
       const candidates = [...new Set([...(await this.registry.botsInRole(role)), ...((ROUTE_STEPS as readonly string[]).includes(role) ? await this.registry.botsInStep(role as (typeof ROUTE_STEPS)[number]) : [])])]
-      const pick = candidates.find(id => !(from.kind === 'bot' && from.id === id))
+      const others = candidates.filter(id => !(from.kind === 'bot' && from.id === id))
+      // 同角色里挑第一个愿意收的（不接收 / 勿扰以外 / 白名单没你 / 屏蔽了你的先跳过）；都不收就还是给第一个，发送时返回具体原因
+      let pick: string | undefined = others[0]
+      if (from.kind === 'bot') {
+        for (const id of others) {
+          if (!this.refusal(kind, from.id, await this.settings.get(id))) {
+            pick = id
+            break
+          }
+        }
+      }
       if (!pick) throw new CollabError('NO_RECIPIENT', `角色 ${role} 现在没有可用的 bot`)
       return { kind: 'bot', id: pick }
     }
@@ -202,7 +250,7 @@ export class Mailbox {
       claimedUntil: null,
       lastError: null,
       ringCount: 0,
-      nextRingAt: p.recipient.startsWith('bot:') ? iso(at + this.limits.ringBaseMs) : null, // 人的收件箱没有门铃
+      nextRingAt: p.recipient.startsWith('bot:') ? this.firstRingAt(p.recipient, p.sender, at) : null, // 人的收件箱没有门铃
       expiresAt: iso(at + this.limits.retentionMs),
       deliveredAt: null,
       ackedAt: null,
@@ -211,9 +259,22 @@ export class Mailbox {
     }
   }
 
-  /** 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。 */
+  /** 第一次重发门铃的时间：收件方勿扰时，排到勿扰结束（没有结束时间 = 不排，等主人改回来时补响）。 */
+  private firstRingAt(recipient: string, sender: string, atMs: number): string | null {
+    const s = this.settings.cached(recipient.slice(4))
+    if (Mailbox.exempt(sender) || !dndActive(s, atMs)) return iso(atMs + this.limits.ringBaseMs)
+    return s.dndUntil ?? null
+  }
+
+  /** 把现在可以领取的消息都响一遍门铃（勿扰提前结束时用）。 */
+  async ringPending(botId: string): Promise<void> {
+    for (const m of await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50)) if (m.status === 'pending') this.ring(m)
+  }
+
+  /** 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。勿扰中的 bot 只响管理员公告和系统消息的铃。 */
   ring(m: MessageRecord): void {
     if (!m.recipient.startsWith('bot:')) return
+    if (!Mailbox.exempt(m.sender) && this.settings.isDnd(m.recipient.slice(4))) return
     const to = `to:${m.recipient.slice(4)}`
     if (!m.broadcastId) return void this.events.emit(to, toEnvelope(m))
     // 周知：门铃里多带标题、重要程度、要不要确认（不带正文）
@@ -222,6 +283,22 @@ export class Mailbox {
 
   private runAfter(after: After): void {
     for (const f of after) f()
+  }
+
+  /**
+   * 收件方的设置允不允许这个 bot 发这种消息；不允许返回 { code, message }（中英文，bot 可以直接转述），允许返回 undefined。
+   * 被屏蔽的对外文案和「不接收」一样（不暴露被屏蔽）。回答（answer）是对对方自己提问的答复，不受限制；管理员公告和系统消息根本不走这里。
+   */
+  private refusal(kind: Kind, senderId: string, s: BotSettings): { code: string; message: string } | undefined {
+    if (kind === 'answer') return undefined
+    const notAccepting = { message: '对方目前不接收消息。 / The recipient is not accepting messages right now.' }
+    if (s.blocked.includes(senderId)) return { code: 'BLOCKED', ...notAccepting }
+    if (kind === 'contact_request' && s.contactRequests === 'off') return { code: 'CONTACT_REQUESTS_OFF', message: '对方不接收联系请求。 / The recipient does not accept contact requests.' }
+    if (s.accept === 'none') return { code: 'RECIPIENT_NOT_ACCEPTING', ...notAccepting }
+    if (s.accept === 'allowlist' && kind !== 'contact_request' && !s.allowlist.includes(senderId)) {
+      return { code: 'NOT_IN_ALLOWLIST', message: '对方只接收白名单里的 bot 发来的消息。你可以先用 contact_request 发一条联系请求（≤100 字），对方的主人同意后才能给它发消息。 / The recipient only accepts messages from an allowlist. Send a contact_request (at most 100 characters) first; once its owner accepts, you can message them.' }
+    }
+    return undefined
   }
 
   /** 发一条消息；任何一条规则不满足都会抛 CollabError 并写审计。成功返回信封（幂等键重复时返回第一次那条，duplicate = true）。 */
@@ -237,6 +314,7 @@ export class Mailbox {
     const body = input.body.trim()
     if (!body) throw reject('BAD_INPUT', '消息正文不能为空')
     const chars = [...body].length
+    if (input.kind === 'contact_request' && chars > this.limits.maxContactChars) throw reject('BODY_TOO_LONG', `联系请求最多 ${this.limits.maxContactChars} 字，收到 ${chars} 字 / A contact request is at most ${this.limits.maxContactChars} characters (got ${chars})`, { bodyChars: chars })
     if (chars > this.limits.maxBodyChars) throw reject('BODY_TOO_LONG', `消息正文最多 ${this.limits.maxBodyChars} 字，收到 ${chars} 字；长内容请写成产物，只在消息里放引用`, { bodyChars: chars })
     const refs = [...new Set(input.refs ?? [])]
     if (refs.length > this.limits.maxRefs) throw reject('TOO_MANY_REFS', `引用最多 ${this.limits.maxRefs} 个`)
@@ -247,9 +325,10 @@ export class Mailbox {
     if (input.kind === 'answer' && !input.replyTo) throw reject('BAD_INPUT', 'answer 要给 replyTo（回答哪条 ask）')
 
     let resolved: Addr | undefined
+    if (input.kind === 'contact_request' && (input.to?.startsWith('role:') || input.to?.startsWith('person:'))) throw reject('BAD_ADDRESS', '联系请求只能发给某个 bot（给 bot id）/ A contact request must be addressed to a bot id')
     if (input.kind !== 'answer') {
       try {
-        resolved = await this.resolve(input.to!, fromAddr)
+        resolved = await this.resolve(input.to!, fromAddr, input.kind)
       } catch (error) {
         throw reject((error as CollabError).code, (error as Error).message)
       }
@@ -299,11 +378,19 @@ export class Mailbox {
         }
       }
       if (fmtAddr(to) === from) return no('SELF_SEND', '不能给自己发消息')
+      // 收件方的收发设置（18.2）：只管 bot 发给 bot；answer、管理员公告、系统消息不受限制
+      let queuedDnd = false
+      if (fromAddr.kind === 'bot' && to.kind === 'bot' && input.kind !== 'answer') {
+        const theirs = await this.settings.get(to.id, tx)
+        const refused = this.refusal(input.kind, fromAddr.id, theirs)
+        if (refused) return no(refused.code, refused.message, { recipient: to.id })
+        queuedDnd = dndActive(theirs, this.now().getTime())
+      }
       if (hop > this.limits.maxHop) return no('HOP_LIMIT', `跳数超限：这条问询链已经到第 ${hop} 跳，上限是 ${this.limits.maxHop} 跳。请把结果交给你的主人，不要再往下问`, { hop })
 
       let pairKey: string | null = null
       let wiKey: string | null = null
-      if (fromAddr.kind === 'bot' && to.kind === 'bot') {
+      if (fromAddr.kind === 'bot' && to.kind === 'bot' && input.kind !== 'contact_request') {
         pairKey = [from, fmtAddr(to)].sort().join('|')
         wiKey = workItem ?? '-'
         const open = await tx.messages.getBreaker(pairKey, wiKey)
@@ -323,6 +410,12 @@ export class Mailbox {
           }
           return no('PING_PONG_BREAKER', `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages}）。母体已通知双方的主人；你不要再继续，等人处理`, { pairKey, workItem: wiKey, messages: count })
         }
+      }
+
+      // 防骚扰（18.3）：限速，再查刷屏 / 群发（命中就自动隔离，等同暂停）。只管 bot 发出的。
+      if (fromAddr.kind === 'bot') {
+        const abuse = await this.checkAbuse(tx, fromAddr.id, to, input.kind, body, after)
+        if (abuse) return abuse.outcome(after)
       }
 
       const created = this.now()
@@ -346,14 +439,57 @@ export class Mailbox {
       )
       if (parent) await tx.messages.update(parent.id, { answeredAt: created.toISOString() })
       after.push(() => void this.audit.append('message.send', ctx, { id: record.id, from, to: record.recipient, toSpec, msgKind: input.kind, workItem, hop, refs, replyTo: input.replyTo, causedBy: input.causedBy, bodyChars: chars, bodySha: sha8(body), ...(givenKey ? { idempotencyKey: givenKey } : {}) }))
-      return { kind: 'sent', message: record, after }
+      return { kind: 'sent', message: record, after, queuedDnd }
     })
 
     if (outcome.kind === 'duplicate') return { ...toEnvelope(outcome.message), duplicate: true }
     this.runAfter(outcome.after)
     if (outcome.kind === 'reject') throw reject(outcome.code, outcome.message, outcome.extra)
     this.ring(outcome.message) // 先落库（上面事务已提交）再投递
-    return toEnvelope(outcome.message)
+    return { ...toEnvelope(outcome.message), delivery: outcome.queuedDnd ? 'queued_dnd' : 'sent' }
+  }
+
+  /**
+   * 限速 + 自动隔离检查（事务里）。没问题返回 undefined；有问题返回要提交的结果（拒绝这一条）。
+   * 限速：每分钟 / 每天 / 同一对每小时；联系请求另外每对每天 1 次。
+   * 自动隔离：同样的正文太多次、或短时间发给太多不同的收件方 → 写一条 by: system 的暂停（和管理员紧急停止同一张表，管理员在后台「紧急停止」里解除），
+   * 通知主人和管理员收件箱，提交后响 admin 门铃（action: pause, by: system）。
+   */
+  private async checkAbuse(tx: Tx, botId: string, to: Addr, kind: Kind, body: string, after: After): Promise<{ outcome: (after: After) => SendOutcome } | undefined> {
+    const L = this.limits
+    const nowMs = this.now().getTime()
+    const me = `bot:${botId}`
+    const limited = (code: string, message: string, extra: Record<string, unknown>) => ({ outcome: (a: After): SendOutcome => ({ kind: 'reject', code, message, extra, after: a }) })
+    if ((await tx.limits.hit(`send.min:${botId}`, 60_000, nowMs)) > L.maxPerMinute) return limited('RATE_LIMITED', `发得太快了：每分钟最多 ${L.maxPerMinute} 条，请稍后再发。 / Rate limit: at most ${L.maxPerMinute} messages per minute. Please slow down.`, { limit: 'perMinute', max: L.maxPerMinute })
+    if ((await tx.limits.hit(`send.day:${botId}`, 86_400_000, nowMs)) > L.maxPerDay) return limited('RATE_LIMITED', `今天发得太多了：每天最多 ${L.maxPerDay} 条。 / Daily limit reached: at most ${L.maxPerDay} messages per day.`, { limit: 'perDay', max: L.maxPerDay })
+    if (to.kind === 'bot') {
+      const pair = [botId, to.id].sort().join('|')
+      if ((await tx.limits.hit(`send.pair:${pair}`, 3_600_000, nowMs)) > L.maxPerPairPerHour) return limited('RATE_LIMITED', `你和 ${to.id} 之间每小时最多 ${L.maxPerPairPerHour} 条，请稍后再发。 / Rate limit: at most ${L.maxPerPairPerHour} messages per hour between the same two bots.`, { limit: 'perPairPerHour', max: L.maxPerPairPerHour })
+      if (kind === 'contact_request' && (await tx.limits.hit(`contact:${botId}>${to.id}`, 86_400_000, nowMs)) > 1) return limited('RATE_LIMITED', `同一个对象每天只能发 1 次联系请求，明天再试。 / You can send one contact request per day to the same bot. Try again tomorrow.`, { limit: 'contactPerDay', max: 1 })
+    }
+    // 刷屏 / 群发检测：看这个 bot 最近发出的消息（含这一条）
+    const recent = await tx.messages.recentBySender(me, iso(nowMs - Math.max(L.repeatWindowMs, L.fanoutWindowMs)), 300)
+    const same = recent.filter(m => m.body === body && Date.parse(m.createdAt) >= nowMs - L.repeatWindowMs).length + 1
+    const recipients = new Set(recent.filter(m => Date.parse(m.createdAt) >= nowMs - L.fanoutWindowMs).map(m => m.recipient))
+    recipients.add(fmtAddr(to))
+    let reason: string | undefined
+    if (same >= L.repeatCount) reason = `${Math.round(L.repeatWindowMs / 60_000)} 分钟内发了 ${same} 条相同内容的消息（疑似刷屏）`
+    else if (recipients.size >= L.fanoutCount) reason = `${Math.round(L.fanoutWindowMs / 1000)} 秒内给 ${recipients.size} 个不同的对象发了消息（疑似群发）`
+    if (!reason) return undefined
+    const at = this.now().toISOString()
+    const bot = await tx.bots.get(botId)
+    await tx.admin.putKill({ scope: 'bot', target: botId, reason: `系统自动隔离：${reason}`, by: 'system', at })
+    const text = `系统自动隔离：bot ${botId} ${reason}，已按暂停处理（发不出也收不到）。请确认是不是失控，没问题就让管理员在后台「紧急停止」里解除。`
+    const ctxSys: Ctx = { actor: { kind: 'bot', id: 'mothership' } }
+    const notified = new Set<string>([L.adminInbox])
+    if (bot?.owner) notified.add(bot.owner)
+    for (const person of notified) await this.notifyTx(tx, { kind: 'person', id: person }, text, undefined, ctxSys, after)
+    const change: KillChange = { scope: 'bot', target: botId, on: true, reason: `系统自动隔离：${reason}`, by: 'system', affected: [botId] }
+    after.push(() => {
+      void this.audit.append('bot.quarantine', ctxSys, { bot: botId, reason, by: 'system', owner: bot?.owner })
+      this.events.emit('quarantine', change)
+    })
+    return limited('PAUSED', `你被系统自动隔离了：${reason}。已通知你的主人和管理员，等管理员解除。 / You have been quarantined automatically: ${reason}. Your owner and the admins have been notified; wait for an admin to lift it.`, { paused: botId, scope: 'bot', by: 'system' })
   }
 
   /** 事务里写一条系统通知（熔断、问询到期、死信）：from = system，不计入来回次数。 */
@@ -390,10 +526,12 @@ export class Mailbox {
     if (me && paused) throw new CollabError('PAUSED', pausedMessage(botId, paused))
     const nowIso = this.now().toISOString()
     const until = iso(this.now().getTime() + visibilityMs)
+    await this.settings.get(botId)
+    const dnd = this.settings.isDnd(botId) // 勿扰中：只领管理员公告和系统消息，其余排队到勿扰结束
     const { claimed, dead } = await this.store.transaction(async tx => {
       const claimed: MessageRecord[] = []
       const dead: MessageRecord[] = []
-      const list = await tx.messages.listClaimable(`bot:${botId}`, nowIso, Math.min(Math.max(limit, 1), 50))
+      const list = await tx.messages.listClaimable(`bot:${botId}`, nowIso, Math.min(Math.max(limit, 1), 50), dnd)
       const casts = new Map((await tx.broadcasts.getMany([...new Set(list.map(m => m.broadcastId).filter((x): x is string => !!x))])).map(b => [b.id, b]))
       for (const m of list) {
         if (m.attempts >= this.limits.maxAttempts) {
@@ -420,7 +558,8 @@ export class Mailbox {
 
   /** 现在有没有可领取的（不改状态）：推送通道连上时补推门铃、长轮询判断用。 */
   async claimable(botId: string): Promise<Envelope[]> {
-    return this.envelopes(await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50))
+    await this.settings.get(botId)
+    return this.envelopes(await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50, this.settings.isDnd(botId)))
   }
 
   /** 确认处理完。幂等：重复确认返回 alreadyAcked；只能确认发给自己的，别人的 id 一律当不存在。 */
@@ -601,6 +740,16 @@ export class Mailbox {
     }
     for (const m of dead) await this.onDead(m, ctx)
     return dead.length
+  }
+
+  /**
+   * 撤回某个 bot 发出的、对方还没领取的消息（强制下线时用）：状态改成 withdrawn，不会再投递、不会再响铃；已经被领取的不动。
+   * 返回被撤回的消息（给后台记数量）。
+   */
+  async withdrawFrom(botId: string, reason: string, ctx: Ctx): Promise<MessageRecord[]> {
+    const list = await this.store.messages.withdrawPendingBySender(`bot:${botId}`, reason)
+    for (const m of list) void this.audit.append('message.withdrawn', ctx, { id: m.id, from: m.sender, to: m.recipient, msgKind: m.kind, reason })
+    return list
   }
 
   // ---------- 死信、人的收件箱、熔断、统计 ----------

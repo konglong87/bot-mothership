@@ -25,6 +25,7 @@ import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
+import { Social } from './social.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
 import type { BotRow, HealthReport } from './model.ts'
@@ -55,6 +56,8 @@ export interface MothershipOptions {
   scanIntervalMs?: number
   sweepIntervalMs?: number
   limits?: Partial<Limits>
+  /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 admin；配置文件 mothership.adminInbox）。 */
+  adminInbox?: string
   /** 设备码登录的期限和限速（测试里改小）。 */
   deviceLimits?: Partial<DeviceLimits>
   /** 团队记忆审批人（配置文件 mothership.memoryApprovers）：只有他们能在命令行批准 / 拒绝 bot 写的提议。命令行批准那一边自己读配置，服务这边只在这里用来展示和校验。 */
@@ -77,6 +80,7 @@ export interface Mothership {
   mailbox: Mailbox
   broadcasts: Broadcasts
   profiles: Profiles
+  social: Social
   journal: JournalStore
   audit: MothershipAudit
   dispatcher: HandoffDispatcher
@@ -110,6 +114,7 @@ const API_ERRORS: Record<string, { status: number; error: string }> = {
   QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
   IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' },
   BAD_ROLE: { status: 400, error: 'bad_request' },
+  UNKNOWN_BOT: { status: 404, error: 'not_found' },
   TRUST_ROLE_MISMATCH: { status: 400, error: 'bad_request' }
 }
 const INSTANCE_RE = /^[A-Za-z0-9._-]{1,64}$/
@@ -160,21 +165,25 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const registry = new Registry(store, now)
   const collab = createCollab(opts.collab, now)
   const audit = new MothershipAudit(collab.audit)
-  const mailbox = new Mailbox(store, registry, audit, now, opts.limits)
+  const mailbox = new Mailbox(store, registry, audit, now, { ...(opts.adminInbox ? { adminInbox: opts.adminInbox } : {}), ...opts.limits })
   const broadcasts = new Broadcasts(store, registry, mailbox, audit, now)
   const profiles = new Profiles(store, registry, mailbox, audit, now)
   const journal = new JournalStore(store, audit, now)
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
-  const directory = new Directory(registry)
+  const directory = new Directory(registry, mailbox.settings)
+  const social = new Social(store, registry, mailbox, audit, now)
   const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
   teamMemory.events.setMaxListeners(200)
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   await teamMemory.initAnnounce()
+  await mailbox.settings.load()
+  // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
+  mailbox.events.on('quarantine', (c: KillChange) => kill.events.emit('change', c))
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
   const heartbeatMs = opts.heartbeatMs ?? 15_000
 
@@ -228,7 +237,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()
@@ -301,6 +310,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       })().catch(() => res.end())
     }
     kill.events.on('change', onKill)
+    // 强制下线：管理接口先推了 admin 事件，这里立刻断开（不等下一次心跳）
+    const onDisconnect = (reason: string) => {
+      endReasons.set(res, reason)
+      res.end()
+    }
+    mailbox.events.on(`disconnect:${bot.id}`, onDisconnect)
     if (!paused) for (const e of await mailbox.claimable(bot.id)) send(e)
     const timer = setInterval(() => {
       void (async () => {
@@ -322,6 +337,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       mailbox.events.off(`admin:${bot.id}`, sendAdmin)
       teamMemory.events.off('memory', sendMemory)
       kill.events.off('change', onKill)
+      mailbox.events.off(`disconnect:${bot.id}`, onDisconnect)
       if (pushConns.get(bot.id)?.res === res) {
         void store.admin.addPresence({ botId: bot.id, instance, event: 'disconnect', at: now().toISOString(), reason: endReasons.get(res) ?? 'closed' }).catch(() => {})
         pushConns.delete(bot.id)
@@ -432,6 +448,13 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   async function handleRoles(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
     json(res, 200, { roles: (await registry.roles.list()).map(({ key, label, description }) => ({ key, label, description })) })
+  }
+
+  /** 收发设置：GET 看、PATCH 改（只改自己的；管理员在后台可以覆盖）。 */
+  async function handleSettings(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method === 'GET') return json(res, 200, await social.getSettings(bot.id))
+    if (req.method !== 'PATCH') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, PATCH' })
+    json(res, 200, await social.setSettings(bot.id, await readJson(req, MAX_PUBLIC_BODY_BYTES), { actor: { kind: 'bot', id: bot.id } }))
   }
 
   /** 成员改自己的昵称、头像、简介：直接生效、写审计，不用批准。 */
@@ -593,6 +616,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
         if (url.pathname === '/v1/roles') return await handleRoles(req, res)
+        if (url.pathname === '/v1/me/settings') return await handleSettings(req, res, bot)
         if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
@@ -639,6 +663,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     mailbox,
     broadcasts,
     profiles,
+    social,
     journal,
     audit,
     dispatcher,

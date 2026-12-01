@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BOT_TOOL_NAMES } from '../src/collab/mcp-tools.ts'
-import { DIRECTORY_TOOL_NAMES, MAILBOX_TOOL_NAMES } from '../src/mcp.ts'
+import { DIRECTORY_TOOL_NAMES, MAILBOX_TOOL_NAMES, SOCIAL_TOOL_NAMES } from '../src/mcp.ts'
 import { bots, connect, startRig } from './helpers.ts'
 
 const initBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'raw', version: '0' } } })
@@ -133,7 +133,7 @@ describe('冒充和越权', () => {
     const rig = await startRig()
     const b = await bots(rig, [['dev-a', 'dev']])
     const names = (await b['dev-a']!.client.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual([...BOT_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES].sort())
+    expect(names).toEqual([...BOT_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES].sort())
     expect(names.join(',')).not.toMatch(/confirm|merge/)
     for (const name of ['artifact_confirm', 'merge', 'merge_command']) {
       const r = await b['dev-a']!.call(name, { ref: 'REQ-M001/requirement@v1' })
@@ -149,7 +149,7 @@ describe('冒充和越权', () => {
     const rig = await startRig()
     const b = await bots(rig, [['ext-cc', 'dev', 'external', 'partner']])
     const names = (await b['ext-cc']!.client.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual(['answer', 'artifact_get', 'artifact_list', 'artifact_put', 'bot_directory', 'inbox_ack', 'inbox_nack', 'inbox_pull'])
+    expect(names).toEqual(['answer', 'artifact_get', 'artifact_list', 'artifact_put', 'block_bot', 'bot_directory', 'contact_respond', 'inbox_ack', 'inbox_nack', 'inbox_pull', 'my_settings_get', 'my_settings_set', 'report_bot', 'unblock_bot'])
     const r = await b['ext-cc']!.call('handoff_create', { workItem: 'REQ-M001', trigger: 'instant', to: { kind: 'bot', id: 'x' }, artifactRefs: ['REQ-M001/plan@v1'] })
     expect(r.isError).toBe(true)
     expect((await rig.m.audit.read()).find(e => e.kind === 'tool.denied')).toMatchObject({ tool: 'handoff_create', trust: 'external', actor: { id: 'ext-cc' } })

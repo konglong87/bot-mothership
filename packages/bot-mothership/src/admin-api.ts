@@ -14,6 +14,7 @@ import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
 import type { Profiles } from './profile.ts'
+import type { Social } from './social.ts'
 import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } from './model.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -27,6 +28,7 @@ export interface AdminDeps {
   mailbox: Mailbox
   broadcasts: Broadcasts
   profiles: Profiles
+  social: Social
   deviceLogin: DeviceLogin
   teamMemory: TeamMemory
   kill: KillSwitch
@@ -492,6 +494,41 @@ export function createAdminHandler(d: AdminDeps) {
         audit(admin, 'inbox.read', { person: str(b.person), all: true, marked })
       } else throw bad('要给 ids（消息编号数组），或 person（把这个人的未读全部标成已读）')
       return { ok: true, marked }
+    }
+
+    // 管理员覆盖 bot 的收发设置（主人设的，管理员可以改）
+    if (is('GET', 'bots', '*', 'settings')) {
+      await d.registry.mustGet(seg[1]!)
+      return await d.social.getSettings(seg[1]!)
+    }
+    if (is('PATCH', 'bots', '*', 'settings')) {
+      const id = seg[1]!
+      await d.registry.mustGet(id)
+      const b = await body()
+      const reason = str(b.reason)
+      const { reason: _r, ...patch } = b
+      const after = await d.social.setSettings(id, patch, ctx, 'admin')
+      audit(admin, 'bot.settings', { botId: id, fields: Object.keys(patch), ...(reason ? { reason } : {}) })
+      return { ok: true, settings: after }
+    }
+
+    // 强制下线：先推 admin 事件，再停用令牌、断开推送、释放租约，可选撤回它发出的还没人领取的消息，通知主人
+    if (is('POST', 'bots', '*', 'force-offline')) {
+      const id = seg[1]!
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length < 2) throw bad('强制下线要写理由（至少 2 个字）')
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      if (b.withdraw !== undefined && typeof b.withdraw !== 'boolean') throw bad('withdraw 要是 true 或 false')
+      const cur = await d.registry.mustGet(id)
+      if (cur.status === 'revoked') throw new ApiFail(409, 'conflict', `${id} 的令牌已经吊销了`)
+      d.mailbox.events.emit(`admin:${id}`, { action: 'disable', reason, by: admin }) // 1. 先告诉插件（连着才收得到）：停止一切动作
+      if (!cur.disabledAt) await d.registry.setDisabled(id, true) //                    2. 停用令牌 + 释放租约
+      d.mailbox.events.emit(`disconnect:${id}`, 'force-offline') //                       3. 断开推送连接
+      const withdrawn = b.withdraw === true ? await d.mailbox.withdrawFrom(id, `${id} 被管理员强制下线：${reason}`, ctx) : []
+      audit(admin, 'bot.force-offline', { botId: id, reason, withdraw: b.withdraw === true, withdrawn: withdrawn.length, ...(withdrawn.length ? { withdrawnIds: withdrawn.slice(0, 50).map(m => m.id) } : {}) })
+      await d.mailbox.systemNotify({ kind: 'person', id: cur.owner }, `你名下的 bot ${id} 已被管理员 ${admin} 强制下线：${reason}。${b.withdraw === true ? `它发出的、对方还没领取的消息已撤回 ${withdrawn.length} 条。` : ''}要恢复请联系管理员。`, undefined, ctx)
+      return { ok: true, withdrawn: withdrawn.length, bot: (await botViews()).find(v => v.id === id) }
     }
 
     if (method === 'POST' && seg[0] === 'bots' && seg.length >= 3) {

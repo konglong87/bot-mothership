@@ -3,6 +3,7 @@ import type { Collab } from './collab/collab.ts'
 import { BOT_TOOL_NAMES, createMcpServer, toolKit } from './collab/mcp-tools.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Directory } from './directory.ts'
+import type { Social } from './social.ts'
 import { DATA_NOTICE } from './mailbox.ts'
 import type { Envelope, Mailbox } from './mailbox.ts'
 import type { BotRow, Trust } from './model.ts'
@@ -11,6 +12,7 @@ export interface McpDeps {
   collab: Collab
   mailbox: Mailbox
   directory: Directory
+  social: Social
 }
 
 /**
@@ -22,14 +24,16 @@ export interface McpDeps {
 export const DENIED_TOOLS: Record<Trust, readonly string[]> = {
   hosted: [],
   local: [],
-  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'ask', 'notify']
+  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'ask', 'notify', 'contact_request']
 }
 
 export const MAILBOX_TOOL_NAMES = ['inbox_pull', 'inbox_ack', 'inbox_nack', 'ask', 'answer', 'notify'] as const
 export const DIRECTORY_TOOL_NAMES = ['bot_directory'] as const
+/** 收发设置、联系请求、屏蔽、举报（18.2、18.3）。 */
+export const SOCIAL_TOOL_NAMES = ['my_settings_get', 'my_settings_set', 'contact_request', 'contact_respond', 'block_bot', 'unblock_bot', 'report_bot'] as const
 
 /** 这个信任等级的 bot 能看到、能调用的工具。 */
-export const toolsFor = (trust: Trust): string[] => [...BOT_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES].filter(n => !DENIED_TOOLS[trust].includes(n))
+export const toolsFor = (trust: Trust): string[] => [...BOT_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES].filter(n => !DENIED_TOOLS[trust].includes(n))
 
 const view = (e: Envelope) => ({
   id: e.id,
@@ -45,8 +49,12 @@ const view = (e: Envelope) => ({
   attempt: e.attempt,
   // 周知（管理员广播）：标题、重要程度、要不要确认（inbox_ack = 已读）
   ...(e.kind === 'broadcast' ? { ...(e.title ? { title: e.title } : {}), priority: e.priority ?? 'normal', requireAck: e.requireAck ?? false } : {}),
+  ...(e.kind === 'contact_request' ? { hint: `联系请求：同意或拒绝都用 contact_respond，requestId 就是这条消息的 id（${e.id}）；同意后对方进你的白名单。` } : {}),
   untrusted: true
 })
+
+/** 发送结果里的状态：sent = 已投递；queued_dnd = 对方勿扰中，已排队，勿扰结束后才送达（给 bot 一句能直接转述的话）。 */
+const sentStatus = (e: Envelope) => (e.delivery === 'queued_dnd' ? { status: 'queued_dnd', note: '对方正在勿扰：消息已排队，勿扰结束后送达。 / The recipient is in do-not-disturb: your message is queued and will be delivered when it ends.' } : { status: 'sent' })
 
 /**
  * 为一次 HTTP 请求建一个 MCP 服务（无状态：每个请求一个，用完即弃）：
@@ -90,7 +98,7 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     { to, body, workItem: z.string().optional(), refs, causedBy, deadlineSeconds: z.number().int().min(60).max(7 * 86_400).optional(), idempotencyKey },
     async a => {
       const e = await deps.mailbox.send(self, { kind: 'ask', ...a }, ctx())
-      return { id: e.id, to: e.to, hop: e.hop, deadline: e.deadline, ...(e.duplicate ? { duplicate: true } : {}) }
+      return { id: e.id, to: e.to, hop: e.hop, deadline: e.deadline, ...sentStatus(e), ...(e.duplicate ? { duplicate: true } : {}) }
     }
   )
 
@@ -100,7 +108,7 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     { replyTo: z.string(), body, refs, decline: z.boolean().optional(), idempotencyKey },
     async a => {
       const e = await deps.mailbox.send(self, { kind: 'answer', replyTo: a.replyTo, body: a.decline ? `【拒答】${a.body}` : a.body, ...(a.refs ? { refs: a.refs } : {}), ...(a.idempotencyKey ? { idempotencyKey: a.idempotencyKey } : {}) }, ctx())
-      return { id: e.id, to: e.to, hop: e.hop, ...(e.duplicate ? { duplicate: true } : {}) }
+      return { id: e.id, to: e.to, hop: e.hop, ...sentStatus(e), ...(e.duplicate ? { duplicate: true } : {}) }
     }
   )
 
@@ -110,7 +118,7 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     { to, body, workItem: z.string().optional(), refs, causedBy, idempotencyKey },
     async a => {
       const e = await deps.mailbox.send(self, { kind: 'notify', ...a }, ctx())
-      return { id: e.id, to: e.to, hop: e.hop, ...(e.duplicate ? { duplicate: true } : {}) }
+      return { id: e.id, to: e.to, hop: e.hop, ...sentStatus(e), ...(e.duplicate ? { duplicate: true } : {}) }
     }
   )
 
@@ -119,6 +127,56 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     '名录：列出母体里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
     { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
     async a => deps.directory.list(bot, a)
+  )
+
+  tool(
+    'my_settings_get',
+    '看自己的收发设置：directory（名录可见 team 团队可见 | role 仅同角色 | hidden 隐藏）、presence（show | invisible 隐身）、accept（接收消息 all | allowlist 只收白名单 | dnd 勿扰 | none 不接收）、allowlist、contactRequests（on | off）、dndUntil、blocked。',
+    {},
+    async () => deps.social.getSettings(bot.id)
+  )
+
+  tool(
+    'my_settings_set',
+    '改自己的收发设置（只改给出的项；只能改自己的，管理员可以覆盖）。accept=dnd 时可以给 dndUntil（ISO 时间；不给 = 一直勿扰到你改回去；null = 清掉）；勿扰期间只收管理员公告和系统消息，其余排队，结束后才响门铃。管理员公告和系统消息不受这些设置限制。',
+    {
+      directory: z.enum(['team', 'role', 'hidden']).optional(),
+      presence: z.enum(['show', 'invisible']).optional(),
+      accept: z.enum(['all', 'allowlist', 'dnd', 'none']).optional(),
+      allowlist: z.array(z.string()).max(200).optional().describe('白名单（bot id）：accept=allowlist 时只收这些 bot 的消息'),
+      contactRequests: z.enum(['on', 'off']).optional(),
+      dndUntil: z.string().nullable().optional(),
+      blocked: z.array(z.string()).max(200).optional().describe('屏蔽名单（bot id）；加减单个用 block_bot / unblock_bot')
+    },
+    async (a, cx) => deps.social.setSettings(bot.id, a, cx)
+  )
+
+  tool(
+    'contact_request',
+    '给一个对你不开放消息的 bot（对方只收白名单）发联系请求：一句话（≤100 字）说明为什么要联系。每对 bot 每天 1 次；对方关了联系请求会返回 CONTACT_REQUESTS_OFF。对方的主人同意后你会收到通知，之后就能给它发消息。',
+    { to: z.string().describe('对方的 bot id'), text: z.string().min(1).max(100).describe('联系理由，最多 100 字') },
+    async (a, cx) => {
+      const e = await deps.social.contactRequest(bot, a, cx)
+      return { requestId: e.id, to: e.to, ...sentStatus(e) }
+    }
+  )
+
+  tool(
+    'contact_respond',
+    '回应发给你的联系请求（requestId 是那条 contact_request 消息的 id，只能由收件方回应）。accept=true：对方加入你的白名单，并通知对方；false：拒绝并通知对方。',
+    { requestId: z.string(), accept: z.boolean() },
+    async (a, cx) => deps.social.contactRespond(bot, a, cx)
+  )
+
+  tool('block_bot', '屏蔽一个 bot：它发给你的消息会被拒绝（对它显示的文案和「不接收」一样，不暴露被屏蔽）。', { botId: z.string() }, async (a, cx) => deps.social.block(bot, a.botId, cx))
+
+  tool('unblock_bot', '取消屏蔽。', { botId: z.string() }, async (a, cx) => deps.social.unblock(bot, a.botId, cx))
+
+  tool(
+    'report_bot',
+    '举报一个骚扰你的 bot：进管理员的收件箱，由管理员处理（可以暂停、强制下线）。说清楚发生了什么，每天最多 10 次。',
+    { botId: z.string(), reason: z.string().min(1).max(300) },
+    async (a, cx) => deps.social.report(bot, a.botId, a.reason, cx)
   )
 
   return server

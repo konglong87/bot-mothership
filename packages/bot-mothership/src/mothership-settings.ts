@@ -16,6 +16,8 @@ const SettingsSchema = z.object({
   extraHosts: z.array(z.string().min(1)).default([]),
   /** 允许把管理页面嵌进去的网页来源，例如 "http://127.0.0.1:3911"（DSH 管理面板插件的嵌入模式要用）；默认谁都不能嵌。 */
   adminFrameAncestors: z.array(z.string().regex(/^https?:\/\/[^\s;,'"]+$/, '要写成 http(s)://主机:端口')).default([]),
+  /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，后台「收件箱」里能看到）。 */
+  adminInbox: z.string().regex(SAFE_ID).default('admin'),
   teamMemory: z.object({ maxTextChars: z.number().int().min(1), maxTopicChars: z.number().int().min(1), maxProposalsPerDay: z.number().int().min(1), maxReasonChars: z.number().int().min(1) }).partial().default({})
 })
 
@@ -23,6 +25,7 @@ export interface MothershipSettings {
   memoryApprovers: string[]
   extraHosts: string[]
   adminFrameAncestors: string[]
+  adminInbox: string
   teamMemory: Partial<TeamMemoryLimits>
 }
 
@@ -39,5 +42,5 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   }
   const parsed = SettingsSchema.safeParse(file.mothership ?? {})
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, teamMemory: parsed.data.teamMemory }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, teamMemory: parsed.data.teamMemory }
 }

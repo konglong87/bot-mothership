@@ -76,16 +76,16 @@ describe('角色清单（18.4）', () => {
     await rig.add('wang-ui', 'ui-design')
     const sender = await connect(rig, await rig.add('zhang-pm', 'product', 'local', 'zhangsan'))
     // role:<清单 key>
-    const a = await sender.call('notify', { to: 'role:frontend', body: '看一下' })
+    const a = await sender.call('notify', { to: 'role:frontend', body: '看一下 A' })
     expect(a.isError).toBe(false)
     expect(a.data.to).toBe('bot:li-fe')
     // 旧写法：role:design → 担任设计环节的角色（ui-design）
-    expect((await sender.call('notify', { to: 'role:design', body: '看一下' })).data.to).toBe('bot:wang-ui')
-    expect((await sender.call('notify', { to: 'role:dev', body: '看一下' })).data.to).toBe('bot:li-fe')
+    expect((await sender.call('notify', { to: 'role:design', body: '看一下 B' })).data.to).toBe('bot:wang-ui')
+    expect((await sender.call('notify', { to: 'role:dev', body: '看一下 C' })).data.to).toBe('bot:li-fe')
     // 不在清单里、个人助手都不能按角色寻址
-    expect((await sender.call('notify', { to: 'role:boss', body: 'x' })).data.code).toBe('BAD_ADDRESS')
-    expect((await sender.call('notify', { to: 'role:assistant', body: 'x' })).data.code).toBe('BAD_ADDRESS')
-    expect((await sender.call('notify', { to: 'role:qa', body: 'x' })).data.code).toBe('NO_RECIPIENT') // 在清单里但现在没有 bot
+    expect((await sender.call('notify', { to: 'role:boss', body: 'x1' })).data.code).toBe('BAD_ADDRESS')
+    expect((await sender.call('notify', { to: 'role:assistant', body: 'x2' })).data.code).toBe('BAD_ADDRESS')
+    expect((await sender.call('notify', { to: 'role:qa', body: 'x3' })).data.code).toBe('NO_RECIPIENT') // 在清单里但现在没有 bot
 
     // 协作层路由：需求确认 → 设计环节 → ui-design 的 bot；设计确认 → 开发环节 → frontend 的 bot
     const ctx: Ctx = { actor: { kind: 'person', id: 'lilei' } }

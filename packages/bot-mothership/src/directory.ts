@@ -2,6 +2,7 @@ import { CollabError } from './collab/types.ts'
 import { LEGACY_ROLES } from './model.ts'
 import type { BotRow } from './model.ts'
 import type { Registry } from './registry.ts'
+import type { BotSettingsService } from './settings.ts'
 
 export interface DirectoryEntry {
   id: string
@@ -34,9 +35,11 @@ const MAX_RESULTS = 200
  */
 export class Directory {
   private readonly registry: Registry
+  private readonly settings: BotSettingsService | undefined
 
-  constructor(registry: Registry) {
+  constructor(registry: Registry, settings?: BotSettingsService) {
     this.registry = registry
+    this.settings = settings
   }
 
   async list(requester: BotRow, filter: DirectoryFilter = {}): Promise<{ bots: DirectoryEntry[] }> {
@@ -48,10 +51,15 @@ export class Directory {
     const labels = new Map((await this.registry.roles.list()).map(r => [r.key, r.label]))
     const bots: DirectoryEntry[] = []
     for (const b of visible) {
+      // 收发设置（18.2）：隐藏的只有主人名下的 bot 和自己看得到；「仅同角色」的只有同角色和主人名下的看得到；隐身的显示离线
+      const mine = b.id === requester.id || b.owner === requester.owner
+      const theirs = this.settings ? await this.settings.get(b.id) : undefined
+      if (theirs && !mine && (theirs.directory === 'hidden' || (theirs.directory === 'role' && b.role !== requester.role))) continue
+      const invisible = !!theirs && !mine && theirs.presence === 'invisible'
       if (filter.role && b.role !== filter.role) continue
       if (filter.owner && b.owner !== filter.owner) continue
       if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner].some(v => v.toLowerCase().includes(q))) continue
-      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: await this.registry.isOnline(b), lastSeenAt: b.lastSeenAt })
+      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: invisible ? false : await this.registry.isOnline(b), lastSeenAt: invisible ? null : b.lastSeenAt })
       if (bots.length >= MAX_RESULTS) break
     }
     return { bots }
