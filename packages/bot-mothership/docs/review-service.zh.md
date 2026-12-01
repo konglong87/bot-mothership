@@ -81,7 +81,7 @@ curl -s http://127.0.0.1:18700/v1/service/artifacts \
 | 403 | `forbidden` / `SERVICE_ONLY` | 配置里这个类型有 `serviceWriters` 名单，这个服务不在名单里（审计 `artifact.put.denied`） |
 | 400 | `bad_request` / `BAD_INPUT` | 字段缺失或类型不对 |
 | 400 | `bad_request` / `BAD_CONTENT` | 内容格式不对（`review` 不是合法 JSON、缺字段、`ref` 和正文不一致、`mr` 没有 `ref`） |
-| 400 | `bad_request` / `BAD_ID` `EMPTY_CONTENT` `CONTENT_TOO_LARGE`（> 1 MB）`BAD_ROUND` `BAD_PARENT` | 编号不合法、内容为空或太大、轮次或父版本不对 |
+| 400 | `bad_request` / `BAD_ID` `EMPTY_CONTENT` `CONTENT_TOO_LARGE`（内联内容 > 64 KB）`BAD_ROUND` `BAD_PARENT` | 编号不合法、内容为空或太大、轮次或父版本不对 |
 | 404 | `not_found` / `ARTIFACT_NOT_FOUND` `WORK_ITEM_NOT_FOUND` | 读不到 |
 | 409 | `conflict` / `PROJECT_MISMATCH` | 这个工作项已经属于别的项目 |
 | 413 | — | 请求体超过 1 MB |

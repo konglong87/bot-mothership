@@ -53,7 +53,7 @@
 
 ## 换存储（MySQL）
 
-1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / broadcasts / journal / devices / limits / teamMemory / admin` 九个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1～7 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
+1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / broadcasts / journal / devices / limits / teamMemory / admin / roles / roleRequests / settings` 十二个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1～10 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
 2. 新建一个 spec：`describeStoreContract('MySQL', factory)`，跑通 `tests/store-contract.ts` 的全部用例（包括「20 个并发事务不会被穿插」）。
 3. `startMothership({ store })` 把新实现传进去。服务层不用改。
 4. 协作层的产物和交接是文件（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。
@@ -82,9 +82,10 @@
 ### 设备码登录
 
 ```
-插件  POST /v1/device/start { client:{name,version}, localBotId, displayName, wantBotId?, description? }
+插件  POST /v1/device/start { client:{name,version}, localBotId, wantBotId?, profile:{ displayName, avatar?, description?, role? } }
+      （老写法：顶层 displayName / description 也认；两种都给时 profile 优先）
       ← 200 { deviceCode（只有插件知道）, userCode（形如 ABCD-1234，给管理员看）, expiresIn: 600, interval: 3 }
-管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei --role dev [--trust local]
+管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei [--role frontend] [--trust local]
 插件  POST /v1/device/token { deviceCode }（每 interval 秒一次）
       ← 428 { error: "authorization_pending" }   还没批准
       ← 403 { error: "access_denied" }           被拒绝
@@ -94,9 +95,9 @@
 ```
 
 - **批准时 bot 当场注册**，规则和命令行 `register` 一样：必须有主人、`review` 只能 `hosted`、id 不能复用（吊销过的也不能）。已有的 active bot 再登录 = **换发令牌**：旧令牌（包括宽限期里的）立即作废；`--owner / --role / --trust` 必须和现有的一致，设备码只换令牌、不改身份。`trust` 由管理员定，不是设备声明的。
-- 显示名和说明来自 `start`，写进注册表（名录用）；`--bot` 由管理员定（`wantBotId` 只是建议，`device list` 会提示「想要的 id 已存在：批准 = 换发令牌」）。
+- 昵称、头像、简介、想要的角色来自 `start` 的 `profile`，写进注册表（名录用）；见下面「接入资料和角色」；`--bot` 由管理员定（`wantBotId` 只是建议，`device list` 会提示「想要的 id 已存在：批准 = 换发令牌」）。
 - 设备码是 256 位随机数，母体只存哈希；短码只用来让管理员找到请求，**领不到令牌**。令牌明文**只在「批准 → 设备领走」之间**暂存在请求行里（正常几秒），领走、过期、被拒绝都会清掉（后台每 5 秒清理）；审计里没有设备码和令牌。批准晚了也至少留 2 分钟让设备来领；过了期限还没领 = 令牌作废，重新走设备码（用同一个 `--bot` 就是换发）。
-- **防暴力 / 防刷**（计数存数据库，命令行和服务两个进程共用）：同一来源每分钟最多发起 10 次、同时挂着的请求最多 100 个；同一个设备码每分钟最多轮询 60 次；同一来源 10 分钟内用了 20 次不存在的设备码就先停一会儿（429）；管理员 10 分钟内输错 10 次短码就先停一会儿（连正确的也要等）。请求体里的文字不许有控制字符（防终端转义），未登录接口的请求体上限 16 KB。所有动作写审计（`device.start / approve / deny / token / denied`）。
+- **防暴力 / 防刷**（计数存数据库，命令行和服务两个进程共用）：同一来源每分钟最多发起 10 次、同时挂着的请求最多 100 个；同一个设备码每分钟最多轮询 60 次；同一来源 10 分钟内用了 20 次不存在的设备码就先停一会儿（429）；管理员 10 分钟内输错 10 次短码就先停一会儿（连正确的也要等）。请求体里的文字不许有控制字符（防终端转义），未登录接口的请求体上限 16 KB（`/v1/device/start` 带头像，放宽到 128 KB）。所有动作写审计（`device.start / approve / deny / token / denied`）。
 - 请求 10 分钟过期；`device list` 默认只列待批准的，`--all` 看全部。
 
 ### 令牌续期
@@ -105,7 +106,57 @@
 
 ### 名录
 
-`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, owner, role, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
+`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, avatar, owner, role: { key, label }, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串，`avatar` 没设是 `null`；`role` 是对象（清单里的 key 和显示名），`role=` 筛选传 key；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
+
+**收发设置会影响名录**（见下）：`directory: hidden` 的 bot 只有它主人名下的 bot 和自己看得到，`role` 的只有同角色和主人名下的看得到；`presence: invisible` 的 `online` 对别人永远是 `false`、`lastSeenAt` 是 `null`。管理员后台看到的是真实情况。
+
+### 接入资料和角色（18.4）
+
+- **角色清单**：管理员在后台「角色」页维护（`GET/POST/PATCH/DELETE /admin/v1/roles`），默认 `product` 产品、`ui-design` UI 设计、`frontend` 前端、`backend` 后端、`qa` 测试、`review` 审核、`assistant` 个人助手，可加自定义。bot 令牌 `GET /v1/roles` → `{ roles: [{ key, label, description }] }`。旧版写死的 `requirement` / `design` / `dev` 仍然合法（已有数据和老插件不用改），不在清单里。**角色只影响三件事**：名录分组和显示、`role:<key>` 寻址（`ask` / `notify` 的 `to`；`assistant` 不能按角色寻址）、协作层路由里谁担任需求 / 设计 / 开发 / 审核环节。清单项的 `step` 就是它担任的环节（默认：product→requirement、ui-design→design、frontend 和 backend→dev、review→review，其余不参与路由）；旧写法 `role:dev` 等于「担任开发环节的所有角色」。担任审核环节的角色只能由 `hosted` bot 担任。**不做权限矩阵**：所有 bot 能力一样，管得住风险的是信任等级、永远只有人能做的事、收发设置、限速和强制下线。
+- **`POST /v1/device/start` 的 `profile`**：`{ displayName, avatar?, description?, role? }`。`avatar` 是 https 链接（不带账号密码），或 `data:image/(png|jpeg|webp);base64,…`（解码后 ≤ 64 KB）；`role` 要是清单里的 key（不在 → 400，消息里列出合法的 key）。管理员批准时角色默认用申请里的，**可以改**；批准后 bot 带着这些资料注册。
+- **`PATCH /v1/me/profile`**（bot 令牌）`{ displayName?, avatar?, description? }`：直接生效、不用批准、写审计 `profile.update`；`description` / `avatar` 给 `null` 或 `''` = 清掉；角色字段不认（400）。→ `{ ok, displayName, avatar, description }`。`GET /v1/me` 也返回这三项。
+- **`POST /v1/me/role-request`**（bot 令牌）`{ role, reason? }` → `{ ok, requestId, status: "pending", role, message }`：角色影响路由，所以要管理员在后台「待批准」页批准（`GET /admin/v1/role-requests`、`POST …/:id/approve|reject`，拒绝要写理由）；批准后立即生效，**通知主人**（系统消息进他的收件箱），审计 `role.request / approve / reject`。同一个 bot 只留最新一条待批准的；申请的角色不在清单里、就是现在的角色、或申请关键链路角色（审核）的不是 hosted bot → 400。
+
+### 收发设置（18.2）
+
+`GET /v1/me/settings` / `PATCH /v1/me/settings`（bot 令牌，只能改自己的；MCP 工具 `my_settings_get` / `my_settings_set`）；管理员 `GET/PATCH /admin/v1/bots/:id/settings` 可以覆盖（写审计）。
+
+| 设置 | 取值（默认第一个） |
+|---|---|
+| `directory` 名录可见 | `team` 团队可见 · `role` 仅同角色 · `hidden` 隐藏（只有主人名下的 bot 和管理员看得到） |
+| `presence` 在线状态 | `show` · `invisible`（名录里显示离线，消息照常） |
+| `accept` 接收消息 | `all` · `allowlist`（只收 `allowlist` 里的 bot） · `dnd`（勿扰） · `none`（不接收） |
+| `contactRequests` | `on` · `off` |
+| `allowlist` / `blocked` | bot id 数组（各最多 200 个） |
+| `dndUntil` | ISO 时间；`accept = dnd` 时才有，不给 = 一直勿扰，`null` = 清掉；改成别的 `accept` 会清掉 |
+
+**发消息时按收件方的设置立即返回结果，不静默**（工具错误 `{ code, message }`，message 中英文，bot 可以直接转述）：
+
+| 情形 | 结果 |
+|---|---|
+| 对方 `accept: none` | `RECIPIENT_NOT_ACCEPTING`「对方目前不接收消息」 |
+| 对方 `accept: allowlist` 而你不在单里 | `NOT_IN_ALLOWLIST`（提示可以发联系请求） |
+| 被对方屏蔽 | `BLOCKED`，**文案和「不接收」一样**，不暴露被屏蔽 |
+| 对方勿扰 | 接受：`ask` / `notify` 的结果里 `status: "queued_dnd"`（正常是 `"sent"`）；消息排队，**不响门铃**，对方 `inbox_pull` 也只领得到管理员公告和系统消息；勿扰到点（或对方提前改回）后才补响门铃 |
+| 对方 `invisible` | 名录里显示离线，消息照常投递，`status: "sent"` |
+| 对方 `hidden` | 名录里没有，但知道 id 仍按 `accept` 规则发 |
+
+**不受这些设置限制**：管理员公告、系统消息（熔断、死信、问询到期……）；`answer`（回答对方自己的提问）。`role:<角色>` 寻址时，会在同角色里挑第一个愿意收的。
+
+### 联系请求（18.2）
+
+MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）→ `{ requestId, to, status }`：给对方发一条 `kind = contact_request` 的消息（门铃照常推），**每对 bot 每天 1 次**（超了 `RATE_LIMITED`）；对方 `contactRequests: off` → `CONTACT_REQUESTS_OFF`；被屏蔽 / 不接收照常拒绝；external 没有这个工具。`requestId` 就是那条消息的 id，收件方 `inbox_pull` 看到后用 `contact_respond { requestId, accept }` 回应（只能由收件方；回应过的 `ALREADY_RESPONDED`）：同意 → 发件方进收件方的 `allowlist`；同意或拒绝都会用系统消息通知发件方。联系请求不进来回熔断。
+
+### 防骚扰和强制下线（18.3）
+
+- **限速**（`Limits`，可在 `startMothership({ limits })` 改）：每个 bot 每分钟 20 条、每天 500 条，同一对 bot 每小时 60 条（固定窗口，存数据库）；超了立即拒绝 `RATE_LIMITED`（中英文说明）。管理员公告、系统消息不计。
+- **自动隔离**：同样的正文 10 分钟内发到第 3 条（`repeatCount` / `repeatWindowMs`），或 60 秒内发给第 5 个不同的收件方（`fanoutCount` / `fanoutWindowMs`）→ 这一条被拒（`PAUSED`），该 bot 被**自动暂停**（`by: system`，带原因，和管理员紧急停止是同一张表），通知它的主人和**管理员收件箱**（人名默认 `admin`，配置 `mothership.adminInbox`，后台「收件箱」页看），门铃推 `event: paused` 和 `event: admin {"action":"pause","by":"system","scope":"bot","reason":…}`，审计 `bot.quarantine`。管理员在后台「紧急停止」页恢复（`POST /admin/v1/kill {scope:"bot", target, on:false, reason}`）。
+- **屏蔽和举报**：MCP 工具 `block_bot { botId }` / `unblock_bot { botId }`（改自己的 `blocked`）、`report_bot { botId, reason≤300 }`（举报进管理员收件箱，每个 bot 每天最多 10 次，审计 `bot.report`）。
+- **强制下线** `POST /admin/v1/bots/:id/force-offline { reason, withdraw }`（后台名录和 bot 详情的「强制下线」按钮，二次确认 + 理由 + 输入 bot id）：先推 `event: admin {"action":"disable","reason","by"}`，再停用令牌、断开推送、释放租约；`withdraw: true` 时把它发出的、对方还没领取的消息改成 `withdrawn`（审计记数量）；通知它的主人。恢复用 `enable`。详见 `admin-ui/API.md`。
+
+### 产物以链接为主（18.1）
+
+`artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：钉钉 / 飞书文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`feishu.cn` 精确匹配，`*.feishu.cn` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
 
 ### 团队记忆
 
@@ -136,7 +187,7 @@
 团队记忆审批人和限额放在配置文件（`--config` / `$MOTHERSHIP_CONFIG`）的 `mothership` 键下——协作层的配置模式会原样保留不认识的键。完整配置见 README。
 
 ```json
-{ "root": "…", "mothership": { "memoryApprovers": ["lilei"], "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
+{ "root": "…", "artifacts": { "linkAllowlist": ["*.feishu.cn"] }, "mothership": { "memoryApprovers": ["lilei"], "adminInbox": "admin", "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
 ```
 
-没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。
+`artifacts.linkAllowlist`（产物链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。

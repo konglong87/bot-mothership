@@ -81,7 +81,7 @@ Errors are JSON: `{ "error": "<class>", "code": "<code>", "message": "…" }`.
 | 403 | `forbidden` / `SERVICE_ONLY` | the type has a `serviceWriters` list in the config and this service is not on it (audit `artifact.put.denied`) |
 | 400 | `bad_request` / `BAD_INPUT` | missing or mistyped field |
 | 400 | `bad_request` / `BAD_CONTENT` | bad content (`review` not valid JSON, missing fields, `ref` disagrees with the body, `mr` without `ref`) |
-| 400 | `bad_request` / `BAD_ID` `EMPTY_CONTENT` `CONTENT_TOO_LARGE` (> 1 MB) `BAD_ROUND` `BAD_PARENT` | invalid id, empty or oversized content, bad round or parent version |
+| 400 | `bad_request` / `BAD_ID` `EMPTY_CONTENT` `CONTENT_TOO_LARGE` (inline content > 64 KB) `BAD_ROUND` `BAD_PARENT` | invalid id, empty or oversized content, bad round or parent version |
 | 404 | `not_found` / `ARTIFACT_NOT_FOUND` `WORK_ITEM_NOT_FOUND` | nothing to read |
 | 409 | `conflict` / `PROJECT_MISMATCH` | the work item already belongs to another project |
 | 413 | — | request body over 1 MB |

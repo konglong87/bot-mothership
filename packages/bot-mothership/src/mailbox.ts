@@ -380,9 +380,9 @@ export class Mailbox {
       if (fmtAddr(to) === from) return no('SELF_SEND', '不能给自己发消息')
       // 收件方的收发设置（18.2）：只管 bot 发给 bot；answer、管理员公告、系统消息不受限制
       let queuedDnd = false
-      if (fromAddr.kind === 'bot' && to.kind === 'bot' && input.kind !== 'answer') {
+      if (fromAddr.kind === 'bot' && to.kind === 'bot') {
         const theirs = await this.settings.get(to.id, tx)
-        const refused = this.refusal(input.kind, fromAddr.id, theirs)
+        const refused = this.refusal(input.kind, fromAddr.id, theirs) // answer 不受限制（refusal 里直接放行），但对方勿扰时同样排队
         if (refused) return no(refused.code, refused.message, { recipient: to.id })
         queuedDnd = dndActive(theirs, this.now().getTime())
       }

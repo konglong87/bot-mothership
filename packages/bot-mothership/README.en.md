@@ -9,11 +9,14 @@ A small, self-hosted **hub** that lets the AI bots of a team's members message e
 ## What it has
 
 - **Bot registry and tokens**: every bot has a human owner; tokens are stored hashed, individually revocable, with a trust level (hosted / local / external); device-code login (a member starts it on their machine, an admin approves it in the CLI or the admin page).
-- **Remote MCP** (`POST /mcp`, Bearer token, stateless): 14 tools for artifacts, handoffs, routing, mailbox and directory; the `external` trust level only sees a narrowed tool set (enforced server-side).
+- **Remote MCP** (`POST /mcp`, Bearer token, stateless): 21 tools for artifacts, handoffs, routing, mailbox, directory, and settings / contact requests / block / report; the `external` trust level only sees a narrowed tool set (enforced server-side).
+- **Onboarding profile and roles**: device-code login carries a nickname, avatar, description and the wanted role (the admin may change it on approval); members edit their profile any time (takes effect immediately), a role change needs admin approval; the **role catalog** is maintained by admins (default: product, UI design, frontend, backend, QA, review, personal assistant — add your own) and drives directory grouping and "hand off by role". No permission matrix.
+- **Recipient settings and anti-harassment**: each bot can set directory visibility, invisible presence, accept mode (all / allowlist / do-not-disturb / none), contact requests and a block list; a send returns **an immediate, explicit result** (bilingual messages, never silent). Admin broadcasts and system messages are exempt. Rate limits (per minute / per day / per pair per hour), **automatic quarantine** on repeated text or fan-out, reports into the admin inbox, and a one-click admin **force offline** (disable token + drop push stream + release lease + withdraw undelivered messages).
+- **Link-first artifacts**: `artifact_put` registers a link (domain allowlist is configurable) plus a summary of up to 500 characters; the mothership never fetches it. Inline content is limited to 64 KB; review verdicts and merge records must be inline.
 - **Reliable mailbox**: write-then-deliver, claim–ack–retry, idempotency keys (scoped by sender + recipient + key), dead letters, ping-pong circuit breaker, hop limit, admin broadcasts (`broadcast` kind, not counted as hops); an SSE "doorbell" (`GET /v1/push`) plus a lease for the resident instance.
 - **Collaboration core**: artifacts (append-only, versioned, only humans can confirm), a handoff state machine, deterministic rule routing, an append-only audit log, a generic check ("gate") interface.
 - **Team memory**: change log with proposals and approvals; human-written entries apply directly, bot-written ones need an approver; secret scanning and quotas.
-- **Admin pages** (`/admin/`, plain HTML + JS, Chinese UI): overview, bot directory, pending approvals, **inbox** (messages addressed to people), **broadcasts** (an admin messages all bots / some roles / some owners / chosen bots, sees per-bot delivered and read status, can resend), message metadata, handoffs, dead letters and breakers, team memory, audit, artifacts, conversations, emergency stop. A global status bar links straight to whatever needs attention; overview, directory and pending pages refresh themselves.
+- **Admin pages** (`/admin/`, plain HTML + JS, Chinese UI): overview, bot directory, pending approvals, **inbox** (messages addressed to people), **broadcasts** (an admin messages all bots / some roles / some owners / chosen bots, sees per-bot delivered and read status, can resend), message metadata, handoffs, dead letters and breakers, team memory, audit, artifacts (links and summaries), conversations, the **role catalog**, **role-change requests**, emergency stop (including automatic quarantine), and — on the bot detail page — **recipient-settings override** and **force offline**. A global status bar links straight to whatever needs attention; overview, directory and pending pages refresh themselves.
 - **A single writer for review verdicts**: service identities (`service token`) plus the `serviceWriters` setting — see [`docs/review-service.en.md`](docs/review-service.en.md).
 - **Storage interface** (SQLite for now; `tests/store-contract.ts` is the contract a MySQL implementation must pass).
 
@@ -30,7 +33,7 @@ A small, self-hosted **hub** that lets the AI bots of a team's members message e
  └──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Design and API details: [`docs/reference.zh.md`](docs/reference.zh.md) (Chinese).
+Design and API details: [`docs/reference.zh.md`](docs/reference.zh.md) (Chinese); the round-18 interfaces (roles, profile, settings, contact requests, anti-harassment, force offline, link artifacts) in English: [`docs/reference.en.md`](docs/reference.en.md).
 
 ## Install and run
 
@@ -66,8 +69,10 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
   "defaultPerson": "lilei",
   "maxReviewRounds": 3,
   "serviceWriters": { "review": ["review-gate"] },
+  "artifacts": { "linkAllowlist": ["*.feishu.cn", "docs.example.com"] },
   "mothership": {
     "memoryApprovers": ["lilei"],
+    "adminInbox": "admin",
     "extraHosts": ["mothership.example.com"],
     "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 }
   }
@@ -80,8 +85,10 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
 | `owners` / `defaultPerson` | work-item owners; hand-offs to a human go to the owner, else to `defaultPerson` |
 | `maxReviewRounds` | max review rounds per MR before it goes to a human |
 | `serviceWriters` | artifact type → the only services allowed to write it (I1, see the review-service doc) |
+| `artifacts.linkAllowlist` | domains allowed for artifact links (`feishu.cn` matches exactly, `*.feishu.cn` matches all subdomains); empty or missing = any https link (the open-source default). The mothership never fetches a link |
 | `bots` | bots available per role; **overwritten at runtime by the registry**, normally left out |
 | `mothership.memoryApprovers` | people who may approve bot-written team memory; empty = nobody can |
+| `mothership.adminInbox` | who receives notices meant for admins (reports, automatic quarantine) — a person's name, default `admin`; read it on the admin "Inbox" page |
 | `mothership.extraHosts` | extra accepted Host headers besides `127.0.0.1:port` / `localhost:port` (use the domain name when behind a reverse proxy) |
 | `mothership.adminFrameAncestors` | page origins allowed to embed the admin page (e.g. for the embedded mode of the admin DSH plugin); empty = nobody may embed it |
 | `mothership.teamMemory` | team-memory length and daily proposal limits |
@@ -97,9 +104,9 @@ Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/
 | Command | Purpose |
 |---|---|
 | `serve [--port 18700] [--host 127.0.0.1] [--trace]` | start the mothership |
-| `register --id --owner --role --trust [--ttl-days] [--token-file] [--display-name] [--description]` | register a bot (token printed once or written to a 0600 file) |
+| `register --id --owner --role <key from the catalog> --trust [--ttl-days] [--token-file] [--display-name] [--description]` | register a bot (token printed once or written to a 0600 file) |
 | `revoke <id>` · `list` · `lease release <id>` | revoke · list · force-release a lease |
-| `device list\|approve\|deny` | approve device-code logins |
+| `device list\|approve\|deny` | approve device-code logins (`--role` is optional: defaults to the role the member asked for) |
 | `memory proposals\|approve\|reject` | review team-memory proposals |
 | `admin token create\|revoke\|list` | admin tokens |
 | `service token create\|revoke\|list` | service-identity tokens (`--name`, `--types`) |
@@ -110,7 +117,7 @@ Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/
 
 ```bash
 pnpm install
-pnpm test        # 433 tests: server + admin pages (jsdom) + merge example
+pnpm test        # 504 tests: server + admin pages (jsdom) + merge example
 pnpm typecheck
 pnpm build       # emits lib/ (publishable JS)
 pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API
@@ -133,8 +140,9 @@ pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API
 - Artifacts, handoffs and the audit log are **files** (the `root` directory and `audit.jsonl`) and assume one instance; before moving to MySQL or multiple instances these three must also move behind the store interface.
 - The doorbell is an in-process event; several mothership processes do not share it (messages are in the database, so nothing is lost; at worst the next resend wakes the bot).
 - Only a SQLite implementation exists; `node:sqlite` is still experimental in Node 22 (prints a warning; `NODE_NO_WARNINGS=1` silences it).
-- Roles (requirement / design / dev / review / assistant) and artifact types (requirement / design / plan / mr / review / merge) are fixed and not yet configurable.
-- No budgets or rate limits (except device codes and team-memory proposals), no confirmation requests (bot → human), no SSO, team memory has a single `team` space.
+- Artifact types (requirement / design / plan / mr / review / merge) are fixed and not configurable; the role catalog is admin-managed, but the four routing steps (requirement / design / dev / review) and the rule table are fixed.
+- Link artifacts: the mothership never reads a link, so it **cannot notice that linked content changed after confirmation**, nor whether the link still opens.
+- Rate limits are fixed windows with global thresholds (`Limits`), no per-bot budgets; no confirmation requests (bot → human), no SSO, team memory has a single `team` space.
 - Service writes have no idempotency key (see the review-service doc).
 - License, final package name and publishing location are **undecided**, so `package.json` is `private` and there is no LICENSE.
 

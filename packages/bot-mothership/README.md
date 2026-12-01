@@ -9,11 +9,14 @@
 ## 它有什么
 
 - **bot 注册表和令牌**：每个 bot 必须有真人主人；令牌只存哈希、能单独吊销、有信任等级（hosted / local / external）；设备码登录（成员在自己电脑上发起，管理员在命令行或管理页面批准）。
-- **远程 MCP**（`POST /mcp`，Bearer 令牌，无状态）：产物、交接、路由、邮箱、名录共 14 个工具；external 信任等级只看到收窄后的工具集（服务端强制）。
+- **远程 MCP**（`POST /mcp`，Bearer 令牌，无状态）：产物、交接、路由、邮箱、名录、收发设置 / 联系请求 / 屏蔽 / 举报共 21 个工具；external 信任等级只看到收窄后的工具集（服务端强制）。
+- **接入资料和角色**：设备码登录带昵称、头像、简介和想要的角色（管理员批准时可改）；成员随时自己改资料（直接生效），改角色要管理员批准；**角色清单**由管理员维护（默认产品 / UI 设计 / 前端 / 后端 / 测试 / 审核 / 个人助手，可加自定义），名录分组和「按角色交接」都读它。不做权限矩阵。
+- **收发设置和防骚扰**：每个 bot 可以设名录可见、隐身、接收规则（所有人 / 白名单 / 勿扰 / 不接收）、联系请求、屏蔽，发消息时**立即返回结果**（中英文，不静默）；管理员公告和系统消息不受限制。限速（每分钟 / 每天 / 每对每小时）、刷屏和群发**自动隔离**、举报进管理员收件箱、管理员一键**强制下线**（停令牌 + 断推送 + 释放租约 + 撤回没送达的消息）。
+- **产物以链接为主**：`artifact_put` 登记链接（域名白名单可配）+ ≤500 字摘要，母体不去抓取；内联内容只收 ≤ 64 KB，审核结论和合并记录必须内联。
 - **可靠邮箱**：先写库再投递、领取—确认—重试、幂等键（按发件人 + 收件人 + 键）、死信、来回熔断、跳数上限、管理员周知（`broadcast`，不计跳数）；SSE「门铃」（`GET /v1/push`）+ 常驻实例租约。
 - **协作层**：产物（只增不改、带版本、只有人能确认）、交接状态机、确定的规则路由、只追加的审计日志、通用的检查规则接口。
 - **团队记忆**：变更日志 + 提议 / 审批；人写的直接生效，bot 写的要审批人批准；密钥扫描和限额。
-- **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录、待批准、**收件箱**（发给「人」的消息）、**周知**（管理员对全部 / 角色 / 主人 / 指定 bot 广播，能看每个 bot 送达和已读、能重发）、消息元数据、交接、死信和熔断、团队记忆、审计、产物、对话、紧急停止；有待处理的事时顶部状态条一点直达，总览 / 名录 / 待批准自动刷新。
+- **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录、待批准、**收件箱**（发给「人」的消息）、**周知**（管理员对全部 / 角色 / 主人 / 指定 bot 广播，能看每个 bot 送达和已读、能重发）、消息元数据、交接、死信和熔断、团队记忆、审计、产物（链接和摘要）、对话、**角色清单**、**改角色申请**、紧急停止（含系统自动隔离）、bot 详情里的**收发设置覆盖**和**强制下线**；有待处理的事时顶部状态条一点直达，总览 / 名录 / 待批准自动刷新。
 - **审核结论只有一个写入方**：服务身份（`service token`）+ `serviceWriters` 配置，见 [`docs/review-service.zh.md`](docs/review-service.zh.md)。
 - **存储接口**（SQLite 起步，`tests/store-contract.ts` 是换 MySQL 时要跑通的契约测试）。
 
@@ -30,7 +33,7 @@
  └──────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-设计和接口细节：[`docs/reference.zh.md`](docs/reference.zh.md)。
+设计和接口细节：[`docs/reference.zh.md`](docs/reference.zh.md)；第 18 轮新增接口的英文版：[`docs/reference.en.md`](docs/reference.en.md)。
 
 ## 安装和启动
 
@@ -66,8 +69,10 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
   "defaultPerson": "lilei",
   "maxReviewRounds": 3,
   "serviceWriters": { "review": ["review-gate"] },
+  "artifacts": { "linkAllowlist": ["*.feishu.cn", "docs.example.com"] },
   "mothership": {
     "memoryApprovers": ["lilei"],
+    "adminInbox": "admin",
     "extraHosts": ["mothership.example.com"],
     "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 }
   }
@@ -80,8 +85,10 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `owners` / `defaultPerson` | 工作项负责人；转人工时找他，没有负责人就找 `defaultPerson` |
 | `maxReviewRounds` | 同一个 MR 最多审几轮，超过转人 |
 | `serviceWriters` | 产物类型 → 只允许写它的服务名单（I1，见审核服务文档） |
+| `artifacts.linkAllowlist` | 产物链接允许的域名（`feishu.cn` 精确匹配，`*.feishu.cn` 匹配所有子域名）；不填或空 = 任何 https 链接都行（开源默认）。母体不抓取链接内容 |
 | `bots` | 每个角色可派的 bot；**母体运行时由注册表覆盖**，一般不用写 |
 | `mothership.memoryApprovers` | 能批准 bot 写的团队记忆的人；不填 = 谁都批不了 |
+| `mothership.adminInbox` | 举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 `admin`；后台「收件箱」页看） |
 | `mothership.extraHosts` | 除 `127.0.0.1:端口` / `localhost:端口` 外还接受的 Host 头（放在反向代理后面时填域名） |
 | `mothership.adminFrameAncestors` | 允许把管理页面嵌进去的网页来源（例如管理员 DSH 面板插件的嵌入模式要填 DSH 的地址）；默认空 = 谁都不能嵌 |
 | `mothership.teamMemory` | 团队记忆的字数和每日提议上限 |
@@ -97,9 +104,9 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | 命令 | 作用 |
 |---|---|
 | `serve [--port 18700] [--host 127.0.0.1] [--trace]` | 启动母体 |
-| `register --id --owner --role --trust [--ttl-days] [--token-file] [--display-name] [--description]` | 注册 bot（令牌只打印一次或写 0600 文件） |
+| `register --id --owner --role <清单里的 key> --trust [--ttl-days] [--token-file] [--display-name] [--description]` | 注册 bot（令牌只打印一次或写 0600 文件） |
 | `revoke <id>` · `list` · `lease release <id>` | 吊销 · 列出 · 强制释放租约 |
-| `device list\|approve\|deny` | 设备码登录的批准 |
+| `device list\|approve\|deny` | 设备码登录的批准（`--role` 可不填，用申请里带来的角色） |
 | `memory proposals\|approve\|reject` | 团队记忆提议的审批 |
 | `admin token create\|revoke\|list` | 管理员令牌 |
 | `service token create\|revoke\|list` | 服务身份令牌（`--name`、`--types`） |
@@ -110,7 +117,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 ```bash
 pnpm install
-pnpm test        # 433 个测试：服务端 + 管理页面（jsdom）+ 合并示例
+pnpm test        # 504 个测试：服务端 + 管理页面（jsdom）+ 合并示例
 pnpm typecheck
 pnpm build       # 产出 lib/（可发布的 JS）
 pnpm admin-ui:dev   # 用假接口在浏览器里看管理页面
@@ -133,8 +140,9 @@ pnpm admin-ui:dev   # 用假接口在浏览器里看管理页面
 - 产物、交接、审计是**文件**（`root` 目录和 `audit.jsonl`），只有一份存储实例；换 MySQL / 多实例部署前，这三样也要搬到存储接口后面。
 - 门铃是进程内事件，多个母体进程之间不互通（消息在库里不会丢，最坏等下一次重发）。
 - 只有 SQLite 实现；`node:sqlite` 在 Node 22 里还是实验特性（会打印警告，可设 `NODE_NO_WARNINGS=1`）。
-- 角色（requirement / design / dev / review / assistant）和产物类型（requirement / design / plan / mr / review / merge）是固定的，还不能用配置扩展。
-- 没有预算和限流（除设备码和团队记忆提议）、没有确认请求（bot → 人）、没有单点登录、团队记忆只有 `team` 一个空间。
+- 产物类型（requirement / design / plan / mr / review / merge）是固定的，还不能用配置扩展；角色清单可以由管理员在后台维护，但协作层路由的四个环节（需求 / 设计 / 开发 / 审核）和规则表是固定的。
+- 链接产物：母体不读链接，所以**发现不了「确认后链接内容被改过」**，也不知道链接还能不能打开。
+- 限速是固定窗口、阈值是全局的（`Limits`），没有按 bot 的预算；没有确认请求（bot → 人）、没有单点登录、团队记忆只有 `team` 一个空间。
 - 服务写入没有幂等键（见审核服务文档）。
 - 许可证、正式包名和发布位置**还没有决定**，所以 `package.json` 是 `private`，没有 LICENSE。
 

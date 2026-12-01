@@ -518,5 +518,87 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect((await s.admin.listServices()).find(x => x.name === 'review-gate')?.revokedAt).toBe(at(2000))
       })
     )
+
+    it(
+      'roles：迁移带的默认清单（按添加顺序）、增、改、删；key 重复 → StoreConflictError；update / delete 返回有没有这个 key',
+      withStore(async s => {
+        expect((await s.roles.list()).map(r => r.key)).toEqual(['product', 'ui-design', 'frontend', 'backend', 'qa', 'review', 'assistant'])
+        expect(await s.roles.get('frontend')).toEqual({ key: 'frontend', label: '前端', description: '写页面和交互代码', step: 'dev' })
+        expect(await s.roles.get('nope')).toBeUndefined()
+        await s.roles.insert({ key: 'data', label: '数据', description: '', step: null })
+        await expect(s.roles.insert({ key: 'data', label: 'x', description: '', step: null })).rejects.toBeInstanceOf(StoreConflictError)
+        expect((await s.roles.list()).at(-1)?.key).toBe('data')
+        expect(await s.roles.update('data', { label: '数据分析', step: 'dev' })).toBe(true)
+        expect(await s.roles.get('data')).toEqual({ key: 'data', label: '数据分析', description: '', step: 'dev' })
+        expect(await s.roles.update('data', { step: null })).toBe(true)
+        expect((await s.roles.get('data'))?.step).toBeNull()
+        expect(await s.roles.update('nope', { label: 'x' })).toBe(false)
+        expect(await s.roles.delete('data')).toBe(true)
+        expect(await s.roles.delete('data')).toBe(false)
+      })
+    )
+
+    it(
+      'roleRequests：增、查、一个 bot 最多一条待批准、改、按状态列出；bots.setRole / setProfile 只改给出的字段（null = 清空）',
+      withStore(async s => {
+        await s.bots.insert(bot('a', { displayName: '甲', description: '说明', avatar: 'https://example.com/a.png' }), 'hash-a')
+        await s.bots.setProfile('a', { displayName: '乙' })
+        expect(await s.bots.get('a')).toMatchObject({ displayName: '乙', description: '说明', avatar: 'https://example.com/a.png' })
+        await s.bots.setProfile('a', { description: null, avatar: null })
+        expect(await s.bots.get('a')).toMatchObject({ displayName: '乙', description: null, avatar: null })
+        await s.bots.setRole('a', 'frontend')
+        expect((await s.bots.get('a'))?.role).toBe('frontend')
+
+        const r = { id: 'RR-1', botId: 'a', role: 'backend', reason: '想试试', status: 'pending' as const, createdAt: at(0), decidedBy: null, decidedAt: null, decisionReason: null }
+        await s.roleRequests.insert(r)
+        expect(await s.roleRequests.get('RR-1')).toEqual(r)
+        expect((await s.roleRequests.findPendingByBot('a'))?.id).toBe('RR-1')
+        expect(await s.roleRequests.findPendingByBot('b')).toBeUndefined()
+        await s.roleRequests.update('RR-1', { role: 'qa', createdAt: at(10) })
+        expect(await s.roleRequests.get('RR-1')).toMatchObject({ role: 'qa', createdAt: at(10) })
+        await s.roleRequests.update('RR-1', { status: 'approved', decidedBy: 'lilei', decidedAt: at(20), decisionReason: null })
+        expect(await s.roleRequests.findPendingByBot('a')).toBeUndefined()
+        await s.roleRequests.insert({ ...r, id: 'RR-2', createdAt: at(30) })
+        expect((await s.roleRequests.list(['pending'], 10)).map(x => x.id)).toEqual(['RR-2'])
+        expect((await s.roleRequests.list(['pending', 'approved'], 10)).map(x => x.id)).toEqual(['RR-1', 'RR-2'])
+      })
+    )
+
+    it(
+      'settings：只存改过的字段；覆盖写；列出全部',
+      withStore(async s => {
+        expect(await s.settings.get('a')).toBeUndefined()
+        await s.settings.put('a', { accept: 'dnd', dndUntil: at(5000), allowlist: ['b'] }, at(0))
+        expect(await s.settings.get('a')).toEqual({ accept: 'dnd', dndUntil: at(5000), allowlist: ['b'] })
+        await s.settings.put('a', { accept: 'all' }, at(1))
+        expect(await s.settings.get('a')).toEqual({ accept: 'all' })
+        await s.settings.put('b', { blocked: ['a'] }, at(2))
+        expect((await s.settings.all()).map(x => x.botId).sort()).toEqual(['a', 'b'])
+      })
+    )
+
+    it(
+      'messages：recentBySender 按发件人和时间从新到旧；withdrawPendingBySender 只撤回 pending（状态 withdrawn，不再可领取）；listClaimable 可以只要管理员公告和系统消息（勿扰用）',
+      withStore(async s => {
+        await s.messages.insert(msg({ id: 'M1', sender: 'bot:a', recipient: 'bot:b', createdAt: at(0), body: '一' }))
+        await s.messages.insert(msg({ id: 'M2', sender: 'bot:a', recipient: 'bot:c', createdAt: at(1000), body: '二' }))
+        await s.messages.insert(msg({ id: 'M3', sender: 'bot:z', recipient: 'bot:b', createdAt: at(2000), body: '三' }))
+        await s.messages.insert(msg({ id: 'M4', sender: 'admin:lilei', recipient: 'bot:b', createdAt: at(3000), body: '公告' }))
+        await s.messages.insert(msg({ id: 'M5', sender: 'system', recipient: 'bot:b', createdAt: at(4000), body: '系统' }))
+        expect((await s.messages.recentBySender('bot:a', at(0), 10)).map(m => m.id)).toEqual(['M2', 'M1'])
+        expect((await s.messages.recentBySender('bot:a', at(500), 10)).map(m => m.id)).toEqual(['M2'])
+        expect((await s.messages.listClaimable('bot:b', at(10_000), 10)).map(m => m.id)).toEqual(['M1', 'M3', 'M4', 'M5'])
+        expect((await s.messages.listClaimable('bot:b', at(10_000), 10, true)).map(m => m.id)).toEqual(['M4', 'M5'])
+
+        await s.messages.update('M1', { status: 'claimed', claimedUntil: at(60_000), attempts: 1 })
+        const withdrawn = await s.messages.withdrawPendingBySender('bot:a', '被强制下线')
+        expect(withdrawn.map(m => m.id)).toEqual(['M2']) // M1 已被领取，不动
+        expect(await s.messages.get('M2')).toMatchObject({ status: 'withdrawn', lastError: '被强制下线', nextRingAt: null })
+        expect((await s.messages.get('M1'))?.status).toBe('claimed')
+        expect(await s.messages.withdrawPendingBySender('bot:a', '再来一次')).toEqual([])
+        expect((await s.messages.listClaimable('bot:c', at(10_000), 10)).map(m => m.id)).toEqual([])
+        expect((await s.messages.countByStatus()).withdrawn).toBe(1)
+      })
+    )
   })
 }

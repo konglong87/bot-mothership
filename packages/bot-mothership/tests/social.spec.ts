@@ -101,6 +101,25 @@ describe('收发设置（18.2）：GET/PATCH /v1/me/settings、my_settings_get /
     expect((await patch(rig, zt, { dndUntil: null })).body.accept).toBe('dnd')
   })
 
+  it('回答不受收件方设置限制，但对方勿扰时同样排队（status: queued_dnd），勿扰结束才领得到', async () => {
+    const { rig, a, z, zt } = await pair()
+    const asked = await z.call('ask', { to: 'li-dev', body: '你在吗' })
+    await a.call('inbox_pull')
+    await patch(rig, zt, { accept: 'none' })
+    const none = await a.call('answer', { replyTo: asked.data.id, body: '在，对方不接收时回答也能送达' })
+    expect(none.isError).toBe(false) // 不接收也能收到对自己提问的回答
+    expect(none.data.status).toBe('sent')
+    await z.call('inbox_pull')
+    const asked2 = await z.call('ask', { to: 'li-dev', body: '再问一次' })
+    await a.call('inbox_pull')
+    await patch(rig, zt, { accept: 'dnd' })
+    const dnd = await a.call('answer', { replyTo: asked2.data.id, body: '勿扰中的回答' })
+    expect(dnd.data.status).toBe('queued_dnd')
+    expect((await z.call('inbox_pull')).data.count).toBe(0)
+    await patch(rig, zt, { accept: 'all' })
+    expect((await z.call('inbox_pull')).data.messages.map((m: { body: string }) => m.body)).toEqual(['勿扰中的回答'])
+  })
+
   it('隐身：名录里显示离线（自己和同主人的 bot 看真实的）；消息照常投递。名录可见：hidden 只有主人的 bot 看得到，role 只有同角色和主人的 bot 看得到', async () => {
     const { rig, a, z, w, zt } = await pair()
     await rig.add('zhang-pm', 'frontend', 'local', 'zhangsan') // 同主人、同角色

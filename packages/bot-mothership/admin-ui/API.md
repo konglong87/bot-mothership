@@ -35,7 +35,7 @@
   "today": { "since": "2026-11-30T16:00:00.000Z", "messages": 42, "wakeups": 17 },
   "deadLetters": 1,
   "breakers": 1,
-  "pending": { "devices": 1, "proposals": 2 },
+  "pending": { "devices": 1, "proposals": 2, "roleRequests": 1 },
   "inbox": { "unread": 2 },
   "kill": { "global": null, "owners": [], "bots": [] }
 }
@@ -52,7 +52,7 @@
 ```json
 { "bots": [{
   "id": "li-dev", "displayName": "李雷的开发 bot", "description": "写代码",
-  "owner": "lilei", "role": "dev", "trust": "local",
+  "owner": "lilei", "role": "backend", "roleLabel": "后端", "avatar": null, "trust": "local",
   "status": "active",
   "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
@@ -68,6 +68,8 @@
 }] }
 ```
 
+- `role` 是角色清单里的 key（旧版的 requirement / design / dev 也还认），`roleLabel` 是它的显示名；`avatar` 是 https 链接或 `data:image/…`（没设是 `null`）。
+- `paused.by` 是管理员名字；**`by: "system"` = 母体自动隔离**（限速、刷屏、群发命中，`reason` 写了原因），在「紧急停止」页恢复。
 - `status`：`active` 正常；`disabled` 被管理员停用（令牌暂时不认，可以再启用）；`revoked` 令牌已吊销（不可恢复）。
 - `connectedSince`：推送通道这一次连上的时间（名录里显示「已连接 N 分钟」）；没连着（离线、停用）就是 `null`。
 - `lease` 没有人连着就是 `null`；`paused` 没被紧急停止就是 `null`（`scope` 是 `global / owner / bot`，说明它是被哪一档停的）；`health` 没上报过就是 `null`；`health.usage` 不一定有。
@@ -84,6 +86,52 @@
 | `POST /admin/v1/bots/:id/lease/release` | 强制释放租约（对方下次心跳会重新拿） |
 
 四个都可以带 `{ "reason": "…" }`，写进审计；不带也行。
+
+### 强制下线
+
+`POST /admin/v1/bots/:id/force-offline`，请求 `{ "reason": "…", "withdraw": true }`（`reason` 必填，至少 2 个字、最多 300；`withdraw` 不给 = `false`）→ `{ "ok": true, "withdrawn": 3, "bot": <单个 bot> }`。一键做完，**顺序固定**：
+
+1. 先推 `event: admin` `{ "action": "disable", "reason", "by" }` 给它的插件（连着才收得到），插件据此停止一切动作；
+2. 停用令牌、释放租约（和 `disable` 一样，之后可以用 `enable` 恢复）；
+3. 立刻断开它的推送连接（不等下一次心跳）；
+4. `withdraw: true`：把它发出的、对方**还没领取**的消息改成 `withdrawn`（已被领取的不动，撤回的不会再投递、不会再响铃）；
+5. 通知它的主人（系统消息进主人的收件箱）；审计 `admin.bot.force-offline`（理由、撤回数量和前 50 条消息编号）。
+
+已吊销的 bot 不能强制下线（409）；没有理由 / `withdraw` 不是布尔 → 400；没有这个 bot → 404。
+
+### 收发设置（管理员覆盖）
+
+`GET /admin/v1/bots/:id/settings` → 设置对象；`PATCH /admin/v1/bots/:id/settings`，请求是要改的项（可以再带 `reason`，写审计 `admin.bot.settings`）→ `{ "ok": true, "settings": <改后的完整设置> }`。
+
+```json
+{ "directory": "team", "presence": "show", "accept": "allowlist", "allowlist": ["li-dev"], "contactRequests": "on", "dndUntil": "2026-12-02T09:00:00.000Z", "blocked": [] }
+```
+
+- `directory`：`team`（团队可见）/ `role`（仅同角色）/ `hidden`（只有主人名下的 bot 和管理员看得到）；`presence`：`show` / `invisible`（名录里显示离线）；`accept`：`all` / `allowlist` / `dnd`（勿扰，只收管理员公告和系统消息，其余排队到结束）/ `none`；`contactRequests`：`on` / `off`；`dndUntil` 只在 `accept = dnd` 时有，不给 = 一直勿扰，`null` = 清掉。主人用 bot 令牌改自己的（`PATCH /v1/me/settings`），管理员在这里覆盖。
+- 不认识的项、不合规的值 → 400；没有这个 bot → 404。
+
+## 角色清单
+
+团队的角色清单：bot 接入时选一个，名录按它分组，「按角色交接」也读它。默认 7 个：`product` 产品、`ui-design` UI 设计、`frontend` 前端、`backend` 后端、`qa` 测试、`review` 审核、`assistant` 个人助手；管理员可以改、可以加自定义。**角色不是权限**（所有 bot 的能力一样）。
+
+`GET /admin/v1/roles` → `{ "roles": [{ "key": "frontend", "label": "前端", "description": "写页面和交互代码", "step": "dev", "bots": 2 }] }`（按添加顺序；`bots` = 现在有多少个没吊销的 bot 是这个角色）。
+
+- `step`：这个角色在协作层路由里担任哪个环节（`requirement` / `design` / `dev` / `review`），`null` = 不参与路由（只用于名录和 `role:<key>` 寻址）。担任 `review` 的角色（以及 key 为 `review` 的）只能由 `hosted` bot 担任。
+- `POST /admin/v1/roles`，请求 `{ "key", "label", "description"?, "step"? }` → `{ "ok": true, "role": … }`。`key`：小写字母开头、只含小写字母 / 数字 / 连字符、最长 32，创建后不能改；重复 → 409；旧版保留名（`requirement` / `design` / `dev`）→ 409；不合规 → 400。
+- `PATCH /admin/v1/roles/:key`，请求 `{ "label"?, "description"?, "step"? }`；`DELETE /admin/v1/roles/:key`：还有 bot 在用 → 409（先把它们改到别的角色）；不存在 404。写审计 `admin.role.create / update / delete`。
+
+## 待批准：改角色申请
+
+成员的主人想换角色（影响「按角色交接给谁」，所以要管理员批准；昵称、头像、简介自己改，不用批准）。bot 用 `POST /v1/me/role-request { role, reason? }` 提交，同一个 bot 只留最新一条待批准的。
+
+`GET /admin/v1/role-requests?status=`（`pending`（默认）/ `approved` / `rejected` / `all`）
+
+```json
+{ "requests": [{ "id": "RR-1a2b3c4d", "botId": "zhang-design", "displayName": "张三的设计 bot", "owner": "zhangsan", "trust": "local", "fromRole": "ui-design", "toRole": "frontend", "toRoleLabel": "前端", "reason": "最近主要在做前端联调", "status": "pending", "createdAt": "…", "decidedBy": null, "decidedAt": null, "decisionReason": null }] }
+```
+
+- `POST /admin/v1/role-requests/:id/approve`（可带 `{ "note" }`）→ `{ "ok": true, "botId", "role" }`：角色立即生效，并通知主人；关键链路角色（审核）申请的不是 `hosted` bot → 400。
+- `POST /admin/v1/role-requests/:id/reject`，请求 `{ "reason" }`（必填）→ `{ "ok": true, "botId" }`，通知主人。处理过的 → 409；不存在 → 404。审计 `role.approve / reject`。
 
 ## 周知（管理员广播）
 
@@ -179,6 +227,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "userCode": "ABCD-1234",
   "clientName": "dsh-mothership-plugin", "clientVersion": "0.1.0",
   "localBotId": "wang-dev", "displayName": "王五的开发 bot", "description": "…",
+  "avatar": null, "role": "frontend",
   "wantBotId": "wang-dev", "wantBotExists": false,
   "remote": "127.0.0.1",
   "createdAt": "…", "expiresAt": "…",
@@ -187,10 +236,11 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 }] }
 ```
 
+- `avatar`（https 链接或 ≤64 KB 的 `data:image/…`）和 `role`（成员想要的角色，清单里的 key，可能是 `null`）是插件在 `POST /v1/device/start` 的 `profile` 里带来的。
 - `wantBotExists`：想要的 id 已经有 active bot —— 批准 = 换发令牌，旧令牌立即作废（页面要提醒）。
 - 过期的 `pending` 显示为 `expired`。
 
-`POST /admin/v1/devices/:userCode/approve`，请求 `{ "botId", "owner", "role", "trust" }`（`trust` 默认 `local`）→ `{ "ok": true, "botId": "wang-dev", "replaced": false }`。规则和命令行 `device approve` 一样（必须有主人、`review` 只能 `hosted`、id 不能复用等），违反 → 400 `bad_request` + 说明。
+`POST /admin/v1/devices/:userCode/approve`，请求 `{ "botId", "owner", "role"?, "trust" }`（`trust` 默认 `local`；**`role` 可以不填**：用申请里带来的角色，管理员填了 = 改角色；两边都没有 → 400；已有 bot 换令牌时沿用它现在的角色）→ `{ "ok": true, "botId": "wang-dev", "replaced": false }`。规则和命令行 `device approve` 一样（必须有主人、`review` 只能 `hosted`、id 不能复用等），违反 → 400 `bad_request` + 说明。
 
 `POST /admin/v1/devices/:userCode/deny`，请求可带 `{ "reason" }` → `{ "ok": true }`。
 
@@ -304,15 +354,16 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "ref": "REQ-0008/design@v2", "project": "pilot", "workItem": "REQ-0008", "type": "design",
   "version": 2, "round": 1, "status": "confirmed", "format": "md",
   "author": { "kind": "bot", "id": "zhang-design" }, "authorOwner": "zhangsan",
-  "createdAt": "…", "confirmedBy": "lilei", "confirmedAt": "…", "supersededBy": null, "parentVersion": 1, "sha256": "…"
+  "createdAt": "…", "confirmedBy": "lilei", "confirmedAt": "…", "supersededBy": null, "parentVersion": 1, "sha256": "…",
+  "summary": "设置页的设计稿：阈值滑块 + 保存", "link": { "url": "https://docs.example.com/d/1", "title": "设计稿", "registeredAt": "…" }
 }] }
 ```
 
-从新到旧。**列表和详情都没有正文。** `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
+从新到旧。**列表和详情都没有正文。** 产物以**链接**为主：`link` 不是 `null` = 链接产物，内容在别处（钉钉文档、飞书文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联产物（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
 `GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed，从新到旧>] }`；没有这份产物 404，编号不合规 400。
 
-`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；**不记正文**）。
+`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；**不记正文**）。链接产物没有内联内容：`content` 是空串，看 `link`。
 
 ## bot 详情（方案 16.5）
 
@@ -372,6 +423,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `scope`：`global`（全部 bot 之间的消息）、`owner`（某个人名下全部 bot）、`bot`（某一个 bot）；`global` 不带 `target`，另外两个必须带。
 - `on: true` 停止，`on: false` 恢复；`reason` 必填。
 - 被停的 bot 发不出也收不到（`PAUSED`）；全局停止**不停管理接口**。
+- **系统自动隔离**也在这里：母体发现某个 bot 刷屏（同样正文 10 分钟内第 3 条）或群发（1 分钟内发给第 5 个不同的对象）时，自动写一条 `scope: "bot"`、`by: "system"` 的暂停，通知它的主人和管理员收件箱（人名默认 `admin`，配置 `mothership.adminInbox`），并给它的插件推 `event: paused` 和 `event: admin {"action":"pause","by":"system","reason":…}`。管理员确认没问题后，用 `on: false` 恢复（和普通的按 bot 恢复是同一个接口）。
 - 返回 `{ "ok": true, "kill": <状态> }`。
 
 状态的形状（`overview.kill` 也是它）：
