@@ -1,7 +1,7 @@
 import { HttpFailure } from './types.ts'
 import type { Doorbell, Log } from './types.ts'
 import type { DsBotClient, DsRun } from './dsbot.ts'
-import { broadcastText, clean, noticeText, oneLine, taskTitle, taskWakeText } from './texts.ts'
+import { bareId, broadcastText, clean, noticeText, oneLine, taskTitle, taskWakeText } from './texts.ts'
 import type { TextEnv } from './texts.ts'
 
 export { adminText, broadcastText, noticeText, proposalApprovedText, proposalRejectedText, taskWakeText } from './texts.ts'
@@ -177,17 +177,17 @@ export function startWaker(opts: WakerOptions): Waker {
     const names = new Map<string, string>()
     if (opts.nameOf) {
       await Promise.all(
-        [...new Set(bells.map(b => b.from))].map(async id => {
+        [...new Set(bells.map(b => b.from))].map(async from => {
           try {
-            const n = oneLine(await opts.nameOf!(id), 30)
-            if (n) names.set(id, n)
+            const n = oneLine(await opts.nameOf!(bareId(from)), 30)
+            if (n) names.set(from, n)
           } catch {
             // 取不到名字不影响投递
           }
         })
       )
     }
-    return { capability: opts.capability, name: id => names.get(id) ?? clean(id) }
+    return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) }
   }
 
   async function wakeBatch(mode: 'chat' | 'task', batch: Doorbell[]): Promise<void> {

@@ -1,5 +1,5 @@
 import { HttpFailure } from "./types.js";
-import { broadcastText, clean, noticeText, oneLine, taskTitle, taskWakeText } from "./texts.js";
+import { bareId, broadcastText, clean, noticeText, oneLine, taskTitle, taskWakeText } from "./texts.js";
 export { adminText, broadcastText, noticeText, proposalApprovedText, proposalRejectedText, taskWakeText } from "./texts.js";
 const TASK_KINDS = new Set(['ask', 'handoff']);
 const BROADCAST = 'broadcast';
@@ -103,18 +103,18 @@ export function startWaker(opts) {
     async function textEnv(bells) {
         const names = new Map();
         if (opts.nameOf) {
-            await Promise.all([...new Set(bells.map(b => b.from))].map(async (id) => {
+            await Promise.all([...new Set(bells.map(b => b.from))].map(async (from) => {
                 try {
-                    const n = oneLine(await opts.nameOf(id), 30);
+                    const n = oneLine(await opts.nameOf(bareId(from)), 30);
                     if (n)
-                        names.set(id, n);
+                        names.set(from, n);
                 }
                 catch {
                     // 取不到名字不影响投递
                 }
             }));
         }
-        return { capability: opts.capability, name: id => names.get(id) ?? clean(id) };
+        return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) };
     }
     async function wakeBatch(mode, batch) {
         const round = Math.max(...batch.map(b => {

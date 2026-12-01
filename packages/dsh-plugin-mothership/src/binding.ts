@@ -198,7 +198,6 @@ export function startBinding(deps: BindingDeps): Binding {
     /** 母体名录（显示名）：缓存 10 分钟，碰到没见过的 id 最多每分钟刷新一次。取不到就用 id，不影响投递。 */
     let names: { at: number; byId: Map<string, string> } | undefined
     const nameOf = async (id: string): Promise<string | undefined> => {
-      if (id.startsWith('admin:')) return undefined
       const stale = !names || now() - names.at > 600_000 || (!names.byId.has(id) && now() - names.at > 60_000)
       if (stale) {
         const byId = new Map(names?.byId)

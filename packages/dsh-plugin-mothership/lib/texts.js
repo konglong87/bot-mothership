@@ -10,6 +10,8 @@ const SAFE = /^[A-Za-z0-9._:@-]{1,64}$/;
 export const clean = (v) => (v && SAFE.test(v) ? v : '?');
 /** 自由文字（标题、理由、显示名、记忆正文）：去控制字符和引号括号、压成一行、截断。 */
 export const oneLine = (v, max) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[「」]/g, '"').replace(/\s+/g, ' ').trim()].slice(0, max).join('');
+/** 母体里的发件人写成 `bot:<id>` / `person:<id>` / `admin:<名>`：去掉种类前缀，剩下的才是名录里的 id。 */
+export const bareId = (from) => from.replace(/^(bot|person|admin):/, '');
 const pull = (e) => `mcp__${e.capability}__inbox_pull`;
 const ref = (workItem) => (workItem ? `（${clean(workItem)}）` : '');
 /** 一条消息对应的「给人看的一句话」。 */

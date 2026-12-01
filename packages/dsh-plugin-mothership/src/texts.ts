@@ -17,6 +17,9 @@ export const clean = (v: string | undefined): string => (v && SAFE.test(v) ? v :
 export const oneLine = (v: string | null | undefined, max: number): string =>
   [...String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[「」]/g, '"').replace(/\s+/g, ' ').trim()].slice(0, max).join('')
 
+/** 母体里的发件人写成 `bot:<id>` / `person:<id>` / `admin:<名>`：去掉种类前缀，剩下的才是名录里的 id。 */
+export const bareId = (from: string): string => from.replace(/^(bot|person|admin):/, '')
+
 export interface TextEnv {
   /** 能力名：模型看到的工具是 mcp__<capability>__inbox_pull。 */
   capability: string
