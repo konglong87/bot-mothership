@@ -12,7 +12,7 @@ const noControl = (s: string): boolean => !/[\u0000-\u001f\u007f-\u009f\u2028\u2
 
 /**
  * 域名白名单（配置 artifacts.linkAllowlist）：空 = 不限制（开源默认，任何 https 链接都行）。
- * 条目写法：`feishu.cn` 只匹配这个域名本身；`*.feishu.cn` 匹配它的所有子域名（不含 feishu.cn 本身，要的话两个都写）。
+ * 条目写法：`example.com` 只匹配这个域名本身；`*.example.com` 匹配它的所有子域名（不含 example.com 本身，要的话两个都写）。
  */
 export function hostAllowed(host: string, allowlist: readonly string[]): boolean {
   if (allowlist.length === 0) return true

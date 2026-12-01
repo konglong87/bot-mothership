@@ -69,7 +69,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
   "defaultPerson": "lilei",
   "maxReviewRounds": 3,
   "serviceWriters": { "review": ["review-gate"] },
-  "artifacts": { "linkAllowlist": ["*.feishu.cn", "docs.example.com"] },
+  "artifacts": { "linkAllowlist": ["*.example.com", "docs.example.com"] },
   "mothership": {
     "memoryApprovers": ["lilei"],
     "adminInbox": "admin",
@@ -85,7 +85,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `owners` / `defaultPerson` | 工作项负责人；转人工时找他，没有负责人就找 `defaultPerson` |
 | `maxReviewRounds` | 同一个 MR 最多审几轮，超过转人 |
 | `serviceWriters` | 产物类型 → 只允许写它的服务名单（I1，见审核服务文档） |
-| `artifacts.linkAllowlist` | 产物链接允许的域名（`feishu.cn` 精确匹配，`*.feishu.cn` 匹配所有子域名）；不填或空 = 任何 https 链接都行（开源默认）。母体不抓取链接内容 |
+| `artifacts.linkAllowlist` | 产物链接允许的域名（`example.com` 精确匹配，`*.example.com` 匹配所有子域名）；不填或空 = 任何 https 链接都行（开源默认）。母体不抓取链接内容 |
 | `bots` | 每个角色可派的 bot；**母体运行时由注册表覆盖**，一般不用写 |
 | `mothership.memoryApprovers` | 能批准 bot 写的团队记忆的人；不填 = 谁都批不了 |
 | `mothership.adminInbox` | 举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 `admin`；后台「收件箱」页看） |

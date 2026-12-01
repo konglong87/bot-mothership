@@ -156,7 +156,7 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 
 ### 产物以链接为主（18.1）
 
-`artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：钉钉 / 飞书文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`feishu.cn` 精确匹配，`*.feishu.cn` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
+`artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：在线文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`example.com` 精确匹配，`*.example.com` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
 
 ### 团队记忆
 
@@ -187,7 +187,7 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 团队记忆审批人和限额放在配置文件（`--config` / `$MOTHERSHIP_CONFIG`）的 `mothership` 键下——协作层的配置模式会原样保留不认识的键。完整配置见 README。
 
 ```json
-{ "root": "…", "artifacts": { "linkAllowlist": ["*.feishu.cn"] }, "mothership": { "memoryApprovers": ["lilei"], "adminInbox": "admin", "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
+{ "root": "…", "artifacts": { "linkAllowlist": ["*.example.com"] }, "mothership": { "memoryApprovers": ["lilei"], "adminInbox": "admin", "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
 ```
 
 `artifacts.linkAllowlist`（产物链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。

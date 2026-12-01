@@ -69,7 +69,7 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
   "defaultPerson": "lilei",
   "maxReviewRounds": 3,
   "serviceWriters": { "review": ["review-gate"] },
-  "artifacts": { "linkAllowlist": ["*.feishu.cn", "docs.example.com"] },
+  "artifacts": { "linkAllowlist": ["*.example.com", "docs.example.com"] },
   "mothership": {
     "memoryApprovers": ["lilei"],
     "adminInbox": "admin",
@@ -85,7 +85,7 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
 | `owners` / `defaultPerson` | work-item owners; hand-offs to a human go to the owner, else to `defaultPerson` |
 | `maxReviewRounds` | max review rounds per MR before it goes to a human |
 | `serviceWriters` | artifact type → the only services allowed to write it (I1, see the review-service doc) |
-| `artifacts.linkAllowlist` | domains allowed for artifact links (`feishu.cn` matches exactly, `*.feishu.cn` matches all subdomains); empty or missing = any https link (the open-source default). The mothership never fetches a link |
+| `artifacts.linkAllowlist` | domains allowed for artifact links (`example.com` matches exactly, `*.example.com` matches all subdomains); empty or missing = any https link (the open-source default). The mothership never fetches a link |
 | `bots` | bots available per role; **overwritten at runtime by the registry**, normally left out |
 | `mothership.memoryApprovers` | people who may approve bot-written team memory; empty = nobody can |
 | `mothership.adminInbox` | who receives notices meant for admins (reports, automatic quarantine) — a person's name, default `admin`; read it on the admin "Inbox" page |

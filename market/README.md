@@ -26,10 +26,10 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 1. 改 `packages/<插件>/package.json` 的版本号；`dsh-plugin-mothership` 要 `pnpm build` 并**提交 `lib/`**（从 Git 安装拿不到构建产物，`pnpm check:lib` 检查提交的 `lib/` 和源码一致）。
 2. 提交。
 3. `node market/generate.mjs`：把当前版本固定到刚才的提交，写入 `market/index.json`；已经列出的版本不会被改写（要改就提高版本号）。它会用 DSH 自带的校验器检查格式。
-4. 提交索引，打 tag（`git tag v0.1.1`），推送。
+4. 提交索引，打 tag（`git tag v0.2.1`），推送。
 5. `node market/generate.mjs --check`：随时检查索引合法、每个固定的提交里确实有对应的包（含 `lib/`）。
 
-npm 是另一条独立的渠道：两个插件已去掉 `private`，用 `npm publish`（`publishConfig.access` 已是 public）发布，成员就能按名字在 DSH 的 Plugins → Add plugin 里装。每次发版：改版本号 → 提交 → `node market/generate.mjs` → 提交索引 → 打 tag → `npm publish`（两个插件各一次）。npm 版本不能覆盖，发错只能发新版本。
+npm 是另一条独立的渠道，**还没发布**（等有 npm 账号并登录后再做）：到时只要 `npm publish`（两个插件已经去掉 `private`，`publishConfig.access` 已是 public），成员就能在 DSH 的 Plugins → Add plugin 里按名字装。npm 版本不能覆盖，发错只能发新版本。
 
 <a id="english"></a>
 
@@ -57,7 +57,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 1. Bump the version in `packages/<plugin>/package.json`; for `dsh-plugin-mothership` run `pnpm build` and **commit `lib/`** (a Git install gets no build output; `pnpm check:lib` verifies the committed `lib/` matches the source).
 2. Commit.
 3. `node market/generate.mjs` pins the current version to that commit in `market/index.json`; versions already listed are never rewritten (bump the version instead). It validates the format with DSH's own validator.
-4. Commit the index, tag (`git tag v0.1.1`), push.
+4. Commit the index, tag (`git tag v0.2.1`), push.
 5. `node market/generate.mjs --check` verifies at any time that the index is valid and every pinned commit really contains the package (including `lib/`).
 
-npm is a separate channel: both plugins have no `private` flag any more and are published with `npm publish` (`publishConfig.access` is public), so members can install by name from DSH's Plugins → Add plugin. Each release: bump version → commit → `node market/generate.mjs` → commit the index → tag → `npm publish` (once per plugin). npm versions cannot be overwritten; a bad release can only be followed by a new version.
+npm is a separate channel and is **not published yet** (it needs an npm account and a login first): both plugins are already ready for it (no `private`, `publishConfig.access` is public); then `npm publish` lets members install by name from DSH's Plugins → Add plugin. npm versions cannot be overwritten; a bad release can only be followed by a new version.

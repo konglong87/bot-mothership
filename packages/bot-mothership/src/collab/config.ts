@@ -40,7 +40,7 @@ export const ConfigSchema = z.looseObject({
   /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */
   artifacts: z
     .object({
-      /** 允许的链接域名：空 = 任何 https 链接都行（开源默认）；写了就只认名单里的（`feishu.cn` 精确，`*.feishu.cn` 含所有子域名），防钓鱼。 */
+      /** 允许的链接域名：空 = 任何 https 链接都行（开源默认）；写了就只认名单里的（`example.com` 精确，`*.example.com` 含所有子域名），防钓鱼。 */
       linkAllowlist: z.array(z.string().min(1)).default([])
     })
     .default(() => ({ linkAllowlist: [] }))

@@ -253,7 +253,7 @@ export function buildSampleState(nowMs) {
       ...art('REQ-0011', 'design', 1, 'draft', { kind: 'bot', id: 'zhang-design' }, 15, ''),
       format: 'md',
       summary: '报告页改版的设计稿：趋势图、导出入口、空状态。',
-      link: { url: 'https://docs.example.com/design/report-v2', title: '报告页改版设计稿（飞书）', registeredAt: at(15 * MIN) }
+      link: { url: 'https://docs.example.com/design/report-v2', title: '报告页改版设计稿（在线文档）', registeredAt: at(15 * MIN) }
     }
   )
 

@@ -10,13 +10,13 @@ const adm = (rig: Awaited<ReturnType<typeof startRig>>, token: string, method: '
 describe('链接白名单规则（checkLink / hostAllowed）', () => {
   it('空名单 = 任何 https 都行；精确域名只匹配自己；*.域名 只匹配子域名', () => {
     expect(hostAllowed('example.com', [])).toBe(true)
-    expect(hostAllowed('feishu.cn', ['feishu.cn'])).toBe(true)
-    expect(hostAllowed('a.feishu.cn', ['feishu.cn'])).toBe(false)
-    expect(hostAllowed('a.feishu.cn', ['*.feishu.cn'])).toBe(true)
-    expect(hostAllowed('x.y.feishu.cn', ['*.feishu.cn'])).toBe(true)
-    expect(hostAllowed('feishu.cn', ['*.feishu.cn'])).toBe(false)
-    expect(hostAllowed('evilfeishu.cn', ['*.feishu.cn'])).toBe(false)
-    expect(hostAllowed('FEISHU.cn', ['Feishu.CN'])).toBe(true)
+    expect(hostAllowed('example.com', ['example.com'])).toBe(true)
+    expect(hostAllowed('a.example.com', ['example.com'])).toBe(false)
+    expect(hostAllowed('a.example.com', ['*.example.com'])).toBe(true)
+    expect(hostAllowed('x.y.example.com', ['*.example.com'])).toBe(true)
+    expect(hostAllowed('example.com', ['*.example.com'])).toBe(false)
+    expect(hostAllowed('evilexample.com', ['*.example.com'])).toBe(false)
+    expect(hostAllowed('EXAMPLE.com', ['Example.COM'])).toBe(true)
   })
 
   it('只收 https、不带账号密码、没有空白；域名不在名单里是 LINK_NOT_ALLOWED', () => {
@@ -24,7 +24,7 @@ describe('链接白名单规则（checkLink / hostAllowed）', () => {
     for (const bad of ['http://example.com/a', 'ftp://example.com', 'javascript:alert(1)', 'https://u:p@example.com/', 'https://exa mple.com', '/relative', '', 'https://a.com/\n']) expect(() => checkLink({ url: bad })).toThrowError(expect.objectContaining({ code: 'BAD_LINK' }))
     expect(() => checkLink({ url: 'https://x.com', title: 'a'.repeat(101) })).toThrowError(expect.objectContaining({ code: 'BAD_LINK' }))
     expect(() => checkLink('https://x.com')).toThrowError(expect.objectContaining({ code: 'BAD_LINK' }))
-    expect(() => checkLink({ url: 'https://evil.com/x' }, ['*.feishu.cn'])).toThrowError(expect.objectContaining({ code: 'LINK_NOT_ALLOWED' }))
+    expect(() => checkLink({ url: 'https://evil.com/x' }, ['*.example.com'])).toThrowError(expect.objectContaining({ code: 'LINK_NOT_ALLOWED' }))
   })
 })
 
@@ -87,14 +87,14 @@ describe('产物以链接为主（artifact_put 的 link / summary）', () => {
     const o = await connect(open, await open.add('wang-pm', 'product'))
     expect((await put(o, { link: { url: 'https://anything.example.org/x' } })).isError).toBe(false)
 
-    const rig = await startRig({ config: { artifacts: { linkAllowlist: ['*.feishu.cn', 'docs.example.com'] } } })
+    const rig = await startRig({ config: { artifacts: { linkAllowlist: ['*.example.com', 'docs.example.com'] } } })
     const c = await connect(rig, await rig.add('wang-pm', 'product'))
-    expect((await put(c, { link: { url: 'https://abc.feishu.cn/docx/x' } })).isError).toBe(false)
+    expect((await put(c, { link: { url: 'https://abc.example.com/docx/x' } })).isError).toBe(false)
     expect((await put(c, { link: { url: 'https://docs.example.com/a' } })).isError).toBe(false)
     const no = await put(c, { link: { url: 'https://evil.com/phish' } })
     expect(no).toMatchObject({ isError: true, data: { code: 'LINK_NOT_ALLOWED' } })
     expect(no.data.message).toContain('不会抓取')
-    expect((await put(c, { link: { url: 'https://feishu.cn.evil.com/x' } })).data.code).toBe('LINK_NOT_ALLOWED')
+    expect((await put(c, { link: { url: 'https://example.com.evil.com/x' } })).data.code).toBe('LINK_NOT_ALLOWED')
     expect((await put(c, { content: '内联不受域名白名单影响' })).isError).toBe(false)
   })
 

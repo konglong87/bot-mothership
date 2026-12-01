@@ -228,7 +228,7 @@ describe('产物页：链接和摘要', () => {
     expect(a.getAttribute('href')).toBe('https://docs.example.com/design/report-v2')
     expect(a.getAttribute('rel')).toContain('noopener')
     expect(a.getAttribute('rel')).toContain('noreferrer')
-    expect(a.textContent).toBe('报告页改版设计稿（飞书）')
+    expect(a.textContent).toBe('报告页改版设计稿（在线文档）')
     const inline = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
     expect($('a[target="_blank"]', inline)).toBeNull()
   })
