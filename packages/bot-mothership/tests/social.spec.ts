@@ -355,6 +355,31 @@ describe('防骚扰：限速和自动隔离（18.3）', () => {
   })
 })
 
+describe('暂停 / 恢复的门铃：先推 admin，旧事件也带 by 和 reason', () => {
+  it('pause：event 顺序是 admin → paused，paused 的 data 有 by、reason、scope；resume：admin → resumed，resumed 的 data 有 by、reason；重连时的 paused 也带 by', async () => {
+    const { rig, at } = await pair()
+    const admin = (await rig.m.adminTokens.create('lilei')).token
+    const sse = await openPush(rig, at, 'i1')
+    await sse.waitFor(1) // ready
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: true, reason: '排查问题' })
+    await sse.waitFor(3)
+    expect(sse.events.slice(1, 3).map(e => e.event)).toEqual(['admin', 'paused'])
+    expect(sse.events[1]!.data).toMatchObject({ action: 'pause', by: 'lilei', reason: '排查问题', scope: 'bot' })
+    expect(sse.events[2]!.data).toEqual({ scope: 'bot', reason: '排查问题', by: 'lilei' })
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: false, reason: '已排查' })
+    await sse.waitFor(5)
+    expect(sse.events.slice(3, 5).map(e => e.event)).toEqual(['admin', 'resumed'])
+    expect(sse.events[3]!.data).toMatchObject({ action: 'resume', by: 'lilei', reason: '已排查' })
+    expect(sse.events[4]!.data).toEqual({ by: 'lilei', reason: '已排查' })
+    sse.close()
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: true, reason: '再停' })
+    const again = await openPush(rig, at, 'i2')
+    await again.waitFor(2)
+    expect(again.events.find(e => e.event === 'paused')?.data).toMatchObject({ scope: 'bot', reason: '再停', by: 'lilei' })
+    again.close()
+  })
+})
+
 describe('强制下线（POST /admin/v1/bots/:id/force-offline）', () => {
   it('先推 admin{disable, reason}，再停用令牌、断开推送、释放租约；撤回它发出的、对方还没领取的消息；通知主人；写审计', async () => {
     const { rig, a, z } = await pair()

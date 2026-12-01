@@ -216,6 +216,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ```
 
 - `action`：`pause` / `resume`（紧急停止 / 恢复，带 `scope`：`global` / `owner` / `bot`；只在这个 bot 的暂停状态**真的变了**时才推，原有的 `event: paused` / `resumed` 照常推）、`disable` / `enable`（停用 / 启用）。`reason` 是管理员写的理由（没写就没有这个字段），`by` 是管理员名字。
+- 暂停 / 恢复时，`event: admin` **先推**，旧的 `event: paused` / `resumed` 紧随其后，它们的 `data` 也带 `by`（和 `reason`），所以按状态变化去重、只显示第一条的插件也能显示管理员名字。
 - 只有当时连着门铃通道的 bot 才收得到（不补推）。停用之后连接最迟在下一次心跳（约 15 秒）被母体关掉。
 
 ## 待批准：设备码登录

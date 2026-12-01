@@ -284,7 +284,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
     res.write(`event: ready\ndata: ${JSON.stringify({ bot: bot.id, instance, serverTime: now().toISOString() })}\n\n`)
     // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母体重启后也是）
-    if (paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: paused.scope, reason: paused.reason })}\n\n`)
+    if (paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: paused.scope, reason: paused.reason, by: paused.by })}\n\n`)
     // 先订阅再补推：两者之间到达的消息不会漏（可能重复，桥接按消息 id 去重）
     mailbox.events.on(`to:${bot.id}`, send)
     // 团队记忆有新条目生效：只推「门铃」（space + 最新 seq），插件收到后自己拉 GET /v1/memory/team。external 不看团队记忆，也不推。
@@ -298,11 +298,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       void (async () => {
         const now2 = await pausedOf(store.admin, bot)
         if (now2 && !paused) {
-          res.write(`event: paused\ndata: ${JSON.stringify({ scope: now2.scope, reason: now2.reason })}\n\n`)
+          // 先推 admin（带管理员名字），再推旧的 paused（data 里也带 by、reason）：插件按状态变化去重，只显示先到的那条
           sendAdmin({ action: 'pause', reason: c.reason, by: c.by, scope: c.scope })
+          res.write(`event: paused\ndata: ${JSON.stringify({ scope: now2.scope, reason: now2.reason, by: c.by })}\n\n`)
         } else if (!now2 && paused) {
-          res.write('event: resumed\ndata: {}\n\n')
           sendAdmin({ action: 'resume', reason: c.reason, by: c.by, scope: c.scope })
+          res.write(`event: resumed\ndata: ${JSON.stringify({ by: c.by, ...(c.reason ? { reason: c.reason } : {}) })}\n\n`)
           paused = null
           for (const e of await mailbox.claimable(bot.id)) send(e) // 恢复后把停止期间攒下的消息重新响铃
         }
