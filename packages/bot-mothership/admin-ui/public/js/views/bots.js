@@ -1,37 +1,58 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
-import { fmtTime, h, timeEl } from '../dom.js'
+import { fmtSpan, fmtTime, h, timeEl } from '../dom.js'
 import { ROLES, TRUSTS, bindingLabel, roleLabel, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
 
 const STALE_HEALTH_MS = 15 * 60_000
+/** 令牌 7 天内到期标黄。 */
+const SOON_MS = 7 * 86_400_000
 
-function statusBadges(bot) {
+/** 在线：「在线 · 已连接 N 分钟」；离线才显示最后在线时间。 */
+function statusCell(ctx, bot) {
   const out = []
   if (bot.status === 'revoked') out.push(badge('已吊销', 'bad'))
   else if (bot.status === 'disabled') out.push(badge('已停用', 'warn'))
-  else out.push(bot.online ? badge('在线', 'ok') : badge('离线', 'muted'))
+  else if (bot.online) out.push(badge(bot.connectedSince ? `在线 · 已连接 ${fmtSpan(ctx.now() - Date.parse(bot.connectedSince))}` : '在线', 'ok', bot.connectedSince ? `从 ${fmtTime(bot.connectedSince)} 起` : '最近有过请求'))
+  else out.push(badge('离线', 'muted'))
   if (bot.paused) out.push(badge(`已紧急停止（${scopeLabel(bot.paused.scope)}）`, 'bad', bot.paused.reason))
-  return out
+  const online = bot.status === 'active' && bot.online
+  return h('div', { class: 'badges' }, out, online ? null : h('div', { class: 'muted' }, '最后在线 ', timeEl(bot.lastSeenAt, ctx.now())))
+}
+
+/** 租约：有效（自动续期）/ 已过期；实例编号收起来，悬停或展开才看。 */
+function leaseCell(ctx, bot) {
+  if (!bot.lease) return h('span', { class: 'muted' }, '无')
+  const expired = Date.parse(bot.lease.expiresAt) < ctx.now()
+  return h('div', null, expired ? badge('已过期', 'warn', '连接断了，租约没有续上') : badge('有效（自动续期）', 'ok', `实例 ${bot.lease.instance}`), h('details', { class: 'lease-instance' }, h('summary', { class: 'muted' }, '实例'), h('code', null, bot.lease.instance)))
+}
+
+/** 令牌：长期有效 / 还剩多久（7 天内标黄，过期标红）。 */
+export function tokenCell(ctx, expiresAt) {
+  if (!expiresAt) return h('span', null, '长期有效')
+  const left = Date.parse(expiresAt) - ctx.now()
+  if (left <= 0) return h('span', null, badge('已过期', 'bad'), ' ', timeEl(expiresAt, ctx.now()))
+  return h('span', { class: left < SOON_MS ? 'warn-text' : '', title: fmtTime(expiresAt) }, left < SOON_MS ? [badge('快到期', 'warn'), ' '] : null, timeEl(expiresAt, ctx.now()))
 }
 
 export function healthCell(ctx, bot) {
   const hl = bot.health
   if (!hl) return h('span', { class: 'muted' }, '没有上报')
   const stale = ctx.now() - Date.parse(hl.reportedAt) > STALE_HEALTH_MS
+  const ver = v => v ?? '未上报'
   return h(
     'div',
     { class: 'health' },
-    h('div', null, `插件 ${hl.plugin ?? '?'} · DSH ${hl.dsh ?? '?'} · DS Bot ${hl.dsBot ?? '?'}`),
+    h('div', null, `插件 ${ver(hl.plugin)} · DSH ${ver(hl.dsh)} · DS Bot ${ver(hl.dsBot)}`),
     h('div', null, badge(bindingLabel(hl.binding), hl.binding === 'bound' ? 'ok' : 'warn'), ' ', `最近 1 小时：唤醒 ${hl.wakeups1h ?? 0}`, ' · ', hl.failures1h ? badge(`失败 ${hl.failures1h}`, 'bad') : '失败 0', hl.usage?.tokens1h != null ? ` · 用量 ${hl.usage.tokens1h} tokens` : ''),
-    h('div', { class: 'muted' }, '上报于 ', timeEl(hl.reportedAt, ctx.now()), stale ? [' ', badge('上报已过期', 'warn', '超过 15 分钟没有收到健康上报')] : '')
+    h('div', { class: stale ? 'warn-text' : 'muted' }, '上报于 ', timeEl(hl.reportedAt, ctx.now()), stale ? [' ', badge('上报已过期', 'warn', '超过 15 分钟没有收到健康上报')] : '')
   )
 }
 
 export default {
   id: 'bots',
   title: 'bot 名录',
-  autoRefresh: false,
+  autoRefresh: true,
   mount(ctx, host) {
     let reload = () => {}
     const resultHost = h('div', { class: 'results' })
@@ -43,6 +64,7 @@ export default {
     function actions(bot) {
       const a = []
       const label = bot.displayName || bot.id
+      if (bot.status === 'active') a.push(button('发周知…', { tone: 'primary', title: `只给 ${label} 发一条周知`, onclick: () => ctx.navigate(`broadcasts/${encodeURIComponent(bot.id)}`) }))
       if (bot.status === 'active')
         a.push(
           button('停用', {
@@ -131,16 +153,16 @@ export default {
       const { bots } = await ctx.api.get(`bots${params.size ? `?${params}` : ''}`)
       return dataTable(
         [
-          { label: 'bot', render: b => h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', null, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null) },
+          { label: 'bot', render: b => h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null) },
           { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
-          { label: '状态', render: b => h('div', { class: 'badges' }, statusBadges(b), h('div', { class: 'muted' }, '最后在线 ', timeEl(b.lastSeenAt, ctx.now()))) },
-          { label: '租约', render: b => (b.lease ? h('div', null, b.lease.instance, h('div', { class: 'muted' }, '到期 ', timeEl(b.lease.expiresAt, ctx.now()))) : h('span', { class: 'muted' }, '无')) },
-          { label: '令牌到期', render: b => (b.expiresAt ? h('span', { title: fmtTime(b.expiresAt) }, timeEl(b.expiresAt, ctx.now())) : h('span', { class: 'muted' }, '不过期')) },
+          { label: '状态', render: b => statusCell(ctx, b) },
+          { label: '租约', render: b => leaseCell(ctx, b) },
+          { label: '令牌', render: b => tokenCell(ctx, b.expiresAt) },
           { label: '健康', render: b => healthCell(ctx, b) },
           { label: '操作', render: actions }
         ],
         bots,
-        { empty: '没有符合条件的 bot' }
+        { empty: '没有符合条件的 bot', hint: '成员在自己的 DS Bot 里装好母体插件、发起设备码登录后，到「待批准」页批准，bot 就会出现在这里。' }
       )
     })
     return { refresh: opts => reload(opts) }

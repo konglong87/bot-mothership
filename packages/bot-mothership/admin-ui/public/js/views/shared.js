@@ -19,3 +19,13 @@ export async function viewMessageBody(ctx, m) {
     content: h('div', null, h('pre', { class: 'body-text' }, b.body), b.refs?.length ? h('p', { class: 'muted' }, `引用：${b.refs.join('、')}`) : null)
   })
 }
+
+/** bot 的名字：显示名为主、id 为辅（小字）；没有显示名就只显示 id。 */
+export function botTag(ctx, id) {
+  if (!id) return h('span', { class: 'muted' }, '—')
+  if (id === 'system') return h('span', { class: 'muted' }, '母体（系统）')
+  if (id.startsWith('admin:')) return h('span', null, '管理员 ', h('strong', null, id.slice(6)))
+  if (id.startsWith('person:')) return h('span', null, '人 ', h('strong', null, id.slice(7)))
+  if (!ctx.hasBotName(id)) return h('code', { class: 'bot-id' }, id)
+  return h('span', { class: 'bot-tag' }, ctx.botName(id), ' ', h('small', { class: 'bot-id muted' }, id))
+}

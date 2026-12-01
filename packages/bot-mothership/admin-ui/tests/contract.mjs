@@ -6,9 +6,10 @@
  *   describeAdminContract(vt, '名字', async () => ({ base: 'http://127.0.0.1:端口', token: '管理员令牌', adminName: '管理员名字', close: async () => {} }))
  *
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
- * 不会批准 / 拒绝 / 吊销 / 停用任何东西。
+ * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox']
+const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
 
@@ -86,6 +87,7 @@ export function describeAdminContract(vt, name, factory) {
         expect(Number.isInteger(o.breakers)).toBe(true)
         expect(Number.isInteger(o.pending.devices)).toBe(true)
         expect(Number.isInteger(o.pending.proposals)).toBe(true)
+        expect(Number.isInteger(o.inbox.unread)).toBe(true)
         expect(o.kill).toMatchObject({ owners: expect.any(Array), bots: expect.any(Array) })
         expect(isNullOr(o.kill.global, g => typeof g.reason === 'string' && typeof g.by === 'string' && isIso(g.at))).toBe(true)
       })
@@ -99,6 +101,8 @@ export function describeAdminContract(vt, name, factory) {
           expect(['hosted', 'local', 'external']).toContain(b.trust)
           expect(typeof b.online).toBe('boolean')
           expect(isNullOr(b.lastSeenAt, isIso)).toBe(true)
+          expect(isNullOr(b.connectedSince, isIso)).toBe(true)
+          if (!b.online) expect(b.connectedSince).toBeNull()
           expect(isIso(b.createdAt)).toBe(true)
           expect(isNullOr(b.expiresAt, isIso)).toBe(true)
           expect(isNullOr(b.lease, l => typeof l.instance === 'string' && isIso(l.expiresAt))).toBe(true)
@@ -273,6 +277,87 @@ export function describeAdminContract(vt, name, factory) {
           }
         }
         expectError(await call('GET', 'conversations/w~NO-SUCH-WORK-ITEM'), 404, 'not_found')
+      })
+    })
+
+    describe('周知（管理员广播）', () => {
+      it('参数不合规 → 400，不会发出', async () => {
+        const before = (await ok('GET', 'broadcasts')).broadcasts.length
+        const { bots } = await ok('GET', 'bots')
+        const id = bots.find(b => b.status === 'active').id
+        for (const bad of [
+          { body: '', target: { all: true } },
+          { body: 'x'.repeat(1001), target: { all: true } },
+          { body: '好', target: { all: true, roles: ['dev'] } },
+          { body: '好', target: { roles: [] } },
+          { body: '好', target: { roles: ['no-such-role'] } },
+          { body: '好', target: { bots: ['no-such-bot'] } },
+          { body: '好', target: { bots: [id] }, priority: 'urgent' },
+          { body: '好', target: { bots: [id] }, requireAck: 'yes' },
+          { body: '好' }
+        ]) expectError(await call('POST', 'broadcasts', { body: bad }), 400, 'bad_request')
+        expect((await ok('GET', 'broadcasts')).broadcasts.length).toBe(before)
+        expectError(await call('GET', 'broadcasts/BC-no-such'), 404, 'not_found')
+        expectError(await call('POST', 'broadcasts/BC-no-such/resend', { body: {} }), 404, 'not_found')
+      })
+
+      it('预览 → 发给某个 bot → 列表、详情、统计一致；重发不报错；写审计并记下管理员', async () => {
+        const { bots } = await ok('GET', 'bots')
+        const target = bots.find(b => b.status === 'active')
+        const pv = await ok('POST', 'broadcasts/preview', { target: { bots: [target.id] } })
+        expect(pv).toMatchObject({ count: 1, willSkip: expect.any(Number), recipients: [expect.objectContaining({ id: target.id })] })
+
+        const text = `契约检查 ${Date.now()} ${'长'.repeat(200)}`
+        const sent = await ok('POST', 'broadcasts', { title: '契约检查', body: text, target: { bots: [target.id] }, requireAck: true, priority: 'important' })
+        expect(sent).toMatchObject({ broadcastId: expect.any(String), recipients: 1, queued: expect.any(Number), skipped: expect.any(Number) })
+
+        const { broadcasts } = await ok('GET', 'broadcasts')
+        const row = broadcasts.find(b => b.id === sent.broadcastId)
+        expect(row).toMatchObject({ title: '契约检查', priority: 'important', requireAck: true, target: { bots: [target.id] }, createdBy: h.adminName, stats: { recipients: 1 } })
+        expect(isIso(row.createdAt)).toBe(true)
+
+        const d = await ok('GET', `broadcasts/${encodeURIComponent(sent.broadcastId)}`)
+        expect(d.broadcast).toMatchObject({ id: sent.broadcastId, body: text })
+        expect(d.recipients).toHaveLength(1)
+        expect(d.recipients[0]).toMatchObject({ botId: target.id, status: expect.stringMatching(new RegExp(`^(${RECIPIENT_STATUSES.join('|')})$`)), attempts: expect.any(Number) })
+        expect(isNullOr(d.recipients[0].deliveredAt, isIso)).toBe(true)
+        expect(isNullOr(d.recipients[0].ackedAt, isIso)).toBe(true)
+        const s = d.stats
+        expect(s.recipients).toBe(1)
+        expect(s.delivered + s.undelivered).toBe(s.recipients)
+        expect(s.read).toBeLessThanOrEqual(s.delivered)
+        expect(JSON.stringify(row)).not.toContain(text) // 列表里没有整段正文（只有前 80 字的预览）
+        expect([...row.preview].length).toBeLessThanOrEqual(80)
+
+        const r = await ok('POST', `broadcasts/${encodeURIComponent(sent.broadcastId)}/resend`, {})
+        expect(r).toMatchObject({ ok: true, resent: expect.any(Number), stillPaused: expect.any(Number) })
+        const { entries } = await ok('GET', 'audit?kind=admin.broadcast.send&limit=20')
+        const e = entries.find(x => x.broadcastId === sent.broadcastId)
+        expect(e?.admin).toBe(h.adminName)
+        expect(JSON.stringify(e)).not.toContain(text) // 审计里不带正文
+      })
+    })
+
+    describe('管理员收件箱', () => {
+      it('inbox：形状齐全，能按人和未读筛选；参数不合规 → 400', async () => {
+        const d = await ok('GET', 'inbox')
+        expect(Number.isInteger(d.unread)).toBe(true)
+        expect(Array.isArray(d.people)).toBe(true)
+        for (const p of d.people) expect(p).toMatchObject({ person: expect.any(String), unread: expect.any(Number), total: expect.any(Number) })
+        for (const m of d.messages) {
+          expect(m).toMatchObject({ id: expect.any(String), person: expect.any(String), from: expect.any(String), kind: expect.any(String), body: expect.any(String), read: expect.any(Boolean) })
+          expect(isIso(m.createdAt)).toBe(true)
+          expect(isNullOr(m.readAt, isIso)).toBe(true)
+        }
+        if (d.messages.length) {
+          const person = d.messages[0].person
+          const only = await ok('GET', `inbox?person=${encodeURIComponent(person)}&unread=1`)
+          expect(only.messages.every(m => m.person === person && m.read === false)).toBe(true)
+        }
+        expect((await ok('GET', 'inbox?person=no-such-person')).messages).toEqual([])
+        expectError(await call('POST', 'inbox/read', { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', 'inbox/read', { body: { ids: [] } }), 400, 'bad_request')
+        expectError(await call('POST', 'inbox/read', { token: null, body: { ids: ['x'] } }), 401, 'unauthorized')
       })
     })
 

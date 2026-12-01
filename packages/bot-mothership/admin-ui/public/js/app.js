@@ -1,7 +1,7 @@
 /** 管理后台的外壳：登录、顶栏、导航、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
 import { createApi } from './api.js'
-import { append, clear, h } from './dom.js'
-import { infoDialog, isDialogOpen, openDialog, button } from './ui.js'
+import { append, clear, fmtClock, h } from './dom.js'
+import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
 import { views } from './views/index.js'
 
 const TOKEN_KEY = 'mothership-admin-token'
@@ -10,13 +10,15 @@ const TOKEN_KEY = 'mothership-admin-token'
  * @param {{ root: HTMLElement, apiBase: string, storage?: Storage, fetchImpl?: typeof fetch, pollMs?: number, now?: () => number }} options
  *   pollMs：总览和需要盯着的页面多久自动刷新一次（毫秒）；0 = 不自动刷新。
  */
-export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, now = () => Date.now() }) {
+export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, now = () => Date.now() }) {
   let token = null
   let overview = null
   let current = null // { view, controller }
   let shell = null
   let pollTimer = null
   let loggingIn = false
+  /** bot id → 显示名（名录里的）；页面里到处「显示名为主、id 为辅」靠它。 */
+  const botNames = new Map()
 
   const store = {
     get() {
@@ -67,6 +69,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
 
   function logout(message) {
     stopPolling()
+    botNames.clear()
     token = null
     overview = null
     current = null
@@ -129,6 +132,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
   function showShell() {
     clear(root)
     const adminLabel = h('span', { class: 'admin-name' })
+    const updated = h('span', { class: 'updated muted', title: '总览、名录、待批准、广播详情每隔十几秒自动刷新；页面不可见时暂停' })
     const banner = h('div', { class: 'kill-banner-host' })
     const nav = h('nav', { class: 'nav', 'aria-label': '页面' })
     const main = h('main', { class: 'main', id: 'view' })
@@ -137,18 +141,41 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
       'header',
       { class: 'topbar' },
       h('div', { class: 'brand' }, h('strong', null, '母体管理后台'), h('span', { class: 'muted local-note' }, '只在本机')),
-      h('div', { class: 'who' }, adminLabel, button('退出', { onclick: () => logout() }))
+      h('div', { class: 'who' }, updated, adminLabel, button('退出', { onclick: () => logout() }))
     )
     root.append(header, banner, nav, main, toasts)
-    shell = { adminLabel, banner, nav, main, toasts, links: new Map() }
+    shell = { adminLabel, updated, banner, nav, main, toasts, links: new Map() }
     for (const view of views.filter(v => !v.hidden)) {
       const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }))
       shell.links.set(view.id, a)
       nav.append(a)
     }
     paintOverview()
+    markUpdated()
     startPolling()
     route(true)
+    // 显示名晚一点到：到了以后静默刷新一次当前页面，把 id 换成「显示名 + id」
+    void refreshNames().then(changed => {
+      if (changed && shell && !isDialogOpen()) current?.controller?.refresh?.({ silent: true })
+    })
+  }
+
+  function markUpdated() {
+    if (shell) shell.updated.textContent = `已更新于 ${fmtClock(now())}`
+  }
+  onPanelLoaded(markUpdated)
+
+  async function refreshNames() {
+    try {
+      const { bots } = await api.get('bots')
+      const next = new Map(bots.filter(b => b.displayName).map(b => [b.id, b.displayName]))
+      const changed = next.size !== botNames.size || [...next].some(([id, name]) => botNames.get(id) !== name)
+      botNames.clear()
+      for (const [id, name] of next) botNames.set(id, name)
+      return changed
+    } catch {
+      return false /* 拿不到就只显示 id */
+    }
   }
 
   function paintOverview() {
@@ -166,9 +193,19 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
       if (k.bots?.length) parts.push(`按 bot 停止 ${k.bots.length} 个：${k.bots.map(x => x.target).join('、')}`)
       shell.banner.append(h('div', { class: 'kill-banner', role: 'status' }, h('strong', null, '⚠ 紧急停止生效中：'), parts.join('；'), ' ', h('a', { href: '#/kill' }, '去处理')))
     }
+    // 全局状态条：有要处理的事就列出来，点一下直达
+    const chips = []
+    const pendingN = (overview.pending?.devices ?? 0) + (overview.pending?.proposals ?? 0)
+    if (pendingN) chips.push(h('a', { class: 'chip warn', href: '#/pending' }, `${pendingN} 项待批准`))
+    if (overview.deadLetters) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.deadLetters} 条死信`))
+    if (overview.breakers) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.breakers} 个熔断`))
+    if (overview.inbox?.unread) chips.push(h('a', { class: 'chip info', href: '#/inbox' }, `${overview.inbox.unread} 条收件箱未读`))
+    if (hasKill(k)) chips.unshift(h('a', { class: 'chip bad', href: '#/kill' }, '紧急停止中'))
+    if (chips.length) shell.banner.append(h('div', { class: 'status-bar', role: 'status', 'aria-label': '需要处理' }, h('span', { class: 'muted' }, '需要处理：'), chips))
     const counts = {
       pending: (overview.pending?.devices ?? 0) + (overview.pending?.proposals ?? 0),
       dead: (overview.deadLetters ?? 0) + (overview.breakers ?? 0),
+      inbox: overview.inbox?.unread ?? 0,
       kill: hasKill(k) ? '!' : 0
     }
     for (const view of views) {
@@ -185,6 +222,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
     try {
       overview = await api.get('overview')
       paintOverview()
+      markUpdated()
     } catch {
       /* 登录失效会在 api 里处理；其他错误等下一次 */
     }
@@ -194,12 +232,19 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
   function startPolling() {
     stopPolling()
     if (!pollMs) return
-    pollTimer = setInterval(async () => {
-      if (!shell) return
-      await refreshOverview()
-      if (current?.view.autoRefresh && !isDialogOpen()) current.controller?.refresh?.({ silent: true })
-    }, pollMs)
+    pollTimer = setInterval(() => void tick(), pollMs)
   }
+
+  /** 定时刷新一次：页面看不见（切到别的标签页）时不打扰母体；看得见了立刻补一次。 */
+  async function tick() {
+    if (!shell || document.hidden) return
+    await Promise.all([refreshOverview(), refreshNames()])
+    if (current?.view.autoRefresh && !isDialogOpen()) current.controller?.refresh?.({ silent: true })
+  }
+  const onVisible = () => {
+    if (!document.hidden && pollTimer) void tick()
+  }
+  document.addEventListener('visibilitychange', onVisible)
 
   // ---------- 页面切换 ----------
   const ctx = {
@@ -212,6 +257,9 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
     get overview() {
       return overview
     },
+    /** bot 的显示名（没有就是 id）。 */
+    botName: id => botNames.get(id) ?? id,
+    hasBotName: id => botNames.has(id),
     get admin() {
       return overview?.admin ?? { name: '?', canApproveMemory: false }
     },
@@ -231,7 +279,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
     }
     if (force !== true && current?.view === view && current.arg === arg && shell.main.contains(current.host)) return
     for (const [vid, link] of shell.links) {
-      const on = vid === view.id || Boolean(view.hidden && vid === ({ bot: 'bots', conversation: 'conversations' })[view.id])
+      const on = vid === view.id || Boolean(view.hidden && vid === ({ bot: 'bots', conversation: 'conversations', broadcast: 'broadcasts' })[view.id])
       link.classList.toggle('active', on)
       if (on) link.setAttribute('aria-current', 'page')
       else link.removeAttribute('aria-current')
@@ -278,6 +326,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, n
     stop() {
       stopPolling()
       window.removeEventListener('hashchange', onHashChange)
+      document.removeEventListener('visibilitychange', onVisible)
     }
   }
 }

@@ -103,7 +103,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export function createAdminHandler(d: AdminDeps) {
   const bots = async () => d.registry.list()
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -118,6 +118,8 @@ export function createAdminHandler(d: AdminDeps) {
       status: b.status === 'revoked' ? 'revoked' : b.disabledAt ? 'disabled' : 'active',
       online,
       lastSeenAt: b.lastSeenAt,
+      /** 推送通道这一次连上的时间（现在连着才有，名录里显示「已连接 N 分钟」） */
+      connectedSince: online && ctx.presence.get(b.id)?.event === 'connect' ? ctx.presence.get(b.id)!.at : null,
       createdAt: b.createdAt,
       expiresAt: b.expiresAt,
       lease: lease ? { instance: lease.instance, acquiredAt: lease.acquiredAt, expiresAt: new Date(lease.expiresAt).toISOString() } : null,
@@ -128,13 +130,13 @@ export function createAdminHandler(d: AdminDeps) {
   }
 
   async function botViews(filter: Partial<Record<'owner' | 'role' | 'trust' | 'status', string>> = {}) {
-    const [all, kills, health] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth()])
+    const [all, kills, health, presence] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth(), d.store.admin.lastPresencePerBot()])
     const leases = new Map<string, { instance: string; acquiredAt: string; expiresAt: number }>()
     for (const b of all) {
       const l = await d.registry.leaseOf(b.id)
       if (l) leases.set(b.id, l)
     }
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])) }
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])) }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))

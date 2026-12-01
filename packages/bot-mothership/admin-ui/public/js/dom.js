@@ -72,3 +72,19 @@ export function qs(params) {
   const s = q.toString()
   return s ? `?${s}` : ''
 }
+
+/** 「时:分:秒」（本机时区），顶栏「已更新于」用。 */
+export function fmtClock(ms) {
+  const d = new Date(ms)
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+/** 一段时间（毫秒）→ 「3 分钟」「2 小时 5 分」「4 天」；小于 1 分钟是「不到 1 分钟」。 */
+export function fmtSpan(ms) {
+  const m = Math.floor(ms / 60_000)
+  if (m < 1) return '不到 1 分钟'
+  if (m < 60) return `${m} 分钟`
+  const hr = Math.floor(m / 60)
+  if (hr < 24) return m % 60 ? `${hr} 小时 ${m % 60} 分` : `${hr} 小时`
+  return `${Math.floor(hr / 24)} 天`
+}

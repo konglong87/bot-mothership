@@ -56,7 +56,11 @@ export async function startFakeAdmin(options = {}) {
     if (k.global) return { scope: 'global', reason: k.global.reason, by: k.global.by, at: k.global.at }
     return null
   }
-  const view = bot => ({ ...bot, online: bot.status === 'active' && bot.lease !== null, paused: pausedOf(bot) })
+  const view = bot => {
+    const online = bot.status === 'active' && bot.lease !== null
+    const open = (state.presence[bot.id] ?? []).find(x => x.to === null)
+    return { ...bot, online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot) }
+  }
   const effectiveDevice = d => (d.status === 'pending' && Date.parse(d.expiresAt) < now().getTime() ? { ...d, status: 'expired' } : d)
   const deviceView = d => {
     const e = effectiveDevice(d)
@@ -102,6 +106,7 @@ export async function startFakeAdmin(options = {}) {
       today: { since, messages: today.length, wakeups: today.reduce((n, m) => n + m.attempts, 0) },
       deadLetters: state.messages.filter(m => m.status === 'dead').length,
       breakers: state.breakers.length,
+      inbox: { unread: state.inbox.filter(m => !m.read).length },
       pending: {
         devices: state.devices.filter(d => effectiveDevice(d).status === 'pending').length,
         proposals: state.proposals.filter(p => p.status === 'pending').length
@@ -139,6 +144,122 @@ export async function startFakeAdmin(options = {}) {
   botAction('lease/release', bot => {
     if (!bot.lease) throw conflict(`${bot.id} 现在没有租约`)
     bot.lease = null
+  })
+
+  // ---------- 周知（广播）和管理员收件箱 ----------
+  const stateTone = r => r.status
+  const statsOf = b => {
+    const byStatus = { queued: 0, delivered: 0, read: 0, expired: 0, dead: 0, skipped: 0 }
+    for (const r of b.recipients) byStatus[r.status] += 1
+    const delivered = byStatus.delivered + byStatus.read
+    return { recipients: b.recipients.length, delivered, read: byStatus.read, undelivered: b.recipients.length - delivered, byStatus }
+  }
+  const bcHead = b => ({ id: b.id, title: b.title || null, priority: b.priority, requireAck: b.requireAck, target: b.target, createdBy: b.createdBy, createdAt: b.createdAt, bodyChars: [...b.body].length, preview: [...b.body].slice(0, 80).join('') })
+  const usableBots = () => state.bots.filter(b => b.status === 'active')
+  const parseTarget = t => {
+    if (!t || typeof t !== 'object' || Array.isArray(t)) throw bad('target 要是对象：{ all: true } | { roles: [] } | { owners: [] } | { bots: [] }')
+    const keys = ['all', 'roles', 'owners', 'bots'].filter(k => t[k] !== undefined)
+    if (keys.length !== 1) throw bad('target 只能给一种：all / roles / owners / bots')
+    if (keys[0] === 'all') {
+      if (t.all !== true) throw bad('target.all 只能是 true')
+      return { all: true }
+    }
+    const list = t[keys[0]]
+    if (!Array.isArray(list) || list.length === 0 || list.some(x => typeof x !== 'string' || !x.trim())) throw bad(`target.${keys[0]} 要是非空的文字数组`)
+    const items = [...new Set(list.map(x => x.trim()))]
+    if (keys[0] === 'roles') for (const r of items) if (!ROLES.includes(r)) throw bad(`没有这个角色：${r}`)
+    return { [keys[0]]: items }
+  }
+  const resolveTarget = t => {
+    const bots = usableBots()
+    if (t.all) return bots
+    if (t.roles) return bots.filter(b => t.roles.includes(b.role))
+    if (t.owners) return bots.filter(b => t.owners.includes(b.owner))
+    return t.bots.map(id => bots.find(b => b.id === id) ?? (() => { throw bad(`没有这个可用的 bot：${id}（不存在、已吊销、已停用或令牌已过期）`) })())
+  }
+  route('POST', '/broadcasts/preview', ({ body }) => {
+    const bots = resolveTarget(parseTarget(body?.target))
+    const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName, owner: b.owner, role: b.role, paused: pausedOf(b) !== null }))
+    return { count: recipients.length, willSkip: recipients.filter(r => r.paused).length, recipients }
+  })
+  route('POST', '/broadcasts', ({ body }) => {
+    const text = String(body?.body ?? '').trim()
+    if (!text) throw bad('周知正文不能为空')
+    if ([...text].length > 1000) throw bad('周知正文最多 1000 字')
+    const title = String(body?.title ?? '').trim()
+    if ([...title].length > 60) throw bad('标题最多 60 字')
+    const priority = body?.priority ?? 'normal'
+    if (!['normal', 'important'].includes(priority)) throw bad('priority 要是 normal 或 important')
+    if (body?.requireAck !== undefined && typeof body.requireAck !== 'boolean') throw bad('requireAck 要是 true 或 false')
+    const target = parseTarget(body?.target)
+    const bots = resolveTarget(target)
+    if (bots.length === 0) throw bad('没有符合条件的 bot，没有发出')
+    const b = { id: `BC-${randomBytes(4).toString('hex')}`, title, body: text, priority, requireAck: body?.requireAck === true, target, createdBy: adminName, createdAt: iso(), recipients: [] }
+    for (const bot of bots) {
+      const paused = pausedOf(bot) !== null
+      b.recipients.push({ botId: bot.id, status: paused ? 'skipped' : 'queued', messageId: paused ? null : `M-${b.id}-${bot.id}`, skippedReason: paused ? 'paused' : null, attempts: 0, deliveredAt: null, ackedAt: null, lastError: null })
+    }
+    state.broadcasts.push(b)
+    const skipped = b.recipients.filter(r => r.status === 'skipped').length
+    writeAudit('admin.broadcast.send', { broadcastId: b.id, target, recipients: bots.length, skipped, requireAck: b.requireAck, priority, bodyChars: [...text].length })
+    return { broadcastId: b.id, recipients: bots.length, queued: bots.length - skipped, skipped }
+  })
+  route('GET', '/broadcasts', () => ({ broadcasts: [...state.broadcasts].reverse().map(b => ({ ...bcHead(b), stats: statsOf(b) })) }))
+  const broadcastOrThrow = id => state.broadcasts.find(b => b.id === id) ?? (() => { throw notFound(`没有这次广播：${id}`) })()
+  const detailOf = b => ({
+    broadcast: { ...bcHead(b), body: b.body },
+    stats: statsOf(b),
+    recipients: b.recipients.map(r => ({ ...r, displayName: state.bots.find(x => x.id === r.botId)?.displayName ?? '', owner: state.bots.find(x => x.id === r.botId)?.owner ?? '', status: stateTone(r) })).sort((x, y) => x.botId.localeCompare(y.botId))
+  })
+  route('GET', '/broadcasts/:id', ({ params }) => detailOf(broadcastOrThrow(params.id)))
+  route('POST', '/broadcasts/:id/resend', ({ params }) => {
+    const b = broadcastOrThrow(params.id)
+    let resent = 0
+    let stillPaused = 0
+    for (const r of b.recipients) {
+      const bot = state.bots.find(x => x.id === r.botId)
+      if (r.status === 'skipped') {
+        if (!bot || bot.status !== 'active') continue
+        if (pausedOf(bot)) { stillPaused += 1; continue }
+        Object.assign(r, { status: 'queued', skippedReason: null, messageId: `M-${b.id}-${r.botId}` })
+        resent += 1
+      } else if (r.status === 'queued') resent += 1
+      else if (r.status === 'expired' || r.status === 'dead') {
+        Object.assign(r, { status: 'queued', attempts: 0, lastError: null })
+        resent += 1
+      }
+    }
+    writeAudit('admin.broadcast.resend', { broadcastId: b.id, resent, stillPaused })
+    return { ok: true, resent, stillPaused, ...detailOf(b) }
+  })
+
+  route('GET', '/inbox', ({ query }) => {
+    const person = query.get('person') || ''
+    const unread = query.get('unread') === '1' || query.get('unread') === 'true'
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 200) || 200, 1), 500)
+    const rows = [...state.inbox].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).filter(m => (!person || m.person === person) && (!unread || !m.read))
+    const tally = new Map()
+    for (const m of state.inbox) {
+      const t = tally.get(m.person) ?? { person: m.person, unread: 0, total: 0 }
+      t.total += 1
+      if (!m.read) t.unread += 1
+      tally.set(m.person, t)
+    }
+    writeAudit('admin.inbox.viewed', { ...(person ? { person } : {}), ...(unread ? { unreadOnly: true } : {}), count: rows.length })
+    return { messages: rows.slice(0, limit), unread: [...tally.values()].reduce((n, t) => n + t.unread, 0), people: [...tally.values()].sort((a, b) => b.unread - a.unread || a.person.localeCompare(b.person)) }
+  })
+  route('POST', '/inbox/read', ({ body }) => {
+    let marked = 0
+    const mark = m => { if (!m.read) { m.read = true; m.readAt = iso(); marked += 1 } }
+    if (Array.isArray(body?.ids)) {
+      if (body.ids.length === 0 || body.ids.some(x => typeof x !== 'string')) throw bad('ids 要是 1～500 个消息编号')
+      for (const m of state.inbox) if (body.ids.includes(m.id)) mark(m)
+      writeAudit('admin.inbox.read', { ids: body.ids, marked })
+    } else if (typeof body?.person === 'string' && body.person.trim()) {
+      for (const m of state.inbox) if (m.person === body.person.trim()) mark(m)
+      writeAudit('admin.inbox.read', { person: body.person.trim(), all: true, marked })
+    } else throw bad('要给 ids（消息编号数组），或 person（把这个人的未读全部标成已读）')
+    return { ok: true, marked }
   })
 
   route('GET', '/devices', ({ query }) => {

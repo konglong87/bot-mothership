@@ -5,15 +5,22 @@ export function badge(text, tone = 'muted', title) {
   return h('span', { class: `badge ${tone}`, title }, text)
 }
 
-export const emptyState = text => h('p', { class: 'empty' }, text)
+/** 空状态：一句说明，加一句「接下来可以做什么」的引导（hint 可以是文字或节点）。 */
+export const emptyState = (text, hint) => h('p', { class: 'empty' }, text, hint ? h('span', { class: 'empty-hint' }, hint) : null)
+
+let panelHook = null
+/** 外壳登记：任何面板成功加载 / 刷新后调用一次（顶栏「已更新于」靠它）。 */
+export const onPanelLoaded = fn => {
+  panelHook = fn
+}
 
 export function section(title, { actions, intro } = {}, ...children) {
   return h('section', { class: 'panel' }, h('div', { class: 'panel-head' }, h('h2', null, title), actions ? h('div', { class: 'panel-actions' }, actions) : null), intro ? h('p', { class: 'muted intro' }, intro) : null, ...children)
 }
 
 /** columns: [{ label, render(row, index) → 节点 | 文字, cls }]；窄屏时每行变成一张卡片，td 的 data-label 当小标题。 */
-export function dataTable(columns, rows, { empty = '没有数据' } = {}) {
-  if (rows.length === 0) return emptyState(empty)
+export function dataTable(columns, rows, { empty = '没有数据', hint } = {}) {
+  if (rows.length === 0) return emptyState(empty, hint)
   return h(
     'div',
     { class: 'table-wrap' },
@@ -45,6 +52,7 @@ export function asyncPanel(host, loader, { quiet = false } = {}) {
       if (mine !== seq) return
       clear(host)
       append(host, [content])
+      panelHook?.()
     } catch (error) {
       if (mine !== seq) return
       if (silent) return // 静默刷新失败就保留旧内容，下一次再试

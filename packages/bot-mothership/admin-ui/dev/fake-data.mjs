@@ -252,8 +252,36 @@ export function buildSampleState(nowMs) {
     'partner-x': [{ instance: 'acme-1', from: at(28 * HOUR), to: at(26 * HOUR), endReason: 'revoked-or-disabled' }]
   }
 
+  // ---------- 周知（管理员广播） ----------
+  const recip = (botId, status, extra = {}) => ({ botId, status, messageId: status === 'skipped' ? null : `M-bc-${botId}`, skippedReason: status === 'skipped' ? 'paused' : null, attempts: status === 'queued' || status === 'skipped' ? 0 : 1, deliveredAt: null, ackedAt: null, lastError: null, ...extra })
+  const broadcasts = [
+    {
+      id: 'BC-7a1c0001', title: '周五晚上 8 点发版', body: '今晚 8 点发版，请在 7 点前把手上的改动提交，发版期间不要合并新的 MR。', priority: 'important', requireAck: true,
+      target: { all: true }, createdBy: 'lilei', createdAt: at(3 * HOUR),
+      recipients: [
+        recip('li-dev', 'read', { deliveredAt: at(3 * HOUR - MIN), ackedAt: at(3 * HOUR - 2 * MIN) }),
+        recip('zhang-design', 'read', { deliveredAt: at(3 * HOUR - MIN), ackedAt: at(3 * HOUR - 3 * MIN) }),
+        recip('review-1', 'delivered', { deliveredAt: at(3 * HOUR - MIN) }),
+        recip('wang-req', 'queued'),
+        recip('partner-x', 'expired', { lastError: '超过保留期，没人领取' })
+      ]
+    },
+    {
+      id: 'BC-7a1c0002', title: '', body: '李雷，你的开发 bot 的令牌下周三到期，记得提前在插件里续期。', priority: 'normal', requireAck: false,
+      target: { bots: ['li-dev'] }, createdBy: 'lilei', createdAt: at(25 * MIN),
+      recipients: [recip('li-dev', 'delivered', { deliveredAt: at(24 * MIN) })]
+    }
+  ]
+
+  // ---------- 管理员收件箱（发给「人」的消息） ----------
+  const inbox = [
+    { id: 'P-0001', person: 'lilei', from: 'system', kind: 'notify', workItem: 'REQ-0009', body: '熔断：bot:li-dev 和 bot:zhang-design 在工作项 REQ-0009 上已互发 6 条消息（上限 6），母体已暂停这两个 bot 在该工作项上的往来，请你介入。', createdAt: at(83 * MIN), read: false, readAt: null },
+    { id: 'P-0002', person: 'lilei', from: 'li-dev', kind: 'notify', workItem: null, body: '今天的联调环境重启了，下午三点前不要往上部署。', createdAt: at(50 * MIN), read: false, readAt: null },
+    { id: 'P-0003', person: 'zhangsan', from: 'system', kind: 'notify', workItem: 'BUG-3454', body: '问询 M-0009（发给 bot:wang-req）到期没有回答，已转给你处理。', createdAt: at(2 * HOUR), read: true, readAt: at(HOUR) }
+  ]
+
   return {
-    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence,
+    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox,
     kill: { global: null, owners: [], bots: [] }
   }
 }

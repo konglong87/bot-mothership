@@ -4,7 +4,7 @@ const table = map => value => map[value] ?? String(value ?? '—')
 
 export const roleLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '评审', assistant: '个人助手' })
 export const trustLabel = table({ hosted: '托管', local: '本地', external: '外部' })
-export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知' })
+export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知', broadcast: '周知' })
 export const messageStatusLabel = table({ pending: '待投递', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期' })
 export const handoffStateLabel = table({
   new: '新建', routed: '已路由', in_progress: '进行中', needs_review: '待评审', in_review: '评审中', done: '完成', blocked: '受阻', failed: '失败', cancelled: '已取消'
@@ -13,11 +13,24 @@ export const opLabel = table({ add: '新增', replace: '修改', remove: '删除
 export const proposalStatusLabel = table({ pending: '待批准', applied: '已生效', rejected: '已拒绝' })
 export const deviceStatusLabel = table({ pending: '待批准', approved: '已批准', denied: '已拒绝', expired: '已过期' })
 export const bindingLabel = table({ bound: '已绑定', unbound: '未绑定', error: '绑定异常' })
+export const priorityLabel = table({ normal: '普通', important: '重要' })
+/** 周知里每个 bot 的状态。 */
+export const recipientStatusLabel = table({ queued: '排队中', delivered: '已送达', read: '已读', expired: '已过期', dead: '死信', skipped: '因紧急停止跳过' })
 export const scopeLabel = table({ global: '全局', owner: '按人', bot: '按 bot' })
+
+/** 周知的对象一句话：全部 / 角色：开发、设计 / 主人：lilei / 指定 3 个 bot。 */
+export function targetLabel(t) {
+  if (!t) return '—'
+  if (t.all) return '全部 bot'
+  if (t.roles) return `角色：${t.roles.map(roleLabel).join('、')}`
+  if (t.owners) return `主人：${t.owners.join('、')}`
+  if (t.bots) return t.bots.length === 1 ? `指定 bot：${t.bots[0]}` : `指定 ${t.bots.length} 个 bot`
+  return '—'
+}
 
 export const ROLES = ['requirement', 'design', 'dev', 'review', 'assistant']
 export const TRUSTS = ['hosted', 'local', 'external']
-export const KINDS = ['handoff', 'ask', 'answer', 'notify']
+export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast']
 export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired']
 export const HANDOFF_STATES = ['new', 'routed', 'in_progress', 'needs_review', 'in_review', 'done', 'blocked', 'failed', 'cancelled']
 

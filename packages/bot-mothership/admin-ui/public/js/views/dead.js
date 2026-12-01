@@ -2,6 +2,7 @@ import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
 import { kindLabel } from '../labels.js'
 import { asyncPanel, button, dataTable, section } from '../ui.js'
+import { botTag } from './shared.js'
 
 export default {
   id: 'dead',
@@ -23,7 +24,7 @@ export default {
       return dataTable(
         [
           { label: '消息', render: m => h('div', null, h('code', null, m.id), h('div', { class: 'muted' }, kindLabel(m.kind), m.workItem ? ` · ${m.workItem}` : '')) },
-          { label: '谁 → 谁', render: m => h('div', null, h('code', null, m.sender), ' → ', h('code', null, m.recipient)) },
+          { label: '谁 → 谁', render: m => h('div', null, botTag(ctx, m.sender), ' → ', botTag(ctx, m.recipient)) },
           { label: '领取次数', render: m => String(m.attempts), cls: 'num' },
           { label: '原因', render: m => m.lastError ?? h('span', { class: 'muted' }, '—') },
           { label: '进入死信', render: m => timeEl(m.deadAt, ctx.now()) },
@@ -39,7 +40,7 @@ export default {
           }
         ],
         deadLetters,
-        { empty: '没有死信' }
+        { empty: '没有死信 ✓', hint: '消息重试多次仍然没人处理成功才会进到这里，不会丢。' }
       )
     })
 
@@ -47,7 +48,7 @@ export default {
       const { breakers } = await ctx.api.get('breakers')
       return dataTable(
         [
-          { label: '来回的两个 bot', render: b => h('code', null, b.pairKey) },
+          { label: '来回的两个 bot', render: b => h('div', null, b.pairKey.split('|').map((p, i) => [i ? ' ⇄ ' : null, botTag(ctx, p.replace(/^bot:/, ''))])) },
           { label: '工作项', render: b => b.workItem },
           { label: '熔断于', render: b => timeEl(b.openedAt, ctx.now()) },
           {
@@ -62,7 +63,7 @@ export default {
           }
         ],
         breakers,
-        { empty: '没有熔断' }
+        { empty: '没有熔断 ✓', hint: '两个 bot 在同一个工作项上来回太多次，母体会自动熔断并出现在这里。' }
       )
     })
 

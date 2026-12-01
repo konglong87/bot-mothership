@@ -68,7 +68,7 @@ describe('对话视图', () => {
     g.dispatchEvent(new Event('change'))
     $('.filter-bar button[type="submit"]').click()
     await waitFor(() => titles().some(t => t.includes('⇄')))
-    expect(titles()).toContain('li-dev ⇄ zhang-design')
+    expect(titles().some(t => t.includes('li-dev') && t.includes('⇄') && t.includes('zhang-design'))).toBe(true) // 显示名为主、id 为辅
 
     g.value = 'workItem'
     $('.filter-bar button[type="submit"]').click()

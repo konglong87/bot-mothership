@@ -1,7 +1,7 @@
 import { h, qs, timeAbs, timeEl } from '../dom.js'
 import { kindLabel, messageStatusLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, filterBar } from '../ui.js'
-import { viewMessageBody } from './shared.js'
+import { botTag, viewMessageBody } from './shared.js'
 
 const tone = s => ({ pending: 'warn', claimed: 'info', acked: 'ok', dead: 'bad', expired: 'muted' })[s] ?? 'muted'
 
@@ -24,7 +24,7 @@ export const conversations = {
     )
     reload = asyncPanel(resultHost, async () => {
       const { conversations: list } = await ctx.api.get(`conversations${qs(filters.values())}`)
-      if (!list.length) return emptyState('没有符合条件的对话')
+      if (!list.length) return emptyState('没有符合条件的对话', '有 bot 之间经过母体的来往（问询、交接、通知）才会出现；换个筛选条件试试。')
       return h(
         'div',
         { class: 'items' },
@@ -32,8 +32,8 @@ export const conversations = {
           h(
             'article',
             { class: 'card item' },
-            h('div', { class: 'item-head' }, h('strong', null, c.group === 'workItem' ? (c.workItem ?? '（没有工作项）') : c.bots.join(' ⇄ ')), badge(`${c.messageCount} 条`, 'info'), c.deadCount ? badge(`死信 ${c.deadCount}`, 'bad') : null, c.pendingCount ? badge(`待处理 ${c.pendingCount}`, 'warn') : null, h('span', { class: 'muted' }, '最后 ', timeEl(c.lastAt, ctx.now()))),
-            h('p', { class: 'muted' }, c.group === 'workItem' ? `参与的 bot：${c.bots.join('、')}` : `涉及的工作项：${c.workItems.length ? c.workItems.join('、') : '（无）'}`),
+            h('div', { class: 'item-head' }, h('strong', null, c.group === 'workItem' ? (c.workItem ?? '（没有工作项）') : c.bots.map((b, i) => [i ? ' ⇄ ' : null, botTag(ctx, b)])), badge(`${c.messageCount} 条`, 'info'), c.deadCount ? badge(`死信 ${c.deadCount}`, 'bad') : null, c.pendingCount ? badge(`待处理 ${c.pendingCount}`, 'warn') : null, h('span', { class: 'muted' }, '最后 ', timeEl(c.lastAt, ctx.now()))),
+            h('p', { class: 'muted' }, c.group === 'workItem' ? ['参与的 bot：', c.bots.map((b, i) => [i ? '、' : null, botTag(ctx, b)])] : `涉及的工作项：${c.workItems.length ? c.workItems.join('、') : '（无）'}`),
             h('div', { class: 'row-actions' }, h('a', { class: 'btn small primary', href: `#/conversation/${encodeURIComponent(c.id)}` }, '查看对话'))
           )
         )
@@ -66,7 +66,7 @@ export const conversation = {
             h(
               'div',
               { class: `bubble ${side(m.sender)}` },
-              h('div', { class: 'bubble-head' }, h('strong', null, m.sender), ' → ', m.recipient, ' · ', kindLabel(m.kind), m.workItem && c.group === 'pair' ? ` · ${m.workItem}` : '', ' ', badge(messageStatusLabel(m.status), tone(m.status))),
+              h('div', { class: 'bubble-head' }, botTag(ctx, m.sender), ' → ', botTag(ctx, m.recipient), ' · ', kindLabel(m.kind), m.workItem && c.group === 'pair' ? ` · ${m.workItem}` : '', ' ', badge(messageStatusLabel(m.status), tone(m.status))),
               m.lastError ? h('div', { class: 'muted small-text' }, m.lastError) : null,
               h('div', { class: 'bubble-foot' }, timeAbs(m.createdAt, ctx.now()), h('span', { class: 'muted' }, ` · 第 ${m.hop} 跳 · 投递 ${m.attempts} 次 · ${m.bodyChars} 字`), ' ', button('看正文…', { onclick: () => viewMessageBody(ctx, m) }))
             )

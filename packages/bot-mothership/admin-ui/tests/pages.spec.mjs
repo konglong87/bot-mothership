@@ -164,7 +164,9 @@ describe('九个页面都能加载并显示示例数据', () => {
     expect(rows(deadPanel)).toHaveLength(2)
     expect(deadPanel.textContent).toContain('收件人 5 次领取都没有确认')
     expect(rows(breakerPanel)).toHaveLength(1)
-    expect(breakerPanel.textContent).toContain('li-dev|zhang-design')
+    expect(breakerPanel.textContent).toContain('li-dev')
+    expect(breakerPanel.textContent).toContain('zhang-design')
+    expect(breakerPanel.textContent).toContain('⇄')
     expect(breakerPanel.textContent).toContain('REQ-0009')
   })
 

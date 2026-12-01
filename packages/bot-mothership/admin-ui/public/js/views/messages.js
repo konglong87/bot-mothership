@@ -1,7 +1,7 @@
 import { h, qs, timeAbs } from '../dom.js'
 import { KINDS, MESSAGE_STATUSES, kindLabel, messageStatusLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
-import { viewMessageBody } from './shared.js'
+import { botTag, viewMessageBody } from './shared.js'
 
 const tone = s => ({ pending: 'warn', claimed: 'info', acked: 'ok', dead: 'bad', expired: 'muted' })[s] ?? 'muted'
 
@@ -49,7 +49,7 @@ export default {
       dataTable(
         [
           { label: '时间', render: m => h('div', null, timeAbs(m.createdAt, ctx.now()), h('div', { class: 'muted small-text' }, m.id)), cls: 'nowrap' },
-          { label: '谁 → 谁', render: m => h('div', null, h('code', null, m.sender), ' → ', h('code', null, m.recipient)) },
+          { label: '谁 → 谁', render: m => h('div', null, botTag(ctx, m.sender), ' → ', botTag(ctx, m.recipient)) },
           { label: '种类', render: m => kindLabel(m.kind), cls: 'nowrap' },
           { label: '工作项', render: m => m.workItem ?? h('span', { class: 'muted' }, '—'), cls: 'nowrap' },
           { label: '跳数', render: m => String(m.hop), cls: 'num' },
@@ -58,7 +58,7 @@ export default {
           { label: '正文', render: m => h('div', { class: 'row-actions' }, button('看正文…', { onclick: () => viewBody(m) }), h('span', { class: 'muted small-text' }, `${m.bodyChars} 字`)), cls: 'nowrap' }
         ],
         rows,
-        { empty: '没有符合条件的消息' }
+        { empty: '没有符合条件的消息', hint: '换个筛选条件试试；bot 之间有来往（问询、交接、通知）或你发了周知以后，这里就会出现。' }
       )
 
     reload = asyncPanel(resultHost, async () => {
