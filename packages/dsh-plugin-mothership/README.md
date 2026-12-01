@@ -224,7 +224,7 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 ## 健康上报和紧急停止（管理后台配套）
 
 - **健康上报**：连上母体后立刻、之后每 5 分钟（`health.intervalMs`）、每次唤醒或通知之后 30 秒内补报一次（`health.activityMs`，去抖）`POST /v1/health`：插件版本、DSH 和 DS Bot 版本、绑定状态（`bound` / `error`：连上母体但本机 DS Bot 连不上）、最近一小时唤醒和失败次数。管理员在后台的 bot 名录里看到；母体看不到成员电脑上的其它东西，只能靠这个。版本号**自动取，读不到才用配置**：DSH 先看环境变量 `DSH_VERSION`，再读自己的 `package.json`（从启动脚本往上找，找不到再从插件所在位置往上找 `node_modules/@deepseek-ai/dsh`）；ds-bot 先看本机 API `/v1/health` 自报的 `version`，没有就读 profile 里 `node_modules/ds-bot/package.json`；都读不到才用配置里的 `health.dsh` / `health.dsBot`，再没有就不带。老母体没有这个接口（404）只记一次日志，不再上报。上报里没有令牌，也没有任何对话内容。
-- **管理员操作（暂停 / 恢复 / 停用 / 启用）**：母体在推送通道上发 `event: admin`，数据 `{ action: paused | resumed | disabled | enabled, reason?, by }`（老的 `event: paused` / `resumed` 同样认）。暂停 / 停用：插件不再唤醒（门铃直接忽略，排队的清掉），`status()` 里带 `paused: true`；恢复 / 启用后接着收。停止期间消息留在母体的收件箱里没被领取，恢复后母体重新响铃，一条不丢。断线重连后由母体重新告知当前状态。
+- **管理员操作（暂停 / 恢复 / 停用 / 启用）**：母体在推送通道上发 `event: admin`，数据 `{ action: pause | resume | disable | enable, reason?, by, scope? }`（`scope` 只在 pause / resume 时带；老写法 `paused` / `resumed` / `disabled` / `enabled` 和老的 `event: paused` / `resumed` 同样认）。暂停 / 停用：插件不再唤醒（门铃直接忽略，排队的清掉），`status()` 里带 `paused: true`；恢复 / 启用后接着收。停止期间消息留在母体的收件箱里没被领取，恢复后母体重新响铃，一条不丢。断线重连后由母体重新告知当前状态。
 - **管理员操作在成员这边看得见**：每次状态变化在 bot 和主人的对话里说一句：`⏸ 管理员 root暂停了本 bot 和团队的通信（休假）`、`▶️ 管理员已恢复本 bot 的通信`、`⛔ 管理员停用了本 bot（理由）`、`✅ 管理员重新启用了本 bot，通信已恢复`。按「状态变化」去重：同一状态只说一次（重复事件、断线重连后重新告知、母体两种事件都发，都不再说）；一开始就是「恢复」不用说。受唤醒限速和 `wake.notice` 约束（`notice: off` 时不说，但照样停止唤醒）。
 
 ## 安全说明

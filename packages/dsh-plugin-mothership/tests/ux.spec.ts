@@ -378,6 +378,23 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       expect(env.ds.sent).toHaveLength(1)
     })
 
+    it('母体定型的写法 pause / resume / disable / enable（带 scope）同样认', async () => {
+      env = await makeEnv()
+      await online(env)
+      admin(env, 'pause', { reason: '休假', by: 'root', scope: 'bot' })
+      await waitFor(() => env!.ds.sent.length === 1, '暂停提示')
+      expect(first(texts(env)[0]!)).toBe('⏸ 管理员 root暂停了本 bot 和团队的通信（休假）')
+      expect(env.binding!.status().paused).toBe(true)
+      admin(env, 'resume', { by: 'root', scope: 'bot' })
+      await waitFor(() => env!.ds.sent.length === 2, '恢复提示')
+      admin(env, 'disable', { reason: '换令牌', by: 'root' })
+      await waitFor(() => env!.ds.sent.length === 3, '停用提示')
+      expect(first(texts(env)[2]!)).toBe('⛔ 管理员 root停用了本 bot（换令牌）')
+      admin(env, 'enable', { by: 'root' })
+      await waitFor(() => env!.ds.sent.length === 4, '启用提示')
+      expect(env.binding!.status().paused).not.toBe(true)
+    })
+
     it('不认识的 action 忽略', async () => {
       env = await makeEnv()
       await online(env)

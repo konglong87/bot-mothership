@@ -18,9 +18,12 @@ export interface Doorbell {
 
 /** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */
 export interface AdminEvent {
-  action: 'paused' | 'resumed' | 'disabled' | 'enabled'
+  /** 母体写 pause / resume / disable / enable；老写法 paused / resumed / disabled / enabled 也认。 */
+  action: 'pause' | 'resume' | 'disable' | 'enable' | 'paused' | 'resumed' | 'disabled' | 'enabled'
   reason?: string
   by?: string
+  /** 只在 pause / resume 时带：global / owner / bot。 */
+  scope?: string
 }
 
 /** 门铃 `event: memory` 的数据。 */

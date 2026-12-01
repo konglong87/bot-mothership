@@ -316,7 +316,8 @@ export function startBinding(deps) {
          * 管理员对这个 bot 的操作（母体推 event: admin，或老的 paused / resumed）：暂停 / 停用 = 不再唤醒；恢复 / 启用 = 接着收（母体会重新响铃补发）。
          * 同时在成员对话里说一句。按「状态变化」去重：母体两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
          */
-        const onAdmin = (a) => {
+        const onAdmin = (raw) => {
+            const a = { ...raw, action: ADMIN_ACTIONS[raw.action] };
             paused = a.action === 'paused' || a.action === 'disabled';
             waker.setPaused(paused);
             log({ ev: `bell.${a.action}`, ...(a.reason ? { reason: a.reason } : {}), ...(a.by ? { by: a.by } : {}) });
@@ -372,11 +373,11 @@ export function startBinding(deps) {
                                 waker.onBell(bell);
                         }
                         else if (e.event === 'paused' || e.event === 'resumed') {
-                            onAdmin({ action: e.event, ...safeJson(e.data) });
+                            onAdmin({ ...safeJson(e.data), action: e.event });
                         }
                         else if (e.event === 'admin') {
                             const a = safeJson(e.data);
-                            if (a && ADMIN_ACTIONS.has(a.action))
+                            if (a && typeof a.action === 'string' && Object.hasOwn(ADMIN_ACTIONS, a.action))
                                 onAdmin(a);
                         }
                         else if (e.event === 'memory') {
@@ -474,7 +475,8 @@ export function startBinding(deps) {
         tick: async () => session?.tick()
     };
 }
-const ADMIN_ACTIONS = new Set(['paused', 'resumed', 'disabled', 'enabled']);
+/** 母体 `event: admin` 的 action（pause / resume / disable / enable，老写法也认）→ 本机统一用的动作名。 */
+const ADMIN_ACTIONS = { pause: 'paused', resume: 'resumed', disable: 'disabled', enable: 'enabled', paused: 'paused', resumed: 'resumed', disabled: 'disabled', enabled: 'enabled' };
 function safeJson(text) {
     try {
         return JSON.parse(text);
