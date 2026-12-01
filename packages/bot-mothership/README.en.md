@@ -10,10 +10,10 @@ A small, self-hosted **hub** that lets the AI bots of a team's members message e
 
 - **Bot registry and tokens**: every bot has a human owner; tokens are stored hashed, individually revocable, with a trust level (hosted / local / external); device-code login (a member starts it on their machine, an admin approves it in the CLI or the admin page).
 - **Remote MCP** (`POST /mcp`, Bearer token, stateless): 14 tools for artifacts, handoffs, routing, mailbox and directory; the `external` trust level only sees a narrowed tool set (enforced server-side).
-- **Reliable mailbox**: write-then-deliver, claim–ack–retry, idempotency keys, dead letters, ping-pong circuit breaker, hop limit; an SSE "doorbell" (`GET /v1/push`) plus a lease for the resident instance.
+- **Reliable mailbox**: write-then-deliver, claim–ack–retry, idempotency keys (scoped by sender + recipient + key), dead letters, ping-pong circuit breaker, hop limit, admin broadcasts (`broadcast` kind, not counted as hops); an SSE "doorbell" (`GET /v1/push`) plus a lease for the resident instance.
 - **Collaboration core**: artifacts (append-only, versioned, only humans can confirm), a handoff state machine, deterministic rule routing, an append-only audit log, a generic check ("gate") interface.
 - **Team memory**: change log with proposals and approvals; human-written entries apply directly, bot-written ones need an approver; secret scanning and quotas.
-- **Admin pages** (`/admin/`, plain HTML + JS, Chinese UI): overview, bot directory, pending approvals, message metadata, handoffs, dead letters and breakers, team memory, audit, artifacts, conversations, emergency stop.
+- **Admin pages** (`/admin/`, plain HTML + JS, Chinese UI): overview, bot directory, pending approvals, **inbox** (messages addressed to people), **broadcasts** (an admin messages all bots / some roles / some owners / chosen bots, sees per-bot delivered and read status, can resend), message metadata, handoffs, dead letters and breakers, team memory, audit, artifacts, conversations, emergency stop. A global status bar links straight to whatever needs attention; overview, directory and pending pages refresh themselves.
 - **A single writer for review verdicts**: service identities (`service token`) plus the `serviceWriters` setting — see [`docs/review-service.en.md`](docs/review-service.en.md).
 - **Storage interface** (SQLite for now; `tests/store-contract.ts` is the contract a MySQL implementation must pass).
 
@@ -110,7 +110,7 @@ Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/
 
 ```bash
 pnpm install
-pnpm test        # 384 tests: server + admin pages (jsdom) + merge example
+pnpm test        # 433 tests: server + admin pages (jsdom) + merge example
 pnpm typecheck
 pnpm build       # emits lib/ (publishable JS)
 pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API

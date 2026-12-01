@@ -28,7 +28,7 @@
 |---|---|
 | **先写进数据库再投递** | `send` 在一个事务里检查规则（跳数、来回熔断、长度）并写入；提交以后才发门铃。门铃丢了、母体重启了，消息都在库里 |
 | **投递失败可以重试** | 收件人用 `inbox_pull` **领取**：消息变 `claimed`，期限内（默认 60 秒，可用 `visibilitySeconds` 调）别人领不到；期限内没 `inbox_ack`（处理者崩了、超时）就回到可领取状态再投递，`attempt` 加一；处理失败可以 `inbox_nack`，按退避（5 秒 ×4，最长 15 分钟）再投递 |
-| **同一条消息不处理两次** | 发送方可带 `idempotencyKey`，同一个发送方同一个键只存一条（返回第一次的，`duplicate: true`）；`inbox_ack` 幂等；领取期限内只有一个处理者；重新投递时消息带 `attempt > 1`，收件人按消息 id 去重 |
+| **同一条消息不处理两次** | 发送方可带 `idempotencyKey`，同一个「发件人 + 收件人 + 键」只存一条（返回第一次的，`duplicate: true`；同一个键发给另一个人是另一条消息）；不带键时母体自动生成一个（每条不同，等于不去重）；`inbox_ack` 幂等；领取期限内只有一个处理者；重新投递时消息带 `attempt > 1`，收件人按消息 id 去重 |
 | **多次失败放到一边，不丢** | 领取满 5 次（`maxAttempts`）还没确认 → 状态 `dead`（死信），审计、通知收件人的主人；人用 `dead list` 看、`dead requeue <id>` 重新投递。nack 到了次数上限也一样 |
 | **对方不在线** | 门铃按 30 秒 ×2 的退避重发（最长 1 小时），桥接据此再唤醒；超过保留期（7 天）标记 `expired`，通知发送方；问询另有自己的到期时间（到期转提问方的主人） |
 
@@ -36,9 +36,24 @@
 
 后台每 5 秒跑一次 `mailbox.maintain`：领取超时转死信、问询到期、保留期到期、门铃重发——每一步只处理「到点了」的，可以重复调用。
 
+### 周知（管理员广播）
+
+管理员在后台（或 `POST /admin/v1/broadcasts`）对全部 / 某些角色 / 某些主人 / 指定 bot 发一条消息。走同一个邮箱：每个收件 bot 一条 `kind = broadcast` 的消息，发件人 `admin:<管理员名>`，**不计跳数（hop 0）、不进来回熔断**，所以先落库、可重试、门铃照常。几处和普通消息不同：
+
+- **被紧急停止的 bot 不发**：记成「跳过」（`broadcast_recipients.skipped = paused`，没有消息）；恢复后在后台点「重发」补发。
+- **已读**：`inbox_pull` 的信封里带 `title`、`priority`（`normal` / `important`）、`requireAck`。`requireAck = true`：领取后是「已送达」，插件 `inbox_ack` 才是「已读」，没确认的按领取期限重投、领满 5 次进死信；`requireAck = false`：领取就算送达（母体直接置为已确认，不再重投），插件主动 ack 仍记成已读。
+- **过期不通知发件人**：没人领取超过保留期标 `expired`，但发件人是管理员，不发系统通知，在广播详情里看。
+- 审计 `admin.broadcast.send` / `resend`（不带正文）和 bot 侧 `deliver` / `read`。
+
+存储：`broadcasts`（一次广播）、`broadcast_recipients`（每个收件 bot 一行，指向它那条消息）、`messages.broadcast_id`；每个 bot 的状态（排队 / 已送达 / 已读 / 过期 / 死信 / 跳过）由那条消息的状态推出来。接口形状见 `admin-ui/API.md`。
+
+### 管理员操作的门铃（`event: admin`）
+
+管理员暂停 / 恢复（紧急停止）、停用 / 启用某个 bot，母体在那个 bot 的 `/v1/push` 上推 `event: admin`，`data` 是 `{ action, reason?, by, scope? }`，插件据此在成员对话里说一句。只推给当时连着的 bot；暂停 / 恢复只在该 bot 的暂停状态真的变了才推。
+
 ## 换存储（MySQL）
 
-1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / journal / devices / limits / teamMemory / admin` 八个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1、2 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
+1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / broadcasts / journal / devices / limits / teamMemory / admin` 九个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1～7 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
 2. 新建一个 spec：`describeStoreContract('MySQL', factory)`，跑通 `tests/store-contract.ts` 的全部用例（包括「20 个并发事务不会被穿插」）。
 3. `startMothership({ store })` 把新实现传进去。服务层不用改。
 4. 协作层的产物和交接是文件（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。

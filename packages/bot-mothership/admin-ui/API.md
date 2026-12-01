@@ -36,11 +36,13 @@
   "deadLetters": 1,
   "breakers": 1,
   "pending": { "devices": 1, "proposals": 2 },
+  "inbox": { "unread": 2 },
   "kill": { "global": null, "owners": [], "bots": [] }
 }
 ```
 
 - `today.since` 是「今天」的起点（母体所在时区的零点）；`messages` = 今天进入母体的消息数，`wakeups` = 今天投递（唤醒）次数。
+- `inbox.unread` = 发给「人」的消息里还没标已读的条数（见下面「管理员收件箱」）。
 - `kill` 就是紧急停止的当前状态，形状见下面「紧急停止」。
 
 ## bot 名录
@@ -52,7 +54,7 @@
   "id": "li-dev", "displayName": "李雷的开发 bot", "description": "写代码",
   "owner": "lilei", "role": "dev", "trust": "local",
   "status": "active",
-  "online": true, "lastSeenAt": "…", "createdAt": "…", "expiresAt": null,
+  "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
   "paused": { "scope": "bot", "reason": "…", "by": "lilei", "at": "…" },
   "client": { "name": "dsh-mothership-plugin", "version": "0.1.0" },
@@ -67,6 +69,7 @@
 ```
 
 - `status`：`active` 正常；`disabled` 被管理员停用（令牌暂时不认，可以再启用）；`revoked` 令牌已吊销（不可恢复）。
+- `connectedSince`：推送通道这一次连上的时间（名录里显示「已连接 N 分钟」）；没连着（离线、停用）就是 `null`。
 - `lease` 没有人连着就是 `null`；`paused` 没被紧急停止就是 `null`（`scope` 是 `global / owner / bot`，说明它是被哪一档停的）；`health` 没上报过就是 `null`；`health.usage` 不一定有。
 - `health.binding`：`bound`（已绑定）、`unbound`（没有绑定）、`error`（绑定异常）。
 - `expiresAt` 不过期的（local / hosted）是 `null`。
@@ -81,6 +84,91 @@
 | `POST /admin/v1/bots/:id/lease/release` | 强制释放租约（对方下次心跳会重新拿） |
 
 四个都可以带 `{ "reason": "…" }`，写进审计；不带也行。
+
+## 周知（管理员广播）
+
+管理员对全部 bot / 某些角色 / 某些主人 / 指定 bot 发一条消息。投递走邮箱：消息种类 `broadcast`，发件人 `admin:<管理员名>`，**不计跳数（hop 0）、不进来回熔断**；被紧急停止的 bot 这次不发（记成「跳过」）；门铃照常推（`event: message`，`data.kind = "broadcast"`）。bot 用 `inbox_pull` 读，信封里带 `title`、`priority`、`requireAck`；`inbox_ack` = 已读。
+
+`POST /admin/v1/broadcasts`
+
+```json
+{
+  "title": "周五晚上发版",
+  "body": "今晚 8 点发版，请提前提交。",
+  "target": { "all": true },
+  "requireAck": true,
+  "priority": "important"
+}
+```
+
+- `body` 必填，最多 1000 字；`title` 可不填，最多 60 字。
+- `target` 恰好给一种：`{ "all": true }` / `{ "roles": ["dev"] }` / `{ "owners": ["lilei"] }` / `{ "bots": ["li-dev"] }`（`bots` 只有一个 = 给某个 bot 发一条）。收件人只算**可用**的 bot（没吊销、没停用、令牌没过期）；`bots` 里点名了不可用的 → 400。一个收件人都没有 → 400，不会发。
+- `requireAck`（默认 `false`）：`true` = 插件 `inbox_ack` 之后才算「已读」，没确认的会在期限（60 秒）后重新投递、领满 5 次进死信；`false` = 领取了就算「已送达」，不再追问（插件主动 ack 仍然会记成已读）。
+- `priority`：`normal`（默认）/ `important`。
+- 返回 `{ "broadcastId": "BC-…", "recipients": 5, "queued": 4, "skipped": 1 }`：`recipients` 含因紧急停止跳过的，`skipped` 是跳过的个数。
+
+`POST /admin/v1/broadcasts/preview`，请求 `{ "target": … }`（同上）→ `{ "count": 5, "willSkip": 1, "recipients": [{ "id", "displayName", "owner", "role", "paused" }] }`。发之前用它显示「将发给 N 个 bot」。
+
+`GET /admin/v1/broadcasts?limit=`（从新到旧）
+
+```json
+{ "broadcasts": [{
+  "id": "BC-1a2b3c4d", "title": "周五晚上发版", "priority": "important", "requireAck": true,
+  "target": { "all": true }, "createdBy": "lilei", "createdAt": "…",
+  "bodyChars": 18, "preview": "正文前 80 个字",
+  "stats": { "recipients": 5, "delivered": 3, "read": 2, "undelivered": 2,
+             "byStatus": { "queued": 1, "delivered": 1, "read": 2, "expired": 1, "dead": 0, "skipped": 0 } }
+}] }
+```
+
+`GET /admin/v1/broadcasts/:id` → `{ "broadcast": { …同上，另有 "body" }, "stats": {…}, "recipients": [...] }`；没有 404。`recipients` 每项：
+
+```json
+{ "botId": "li-dev", "displayName": "李雷的开发 bot", "owner": "lilei",
+  "status": "read", "skippedReason": null, "messageId": "MSG-…",
+  "attempts": 1, "deliveredAt": "…", "ackedAt": "…", "lastError": null }
+```
+
+- `status`：`queued` 排队中（还没被领取）、`delivered` 已送达（插件领取了）、`read` 已读（插件 ack 了）、`expired` 过期（超过保留期没人领取）、`dead` 死信（领满次数没确认）、`skipped` 因紧急停止跳过（`skippedReason: "paused"`，没有 `messageId`）。
+- `stats.delivered` 含已读；`stats.undelivered` = 排队 + 过期 + 死信 + 跳过。
+
+`POST /admin/v1/broadcasts/:id/resend`：只动还没送达的——排队的重新响铃，过期 / 死信的放回队列，原来被紧急停止、现在已恢复的补发；已送达、已读的不动。返回 `{ "ok": true, "resent": 3, "stillPaused": 1, …同 GET /broadcasts/:id }`。
+
+审计：`admin.broadcast.send`（对象、人数、重要程度、标题，**不带正文**）、`admin.broadcast.resend`；bot 领取 / 确认时母体另写 `admin.broadcast.deliver` / `admin.broadcast.read`（带 `botId`，出现在那个 bot 的活动轨迹里）。
+
+## 管理员收件箱
+
+邮箱里发给「人」的消息：熔断通知、记忆提议的结果、问询到期、bot 发给某个人的通知。原来只能用命令行 `inbox <人>` 看。
+
+`GET /admin/v1/inbox?person=&unread=1&limit=`（`person` 只看这个人的；`unread=1` 只看未读；`limit` 默认 200，最多 500；从新到旧）
+
+```json
+{
+  "messages": [{
+    "id": "MSG-…", "person": "lilei", "from": "system", "kind": "notify", "workItem": "REQ-0009",
+    "body": "熔断：…", "createdAt": "…", "read": false, "readAt": null
+  }],
+  "unread": 3,
+  "people": [{ "person": "lilei", "unread": 2, "total": 5 }]
+}
+```
+
+- `from` 是发件人（bot id、`system`）。`unread` 是**全部**人的未读总数；`people` 给筛选下拉用（未读多的在前）。
+- 这里**有正文**（它本来就是发给人的）；每次查看写审计 `admin.inbox.viewed`（对象、条数，不带正文）。
+
+`POST /admin/v1/inbox/read`：请求 `{ "ids": ["MSG-…"] }`（1～500 个）或 `{ "person": "lilei" }`（把这个人的未读全部标成已读）→ `{ "ok": true, "marked": 2 }`；重复标记不算（`marked` 只数这次新标的）；两种都不给 → 400。只能标发给「人」的消息。写审计 `admin.inbox.read`。
+
+## 管理员操作怎么通知 bot
+
+管理员对某个 bot 做的操作，母体会通过那个 bot 的门铃通道（`GET /v1/push`，SSE）推一条 `event: admin` 给它的插件，插件据此在成员对话里说一句：
+
+```
+event: admin
+data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
+```
+
+- `action`：`pause` / `resume`（紧急停止 / 恢复，带 `scope`：`global` / `owner` / `bot`；只在这个 bot 的暂停状态**真的变了**时才推，原有的 `event: paused` / `resumed` 照常推）、`disable` / `enable`（停用 / 启用）。`reason` 是管理员写的理由（没写就没有这个字段），`by` 是管理员名字。
+- 只有当时连着门铃通道的 bot 才收得到（不补推）。停用之后连接最迟在下一次心跳（约 15 秒）被母体关掉。
 
 ## 待批准：设备码登录
 

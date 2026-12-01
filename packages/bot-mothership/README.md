@@ -10,10 +10,10 @@
 
 - **bot 注册表和令牌**：每个 bot 必须有真人主人；令牌只存哈希、能单独吊销、有信任等级（hosted / local / external）；设备码登录（成员在自己电脑上发起，管理员在命令行或管理页面批准）。
 - **远程 MCP**（`POST /mcp`，Bearer 令牌，无状态）：产物、交接、路由、邮箱、名录共 14 个工具；external 信任等级只看到收窄后的工具集（服务端强制）。
-- **可靠邮箱**：先写库再投递、领取—确认—重试、幂等键、死信、来回熔断、跳数上限；SSE「门铃」（`GET /v1/push`）+ 常驻实例租约。
+- **可靠邮箱**：先写库再投递、领取—确认—重试、幂等键（按发件人 + 收件人 + 键）、死信、来回熔断、跳数上限、管理员周知（`broadcast`，不计跳数）；SSE「门铃」（`GET /v1/push`）+ 常驻实例租约。
 - **协作层**：产物（只增不改、带版本、只有人能确认）、交接状态机、确定的规则路由、只追加的审计日志、通用的检查规则接口。
 - **团队记忆**：变更日志 + 提议 / 审批；人写的直接生效，bot 写的要审批人批准；密钥扫描和限额。
-- **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录、待批准、消息元数据、交接、死信和熔断、团队记忆、审计、产物、对话、紧急停止。
+- **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录、待批准、**收件箱**（发给「人」的消息）、**周知**（管理员对全部 / 角色 / 主人 / 指定 bot 广播，能看每个 bot 送达和已读、能重发）、消息元数据、交接、死信和熔断、团队记忆、审计、产物、对话、紧急停止；有待处理的事时顶部状态条一点直达，总览 / 名录 / 待批准自动刷新。
 - **审核结论只有一个写入方**：服务身份（`service token`）+ `serviceWriters` 配置，见 [`docs/review-service.zh.md`](docs/review-service.zh.md)。
 - **存储接口**（SQLite 起步，`tests/store-contract.ts` 是换 MySQL 时要跑通的契约测试）。
 
@@ -103,14 +103,14 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `memory proposals\|approve\|reject` | 团队记忆提议的审批 |
 | `admin token create\|revoke\|list` | 管理员令牌 |
 | `service token create\|revoke\|list` | 服务身份令牌（`--name`、`--types`） |
-| `inbox <人>` · `breaker list\|reset` · `dead list\|requeue` · `queue` | 收件箱、熔断、死信、队列 |
+| `inbox <人>`（后台「收件箱」页也能看）· `breaker list\|reset` · `dead list\|requeue` · `queue` | 收件箱、熔断、死信、队列 |
 | `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | 协作层（确认只能在这里由人做） |
 
 ## 开发
 
 ```bash
 pnpm install
-pnpm test        # 384 个测试：服务端 + 管理页面（jsdom）+ 合并示例
+pnpm test        # 433 个测试：服务端 + 管理页面（jsdom）+ 合并示例
 pnpm typecheck
 pnpm build       # 产出 lib/（可发布的 JS）
 pnpm admin-ui:dev   # 用假接口在浏览器里看管理页面
