@@ -22,7 +22,7 @@ export default {
 
     reload = asyncPanel(resultHost, async () => {
       const { handoffs } = await ctx.api.get(`handoffs${qs(filters.values())}`)
-      if (!handoffs.length) return emptyState('没有符合条件的交接')
+      if (!handoffs.length) return emptyState('没有符合条件的交接', '需求、设计、开发、评审之间的交接推进以后会列在这里；换个筛选条件试试。')
       return h(
         'div',
         { class: 'items' },

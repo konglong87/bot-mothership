@@ -77,7 +77,7 @@ export default {
     const devicesPanel = asyncPanel(devHost, async () => {
       const [{ devices }, { bots }] = await Promise.all([ctx.api.get(`devices?status=${devStatus}`), ctx.api.get('bots')])
       const botsById = new Map(bots.map(b => [b.id, b]))
-      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的设备码登录' : '没有设备码登录记录')
+      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的设备码登录' : '没有设备码登录记录', '成员在自己的 DS Bot 里装好母体插件并发起登录后，申请会出现在这里。')
     })
     reloadDevices = devicesPanel
 
@@ -129,7 +129,7 @@ export default {
 
     const proposalsPanel = asyncPanel(propHost, async () => {
       const { proposals } = await ctx.api.get(`memory/proposals?status=${propStatus}`)
-      return proposals.length ? h('div', { class: 'items' }, proposals.map(proposalCard)) : emptyState(propStatus === 'pending' ? '没有待批准的团队记忆提议' : '没有团队记忆提议记录')
+      return proposals.length ? h('div', { class: 'items' }, proposals.map(proposalCard)) : emptyState(propStatus === 'pending' ? '没有待批准的团队记忆提议' : '没有团队记忆提议记录', 'bot 想往团队记忆里写东西时，提议会出现在这里等你批准。')
     })
     reloadProposals = proposalsPanel
 

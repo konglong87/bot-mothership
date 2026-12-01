@@ -84,7 +84,7 @@ export default {
             { label: '详情', render: e => h('div', { class: 'audit-detail', title: detailText(e) }, detailText(e)) }
           ],
           entries,
-          { empty: '没有符合条件的审计记录' }
+          { empty: '没有符合条件的审计记录', hint: '放宽时间范围，或清掉 bot / 事件类型的筛选再查。管理员的每个操作都会记在这里。' }
         ),
         entries.length ? h('p', { class: 'muted foot' }, `显示了最近 ${entries.length} 条。`) : null
       )

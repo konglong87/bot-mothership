@@ -26,7 +26,7 @@ export default {
               { label: '时间', render: e => timeEl(e.at, ctx.now()) }
             ],
             current,
-            { empty: '还没有团队记忆' }
+            { empty: '还没有团队记忆', hint: '成员写入、或你批准了 bot 的提议以后，生效的条目会出现在这里，所有成员的 bot 都会同步到。' }
           )
         ),
         section(

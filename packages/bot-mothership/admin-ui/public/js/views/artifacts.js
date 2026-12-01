@@ -93,7 +93,7 @@ export default {
           { label: '操作', render: a => h('div', { class: 'row-actions' }, button('详情', { onclick: () => showDetail(a) }), button('看正文…', { onclick: () => viewContent(a) })), cls: 'nowrap' }
         ],
         artifacts,
-        { empty: '没有符合条件的产物' }
+        { empty: '没有符合条件的产物', hint: 'bot 或人写下需求、设计、计划、MR、评审等产物以后会列在这里；换个筛选条件试试。' }
       )
     })
     host.append(filters.el, resultHost)
