@@ -1,6 +1,7 @@
 import { writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
 import { pushPersonal } from "./personal-memory.js";
+import { avatarHash, currentProfile } from "./profile.js";
 import { sseEvents } from "./sse.js";
 import { TeamMemorySync } from "./team-memory.js";
 import { PLUGIN_VERSION } from "./version.js";
@@ -36,11 +37,14 @@ export function startBinding(deps) {
     });
     /** DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。 */
     let local;
+    /** 最近一次解析出的 DS Bot id：成员在 DS Bot 里改了名字之后，配置里写的名字就找不到了，名录资料同步要靠 id 才认得出这个 bot。 */
+    let knownLocalId;
     const resolveLocal = async () => {
         if (local && now() - local.at < 60_000)
             return local.id;
         const hit = await dsBot.resolveBot(binding.localBotId);
         local = { id: hit.id, at: now() };
+        knownLocalId = hit.id;
         return hit.id;
     };
     /** 自己写凭据后更新「戳」，免得把自己的写入当成 login 换了凭据。 */
@@ -274,6 +278,54 @@ export function startBinding(deps) {
             }
         });
         reportHealth = () => void healthJob();
+        /**
+         * 名录资料同步：DS Bot 里这个 bot 的名字 / 简介 / 头像变了，就 PATCH /v1/me/profile（不需要审批）。
+         * 比较的是「DS Bot 里上次看到的值」（存在状态文件里），不是母体那边的值：login 时 --name 覆盖过的名字，DS Bot 里没改就不会被改回去。
+         * 第一次没有记录（老版本登录的）只记下当前值，不改母体。头像被去掉 / 太大 / 只剩内置形象时不动母体那边的头像。
+         */
+        let profileUnsupported = false;
+        const profileJob = () => guarded('profile', async () => {
+            if (!online || profileUnsupported)
+                return;
+            await resolveLocal().catch(() => undefined); // 记下 DS Bot 里的 id（查不到就按配置里的名字找）
+            const cur = await currentProfile({ dsHome: deps.dsHome, bot: knownLocalId ?? binding.localBotId, ds: dsBot });
+            if (!cur)
+                return;
+            const now1 = { name: cur.name, description: cur.description, avatar: avatarHash(cur.avatar) };
+            const last = store.loadProfile(binding.localBotId);
+            if (!last) {
+                store.saveProfile(binding.localBotId, now1);
+                return;
+            }
+            const patch = {};
+            if (now1.name && now1.name !== last.name)
+                patch.displayName = cur.name;
+            if (now1.description !== last.description)
+                patch.description = cur.description;
+            if (cur.avatar && now1.avatar !== last.avatar)
+                patch.avatar = cur.avatar;
+            if (Object.keys(patch).length === 0) {
+                if (now1.avatar !== last.avatar) {
+                    store.saveProfile(binding.localBotId, { ...last, avatar: now1.avatar }); // 头像被去掉或带不了：只更新记录，免得一直比较
+                }
+                return;
+            }
+            try {
+                await mothership.patchProfile(getToken(), patch);
+            }
+            catch (error) {
+                if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
+                    profileUnsupported = true;
+                    log({ ev: 'profile.unsupported', hint: '母体没有 /v1/me/profile 接口，不再同步名录资料（母体升级后重启插件即可）' });
+                    return;
+                }
+                if (!(error instanceof HttpFailure && error.permanent))
+                    throw error; // 网络问题、429 等：下次再试
+                log({ ev: 'profile.rejected', error: error.message, fields: Object.keys(patch) }); // 母体不收（例如头像格式不对）：记下，别每 10 分钟重试
+            }
+            store.saveProfile(binding.localBotId, now1);
+            log({ ev: 'profile.synced', fields: Object.keys(patch) });
+        });
         const tick = async () => {
             await guarded('token', maybeRefresh);
             await memoryJobs();
@@ -298,6 +350,7 @@ export function startBinding(deps) {
             every(settings.memory.proposalCheckMs, async () => (online ? teamJob('memory.team.proposals', () => team.checkProposalsBackedOff()) : undefined)); // 有待决提议才发请求：问母体被批准还是被拒绝
         every(settings.janitor.intervalMs, janitorJob);
         every(settings.health.intervalMs, healthJob);
+        every(settings.profile.intervalMs, profileJob);
         every(settings.mirrorCheckMs, () => ensureMirror());
         every(settings.credentialPollMs, async () => {
             // login 在别的进程里换了凭据：结束这个会话，外层循环会用新凭据重新开始
@@ -361,6 +414,7 @@ export function startBinding(deps) {
                             log({ ev: 'ready', ...safeJson(e.data) });
                             void guarded('token', maybeRefresh).then(() => memoryJobs());
                             void healthJob();
+                            void profileJob();
                             // 插件常比 DS Bot 本机 API 先起来：第一次可能报 error，隔一会儿再报一次纠正
                             const settle = setTimeout(() => void healthJob(), settings.health.settleMs);
                             settle.unref();

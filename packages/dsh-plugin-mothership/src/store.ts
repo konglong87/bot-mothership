@@ -41,6 +41,13 @@ export interface BindingState {
 
 const emptyState = (): BindingState => ({ version: 1, personalCursors: {}, teamSeq: 0, teamMap: {}, teamProposals: {}, ownRuns: [], rejected: [] })
 
+export interface ProfileSnapshot {
+  name: string
+  description: string
+  /** 头像的指纹（没有头像 = 空串）。 */
+  avatar: string
+}
+
 export type Scope = 'personal' | 'team'
 
 /** 防回环指纹：范围 + 操作 + 正文（不含主题：同一段正文在 API 写入和 journal 里的主题名不一定一样）。 */
@@ -94,6 +101,7 @@ export class PluginStore {
 
   private bindingPath = (localBotId: string) => join(this.dir, 'bindings', `${keyOf(localBotId)}.json`)
   private statePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.json`)
+  private profilePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`)
   private echoPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`)
 
   // ---- 凭据 ----
@@ -160,6 +168,19 @@ export class PluginStore {
 
   saveState(localBotId: string, state: BindingState): void {
     writeAtomic(this.statePath(localBotId), `${JSON.stringify(state)}\n`)
+  }
+
+  // ---- 名录资料快照 ----
+  /**
+   * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母体那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
+   * 单独一个文件：同步状态文件被好几个周期任务「读—改—写」，放在里面会被别的任务用旧内容盖掉。
+   */
+  loadProfile(localBotId: string): ProfileSnapshot | undefined {
+    return readJson<ProfileSnapshot>(this.profilePath(localBotId))
+  }
+
+  saveProfile(localBotId: string, snap: ProfileSnapshot): void {
+    writeAtomic(this.profilePath(localBotId), `${JSON.stringify(snap)}\n`)
   }
 
   // ---- 防回环登记簿 ----

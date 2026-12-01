@@ -43,6 +43,8 @@ export interface FakeDsBot {
   failMessages: (status: number, times?: number, retryAfterSec?: number) => void
   failMemoryWrites: (status: number, times?: number) => void
   journalPath: string
+  /** 成员在 DS Bot 里改了 bot 的名字 / 角色说明（GET /v1/bots 立刻跟着变）。 */
+  renameBot: (id: string, name: string, role?: string) => void
   close: () => Promise<void>
 }
 
@@ -221,6 +223,10 @@ export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: st
     failMessages: (status, times = 1, retryAfterSec) => void messageFailures.push({ status, left: times, ...(retryAfterSec ? { retryAfter: retryAfterSec } : {}) }),
     failMemoryWrites: (status, times = 1) => void writeFailures.push({ status, left: times }),
     journalPath,
+    renameBot: (id, name, role) => {
+      const b = bots.find(x => x.id === id)
+      if (b) Object.assign(b, { name }, role !== undefined ? { role } : {})
+    },
     close: async () => {
       server.closeAllConnections()
       await new Promise<void>(resolve => server.close(() => resolve()))

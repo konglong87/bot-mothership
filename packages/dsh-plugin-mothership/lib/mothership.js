@@ -39,6 +39,19 @@ export class MothershipClient {
     deviceStart(input) {
         return this.call('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify(input) });
     }
+    /** 团队的角色清单（login --role 用它校验、列出可选项）。接口可以不要令牌；带了令牌也无妨。 */
+    async roles(token) {
+        const r = await this.call('roles', '/v1/roles', token ? { token } : {});
+        return Array.isArray(r) ? r : (r?.roles ?? []);
+    }
+    /** 改自己的名录资料（名字 / 头像 / 简介）：不需要审批。 */
+    patchProfile(token, patch) {
+        return this.call('me/profile', '/v1/me/profile', { method: 'PATCH', token, body: JSON.stringify(patch) });
+    }
+    /** 申请换角色：要管理员批准（角色影响路由）。 */
+    roleRequest(token, input) {
+        return this.call('me/role-request', '/v1/me/role-request', { method: 'POST', token, body: JSON.stringify(input) });
+    }
     /** 428 未批准、403 拒绝、410 过期或已领过、429 限速都是正常的轮询结果，不抛错。 */
     async deviceToken(deviceCode) {
         const res = await this.doFetch(`${this.url}/v1/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode }) });

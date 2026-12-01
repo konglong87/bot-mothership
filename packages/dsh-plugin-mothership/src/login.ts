@@ -1,7 +1,7 @@
 import type { MothershipClient } from './mothership.ts'
 import { newInstance } from './store.ts'
 import type { PluginStore } from './store.ts'
-import type { Credentials } from './types.ts'
+import type { Credentials, MemberProfile } from './types.ts'
 
 /**
  * 设备码登录：插件打印一个短码，管理员在母体命令行批准（device approve <短码> --bot … --owner … --role …），
@@ -27,6 +27,8 @@ export interface LoginOptions {
   wantBotId?: string
   /** 名录里的「说明」。 */
   description?: string
+  /** 名录资料（名字、头像、简介、想要的角色）：和 displayName / description 一起发给母体，老母体不认 profile 会忽略。 */
+  profile?: MemberProfile
   client: { name: string; version: string }
   print: (line: string) => void
   /** 测试里换成立刻返回的。 */
@@ -38,7 +40,7 @@ export interface LoginOptions {
 export async function deviceLogin(o: LoginOptions): Promise<Credentials> {
   const now = o.now ?? Date.now
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
-  const start = await o.mothership.deviceStart({ client: o.client, localBotId: o.remoteLocalId ?? o.localBotId, displayName: o.displayName, ...(o.wantBotId ? { wantBotId: o.wantBotId } : {}), ...(o.description ? { description: o.description } : {}) })
+  const start = await o.mothership.deviceStart({ client: o.client, localBotId: o.remoteLocalId ?? o.localBotId, displayName: o.displayName, ...(o.wantBotId ? { wantBotId: o.wantBotId } : {}), ...(o.description ? { description: o.description } : {}), ...(o.profile ? { profile: o.profile } : {}) })
   o.print(`登录码：${start.userCode}（${Math.round(start.expiresIn / 60)} 分钟内有效）`)
   o.print('请让母体管理员在母体所在的机器上批准：')
   o.print(`  device approve ${start.userCode} --bot ${o.wantBotId ?? '<母体 bot id>'} --owner <主人> --role <角色>`)

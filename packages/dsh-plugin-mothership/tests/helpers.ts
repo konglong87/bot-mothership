@@ -42,6 +42,7 @@ export const fastSettings = (over: { [K in keyof Settings]?: Settings[K] extends
   janitor: { ...DEFAULT_SETTINGS.janitor, intervalMs: 3_600_000, ...over.janitor },
   health: { ...DEFAULT_SETTINGS.health, intervalMs: 3_600_000, ...over.health },
   push: { backoffInitialMs: 20, backoffMaxMs: 100, leaseHeldWaitMs: 60, ...over.push },
+  profile: { intervalMs: 3_600_000, ...over.profile },
   credentialPollMs: over.credentialPollMs ?? 40,
   mirrorCheckMs: over.mirrorCheckMs ?? 3_600_000,
   mirrorRetryMs: over.mirrorRetryMs ?? 40
