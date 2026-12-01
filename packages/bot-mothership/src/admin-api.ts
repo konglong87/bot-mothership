@@ -196,7 +196,10 @@ export function createAdminHandler(d: AdminDeps) {
       confirmedAt: m.confirmedAt ?? null,
       supersededBy: m.supersededBy ?? null,
       parentVersion: m.parentVersion ?? null,
-      sha256: m.sha256
+      sha256: m.sha256,
+      summary: m.summary ?? null,
+      /** 链接产物：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
+      link: m.link ?? null
     }
   }
   const ownersMap = async () => new Map((await bots()).map(b => [b.id, b.owner]))
@@ -432,7 +435,7 @@ export function createAdminHandler(d: AdminDeps) {
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       const ref = formatRef(m.workItem, m.type, m.version)
       audit(admin, 'artifact.viewed', { ref, reason })
-      return { ref, format: m.format, content: await d.collab.store.content(m) }
+      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null } // 链接产物没有内联内容（content 是空串），看 link
     }
 
     if (is('GET', 'conversations')) {

@@ -3,6 +3,8 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AuditLog } from './audit.ts'
 import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
+import { checkLink } from './links.ts'
+import type { ArtifactLink } from './links.ts'
 import {
   ARTIFACT_TYPES,
   ArtifactTypeSchema,
@@ -17,13 +19,20 @@ import {
 } from './types.ts'
 import type { ArtifactFormat, ArtifactStatus, ArtifactType, Ctx, Manifest, MrRef } from './types.ts'
 
-const MAX_CONTENT_BYTES = 1024 * 1024
+/** 内联内容（存在母体的）最大 64 KB：大内容请用链接（link）。 */
+export const MAX_CONTENT_BYTES = 64 * 1024
+export const MAX_SUMMARY_CHARS = 500
 
 export interface PutInput {
   project: string
   workItem: string
   type: ArtifactType
-  content: string
+  /** 内联内容（≤ 64 KB）。和 link 二选一。 */
+  content?: string
+  /** 链接：内容在别处，母体只记 url 和登记时间，不会去抓取。review 和 merge 要机器校验，必须内联。 */
+  link?: ArtifactLink
+  /** ≤ 500 字的摘要。 */
+  summary?: string
   format?: ArtifactFormat
   round?: number
   parentVersion?: number
@@ -44,7 +53,7 @@ const defaultFormat = (type: ArtifactType): ArtifactFormat => (type === 'review'
 
 /** 校验内容：review / merge 必须是符合格式的 JSON；mr 必须带 ref；json 格式必须能解析。 */
 function validateContent(type: ArtifactType, format: ArtifactFormat, content: string, ref: MrRef | undefined): void {
-  if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) throw new CollabError('CONTENT_TOO_LARGE', '内容超过 1 MB')
+  if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) throw new CollabError('CONTENT_TOO_LARGE', `内联内容最多 ${MAX_CONTENT_BYTES / 1024} KB，大内容请放在文档里，用 link（链接）登记 / Inline content is limited to ${MAX_CONTENT_BYTES / 1024} KB; for large content register a link instead`)
   if (content.trim() === '') throw new CollabError('EMPTY_CONTENT', '内容不能为空')
   if ((type === 'review' || type === 'merge') && format !== 'json') throw new CollabError('BAD_CONTENT', `${type} 的内容必须是 JSON`)
   if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 产物必须带 ref：{repo, mrId, sourceSha}')
@@ -75,12 +84,14 @@ export class ArtifactStore {
   private readonly audit: AuditLog
   private readonly now: () => Date
   private readonly serviceWriters: Partial<Record<ArtifactType, readonly string[]>>
+  private readonly linkAllowlist: readonly string[]
 
-  constructor(root: string, audit: AuditLog, now: () => Date = () => new Date(), serviceWriters: Partial<Record<ArtifactType, readonly string[]>> = {}) {
+  constructor(root: string, audit: AuditLog, now: () => Date = () => new Date(), serviceWriters: Partial<Record<ArtifactType, readonly string[]>> = {}, linkAllowlist: readonly string[] = []) {
     this.root = root
     this.audit = audit
     this.now = now
     this.serviceWriters = serviceWriters
+    this.linkAllowlist = linkAllowlist
   }
 
   workItemDir(project: string, workItem: string): string {
@@ -136,9 +147,20 @@ export class ArtifactStore {
     await this.checkWriter(ctx, type, input)
     if (!SAFE_ID.test(input.project)) throw new CollabError('BAD_ID', `项目名不合法：${input.project}`)
     if (!SAFE_ID.test(input.workItem)) throw new CollabError('BAD_ID', `工作项编号不合法：${input.workItem}`)
-    const format = input.format ?? defaultFormat(type)
     const ref = input.ref ? MrRefSchema.parse(input.ref) : undefined
-    validateContent(type, format, input.content, ref)
+    if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
+    if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
+    let link: { url: string; title?: string; registeredAt: string } | undefined
+    if (input.link !== undefined) {
+      // review / merge 的内容要机器校验（合并规则要看结论和 SHA），只给链接没法验：必须内联
+      if (type === 'review' || type === 'merge') throw new CollabError('LINK_NOT_ALLOWED', `${type} 要机器校验，必须内联（content），不能只给链接`)
+      if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 产物必须带 ref：{repo, mrId, sourceSha}')
+      if (type !== 'mr' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 产物可以带 ref')
+      link = { ...checkLink(input.link, this.linkAllowlist), registeredAt: this.now().toISOString() }
+    }
+    const format = link ? 'md' : (input.format ?? defaultFormat(type))
+    const content = input.content
+    if (content !== undefined) validateContent(type, format, content, ref)
 
     const existing = await this.findProject(input.workItem)
     if (existing && existing !== input.project) {
@@ -170,15 +192,18 @@ export class ArtifactStore {
         format,
         author: ctx.actor,
         createdAt: this.now().toISOString(),
-        sha256: createHash('sha256').update(input.content, 'utf8').digest('hex'),
+        // 链接产物的 sha256 是链接地址的哈希（母体看不到链接那头的内容）
+        sha256: createHash('sha256').update(content ?? link!.url, 'utf8').digest('hex'),
         ...(parentVersion ? { parentVersion } : {}),
-        ...(ref ? { ref } : {})
+        ...(ref ? { ref } : {}),
+        ...(input.summary ? { summary: input.summary.trim() } : {}),
+        ...(link ? { link } : {})
       }
-      await writeFile(join(vDir, `content.${format}`), input.content, { encoding: 'utf8', flag: 'wx' })
+      if (content !== undefined) await writeFile(join(vDir, `content.${format}`), content, { encoding: 'utf8', flag: 'wx' })
       await writeFileAtomic(join(vDir, 'manifest.json'), `${JSON.stringify(m, null, 2)}\n`)
       return m
     })
-    await this.audit.append('artifact.put', ctx, { ref: formatRef(manifest.workItem, manifest.type, manifest.version), project: manifest.project, round: manifest.round, sha256: manifest.sha256 })
+    await this.audit.append('artifact.put', ctx, { ref: formatRef(manifest.workItem, manifest.type, manifest.version), project: manifest.project, round: manifest.round, sha256: manifest.sha256, ...(manifest.link ? { link: manifest.link.url } : {}) })
     return manifest
   }
 
@@ -210,7 +235,9 @@ export class ArtifactStore {
     return this.find(ref.workItem, ref.type, { version: ref.version })
   }
 
+  /** 内联内容；链接产物没有内联内容，返回空串（链接在 manifest.link 里）。 */
   async content(m: Manifest): Promise<string> {
+    if (m.link) return ''
     const path = join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, `content.${m.format}`)
     return readFile(path, 'utf8')
   }

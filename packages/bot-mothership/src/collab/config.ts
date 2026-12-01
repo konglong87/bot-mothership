@@ -36,7 +36,14 @@ export const ConfigSchema = z.looseObject({
    * 写在这里的类型，bot 和人都不能写（拒绝并记审计），只有名单里的服务（用 `service token create` 发的令牌）能写。
    * 例：{ "review": ["review-gate"] } —— 审核结论只有审核服务一个写入方。
    */
-  serviceWriters: z.partialRecord(ArtifactTypeSchema, SafeIds).default({})
+  serviceWriters: z.partialRecord(ArtifactTypeSchema, SafeIds).default({}),
+  /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */
+  artifacts: z
+    .object({
+      /** 允许的链接域名：空 = 任何 https 链接都行（开源默认）；写了就只认名单里的（`feishu.cn` 精确，`*.feishu.cn` 含所有子域名），防钓鱼。 */
+      linkAllowlist: z.array(z.string().min(1)).default([])
+    })
+    .default(() => ({ linkAllowlist: [] }))
 })
 export type CollabConfig = z.infer<typeof ConfigSchema> & { auditPath: string }
 

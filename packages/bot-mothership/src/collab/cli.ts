@@ -23,8 +23,9 @@ export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层�
 全局参数：--config <文件>  --root <产物目录>  --by <你的名字>
 
 命令（给人用；确认只在这里，不开放给 bot）：
-  artifact put --project <项目> --work-item <工作项> --type <类型> --file <文件|-> [--format md|json] [--round n]
-               [--mr-repo <仓库> --mr-id <编号> --mr-sha <SHA>]   以 --by 的身份写一个新版本（草稿）
+  artifact put --project <项目> --work-item <工作项> --type <类型> (--file <文件|-> | --link <https 链接> [--title <标题>]) [--summary <≤500 字摘要>]
+               [--format md|json] [--round n] [--mr-repo <仓库> --mr-id <编号> --mr-sha <SHA>]
+                                                                  以 --by 的身份写一个新版本（草稿）。内容二选一：--file 内联（≤ 64 KB）或 --link 链接（大内容用这个；review / merge 必须内联）
   artifact get <引用|工作项/类型> [--latest | --latest-confirmed]   读产物（默认：给引用读该版本，否则读最新已确认版本）
   artifact list [--work-item <工作项>] [--type <类型>] [--status draft|confirmed|superseded]
   artifact confirm <引用> --by <人>                                  确认一个草稿（旧的已确认版本变成 superseded）
@@ -74,6 +75,9 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
       'work-item': { type: 'string' },
       type: { type: 'string' },
       file: { type: 'string' },
+      link: { type: 'string' },
+      title: { type: 'string' },
+      summary: { type: 'string' },
       format: { type: 'string' },
       round: { type: 'string' },
       'mr-repo': { type: 'string' },
@@ -114,14 +118,16 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
     if (cmd === 'artifact') {
       if (sub === 'put') {
         const type = ArtifactTypeSchema.parse(need(values.type, '--type'))
-        const file = need(values.file, '--file')
-        const content = file === '-' ? readFileSync(0, 'utf8') : readFileSync(file, 'utf8')
+        if (!values.file === !values.link) throw new CollabError('USAGE', '内容二选一：--file（内联）或 --link（链接）')
+        const content = values.file ? (values.file === '-' ? readFileSync(0, 'utf8') : readFileSync(values.file, 'utf8')) : undefined
         const ref = values['mr-id'] ? { repo: need(values['mr-repo'], '--mr-repo'), mrId: values['mr-id'], sourceSha: need(values['mr-sha'], '--mr-sha') } : undefined
         const m = await c.store.put(ctx, {
           project: need(values.project, '--project'),
           workItem: need(values['work-item'], '--work-item'),
           type,
-          content,
+          ...(content !== undefined ? { content } : {}),
+          ...(values.link ? { link: { url: values.link, ...(values.title ? { title: values.title } : {}) } } : {}),
+          ...(values.summary ? { summary: values.summary } : {}),
           ...(values.format ? { format: values.format as 'md' | 'json' } : {}),
           ...(values.round ? { round: Number(values.round) } : {}),
           ...(ref ? { ref } : {})

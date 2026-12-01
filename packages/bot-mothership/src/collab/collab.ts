@@ -16,7 +16,7 @@ export interface Collab {
 
 export function createCollab(config: CollabConfig, now: () => Date = () => new Date()): Collab {
   const audit = new AuditLog(config.auditPath, now)
-  const store = new ArtifactStore(config.root, audit, now, config.serviceWriters)
+  const store = new ArtifactStore(config.root, audit, now, config.serviceWriters, config.artifacts?.linkAllowlist ?? [])
   return { config, audit, store, handoffs: new HandoffService(store, audit, config, now), now }
 }
 
