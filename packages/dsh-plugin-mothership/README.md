@@ -33,6 +33,9 @@
 
 ## 从零装好（一个成员的步骤）
 
+**最快的装法**（仓库推到 GitHub 之后）：在 DSH「发现」页添加索引 `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json`，或者 `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'`。下面是从源码构建安装的步骤。
+
+
 前提：macOS 或 Linux、Node ≥ 22.19（推荐 24）、pnpm、能访问母体地址。管理员给你**母体地址**和一个**母体 bot id**（例如 `alice-bot`）。
 
 **1. 装 DSH 和 ds-bot**（版本要和团队一致；`<profile>` 是你的 DSH profile 名，没有就起一个，例如 `team`）

@@ -1,0 +1,100 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Mothership plugins",
+    "zh": "母体插件"
+  },
+  "description": {
+    "en": "DSH plugins for bot-mothership: connect your own DS Bot to a team hub, and open the hub admin page from the sidebar.",
+    "zh": "bot-mothership 的 DSH 插件：让自己的 DS Bot 接入团队中枢，以及在侧栏打开中枢的管理后台。"
+  },
+  "metadata": {},
+  "plugins": [
+    {
+      "name": "dsh-plugin-mothership",
+      "title": {
+        "en": "Mothership connector",
+        "zh": "母体连接器"
+      },
+      "description": {
+        "en": "Connects your own DS Bot to the team's mothership: wake-ups for questions and handoffs, notices in the chat, shared team memory and a backup of the bot's own memory.",
+        "zh": "让你自己的 DS Bot 接入团队的母体：问询和交接唤醒 bot、通知放进对话、共享团队记忆、备份 bot 自己的记忆。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1vdGhlcnNoaXAgY29ubmVjdG9yIj4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIzMCIgZmlsbD0iIzFmMjkzNyIvPgogIDxlbGxpcHNlIGN4PSIzMiIgY3k9IjMwIiByeD0iMjAiIHJ5PSI3IiBmaWxsPSIjZTVlN2ViIi8+CiAgPHBhdGggZD0iTTIyIDMwYzAtNyA0LTEyIDEwLTEyczEwIDUgMTAgMTJ6IiBmaWxsPSIjNjBhNWZhIi8+CiAgPGcgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMTggNDRsLTUgOE0zMiA0NnY4TTQ2IDQ0bDUgOCIvPjwvZz4KICA8ZyBmaWxsPSIjZmJiZjI0Ij48Y2lyY2xlIGN4PSIxMyIgY3k9IjUzIiByPSIyLjQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjU1IiByPSIyLjQiLz48Y2lyY2xlIGN4PSI1MSIgY3k9IjUzIiByPSIyLjQiLz48L2c+Cjwvc3ZnPgo=",
+      "author": "konglong87",
+      "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/dsh-plugin-mothership#readme",
+      "repository": {
+        "url": "https://github.com/konglong87/bot-mothership",
+        "directory": "packages/dsh-plugin-mothership"
+      },
+      "metadata": {
+        "keywords": [
+          "dsh-plugin",
+          "deepseek-harness",
+          "dsh",
+          "ds-bot",
+          "mothership",
+          "multi-agent"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796111546,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "0a764107042b805e8a64c87a48df257af5b720ad",
+            "path": "packages/dsh-plugin-mothership"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        }
+      ]
+    },
+    {
+      "name": "dsh-plugin-mothership-admin",
+      "title": {
+        "en": "Mothership Admin",
+        "zh": "母体管理后台"
+      },
+      "description": {
+        "en": "Adds a sidebar entry that opens the configured bot-mothership admin page in a new window, or embedded in the panel.",
+        "zh": "在侧栏加一个入口，打开配置好的母体（bot-mothership）管理后台：新窗口，或嵌在面板里。"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0Ij4KICA8cmVjdCB4PSI2IiB5PSIxMCIgd2lkdGg9IjUyIiBoZWlnaHQ9IjM4IiByeD0iNiIgZmlsbD0iIzI0N2JiZiIvPgogIDxyZWN0IHg9IjEyIiB5PSIxNiIgd2lkdGg9IjQwIiBoZWlnaHQ9IjIyIiByeD0iMyIgZmlsbD0iI2ZmZiIgb3BhY2l0eT0iMC45MiIvPgogIDxwYXRoIGQ9Ik0xOCAzMmw3LTggNiA1IDgtOSA3IDgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzI0N2JiZiIgc3Ryb2tlLXdpZHRoPSIzIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz4KICA8cmVjdCB4PSIyNCIgeT0iNTAiIHdpZHRoPSIxNiIgaGVpZ2h0PSI0IiByeD0iMiIgZmlsbD0iIzI0N2JiZiIvPgo8L3N2Zz4K",
+      "author": "konglong87",
+      "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/dsh-plugin-mothership-admin#readme",
+      "repository": {
+        "url": "https://github.com/konglong87/bot-mothership",
+        "directory": "packages/dsh-plugin-mothership-admin"
+      },
+      "metadata": {
+        "keywords": [
+          "dsh-plugin",
+          "deepseek-harness",
+          "dsh",
+          "ds-bot",
+          "mothership",
+          "admin"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796111546,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "0a764107042b805e8a64c87a48df257af5b720ad",
+            "path": "packages/dsh-plugin-mothership-admin"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        }
+      ]
+    }
+  ]
+}

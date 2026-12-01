@@ -12,6 +12,9 @@ DSH 0.2.1-rc.3（验证过的版本）；母体 `bot-mothership` 0.1.x；Node �
 
 ## 安装
 
+**最快的装法**（仓库推到 GitHub 之后）：在 DSH「发现」页添加索引 `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json`，或者 `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'`。下面是从源码构建安装的步骤。
+
+
 ```bash
 cd packages/dsh-plugin-mothership-admin
 pnpm install && pnpm pack                       # 得到 dsh-plugin-mothership-admin-0.1.0.tgz（没有构建步骤，纯 JavaScript）

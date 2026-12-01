@@ -26,6 +26,15 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 # 管理页面：http://127.0.0.1:18700/admin/
 ```
 
+安装 DSH 插件（任选一种；地址在本仓库推到 GitHub 之后生效，详见 [`market/README.md`](market/README.md)）：
+
+```bash
+# ① 插件市场：在 DSH「发现」页的设置里添加索引 https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json
+# ② 命令行，直接从 GitHub 装
+dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'
+dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
+```
+
 > **状态：试点版本（0.1.0）**。只在本机和内网验证过；包名、npm 发布和正式版本还没有决定，所以各包的 `package.json` 是 `private`。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
@@ -49,6 +58,15 @@ cd packages/bot-mothership
 docker compose up -d     # or: pnpm install && pnpm build && node bin/bot-mothership.js serve
 docker compose exec mothership node bin/bot-mothership.js admin token create --name admin
 # admin page: http://127.0.0.1:18700/admin/
+```
+
+Install the DSH plugins (pick one; the addresses work once this repository is pushed to GitHub, see [`market/README.md`](market/README.md)):
+
+```bash
+# 1) Plugin market: in DSH's Discover page settings add the index https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json
+# 2) Command line, straight from GitHub
+dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'
+dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
 > **Status: pilot version (0.1.0).** Exercised only on a single machine and an internal network; package names, npm publishing and a stable release are undecided, so each package's `package.json` is `private`. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.

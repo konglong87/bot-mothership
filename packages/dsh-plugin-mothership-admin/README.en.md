@@ -12,6 +12,9 @@ DSH 0.2.1-rc.3 (the verified version); `bot-mothership` 0.1.x; Node ≥ 22.19.
 
 ## Install
 
+**Fastest** (once the repository is on GitHub): add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'`. The steps below build and install from source.
+
+
 ```bash
 cd packages/dsh-plugin-mothership-admin
 pnpm install && pnpm pack                       # produces dsh-plugin-mothership-admin-0.1.0.tgz (no build step, plain JavaScript)
