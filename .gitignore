@@ -1,4 +1,4 @@
-node_modules/
+node_modules
 lib/
 !packages/dsh-plugin-mothership/lib/
 *.tgz
