@@ -99,7 +99,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
-> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.2.0，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母体服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.2.1，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母体服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -162,4 +162,4 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. The two DSH plugins are at 0.2.0 and install through the plugin market index or GitHub; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. The two DSH plugins are at 0.2.1 and install through the plugin market index or GitHub; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
