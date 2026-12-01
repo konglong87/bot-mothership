@@ -199,7 +199,9 @@ export function createAdminHandler(d: AdminDeps) {
       sha256: m.sha256,
       summary: m.summary ?? null,
       /** 链接产物：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
-      link: m.link ?? null
+      link: m.link ?? null,
+      /** 有快照：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，正文要「看快照」写理由，记审计）；null = 只有链接 / 内联。 */
+      snapshot: m.snapshot ?? null
     }
   }
   const ownersMap = async () => new Map((await bots()).map(b => [b.id, b.owner]))
@@ -434,8 +436,9 @@ export function createAdminHandler(d: AdminDeps) {
       if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       const ref = formatRef(m.workItem, m.type, m.version)
-      audit(admin, 'artifact.viewed', { ref, reason })
-      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null } // 链接产物没有内联内容（content 是空串），看 link
+      const snapshot = await d.collab.store.snapshotContent(m)
+      audit(admin, 'artifact.viewed', { ref, reason, ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
+      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接产物没有内联内容（content 是空串），看 link
     }
 
     if (is('GET', 'conversations')) {

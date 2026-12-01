@@ -793,6 +793,10 @@ class SqliteMessages implements MessageRepo {
     return this.wrap(() => this.many('SELECT * FROM messages WHERE sender = ? AND created_at >= ? ORDER BY seq DESC LIMIT ?', sender, sinceIso, limit))
   }
 
+  referencedTo(sender: string, recipient: string, ref: string): Promise<boolean> {
+    return this.wrap(() => this.db.prepare("SELECT 1 FROM messages WHERE sender = ? AND recipient = ? AND status != 'withdrawn' AND instr(refs, ?) > 0 LIMIT 1").get(sender, recipient, JSON.stringify(ref)) !== undefined)
+  }
+
   withdrawPendingBySender(sender: string, reason: string): Promise<MessageRecord[]> {
     return this.wrap(() => {
       const rows = this.many("SELECT * FROM messages WHERE sender = ? AND status = 'pending'", sender)

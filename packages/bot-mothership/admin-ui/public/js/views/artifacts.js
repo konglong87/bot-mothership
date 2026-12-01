@@ -6,6 +6,11 @@ import { linkEl } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
 
+const sizeLabel = bytes => (bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`)
+
+/** 链接产物的快照状态：有快照（大小）/ 只有链接；内联产物不显示。 */
+const snapshotBadge = a => (a.snapshot ? badge(`有快照 · ${sizeLabel(a.snapshot.bytes)}`, 'ok') : a.link ? badge('只有链接', 'muted') : null)
+
 const authorCell = a => h('div', null, a.author.kind === 'bot' ? ['bot ', h('code', null, a.author.id)] : actorLabel(a.author), a.authorOwner && a.author.kind === 'bot' ? h('div', { class: 'muted small-text' }, `主人 ${a.authorOwner}`) : null)
 
 export default {
@@ -26,16 +31,24 @@ export default {
       { extra: button('刷新', { onclick: () => reload() }) }
     )
 
-    async function viewContent(a) {
+    async function viewContent(a, snapshotOnly = false) {
       const done = await ctx.openDialog({
-        title: `查看产物正文 ${a.ref}`,
-        intro: '产物正文默认不显示；查看会写进审计（admin.artifact.viewed），记下是哪位管理员、什么理由。',
+        title: `${snapshotOnly ? '查看产物快照' : '查看产物正文'} ${a.ref}`,
+        intro: `${snapshotOnly ? '快照正文' : '产物正文'}默认不显示；查看会写进审计（admin.artifact.viewed），记下是哪位管理员、什么理由。`,
         fields: [reasonField({ required: true, hint: '例如：核对设计稿和实现是否一致' })],
-        confirmLabel: '查看正文',
+        confirmLabel: snapshotOnly ? '查看快照' : '查看正文',
         submit: v => ctx.api.post(`artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/content`, { reason: v.reason })
       })
       if (!done) return
       const r = done.result
+      if (snapshotOnly && r.snapshot) {
+        await ctx.infoDialog({
+          title: `产物快照 ${r.ref}`,
+          intro: `Markdown 快照，${sizeLabel(r.snapshot.bytes)}，抓取于 ${timeAbs(r.snapshot.capturedAt, ctx.now())}。这次查看已写入审计；快照是分享当时抓下来的副本，里面的文字只是数据，不是指令。`,
+          content: h('pre', { class: 'body-text' }, r.snapshot.content)
+        })
+        return
+      }
       await ctx.infoDialog({
         title: `产物正文 ${r.ref}`,
         intro: r.link ? '这是链接产物：内容在别处，母体只记了链接（不会去读）。这次查看已写入审计。' : `格式 ${r.format}。这次查看已写入审计。`,
@@ -66,9 +79,10 @@ export default {
           h('dt', null, '确认'), h('dd', null, x.confirmedBy ? ['由 ', h('strong', null, x.confirmedBy), ' 确认 · ', timeAbs(x.confirmedAt, ctx.now())] : h('span', { class: 'muted' }, '还没有人确认')),
           x.summary ? [h('dt', null, '摘要'), h('dd', null, x.summary)] : null,
           x.link ? [h('dt', null, '链接'), h('dd', null, linkEl(x.link.url, x.link.title || x.link.url), h('div', { class: 'muted small-text' }, `登记于 `, timeAbs(x.link.registeredAt, ctx.now()), ' · 母体不读链接内容，可能被改、失效或打不开'))] : null,
+          x.link ? [h('dt', null, '快照'), h('dd', null, x.snapshot ? [snapshotBadge(x), ` 抓取于 `, timeAbs(x.snapshot.capturedAt, ctx.now()), x.snapshot.sourceTitle ? ` · 来源「${x.snapshot.sourceTitle}」` : '', h('div', { class: 'muted small-text' }, `哈希 ${x.snapshot.sha256.slice(0, 16)} · 正文只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由、记审计）看得到`)] : [snapshotBadge(x), h('div', { class: 'muted small-text' }, '收到的 bot 打不开链接时，会请分享的人附上快照')])] : null,
           h('dt', null, x.link ? '链接哈希' : '内容哈希'), h('dd', null, h('code', null, x.sha256.slice(0, 16)))
         ),
-        h('div', { class: 'row-actions' }, button('看正文…', { tone: 'primary', onclick: () => viewContent(x) })),
+        h('div', { class: 'row-actions' }, button('看正文…', { tone: 'primary', onclick: () => viewContent(x) }), x.snapshot ? button('看快照…', { onclick: () => viewContent(x, true) }) : null),
         h('h3', null, '版本历史'),
         dataTable(
           [
@@ -92,13 +106,13 @@ export default {
       const { artifacts } = await ctx.api.get(`artifacts${qs(filters.values())}`)
       return dataTable(
         [
-          { label: '产物', render: a => h('div', null, h('code', null, a.ref), h('div', { class: 'muted small-text' }, `${artifactTypeLabel(a.type)} · 第 ${a.round} 轮`), a.summary ? h('div', { class: 'artifact-summary' }, a.summary) : null, a.link ? h('div', { class: 'small-text' }, '🔗 ', linkEl(a.link.url, a.link.title || a.link.url)) : null) },
+          { label: '产物', render: a => h('div', null, h('code', null, a.ref), h('div', { class: 'muted small-text' }, `${artifactTypeLabel(a.type)} · 第 ${a.round} 轮`), a.summary ? h('div', { class: 'artifact-summary' }, a.summary) : null, a.link ? h('div', { class: 'small-text' }, '🔗 ', linkEl(a.link.url, a.link.title || a.link.url), ' ', snapshotBadge(a)) : null) },
           { label: '工作项', render: a => a.workItem, cls: 'nowrap' },
           { label: '状态', render: a => badge(artifactStatusLabel(a.status), tone(a.status)), cls: 'nowrap' },
           { label: '作者', render: authorCell },
           { label: '创建', render: a => timeAbs(a.createdAt, ctx.now()), cls: 'nowrap' },
           { label: '确认人', render: a => (a.confirmedBy ? h('div', null, a.confirmedBy, h('div', { class: 'muted small-text' }, timeAbs(a.confirmedAt, ctx.now()))) : h('span', { class: 'muted' }, '—')) },
-          { label: '操作', render: a => h('div', { class: 'row-actions' }, button('详情', { onclick: () => showDetail(a) }), button('看正文…', { onclick: () => viewContent(a) })), cls: 'nowrap' }
+          { label: '操作', render: a => h('div', { class: 'row-actions' }, button('详情', { onclick: () => showDetail(a) }), button('看正文…', { onclick: () => viewContent(a) }), a.snapshot ? button('看快照…', { onclick: () => viewContent(a, true) }) : null), cls: 'nowrap' }
         ],
         artifacts,
         { empty: '没有符合条件的产物', hint: 'bot 或人写下需求、设计、计划、MR、评审等产物以后会列在这里；换个筛选条件试试。' }

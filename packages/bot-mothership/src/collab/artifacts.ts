@@ -21,7 +21,20 @@ import type { ArtifactFormat, ArtifactStatus, ArtifactType, Ctx, Manifest, MrRef
 
 /** 内联内容（存在母体的）最大 64 KB：大内容请用链接（link）。 */
 export const MAX_CONTENT_BYTES = 64 * 1024
+/** 快照（link 的 Markdown 正文副本）单独的上限 256 KB；超过请拆成几份分别分享。 */
+export const MAX_SNAPSHOT_BYTES = 256 * 1024
 export const MAX_SUMMARY_CHARS = 500
+const SNAPSHOT_FILE = 'snapshot.md'
+const MAX_SOURCE_TITLE = 100
+
+/** 快照：读得到文档的人在分享时抓下来的 Markdown。必须和 link（来源）一起给。 */
+export interface SnapshotInput {
+  content: string
+  /** 抓取时间（ISO）；不给 = 母体收到的时间。 */
+  capturedAt?: string
+  sourceTitle?: string
+  format?: 'markdown'
+}
 
 export interface PutInput {
   project: string
@@ -31,6 +44,8 @@ export interface PutInput {
   content?: string
   /** 链接：内容在别处，母体只记 url 和登记时间，不会去抓取。review 和 merge 要机器校验，必须内联。 */
   link?: ArtifactLink
+  /** 快照：和 link 配套的 Markdown 正文副本（≤ 256 KB）。读不到正文就不要给。 */
+  snapshot?: SnapshotInput
   /** ≤ 500 字的摘要。 */
   summary?: string
   format?: ArtifactFormat
@@ -150,6 +165,11 @@ export class ArtifactStore {
     const ref = input.ref ? MrRefSchema.parse(input.ref) : undefined
     if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
+    let snapshot: Manifest['snapshot']
+    if (input.snapshot !== undefined) {
+      if (input.link === undefined) throw new CollabError('BAD_INPUT', '快照要和 link（来源链接）一起给：snapshot 是那个链接内容的 Markdown 副本')
+      snapshot = this.checkSnapshot(input.snapshot)
+    }
     let link: { url: string; title?: string; registeredAt: string } | undefined
     if (input.link !== undefined) {
       // review / merge 的内容要机器校验（合并规则要看结论和 SHA），只给链接没法验：必须内联
@@ -197,14 +217,39 @@ export class ArtifactStore {
         ...(parentVersion ? { parentVersion } : {}),
         ...(ref ? { ref } : {}),
         ...(input.summary ? { summary: input.summary.trim() } : {}),
-        ...(link ? { link } : {})
+        ...(link ? { link } : {}),
+        ...(snapshot ? { snapshot } : {})
       }
       if (content !== undefined) await writeFile(join(vDir, `content.${format}`), content, { encoding: 'utf8', flag: 'wx' })
+      if (input.snapshot) await writeFile(join(vDir, SNAPSHOT_FILE), input.snapshot.content, { encoding: 'utf8', flag: 'wx' })
       await writeFileAtomic(join(vDir, 'manifest.json'), `${JSON.stringify(m, null, 2)}\n`)
       return m
     })
-    await this.audit.append('artifact.put', ctx, { ref: formatRef(manifest.workItem, manifest.type, manifest.version), project: manifest.project, round: manifest.round, sha256: manifest.sha256, ...(manifest.link ? { link: manifest.link.url } : {}) })
+    await this.audit.append('artifact.put', ctx, { ref: formatRef(manifest.workItem, manifest.type, manifest.version), project: manifest.project, round: manifest.round, sha256: manifest.sha256, ...(manifest.link ? { link: manifest.link.url } : {}), ...(manifest.snapshot ? { snapshotSha256: manifest.snapshot.sha256, snapshotBytes: manifest.snapshot.bytes } : {}) })
     return manifest
+  }
+
+  private checkSnapshot(s: SnapshotInput): NonNullable<Manifest['snapshot']> {
+    if (!s || typeof s !== 'object' || typeof s.content !== 'string') throw new CollabError('BAD_INPUT', 'snapshot 要是 { content, capturedAt?, sourceTitle? }，content 是 Markdown 正文')
+    if (s.format !== undefined && s.format !== 'markdown') throw new CollabError('BAD_INPUT', '快照目前只支持 markdown')
+    if (s.content.trim() === '') throw new CollabError('EMPTY_CONTENT', '快照内容不能为空；读不到正文就不要给快照，只给链接，并告诉主人需要导出成 Markdown / PDF 发给你')
+    const bytes = Buffer.byteLength(s.content, 'utf8')
+    if (bytes > MAX_SNAPSHOT_BYTES) throw new CollabError('SNAPSHOT_TOO_LARGE', `快照最多 ${MAX_SNAPSHOT_BYTES / 1024} KB（这份 ${Math.ceil(bytes / 1024)} KB），请拆成几份（例如按章节）分别分享 / A snapshot is limited to ${MAX_SNAPSHOT_BYTES / 1024} KB; split it into several parts (e.g. by chapter) and share them separately`)
+    let capturedAt = this.now().toISOString()
+    if (s.capturedAt !== undefined) {
+      const t = Date.parse(s.capturedAt)
+      if (Number.isNaN(t)) throw new CollabError('BAD_INPUT', 'snapshot.capturedAt 要是 ISO 时间，例如 2026-12-01T08:00:00Z')
+      capturedAt = new Date(t).toISOString()
+    }
+    const title = s.sourceTitle?.trim()
+    if (title !== undefined && ([...title].length > MAX_SOURCE_TITLE || /[\u0000-\u001f\u007f-\u009f]/.test(title))) throw new CollabError('BAD_INPUT', `snapshot.sourceTitle 最多 ${MAX_SOURCE_TITLE} 个字`)
+    return { format: 'markdown', sha256: createHash('sha256').update(s.content, 'utf8').digest('hex'), bytes, capturedAt, ...(title ? { sourceTitle: title } : {}) }
+  }
+
+  /** 快照正文；没有快照返回 undefined。调用方先过读权限（canReadSnapshot）。 */
+  async snapshotContent(m: Manifest): Promise<string | undefined> {
+    if (!m.snapshot) return undefined
+    return readFile(join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, SNAPSHOT_FILE), 'utf8')
   }
 
   /** 配置里列为「只能由服务身份写」的类型：不是名单里的服务一律拒绝并记审计（包括 bot 和人）。 */

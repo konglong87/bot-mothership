@@ -71,6 +71,8 @@ export interface MessageRepo {
   listClaimable(recipient: string, nowIso: string, limit: number, onlyFromAdminOrSystem?: boolean): Promise<MessageRecord[]>
   /** 某个发件人从 sinceIso（含）起发出的消息，从新到旧（限速、群发 / 重复检测用）。 */
   recentBySender(sender: string, sinceIso: string, limit: number): Promise<MessageRecord[]>
+  /** sender 有没有发过一条带这个产物引用（refs 里有它）的消息给 recipient（不含已撤回的）：快照读权限用。 */
+  referencedTo(sender: string, recipient: string, ref: string): Promise<boolean>
   /** 把某个发件人发出的、还没人领取（pending）的消息全部撤回（状态 withdrawn），返回撤回的消息。 */
   withdrawPendingBySender(sender: string, reason: string): Promise<MessageRecord[]>
   listByRecipient(recipient: string, statuses: readonly MessageStatus[], limit: number): Promise<MessageRecord[]>
