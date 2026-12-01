@@ -219,7 +219,7 @@ pnpm typecheck
 pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 ```
 
-目录：`src/`（`index.ts` 插件入口 · `binding.ts` 绑定运行器 · `waker.ts` 唤醒 · `team-memory.ts` / `personal-memory.ts` 记忆 · `dsfiles.ts` Secrets 和能力 · `versions.ts` 取版本号 · `cli.ts` 命令 · `mothership.ts` / `dsbot.ts` 两个 HTTP 客户端 · `store.ts` 状态）、`tests/`（含 `fake-mothership.ts`、`fake-dsbot.ts`）。真实 DSH + 真实母体的验收脚本在母体仓库里的 3 成员验收环境中。
+目录：`src/`（`index.ts` 插件入口 · `binding.ts` 绑定运行器 · `waker.ts` 唤醒 · `texts.ts` 对话里的文字 · `team-memory.ts` / `personal-memory.ts` 记忆 · `dsfiles.ts` Secrets 和能力 · `versions.ts` 取版本号 · `cli.ts` 命令 · `mothership.ts` / `dsbot.ts` 两个 HTTP 客户端 · `store.ts` 状态）、`tests/`（含 `fake-mothership.ts`、`fake-dsbot.ts`）。真实 DSH + 真实母体的验收脚本在母体仓库里的 3 成员验收环境中。
 
 ## 健康上报和紧急停止（管理后台配套）
 
