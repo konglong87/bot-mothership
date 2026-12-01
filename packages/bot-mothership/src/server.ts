@@ -449,6 +449,14 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, await directory.list(bot, { role: p.get('role') ?? undefined, owner: p.get('owner') ?? undefined, q: p.get('q') ?? undefined }))
   }
 
+  /** 门铃对应的消息现在还要不要提醒（插件放进主人对话前问一次）：GET /v1/inbox/status?ids=a,b → { messages: [{ id, status, open }] }。 */
+  async function handleInboxStatus(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean)
+    if (ids.length === 0 || ids.length > 50 || ids.some(id => id.length > 100)) throw new HttpError(400, 'ids 要给 1～50 个消息 id，用逗号隔开')
+    json(res, 200, { messages: await mailbox.statusOf(bot.id, ids) })
+  }
+
   /** 角色清单（给 bot 看，登录后选角色、申请改角色用）。 */
   async function handleRoles(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
@@ -620,6 +628,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/directory') return await handleDirectory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
+        if (url.pathname === '/v1/inbox/status') return await handleInboxStatus(req, res, bot, url)
         if (url.pathname === '/v1/roles') return await handleRoles(req, res)
         if (url.pathname === '/v1/me/settings') return await handleSettings(req, res, bot)
         if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)

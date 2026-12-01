@@ -562,6 +562,22 @@ export class Mailbox {
     return this.envelopes(await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50, this.settings.isDnd(botId)))
   }
 
+  /**
+   * 这些消息（发给 botId 的）还要不要提醒：open = 还没人领取（pending），或领取超时没确认（别人领了但没处理完）。
+   * acked / dead / expired / withdrawn，以及正在被领取处理的，都不用再提醒。别人的、不存在的 id 不出现在返回里。
+   * 插件在「放进主人对话」之前问一次，免得提醒一条已经确认过的消息。
+   */
+  async statusOf(botId: string, ids: readonly string[]): Promise<Array<{ id: string; status: MessageRecord['status']; open: boolean }>> {
+    const nowIso = this.now().toISOString()
+    const out: Array<{ id: string; status: MessageRecord['status']; open: boolean }> = []
+    for (const id of [...new Set(ids)].slice(0, 50)) {
+      const m = await this.store.messages.get(id)
+      if (!m || m.recipient !== `bot:${botId}`) continue
+      out.push({ id: m.id, status: m.status, open: m.status === 'pending' || (m.status === 'claimed' && (m.claimedUntil ?? '') <= nowIso) })
+    }
+    return out
+  }
+
   /** 确认处理完。幂等：重复确认返回 alreadyAcked；只能确认发给自己的，别人的 id 一律当不存在。 */
   async ack(botId: string, ids: string[], ctx: Ctx): Promise<{ acked: string[]; alreadyAcked: string[]; ignored: string[] }> {
     const at = this.now().toISOString()
