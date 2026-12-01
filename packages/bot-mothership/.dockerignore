@@ -1,0 +1,10 @@
+node_modules
+lib
+tests
+examples
+admin-ui/tests
+admin-ui/dev
+admin-ui/screenshots
+dev
+docs
+*.md

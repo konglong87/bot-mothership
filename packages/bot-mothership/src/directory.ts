@@ -1,0 +1,55 @@
+import { CollabError } from './collab/types.ts'
+import { BOT_ROLES } from './model.ts'
+import type { BotRole, BotRow } from './model.ts'
+import type { Registry } from './registry.ts'
+
+export interface DirectoryEntry {
+  id: string
+  /** 没填显示名就用 id。 */
+  displayName: string
+  owner: string
+  role: BotRole
+  trust: BotRow['trust']
+  description: string
+  online: boolean
+  lastSeenAt: string | null
+}
+
+export interface DirectoryFilter {
+  role?: string | undefined
+  owner?: string | undefined
+  /** 在 id、显示名、说明、主人里找（不分大小写）。 */
+  q?: string | undefined
+}
+
+const MAX_RESULTS = 200
+
+/**
+ * 名录：谁在、是谁的、干什么的、在不在线。
+ * 看不到已吊销和令牌已过期的（它们收不到消息，列出来只会误导）。
+ * external（接入方自己的客户端）第一版只看到自己和 hosted bot：内部成员的 bot 和主人名字不对外。
+ */
+export class Directory {
+  private readonly registry: Registry
+
+  constructor(registry: Registry) {
+    this.registry = registry
+  }
+
+  async list(requester: BotRow, filter: DirectoryFilter = {}): Promise<{ bots: DirectoryEntry[] }> {
+    if (filter.role !== undefined && !BOT_ROLES.includes(filter.role as BotRole)) throw new CollabError('BAD_INPUT', `role 应为 ${BOT_ROLES.join(' | ')}`)
+    if (filter.owner !== undefined && (filter.owner.length === 0 || filter.owner.length > 64)) throw new CollabError('BAD_INPUT', 'owner 要是 1～64 个字符')
+    if (filter.q !== undefined && filter.q.length > 100) throw new CollabError('BAD_INPUT', 'q 最多 100 个字符')
+    const q = filter.q?.trim().toLowerCase()
+    const visible = (await this.registry.listUsable()).filter(b => requester.trust !== 'external' || b.id === requester.id || b.trust === 'hosted')
+    const bots: DirectoryEntry[] = []
+    for (const b of visible) {
+      if (filter.role && b.role !== filter.role) continue
+      if (filter.owner && b.owner !== filter.owner) continue
+      if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner].some(v => v.toLowerCase().includes(q))) continue
+      bots.push({ id: b.id, displayName: b.displayName ?? b.id, owner: b.owner, role: b.role, trust: b.trust, description: b.description ?? '', online: await this.registry.isOnline(b), lastSeenAt: b.lastSeenAt })
+      if (bots.length >= MAX_RESULTS) break
+    }
+    return { bots }
+  }
+}

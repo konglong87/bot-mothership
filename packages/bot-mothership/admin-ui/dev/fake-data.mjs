@@ -1,0 +1,259 @@
+/**
+ * 假管理接口用的示例数据（按 API.md 的形状）：6 个 bot、一批消息、交接、死信、熔断、
+ * 设备码登录申请、团队记忆提议和条目、审计。时间都相对 `nowMs`，每次启动都是「刚刚发生的」。
+ */
+
+const MIN = 60_000
+const HOUR = 60 * MIN
+
+export function buildSampleState(nowMs) {
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const ahead = ms => new Date(nowMs + ms).toISOString()
+
+  // ---------- bot ----------
+  const bots = [
+    {
+      id: 'li-dev', displayName: '李雷的开发 bot', description: '写代码、提 MR', owner: 'lilei', role: 'dev', trust: 'local',
+      status: 'active', lastSeenAt: at(20_000), createdAt: at(9 * 24 * HOUR), expiresAt: null,
+      lease: { instance: 'mac-lilei', acquiredAt: at(2 * HOUR), expiresAt: ahead(40_000) },
+      client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
+      health: { reportedAt: at(2 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 5, failures1h: 0, usage: { tokens1h: 48200 } }
+    },
+    {
+      id: 'zhang-design', displayName: '张三的设计 bot', description: '出设计稿和切图说明', owner: 'zhangsan', role: 'design', trust: 'local',
+      status: 'active', lastSeenAt: at(45_000), createdAt: at(8 * 24 * HOUR), expiresAt: null,
+      lease: { instance: 'mac-zhangsan', acquiredAt: at(5 * HOUR), expiresAt: ahead(30_000) },
+      client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
+      health: { reportedAt: at(3 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 9, failures1h: 3 }
+    },
+    {
+      id: 'wang-req', displayName: '王五的需求 bot', description: '', owner: 'wangwu', role: 'requirement', trust: 'local',
+      status: 'active', lastSeenAt: at(3 * HOUR), createdAt: at(6 * 24 * HOUR), expiresAt: null,
+      lease: null,
+      client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
+      health: { reportedAt: at(3 * HOUR), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'error', wakeups1h: 0, failures1h: 0 }
+    },
+    {
+      id: 'review-1', displayName: '托管评审 bot', description: '关键链路上的评审，跑在我们的服务器上', owner: 'lilei', role: 'review', trust: 'hosted',
+      status: 'active', lastSeenAt: at(10_000), createdAt: at(12 * 24 * HOUR), expiresAt: null,
+      lease: { instance: 'hosted-1', acquiredAt: at(20 * HOUR), expiresAt: ahead(50_000) },
+      client: { name: 'bridge', version: '0.0.1' },
+      health: null
+    },
+    {
+      id: 'partner-x', displayName: '合作方的开发 bot', description: '外部接入方', owner: 'acme', role: 'dev', trust: 'external',
+      status: 'active', lastSeenAt: at(26 * HOUR), createdAt: at(10 * 24 * HOUR), expiresAt: ahead(20 * 24 * HOUR),
+      lease: null,
+      client: { name: 'acme-client', version: '2.3.0' },
+      health: null
+    },
+    {
+      id: 'li-assistant', displayName: '李雷的个人助手', description: '', owner: 'lilei', role: 'assistant', trust: 'local',
+      status: 'disabled', lastSeenAt: at(30 * HOUR), createdAt: at(7 * 24 * HOUR), expiresAt: null,
+      lease: null,
+      client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
+      health: { reportedAt: at(31 * HOUR), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 0, failures1h: 0 }
+    },
+    {
+      id: 'old-test', displayName: '', description: '测试用，已作废', owner: 'lilei', role: 'dev', trust: 'local',
+      status: 'revoked', lastSeenAt: at(5 * 24 * HOUR), createdAt: at(11 * 24 * HOUR), expiresAt: null,
+      lease: null,
+      client: null,
+      health: null
+    }
+  ]
+
+  // ---------- 消息 ----------
+  // [发件人, 收件人, 种类, 工作项, 跳数, 状态, 投递次数, 几分钟前创建, 正文, lastError, 回复的是第几行（从 0 数）]
+  const rows = [
+    ['wang-req', 'zhang-design', 'handoff', 'REQ-0008', 1, 'acked', 1, 300, '需求「SpO2 提醒阈值可配置」已确认，请出设计稿。输入：REQ-0008/requirement@v2', null, null],
+    ['zhang-design', 'wang-req', 'ask', 'REQ-0008', 2, 'acked', 1, 280, '阈值的默认值是多少？有没有上下限？', null, null],
+    ['wang-req', 'zhang-design', 'answer', 'REQ-0008', 3, 'acked', 1, 270, '默认 90%，可调范围 85%–95%，见需求第 3 节。', null, 1],
+    ['zhang-design', 'li-dev', 'handoff', 'REQ-0008', 4, 'acked', 1, 200, '设计稿已出：REQ-0008/design@v1。请按稿实现，注意移动端。', null, null],
+    ['li-dev', 'review-1', 'handoff', 'REQ-0008', 5, 'claimed', 2, 35, '代码已提交 MR !140，请评审。', null, null],
+    ['li-dev', 'zhang-design', 'ask', 'REQ-0008', 5, 'pending', 0, 12, '设计稿里的空状态图缺一张，能补吗？', null, null],
+    ['review-1', 'li-dev', 'notify', 'REQ-0008', 6, 'acked', 1, 8, '评审通过：MR !140 无阻塞意见。', null, null],
+    ['wang-req', 'li-dev', 'handoff', 'BUG-3454', 1, 'acked', 1, 150, 'IHHY-3454：登录后偶发白屏，请排查。', null, null],
+    ['li-dev', 'wang-req', 'ask', 'BUG-3454', 2, 'dead', 5, 140, '白屏只在 iOS 上出现吗？', '收件人 5 次领取都没有确认（处理超时）', null],
+    ['zhang-design', 'li-dev', 'notify', 'REQ-0009', 1, 'acked', 1, 95, '新的图标规范已放进共享目录。', null, null],
+    ['li-dev', 'zhang-design', 'notify', 'REQ-0009', 2, 'acked', 1, 90, '收到。', null, null],
+    ['zhang-design', 'li-dev', 'notify', 'REQ-0009', 3, 'acked', 1, 88, '好的，有问题再说。', null, null],
+    ['li-dev', 'zhang-design', 'notify', 'REQ-0009', 4, 'acked', 1, 85, '了解。', null, null],
+    ['zhang-design', 'li-dev', 'notify', 'REQ-0009', 5, 'dead', 5, 83, '谢谢。', '来回消息过多，熔断后无人处理', null],
+    ['partner-x', 'li-dev', 'ask', null, 1, 'expired', 0, 3 * 24 * 60, '你们的开放接口什么时候支持分页？（外部询问，无人认领）', null, null],
+    ['li-dev', 'review-1', 'handoff', 'REQ-0009', 1, 'acked', 1, 60, '图标替换的 MR !139 请评审。', null, null],
+    ['review-1', 'li-dev', 'answer', 'REQ-0009', 2, 'acked', 1, 52, '有一处命名建议，见 MR 评论，不阻塞。', null, 15],
+    ['wang-req', 'zhang-design', 'handoff', 'REQ-0010', 1, 'pending', 0, 5, '<img src=x onerror=alert(1)> 新需求：报告页改版（正文里的标签只当文字显示）', null, null],
+    ['li-dev', 'wang-req', 'notify', 'BUG-3454', 3, 'acked', 1, 130, '已定位：iOS 15 的一个渲染问题，修复中。', null, null],
+    ['li-dev', 'review-1', 'handoff', 'BUG-3454', 4, 'acked', 1, 20, 'MR !141 修复白屏，请评审。', null, null]
+  ]
+  const ordered = rows.map((r, i) => ({ r, i })).sort((a, b) => b.r[7] - a.r[7] || a.i - b.i)
+  const idOfRow = new Map(ordered.map(({ i }, idx) => [i, `M-${String(idx + 1).padStart(4, '0')}`]))
+  const messages = ordered.map(({ r, i }, idx) => {
+    const [sender, recipient, kind, workItem, hop, status, attempts, ageMin, body, lastError, replyToRow] = r
+    return {
+      id: idOfRow.get(i),
+      seq: idx + 1,
+      sender, recipient, kind, workItem, hop, status, attempts,
+      createdAt: at(ageMin * MIN),
+      deliveredAt: status === 'pending' || status === 'expired' ? null : at((ageMin - 1) * MIN),
+      ackedAt: status === 'acked' ? at(Math.max(ageMin - 2, 0) * MIN) : null,
+      deadAt: status === 'dead' ? at(Math.max(ageMin - 10, 0) * MIN) : null,
+      lastError,
+      replyTo: replyToRow === null ? null : idOfRow.get(replyToRow),
+      body,
+      refs: body.match(/REQ-\d+\/\w+@v\d+/g) ?? []
+    }
+  })
+
+  // ---------- 交接 ----------
+  const human = { kind: 'person', id: 'lilei' }
+  const botActor = id => ({ kind: 'bot', id })
+  const handoffs = [
+    {
+      id: 'H-0001', project: 'pilot', workItem: 'REQ-0008', trigger: 'instant', createdAt: at(300 * MIN), createdBy: human,
+      assignee: { kind: 'bot', id: 'zhang-design', role: 'design' }, round: 1, state: 'done', updatedAt: at(200 * MIN),
+      history: [
+        { from: null, to: 'new', by: human, reason: '需求确认，发起设计', at: at(300 * MIN), artifactRefs: [] },
+        { from: 'new', to: 'routed', by: botActor('zhang-design'), reason: '路由到设计', at: at(299 * MIN), artifactRefs: [] },
+        { from: 'routed', to: 'in_progress', by: botActor('zhang-design'), reason: '开始做稿', at: at(290 * MIN), artifactRefs: [] },
+        { from: 'in_progress', to: 'done', by: botActor('zhang-design'), reason: '设计稿 v1 已出', at: at(200 * MIN), artifactRefs: ['REQ-0008/design@v1'] }
+      ]
+    },
+    {
+      id: 'H-0002', project: 'pilot', workItem: 'REQ-0008', trigger: 'instant', createdAt: at(200 * MIN), createdBy: botActor('zhang-design'),
+      assignee: { kind: 'bot', id: 'li-dev', role: 'dev' }, round: 1, mr: '!140', state: 'needs_review', updatedAt: at(35 * MIN),
+      history: [
+        { from: null, to: 'new', by: botActor('zhang-design'), reason: '设计完成，交给开发', at: at(200 * MIN), artifactRefs: ['REQ-0008/design@v1'] },
+        { from: 'new', to: 'routed', by: botActor('li-dev'), reason: '路由到开发', at: at(199 * MIN), artifactRefs: [] },
+        { from: 'routed', to: 'in_progress', by: botActor('li-dev'), reason: '开始实现', at: at(190 * MIN), artifactRefs: [] },
+        { from: 'in_progress', to: 'needs_review', by: botActor('li-dev'), reason: 'MR !140 已提交', at: at(35 * MIN), artifactRefs: [] }
+      ]
+    },
+    {
+      id: 'H-0003', project: 'pilot', workItem: 'BUG-3454', trigger: 'template', createdAt: at(150 * MIN), createdBy: botActor('wang-req'),
+      assignee: { kind: 'bot', id: 'li-dev', role: 'dev' }, round: 1, mr: '!141', state: 'in_review', updatedAt: at(18 * MIN),
+      history: [
+        { from: null, to: 'new', by: botActor('wang-req'), reason: 'Bug 触发修复', at: at(150 * MIN), artifactRefs: [] },
+        { from: 'new', to: 'routed', by: botActor('li-dev'), reason: '路由到开发', at: at(149 * MIN), artifactRefs: [] },
+        { from: 'routed', to: 'in_progress', by: botActor('li-dev'), reason: '开始排查', at: at(140 * MIN), artifactRefs: [] },
+        { from: 'in_progress', to: 'needs_review', by: botActor('li-dev'), reason: 'MR !141', at: at(20 * MIN), artifactRefs: [] },
+        { from: 'needs_review', to: 'in_review', by: botActor('review-1'), reason: '开始评审', at: at(18 * MIN), artifactRefs: [] }
+      ]
+    },
+    {
+      id: 'H-0004', project: 'pilot', workItem: 'REQ-0009', trigger: 'instant', createdAt: at(100 * MIN), createdBy: human,
+      assignee: { kind: 'bot', id: 'li-dev', role: 'dev' }, round: 1, state: 'blocked', updatedAt: at(80 * MIN),
+      history: [
+        { from: null, to: 'new', by: human, reason: '图标替换', at: at(100 * MIN), artifactRefs: [] },
+        { from: 'new', to: 'routed', by: botActor('li-dev'), reason: '路由到开发', at: at(99 * MIN), artifactRefs: [] },
+        { from: 'routed', to: 'in_progress', by: botActor('li-dev'), reason: '开始', at: at(95 * MIN), artifactRefs: [] },
+        { from: 'in_progress', to: 'blocked', by: botActor('li-dev'), reason: '等设计给新的图标规范', at: at(80 * MIN), artifactRefs: [] }
+      ]
+    }
+  ]
+
+  // ---------- 熔断 ----------
+  const breakers = [
+    { id: 'li-dev~zhang-design~REQ-0009', pairKey: 'li-dev|zhang-design', workItem: 'REQ-0009', openedAt: at(83 * MIN) }
+  ]
+
+  // ---------- 设备码登录 ----------
+  const devices = [
+    {
+      userCode: 'KQ7M-2XPD', clientName: 'dsh-mothership-plugin', clientVersion: '0.1.0', localBotId: 'wang-dev', displayName: '王五的开发 bot',
+      description: '写代码', wantBotId: 'wang-dev', remote: '127.0.0.1', createdAt: at(2 * MIN), expiresAt: ahead(58 * MIN),
+      status: 'pending', decidedBy: null, decidedAt: null, botId: null
+    },
+    {
+      userCode: 'H4TN-9ZCA', clientName: 'dsh-mothership-plugin', clientVersion: '0.1.0', localBotId: 'li-dev', displayName: '李雷的开发 bot',
+      description: '换了台电脑，重新登录', wantBotId: 'li-dev', remote: '127.0.0.1', createdAt: at(5 * MIN), expiresAt: ahead(55 * MIN),
+      status: 'pending', decidedBy: null, decidedAt: null, botId: null
+    },
+    {
+      userCode: 'RB3C-77QE', clientName: 'dsh-mothership-plugin', clientVersion: '0.1.0', localBotId: 'unknown-bot', displayName: '不认识的 bot',
+      description: '', wantBotId: null, remote: '127.0.0.1', createdAt: at(3 * HOUR), expiresAt: at(3 * HOUR - 10 * MIN),
+      status: 'denied', decidedBy: 'lilei', decidedAt: at(3 * HOUR - 2 * MIN), botId: null
+    },
+    {
+      userCode: 'XW2F-A9KL', clientName: 'dsh-mothership-plugin', clientVersion: '0.1.0', localBotId: 'zhang-design', displayName: '张三的设计 bot',
+      description: '出设计稿和切图说明', wantBotId: 'zhang-design', remote: '127.0.0.1', createdAt: at(8 * 24 * HOUR), expiresAt: at(8 * 24 * HOUR - 10 * MIN),
+      status: 'approved', decidedBy: 'lilei', decidedAt: at(8 * 24 * HOUR - 1 * MIN), botId: 'zhang-design'
+    }
+  ]
+
+  // ---------- 团队记忆 ----------
+  const entries = [
+    { seq: 1, op: 'add', key: 'TM-1', topic: '提交规范', text: '提交信息用中文，第一行不超过 72 个字，说明改了什么、为什么。', by: 'person:lilei', approvedBy: 'lilei', at: at(8 * 24 * HOUR), proposalId: 'TMP-a1', via: 'li-dev' },
+    { seq: 2, op: 'add', key: 'TM-2', topic: '设计稿命名', text: '设计稿按「工作项-页面-版本」命名，例如 REQ-0008-设置页-v1。', by: 'bot:zhang-design', approvedBy: 'lilei', at: at(6 * 24 * HOUR), proposalId: 'TMP-a2', via: 'zhang-design' },
+    { seq: 3, op: 'add', key: 'TM-3', topic: '评审标准', text: '评审只看正确性和安全，风格问题记在评论里，不阻塞。', by: 'person:lilei', approvedBy: 'lilei', at: at(5 * 24 * HOUR), proposalId: 'TMP-a3', via: 'review-1' },
+    { seq: 4, op: 'add', key: 'TM-4', topic: '临时约定', text: '本周五之前所有 MR 先发给李雷看。', by: 'bot:li-dev', approvedBy: 'lilei', at: at(4 * 24 * HOUR), proposalId: 'TMP-a4', via: 'li-dev' },
+    { seq: 5, op: 'replace', key: 'TM-3', topic: '评审标准', text: '评审只看正确性、安全和测试；风格问题记在评论里，不阻塞合并。', by: 'bot:review-1', approvedBy: 'lilei', at: at(2 * 24 * HOUR), proposalId: 'TMP-a5', via: 'review-1' },
+    { seq: 6, op: 'remove', key: 'TM-4', topic: '临时约定', text: '', by: 'bot:li-dev', approvedBy: 'lilei', at: at(1 * 24 * HOUR), proposalId: 'TMP-a6', via: 'li-dev' }
+  ]
+  const proposal = (id, op, key, topic, text, by, via, status, createdAt, extra = {}) => ({
+    id, space: 'team', op, key, topic, text, by, sourceKind: by.startsWith('person:') ? 'person' : 'bot', via, status,
+    reason: null, createdAt, decidedBy: null, decidedAt: null, seq: null, ...extra
+  })
+  const proposals = [
+    proposal('TMP-b1', 'add', null, '发版前检查', '发版前先跑一遍验收脚本，并在群里说一声。', 'bot:li-dev', 'li-dev', 'pending', at(40 * MIN)),
+    proposal('TMP-b2', 'replace', 'TM-2', '设计稿命名', '设计稿按「工作项-页面-版本-日期」命名，例如 REQ-0008-设置页-v1-1201。', 'bot:zhang-design', 'zhang-design', 'pending', at(25 * MIN)),
+    proposal('TMP-b3', 'remove', 'TM-1', '提交规范', '', 'bot:li-dev', 'li-dev', 'pending', at(10 * MIN)),
+    proposal('TMP-b4', 'add', null, '联调环境', null, 'bot:zhang-design', 'zhang-design', 'rejected', at(6 * HOUR), { reason: 'LOOKS_SECRET', decidedBy: 'mothership', decidedAt: at(6 * HOUR) }),
+    proposal('TMP-a6', 'remove', 'TM-4', '临时约定', '', 'bot:li-dev', 'li-dev', 'applied', at(1 * 24 * HOUR + HOUR), { decidedBy: 'lilei', decidedAt: at(1 * 24 * HOUR), seq: 6 })
+  ]
+
+  // ---------- 审计（从旧到新） ----------
+  const audit = []
+  const push = (ago, kind, actor, data = {}) => audit.push({ at: at(ago), kind, actor, ...data })
+  push(9 * 24 * HOUR, 'bot.register', { kind: 'person', id: 'lilei' }, { botId: 'li-dev', owner: 'lilei', role: 'dev', trust: 'local' })
+  push(8 * 24 * HOUR, 'device.approve', { kind: 'person', id: 'lilei' }, { userCode: 'XW2F-A9KL', botId: 'zhang-design' })
+  push(3 * HOUR, 'device.start', { kind: 'bot', id: '-' }, { userCode: 'RB3C-77QE', localBotId: 'unknown-bot' })
+  push(3 * HOUR - 2 * MIN, 'device.deny', { kind: 'person', id: 'lilei' }, { userCode: 'RB3C-77QE' })
+  for (const m of messages) {
+    push((nowMs - Date.parse(m.createdAt)), 'message.send', { kind: 'bot', id: m.sender }, { id: m.id, to: m.recipient, msgKind: m.kind, workItem: m.workItem })
+    if (m.status === 'dead') push(nowMs - Date.parse(m.deadAt), 'message.dead', { kind: 'bot', id: '-' }, { id: m.id, attempts: m.attempts })
+  }
+  push(83 * MIN, 'breaker.open', { kind: 'bot', id: '-' }, { pairKey: 'li-dev|zhang-design', workItem: 'REQ-0009' })
+  push(40 * MIN, 'memory.propose', { kind: 'bot', id: 'li-dev' }, { proposalId: 'TMP-b1', op: 'add', chars: 22 })
+  push(6 * HOUR, 'memory.reject', { kind: 'bot', id: 'zhang-design' }, { proposalId: 'TMP-b4', reason: 'LOOKS_SECRET' })
+  push(2 * MIN, 'device.start', { kind: 'bot', id: '-' }, { userCode: 'KQ7M-2XPD', localBotId: 'wang-dev' })
+  push(5 * MIN, 'device.start', { kind: 'bot', id: '-' }, { userCode: 'H4TN-9ZCA', localBotId: 'li-dev' })
+  audit.sort((a, b) => a.at.localeCompare(b.at))
+
+  // ---------- 产物 ----------
+  const art = (workItem, type, version, status, author, ago, content, extra = {}) => ({
+    ref: `${workItem}/${type}@v${version}`, project: 'pilot', workItem, type, version, round: 1, status, format: type === 'review' ? 'json' : 'md',
+    author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null,
+    sha256: `${workItem}${type}${version}`.padEnd(64, 'a').slice(0, 64).replace(/[^0-9a-f]/g, 'b'), content, ...extra
+  })
+  const artifacts = [
+    art('REQ-0008', 'requirement', 1, 'superseded', { kind: 'bot', id: 'wang-req' }, 330, '# 需求 v1\nSpO2 提醒阈值可配置。', { confirmedBy: 'lilei', confirmedAt: at(325 * MIN), supersededBy: 2 }),
+    art('REQ-0008', 'requirement', 2, 'confirmed', { kind: 'bot', id: 'wang-req' }, 310, '# 需求 v2\n默认 90%，可调范围 85%–95%。', { confirmedBy: 'lilei', confirmedAt: at(305 * MIN) }),
+    art('REQ-0008', 'design', 1, 'confirmed', { kind: 'bot', id: 'zhang-design' }, 210, '# 设计稿 v1\n设置页：阈值滑块 + 保存按钮。', { confirmedBy: 'lilei', confirmedAt: at(200 * MIN) }),
+    art('REQ-0008', 'mr', 1, 'draft', { kind: 'bot', id: 'li-dev' }, 36, '# MR !140\n实现阈值可配置。'),
+    art('REQ-0008', 'review', 1, 'confirmed', { kind: 'bot', id: 'review-1' }, 8, JSON.stringify({ mr: '!140', sourceSha: 'abcdef1234567', verdict: 'pass', findings: [], summary: '无阻塞意见' }, null, 2), { confirmedBy: 'lilei', confirmedAt: at(6 * MIN) }),
+    art('BUG-3454', 'plan', 1, 'draft', { kind: 'person', id: 'lilei' }, 140, '# 排查计划\n先复现 iOS 15 白屏。')
+  ]
+
+  // ---------- 上线历史（每个 bot 的连接段，从旧到新；to 为 null = 还连着） ----------
+  const presence = {
+    'li-dev': [
+      { instance: 'mac-lilei', from: at(26 * HOUR), to: at(18 * HOUR), endReason: 'closed' },
+      { instance: 'mac-lilei', from: at(9 * HOUR), to: at(8 * HOUR + 20 * MIN), endReason: 'mothership-restart' },
+      { instance: 'mac-lilei', from: at(2 * HOUR), to: null, endReason: null }
+    ],
+    'zhang-design': [
+      { instance: 'mac-zhangsan', from: at(30 * HOUR), to: at(12 * HOUR), endReason: 'closed' },
+      { instance: 'mac-zhangsan', from: at(5 * HOUR), to: null, endReason: null }
+    ],
+    'wang-req': [{ instance: 'mac-wangwu', from: at(8 * HOUR), to: at(3 * HOUR), endReason: 'closed' }],
+    'review-1': [{ instance: 'hosted-1', from: at(20 * HOUR), to: null, endReason: null }],
+    'partner-x': [{ instance: 'acme-1', from: at(28 * HOUR), to: at(26 * HOUR), endReason: 'revoked-or-disabled' }]
+  }
+
+  return {
+    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence,
+    kill: { global: null, owners: [], bots: [] }
+  }
+}

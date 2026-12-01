@@ -1,0 +1,199 @@
+import type { PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+
+/**
+ * 存储接口：母体的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
+ * 先有 SQLite 实现（store/sqlite.ts）；以后换 MySQL，只需要再写一个实现，并跑通同一套契约测试（tests/store-contract.ts）。
+ *
+ * 约定：
+ * - 所有方法都是异步的（MySQL 驱动是异步的，接口一开始就按异步定）。
+ * - 需要「先检查再写」的业务（发消息、领取、拿租约）必须放在 `transaction` 里；事务里只能用传进来的 `tx`，不能用外面的仓库
+ *   （SQLite 是单连接，事务里再调外面的仓库会死锁）。事务函数里不要做慢的事（网络、模型），也不要在里面写审计 / 发通知，等提交后再做。
+ * - 事务函数抛异常 = 回滚。想「提交了再报错」（例如熔断要保存下来再拒绝这条消息），就返回结果，提交后在外面抛。
+ * - 时间都是 ISO 字符串（UTC），可以直接按字符串比较；毫秒时间戳只出现在租约上。
+ */
+
+/** 唯一键冲突（幂等键重复、bot id 重复）。服务层据此返回「已经有了」，而不是报内部错误。 */
+export class StoreConflictError extends Error {
+  readonly what: string
+  constructor(what: string) {
+    super(`存储唯一键冲突：${what}`)
+    this.name = 'StoreConflictError'
+    this.what = what
+  }
+}
+
+export interface BotRepo {
+  /** 新增；id 或令牌哈希重复 → StoreConflictError。 */
+  insert(bot: BotRow, tokenHash: string): Promise<void>
+  get(id: string): Promise<BotRow | undefined>
+  getByTokenHash(tokenHash: string): Promise<BotRow | undefined>
+  /** 宽限期里的旧令牌（已经换发了新令牌，但旧的在 valid_until 之前还认）。过了期限查不到。 */
+  getByRetiredTokenHash(tokenHash: string, nowIso: string): Promise<BotRow | undefined>
+  /**
+   * 换令牌：写入新哈希和新的过期时间。给了 expectedHash 就只在当前令牌正是它时才换（两个并发的续期只有一个成功，返回 false）；
+   * retireOldUntil 非空 = 旧令牌在这个时间之前还认（只留一个宽限令牌，更早的宽限令牌一并作废）；为 null = 旧令牌（和任何宽限令牌）立即作废。
+   * bot 不存在也返回 false。
+   */
+  replaceToken(id: string, newHash: string, opts: { expectedHash?: string; retireOldUntil: string | null; expiresAt: string | null; nowIso: string }): Promise<boolean>
+  list(): Promise<BotRow[]>
+  revoke(id: string, at: string): Promise<void>
+  /** 管理员停用 / 启用（disabledAt 为 null = 启用）。 */
+  setDisabled(id: string, at: string | null): Promise<void>
+  /** 记最后在线时间；给了 client 就同时记下客户端名、版本和协商出的协议版本。 */
+  touch(id: string, at: string, client?: { name: string; version?: string; protocolVersion?: string }): Promise<void>
+}
+
+export interface LeaseRepo {
+  get(botId: string): Promise<LeaseRow | undefined>
+  /** 写入（覆盖）。「能不能拿」的判断在服务层，放在事务里做。 */
+  put(lease: LeaseRow): Promise<void>
+  /** 给了 instance 就只删这个实例的；不给就强制删。返回有没有删到。 */
+  delete(botId: string, instance?: string): Promise<boolean>
+}
+
+export interface MessageRepo {
+  /** 新增，分配 seq；(sender, idempotencyKey) 重复 → StoreConflictError。 */
+  insert(message: NewMessage): Promise<MessageRecord>
+  get(id: string): Promise<MessageRecord | undefined>
+  findByIdempotencyKey(sender: string, key: string): Promise<MessageRecord | undefined>
+  /** 只改给出的字段。 */
+  update(id: string, patch: Partial<Omit<MessageRecord, 'seq' | 'id'>>): Promise<void>
+
+  /**
+   * 现在可以领取的消息，按 seq：pending 且 availableAt ≤ now，或者 claimed 但 claimedUntil ≤ now（上一个领取者超时了）。
+   * 在事务里调用；多写入方的数据库（MySQL）实现要在这里加行锁（FOR UPDATE SKIP LOCKED），这样两个领取者不会拿到同一条。
+   */
+  listClaimable(recipient: string, nowIso: string, limit: number): Promise<MessageRecord[]>
+  listByRecipient(recipient: string, statuses: readonly MessageStatus[], limit: number): Promise<MessageRecord[]>
+  listByStatus(status: MessageStatus, limit: number): Promise<MessageRecord[]>
+  /** 没人领取、该重发门铃的：pending，availableAt ≤ now，nextRingAt ≤ now。 */
+  listDueForRing(nowIso: string, limit: number): Promise<MessageRecord[]>
+  /** 领取后超时没确认、而且已经领取了 minAttempts 次以上的：claimed，claimedUntil ≤ now，attempts ≥ minAttempts。后台据此转死信（不用等收件人再来拉）。 */
+  listClaimTimedOut(nowIso: string, minAttempts: number, limit: number): Promise<MessageRecord[]>
+  /** 问询到期没回答的：kind=ask，deadline ≤ now，没有被回答，状态是 pending / claimed / acked。 */
+  listAsksPastDeadline(nowIso: string): Promise<MessageRecord[]>
+  /** 没人领取、超过保留期的：pending，expiresAt ≤ now（问询另有自己的 deadline）。 */
+  listUnclaimedPastRetention(nowIso: string, limit: number): Promise<MessageRecord[]>
+  countByStatus(): Promise<Record<MessageStatus, number>>
+  /** 管理后台查消息：按 seq 从新到旧，筛选条件都可选；bot 匹配发件人或收件人（bot:<id>）。 */
+  search(filter: MessageSearch): Promise<MessageRecord[]>
+
+  /** 这一对 bot 在这个工作项键下已有几条消息（熔断用）。 */
+  countPair(pairKey: string, wiKey: string): Promise<number>
+  /** 重置熔断：把这一对在该工作项键下的旧消息改到新键，之后重新计数（旧消息保留）。 */
+  rekeyPair(pairKey: string, wiKey: string, newWiKey: string): Promise<void>
+  getBreaker(pairKey: string, wiKey: string): Promise<BreakerRow | undefined>
+  openBreaker(row: BreakerRow): Promise<void>
+  listBreakers(): Promise<BreakerRow[]>
+  deleteBreaker(pairKey: string, wiKey: string): Promise<boolean>
+}
+
+export interface JournalRepo {
+  /** 返回 false 表示这一行已经有了（幂等）。 */
+  insert(row: { botId: string; rowId: string; rowTime: string | null; op: string; file: string | null; rowJson: string; receivedAt: string }): Promise<boolean>
+  since(botId: string, seq: number, limit: number): Promise<Array<{ seq: number; row: JournalRow }>>
+  count(botId: string): Promise<number>
+}
+
+export interface DeviceRepo {
+  /** userCode 或设备码哈希重复 → StoreConflictError。 */
+  insert(row: DeviceRequestRow): Promise<void>
+  getByDeviceCodeHash(hash: string): Promise<DeviceRequestRow | undefined>
+  getByUserCode(userCode: string): Promise<DeviceRequestRow | undefined>
+  /** 按创建时间，新的在后。 */
+  list(statuses: readonly DeviceStatus[], limit: number): Promise<DeviceRequestRow[]>
+  /** 只改给出的字段。 */
+  update(id: string, patch: Partial<Omit<DeviceRequestRow, 'id'>>): Promise<void>
+  /** 还没批准也没过期的请求数（限制同时挂着的请求总数用）。 */
+  countOpen(nowIso: string): Promise<number>
+  /** 清掉：已过期的请求里没领走的令牌明文；过期超过 purgeBeforeIso 的整行删掉。返回动到的行数。 */
+  purgeExpired(nowIso: string, purgeBeforeIso: string): Promise<number>
+}
+
+/** 固定窗口计数：限速和失败计数用，数据库里存，所以命令行和服务是两个进程也共用同一份计数。 */
+export interface LimitRepo {
+  /** 给 key 计一次数，返回窗口内（含这一次）的次数；窗口（从第一次计数起 windowMs）过了就从 1 重新开始。 */
+  hit(key: string, windowMs: number, nowMs: number): Promise<number>
+  /** 只看不计：窗口内已有几次（窗口过了 = 0）。 */
+  peek(key: string, windowMs: number, nowMs: number): Promise<number>
+  reset(key: string): Promise<void>
+  /** 删掉窗口开始于 olderThanMs 之前的计数，返回删了几个。 */
+  prune(olderThanMs: number): Promise<number>
+}
+
+export type NewTeamEntry = Omit<TeamEntry, 'seq' | 'key'> & { key: string | null }
+
+export interface TeamMemoryRepo {
+  /** (via, idempotencyKey) 重复 → StoreConflictError。 */
+  insertProposal(row: TeamProposalRow): Promise<void>
+  getProposal(id: string): Promise<TeamProposalRow | undefined>
+  findProposalByIdempotencyKey(via: string, key: string): Promise<TeamProposalRow | undefined>
+  /** 只改给出的字段。 */
+  updateProposal(id: string, patch: Partial<Omit<TeamProposalRow, 'id'>>): Promise<void>
+  /** 按创建时间。 */
+  listProposals(statuses: readonly ProposalStatus[], limit: number): Promise<TeamProposalRow[]>
+  /** 某个 bot 从 sinceIso（含）以来提交的提议数（每天提议数上限用；被规则拒绝的也算）。 */
+  countProposalsSince(via: string, sinceIso: string): Promise<number>
+  /**
+   * 追加一条生效的变更，分配 seq。op 是 add 且 key 为 null 时，编号取 `TM-<这条自己的 seq>`（唯一、稳定，不需要额外计数器）。
+   * 返回带 seq 和 key 的完整条目。
+   */
+  appendEntry(entry: NewTeamEntry): Promise<TeamEntry>
+  /** seq 大于 after 的条目，按 seq，有上限。 */
+  entriesSince(space: string, after: number, limit: number): Promise<TeamEntry[]>
+  /** 这个编号最近的一条变更（判断它现在还在不在、当前的话题和正文）。 */
+  latestEntry(space: string, key: string): Promise<TeamEntry | undefined>
+  /** 这个 space 里最大的 seq，没有条目 = 0。 */
+  maxSeq(space: string): Promise<number>
+}
+
+/** 管理后台用的三样东西：管理员令牌、紧急停止开关、插件健康上报。都放数据库里，命令行和服务两个进程共用。 */
+export interface AdminRepo {
+  /** 名字重复 → StoreConflictError。 */
+  insertAdmin(name: string, tokenHash: string, at: string): Promise<void>
+  /** 没吊销的才返回。 */
+  getAdminByTokenHash(tokenHash: string): Promise<AdminRow | undefined>
+  listAdmins(): Promise<AdminRow[]>
+  /** 返回有没有吊销到（已吊销或不存在 = false）。 */
+  revokeAdmin(name: string, at: string): Promise<boolean>
+
+  /** 服务身份令牌（只存哈希）。名字重复 → StoreConflictError。 */
+  insertService(name: string, types: string[], tokenHash: string, at: string): Promise<void>
+  /** 没吊销的才返回。 */
+  getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined>
+  listServices(): Promise<ServiceRow[]>
+  /** 返回有没有吊销到（已吊销或不存在 = false）。 */
+  revokeService(name: string, at: string): Promise<boolean>
+
+  listKill(): Promise<KillRow[]>
+  /** 写入（同 scope + target 覆盖）。 */
+  putKill(row: KillRow): Promise<void>
+  /** 返回有没有删到。 */
+  deleteKill(scope: string, target: string): Promise<boolean>
+
+  addPresence(row: PresenceRow): Promise<void>
+  /** 某个 bot 的连上 / 断开记录，按时间从旧到新；since 之后的（含）。 */
+  listPresence(botId: string, sinceIso?: string): Promise<PresenceRow[]>
+  /** 每个 bot 最近的一条记录（母体启动时补记「母体重启」断开用）。 */
+  lastPresencePerBot(): Promise<PresenceRow[]>
+
+  putHealth(row: HealthRow): Promise<void>
+  listHealth(): Promise<HealthRow[]>
+}
+
+export interface Tx {
+  admin: AdminRepo,
+  bots: BotRepo
+  leases: LeaseRepo
+  messages: MessageRepo
+  journal: JournalRepo
+  devices: DeviceRepo
+  limits: LimitRepo
+  teamMemory: TeamMemoryRepo
+}
+
+export interface MothershipStore extends Tx {
+  /** 在一个事务里运行；函数正常返回 = 提交，抛异常 = 回滚。不同事务之间串行（SQLite）或按数据库的隔离级别（MySQL）。 */
+  transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T>
+  close(): Promise<void>
+}

@@ -1,0 +1,1041 @@
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import type { PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import { MESSAGE_STATUSES } from '../model.ts'
+import { StoreConflictError } from './types.ts'
+import type { AdminRepo, BotRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
+
+/** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
+export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE bots (
+        id TEXT PRIMARY KEY,
+        owner TEXT NOT NULL,
+        role TEXT NOT NULL,
+        trust TEXT NOT NULL CHECK (trust IN ('hosted','local','external')),
+        token_hash TEXT NOT NULL UNIQUE,
+        status TEXT NOT NULL CHECK (status IN ('active','revoked')),
+        created_at TEXT NOT NULL,
+        expires_at TEXT,
+        revoked_at TEXT,
+        last_seen_at TEXT,
+        client_name TEXT,
+        client_version TEXT,
+        protocol_version TEXT
+      );
+      CREATE TABLE leases (
+        bot_id TEXT PRIMARY KEY,
+        instance TEXT NOT NULL,
+        acquired_at TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE messages (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        sender TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        to_spec TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        work_item TEXT,
+        refs TEXT NOT NULL,
+        body TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        deadline TEXT,
+        reply_to TEXT,
+        caused_by TEXT,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending','claimed','acked','dead','expired')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        available_at TEXT NOT NULL,
+        claimed_until TEXT,
+        last_error TEXT,
+        ring_count INTEGER NOT NULL DEFAULT 0,
+        next_ring_at TEXT,
+        expires_at TEXT NOT NULL,
+        delivered_at TEXT,
+        acked_at TEXT,
+        dead_at TEXT,
+        answered_at TEXT,
+        pair_key TEXT,
+        wi_key TEXT,
+        idempotency_key TEXT,
+        UNIQUE (sender, idempotency_key)
+      );
+      CREATE INDEX idx_messages_inbox ON messages (recipient, status, available_at);
+      CREATE INDEX idx_messages_ring ON messages (status, next_ring_at);
+      CREATE INDEX idx_messages_retention ON messages (status, expires_at);
+      CREATE INDEX idx_messages_ask ON messages (kind, deadline);
+      CREATE INDEX idx_messages_pair ON messages (pair_key, wi_key);
+      CREATE TABLE breakers (
+        pair_key TEXT NOT NULL,
+        wi_key TEXT NOT NULL,
+        opened_at TEXT NOT NULL,
+        PRIMARY KEY (pair_key, wi_key)
+      );
+      CREATE TABLE memory_journal (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        row_id TEXT NOT NULL,
+        row_time TEXT,
+        op TEXT NOT NULL,
+        file TEXT,
+        row_json TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        UNIQUE (bot_id, row_id)
+      );
+    `
+  },
+  {
+    version: 2,
+    sql: `
+      ALTER TABLE bots ADD COLUMN display_name TEXT;
+      ALTER TABLE bots ADD COLUMN description TEXT;
+      CREATE TABLE retired_tokens (
+        token_hash TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        valid_until TEXT NOT NULL
+      );
+      CREATE INDEX idx_retired_tokens_bot ON retired_tokens (bot_id);
+      CREATE TABLE device_requests (
+        id TEXT PRIMARY KEY,
+        device_code_hash TEXT NOT NULL UNIQUE,
+        user_code TEXT NOT NULL UNIQUE,
+        client_name TEXT,
+        client_version TEXT,
+        local_bot_id TEXT NOT NULL,
+        display_name TEXT NOT NULL,
+        description TEXT,
+        want_bot_id TEXT,
+        remote TEXT,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')),
+        decided_by TEXT,
+        decided_at TEXT,
+        bot_id TEXT,
+        token_pending TEXT,
+        delivered_at TEXT
+      );
+      CREATE INDEX idx_device_status ON device_requests (status, expires_at);
+      CREATE TABLE rate_counters (
+        counter_key TEXT PRIMARY KEY,
+        window_start INTEGER NOT NULL,
+        count INTEGER NOT NULL
+      );
+      CREATE TABLE team_memory_proposals (
+        id TEXT PRIMARY KEY,
+        space TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('add','replace','remove')),
+        entry_key TEXT,
+        topic TEXT,
+        text TEXT,
+        author TEXT NOT NULL,
+        source_kind TEXT NOT NULL CHECK (source_kind IN ('person','bot')),
+        via TEXT NOT NULL,
+        local_ref TEXT,
+        idempotency_key TEXT,
+        request_hash TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending','applied','rejected')),
+        reason TEXT,
+        created_at TEXT NOT NULL,
+        decided_by TEXT,
+        decided_at TEXT,
+        seq INTEGER,
+        UNIQUE (via, idempotency_key)
+      );
+      CREATE INDEX idx_tm_proposals_status ON team_memory_proposals (status, created_at);
+      CREATE INDEX idx_tm_proposals_via ON team_memory_proposals (via, created_at);
+      CREATE TABLE team_memory_entries (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        space TEXT NOT NULL,
+        op TEXT NOT NULL CHECK (op IN ('add','replace','remove')),
+        entry_key TEXT NOT NULL,
+        topic TEXT NOT NULL,
+        text TEXT NOT NULL,
+        author TEXT NOT NULL,
+        approved_by TEXT NOT NULL,
+        proposal_id TEXT NOT NULL UNIQUE,
+        via TEXT NOT NULL,
+        at TEXT NOT NULL
+      );
+      CREATE INDEX idx_tm_entries_space ON team_memory_entries (space, seq);
+      CREATE INDEX idx_tm_entries_key ON team_memory_entries (space, entry_key, seq);
+    `
+  },
+  {
+    version: 3,
+    sql: `
+      ALTER TABLE bots ADD COLUMN disabled_at TEXT;
+      CREATE TABLE admins (
+        name TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+      CREATE TABLE kill_switches (
+        scope TEXT NOT NULL CHECK (scope IN ('global','owner','bot')),
+        target TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        by_admin TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (scope, target)
+      );
+      CREATE TABLE bot_health (
+        bot_id TEXT PRIMARY KEY,
+        reported_at TEXT NOT NULL,
+        report_json TEXT NOT NULL
+      );
+    `
+  },
+  {
+    version: 4,
+    sql: `
+      CREATE TABLE presence_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        instance TEXT NOT NULL,
+        event TEXT NOT NULL CHECK (event IN ('connect','disconnect')),
+        at TEXT NOT NULL,
+        reason TEXT
+      );
+      CREATE INDEX idx_presence_bot ON presence_events (bot_id, seq);
+    `
+  },
+  {
+    version: 5,
+    sql: `
+      CREATE TABLE services (
+        name TEXT PRIMARY KEY,
+        token_hash TEXT NOT NULL UNIQUE,
+        types_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        revoked_at TEXT
+      );
+    `
+  }
+]
+
+type Wrap = <T>(work: () => T) => Promise<T>
+
+interface RawService {
+  name: string
+  types_json: string
+  created_at: string
+  revoked_at: string | null
+}
+const serviceOf = (r: RawService): ServiceRow => ({ name: r.name, types: JSON.parse(r.types_json) as string[], createdAt: r.created_at, revokedAt: r.revoked_at })
+
+interface RawBot {
+  id: string
+  owner: string
+  role: string
+  trust: string
+  status: string
+  created_at: string
+  expires_at: string | null
+  revoked_at: string | null
+  last_seen_at: string | null
+  client_name: string | null
+  client_version: string | null
+  protocol_version: string | null
+  display_name: string | null
+  description: string | null
+  disabled_at: string | null
+}
+
+const toBot = (r: RawBot): BotRow => ({
+  id: r.id,
+  owner: r.owner,
+  role: r.role as BotRow['role'],
+  trust: r.trust as BotRow['trust'],
+  status: r.status as BotRow['status'],
+  createdAt: r.created_at,
+  expiresAt: r.expires_at,
+  revokedAt: r.revoked_at,
+  lastSeenAt: r.last_seen_at,
+  clientName: r.client_name,
+  clientVersion: r.client_version,
+  protocolVersion: r.protocol_version,
+  displayName: r.display_name,
+  description: r.description,
+  disabledAt: r.disabled_at ?? null
+})
+
+/** MessageRecord 字段 → 列名（update 只允许改这里列出的列）。 */
+const MESSAGE_COLUMNS: Record<keyof Omit<MessageRecord, 'seq' | 'id'>, string> = {
+  sender: 'sender',
+  recipient: 'recipient',
+  toSpec: 'to_spec',
+  kind: 'kind',
+  workItem: 'work_item',
+  refs: 'refs',
+  body: 'body',
+  hop: 'hop',
+  deadline: 'deadline',
+  replyTo: 'reply_to',
+  causedBy: 'caused_by',
+  createdAt: 'created_at',
+  status: 'status',
+  attempts: 'attempts',
+  availableAt: 'available_at',
+  claimedUntil: 'claimed_until',
+  lastError: 'last_error',
+  ringCount: 'ring_count',
+  nextRingAt: 'next_ring_at',
+  expiresAt: 'expires_at',
+  deliveredAt: 'delivered_at',
+  ackedAt: 'acked_at',
+  deadAt: 'dead_at',
+  answeredAt: 'answered_at',
+  pairKey: 'pair_key',
+  wiKey: 'wi_key',
+  idempotencyKey: 'idempotency_key'
+}
+
+type RawMessage = Record<string, string | number | null>
+
+const toMessage = (r: RawMessage): MessageRecord =>
+  ({
+    seq: Number(r.seq),
+    id: r.id,
+    sender: r.sender,
+    recipient: r.recipient,
+    toSpec: r.to_spec,
+    kind: r.kind,
+    workItem: r.work_item,
+    refs: JSON.parse(String(r.refs)) as string[],
+    body: r.body,
+    hop: Number(r.hop),
+    deadline: r.deadline,
+    replyTo: r.reply_to,
+    causedBy: r.caused_by,
+    createdAt: r.created_at,
+    status: r.status,
+    attempts: Number(r.attempts),
+    availableAt: r.available_at,
+    claimedUntil: r.claimed_until,
+    lastError: r.last_error,
+    ringCount: Number(r.ring_count),
+    nextRingAt: r.next_ring_at,
+    expiresAt: r.expires_at,
+    deliveredAt: r.delivered_at,
+    ackedAt: r.acked_at,
+    deadAt: r.dead_at,
+    answeredAt: r.answered_at,
+    pairKey: r.pair_key,
+    wiKey: r.wi_key,
+    idempotencyKey: r.idempotency_key
+  }) as MessageRecord
+
+const isUnique = (error: unknown): boolean => /UNIQUE constraint failed/i.test((error as Error).message)
+
+class SqliteBots implements BotRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(bot: BotRow, tokenHash: string): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db
+          .prepare('INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at, expires_at, display_name, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(bot.id, bot.owner, bot.role, bot.trust, tokenHash, bot.status, bot.createdAt, bot.expiresAt, bot.displayName, bot.description)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('bots')
+        throw error
+      }
+    })
+  }
+  get(id: string): Promise<BotRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM bots WHERE id = ?').get(id) as RawBot | undefined
+      return r ? toBot(r) : undefined
+    })
+  }
+  getByTokenHash(tokenHash: string): Promise<BotRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM bots WHERE token_hash = ?').get(tokenHash) as RawBot | undefined
+      return r ? toBot(r) : undefined
+    })
+  }
+  getByRetiredTokenHash(tokenHash: string, nowIso: string): Promise<BotRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT b.* FROM retired_tokens r JOIN bots b ON b.id = r.bot_id WHERE r.token_hash = ? AND r.valid_until > ?').get(tokenHash, nowIso) as RawBot | undefined
+      return r ? toBot(r) : undefined
+    })
+  }
+  replaceToken(id: string, newHash: string, opts: { expectedHash?: string; retireOldUntil: string | null; expiresAt: string | null; nowIso: string }): Promise<boolean> {
+    return this.wrap(() => {
+      const cur = this.db.prepare('SELECT token_hash FROM bots WHERE id = ?').get(id) as { token_hash: string } | undefined
+      if (!cur || (opts.expectedHash && cur.token_hash !== opts.expectedHash)) return false
+      try {
+        this.db.prepare('UPDATE bots SET token_hash = ?, expires_at = ? WHERE id = ?').run(newHash, opts.expiresAt, id)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('bots')
+        throw error
+      }
+      this.db.prepare('DELETE FROM retired_tokens WHERE bot_id = ?').run(id) // 宽限令牌最多留一个：更早的一并作废，已过期的也顺手清掉
+      if (opts.retireOldUntil) this.db.prepare('INSERT INTO retired_tokens (token_hash, bot_id, valid_until) VALUES (?, ?, ?)').run(cur.token_hash, id, opts.retireOldUntil)
+      return true
+    })
+  }
+  list(): Promise<BotRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM bots ORDER BY created_at, id').all() as unknown as RawBot[]).map(toBot))
+  }
+  revoke(id: string, at: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare("UPDATE bots SET status = 'revoked', revoked_at = ? WHERE id = ?").run(at, id))
+  }
+  setDisabled(id: string, at: string | null): Promise<void> {
+    return this.wrap(() => void this.db.prepare('UPDATE bots SET disabled_at = ? WHERE id = ?').run(at, id))
+  }
+  touch(id: string, at: string, client?: { name: string; version?: string; protocolVersion?: string }): Promise<void> {
+    return this.wrap(() => {
+      if (client) this.db.prepare('UPDATE bots SET last_seen_at = ?, client_name = ?, client_version = ?, protocol_version = ? WHERE id = ?').run(at, client.name, client.version ?? null, client.protocolVersion ?? null, id)
+      else this.db.prepare('UPDATE bots SET last_seen_at = ? WHERE id = ?').run(at, id)
+    })
+  }
+}
+
+class SqliteLeases implements LeaseRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  get(botId: string): Promise<LeaseRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT instance, acquired_at, expires_at FROM leases WHERE bot_id = ?').get(botId) as { instance: string; acquired_at: string; expires_at: number } | undefined
+      return r ? { botId, instance: r.instance, acquiredAt: r.acquired_at, expiresAt: Number(r.expires_at) } : undefined
+    })
+  }
+  put(lease: LeaseRow): Promise<void> {
+    return this.wrap(
+      () =>
+        void this.db
+          .prepare('INSERT INTO leases (bot_id, instance, acquired_at, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET instance = excluded.instance, acquired_at = excluded.acquired_at, expires_at = excluded.expires_at')
+          .run(lease.botId, lease.instance, lease.acquiredAt, lease.expiresAt)
+    )
+  }
+  delete(botId: string, instance?: string): Promise<boolean> {
+    return this.wrap(() => {
+      const r = instance ? this.db.prepare('DELETE FROM leases WHERE bot_id = ? AND instance = ?').run(botId, instance) : this.db.prepare('DELETE FROM leases WHERE bot_id = ?').run(botId)
+      return Number(r.changes) > 0
+    })
+  }
+}
+
+class SqliteMessages implements MessageRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+
+  private many(sql: string, ...params: Array<string | number>): MessageRecord[] {
+    return (this.db.prepare(sql).all(...params) as unknown as RawMessage[]).map(toMessage)
+  }
+
+  insert(m: NewMessage): Promise<MessageRecord> {
+    return this.wrap(() => {
+      let seq: number
+      try {
+        const r = this.db
+          .prepare(
+            `INSERT INTO messages (id, sender, recipient, to_spec, kind, work_item, refs, body, hop, deadline, reply_to, caused_by, created_at, status, attempts, available_at, claimed_until,
+               last_error, ring_count, next_ring_at, expires_at, delivered_at, acked_at, dead_at, answered_at, pair_key, wi_key, idempotency_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(m.id, m.sender, m.recipient, m.toSpec, m.kind, m.workItem, JSON.stringify(m.refs), m.body, m.hop, m.deadline, m.replyTo, m.causedBy, m.createdAt, m.status, m.attempts, m.availableAt, m.claimedUntil, m.lastError, m.ringCount, m.nextRingAt, m.expiresAt, m.deliveredAt, m.ackedAt, m.deadAt, m.answeredAt, m.pairKey, m.wiKey, m.idempotencyKey)
+        seq = Number(r.lastInsertRowid)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('messages')
+        throw error
+      }
+      return { ...m, seq }
+    })
+  }
+
+  get(id: string): Promise<MessageRecord | undefined> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE id = ?', id)[0])
+  }
+
+  findByIdempotencyKey(sender: string, key: string): Promise<MessageRecord | undefined> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE sender = ? AND idempotency_key = ?', sender, key)[0])
+  }
+
+  update(id: string, patch: Partial<Omit<MessageRecord, 'seq' | 'id'>>): Promise<void> {
+    return this.wrap(() => {
+      const entries = Object.entries(patch) as Array<[keyof typeof MESSAGE_COLUMNS, unknown]>
+      if (entries.length === 0) return
+      for (const [key] of entries) if (!(key in MESSAGE_COLUMNS)) throw new Error(`不能更新的字段：${String(key)}`)
+      const sets = entries.map(([key]) => `${MESSAGE_COLUMNS[key]} = ?`).join(', ')
+      const values = entries.map(([key, value]) => (key === 'refs' ? JSON.stringify(value) : (value as string | number | null)))
+      this.db.prepare(`UPDATE messages SET ${sets} WHERE id = ?`).run(...values, id)
+    })
+  }
+
+  // SQLite 一次只有一个写事务（BEGIN IMMEDIATE），所以这里不需要行锁；MySQL 实现要加 FOR UPDATE SKIP LOCKED。
+  listClaimable(recipient: string, nowIso: string, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() =>
+      this.many(
+        "SELECT * FROM messages WHERE recipient = ? AND ((status = 'pending' AND available_at <= ?) OR (status = 'claimed' AND claimed_until <= ?)) ORDER BY seq LIMIT ?",
+        recipient,
+        nowIso,
+        nowIso,
+        limit
+      )
+    )
+  }
+
+  listByRecipient(recipient: string, statuses: readonly MessageStatus[], limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many(`SELECT * FROM messages WHERE recipient = ? AND status IN (${statuses.map(() => '?').join(',')}) ORDER BY seq LIMIT ?`, recipient, ...statuses, limit))
+  }
+
+  listByStatus(status: MessageStatus, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE status = ? ORDER BY seq LIMIT ?', status, limit))
+  }
+
+  listDueForRing(nowIso: string, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many("SELECT * FROM messages WHERE status = 'pending' AND available_at <= ? AND next_ring_at IS NOT NULL AND next_ring_at <= ? ORDER BY seq LIMIT ?", nowIso, nowIso, limit))
+  }
+
+  listClaimTimedOut(nowIso: string, minAttempts: number, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many("SELECT * FROM messages WHERE status = 'claimed' AND claimed_until <= ? AND attempts >= ? ORDER BY seq LIMIT ?", nowIso, minAttempts, limit))
+  }
+
+  listAsksPastDeadline(nowIso: string): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many("SELECT * FROM messages WHERE kind = 'ask' AND deadline IS NOT NULL AND deadline <= ? AND answered_at IS NULL AND status IN ('pending','claimed','acked') ORDER BY seq", nowIso))
+  }
+
+  listUnclaimedPastRetention(nowIso: string, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many("SELECT * FROM messages WHERE status = 'pending' AND expires_at <= ? ORDER BY seq LIMIT ?", nowIso, limit))
+  }
+
+  search(f: MessageSearch): Promise<MessageRecord[]> {
+    return this.wrap(() => {
+      const where: string[] = []
+      const params: Array<string | number> = []
+      if (f.bot) {
+        where.push('(sender = ? OR recipient = ?)')
+        params.push(`bot:${f.bot}`, `bot:${f.bot}`)
+      }
+      if (f.workItem) (where.push('work_item = ?'), params.push(f.workItem))
+      if (f.kind) (where.push('kind = ?'), params.push(f.kind))
+      if (f.status) (where.push('status = ?'), params.push(f.status))
+      if (f.since) (where.push('created_at >= ?'), params.push(f.since))
+      if (f.before !== undefined) (where.push('seq < ?'), params.push(f.before))
+      if (f.bot && f.peer) {
+        where.push('((sender = ? AND recipient = ?) OR (sender = ? AND recipient = ?))')
+        params.push(`bot:${f.bot}`, `bot:${f.peer}`, `bot:${f.peer}`, `bot:${f.bot}`)
+      }
+      return this.many(`SELECT * FROM messages ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY seq ${f.order === 'asc' ? 'ASC' : 'DESC'} LIMIT ?`, ...params, f.limit)
+    })
+  }
+
+  countByStatus(): Promise<Record<MessageStatus, number>> {
+    return this.wrap(() => {
+      const out = Object.fromEntries(MESSAGE_STATUSES.map(s => [s, 0])) as Record<MessageStatus, number>
+      for (const r of this.db.prepare('SELECT status, COUNT(*) AS n FROM messages GROUP BY status').all() as unknown as Array<{ status: MessageStatus; n: number }>) out[r.status] = Number(r.n)
+      return out
+    })
+  }
+
+  countPair(pairKey: string, wiKey: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE pair_key = ? AND wi_key = ?').get(pairKey, wiKey) as { n: number }).n))
+  }
+
+  rekeyPair(pairKey: string, wiKey: string, newWiKey: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare('UPDATE messages SET wi_key = ? WHERE pair_key = ? AND wi_key = ?').run(newWiKey, pairKey, wiKey))
+  }
+
+  getBreaker(pairKey: string, wiKey: string): Promise<BreakerRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT opened_at FROM breakers WHERE pair_key = ? AND wi_key = ?').get(pairKey, wiKey) as { opened_at: string } | undefined
+      return r ? { pairKey, workItem: wiKey, openedAt: r.opened_at } : undefined
+    })
+  }
+
+  openBreaker(row: BreakerRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT OR IGNORE INTO breakers (pair_key, wi_key, opened_at) VALUES (?, ?, ?)').run(row.pairKey, row.workItem, row.openedAt))
+  }
+
+  listBreakers(): Promise<BreakerRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT pair_key, wi_key, opened_at FROM breakers ORDER BY opened_at').all() as unknown as Array<{ pair_key: string; wi_key: string; opened_at: string }>).map(r => ({ pairKey: r.pair_key, workItem: r.wi_key, openedAt: r.opened_at })))
+  }
+
+  deleteBreaker(pairKey: string, wiKey: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM breakers WHERE pair_key = ? AND wi_key = ?').run(pairKey, wiKey).changes) > 0)
+  }
+}
+
+class SqliteJournal implements JournalRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(row: { botId: string; rowId: string; rowTime: string | null; op: string; file: string | null; rowJson: string; receivedAt: string }): Promise<boolean> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO memory_journal (bot_id, row_id, row_time, op, file, row_json, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.botId, row.rowId, row.rowTime, row.op, row.file, row.rowJson, row.receivedAt)
+        return true
+      } catch (error) {
+        if (isUnique(error)) return false
+        throw error
+      }
+    })
+  }
+  since(botId: string, seq: number, limit: number): Promise<Array<{ seq: number; row: JournalRow }>> {
+    return this.wrap(() =>
+      (this.db.prepare('SELECT seq, row_json FROM memory_journal WHERE bot_id = ? AND seq > ? ORDER BY seq LIMIT ?').all(botId, seq, limit) as unknown as Array<{ seq: number; row_json: string }>).map(r => ({
+        seq: Number(r.seq),
+        row: JSON.parse(r.row_json) as JournalRow
+      }))
+    )
+  }
+  count(botId: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COUNT(*) AS n FROM memory_journal WHERE bot_id = ?').get(botId) as { n: number }).n))
+  }
+}
+
+
+const DEVICE_COLUMNS: Record<keyof Omit<DeviceRequestRow, 'id'>, string> = {
+  deviceCodeHash: 'device_code_hash',
+  userCode: 'user_code',
+  clientName: 'client_name',
+  clientVersion: 'client_version',
+  localBotId: 'local_bot_id',
+  displayName: 'display_name',
+  description: 'description',
+  wantBotId: 'want_bot_id',
+  remote: 'remote',
+  createdAt: 'created_at',
+  expiresAt: 'expires_at',
+  status: 'status',
+  decidedBy: 'decided_by',
+  decidedAt: 'decided_at',
+  botId: 'bot_id',
+  tokenPending: 'token_pending',
+  deliveredAt: 'delivered_at'
+}
+
+const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =>
+  ({
+    id: r.id,
+    deviceCodeHash: r.device_code_hash,
+    userCode: r.user_code,
+    clientName: r.client_name,
+    clientVersion: r.client_version,
+    localBotId: r.local_bot_id,
+    displayName: r.display_name,
+    description: r.description,
+    wantBotId: r.want_bot_id,
+    remote: r.remote,
+    createdAt: r.created_at,
+    expiresAt: r.expires_at,
+    status: r.status,
+    decidedBy: r.decided_by,
+    decidedAt: r.decided_at,
+    botId: r.bot_id,
+    tokenPending: r.token_pending,
+    deliveredAt: r.delivered_at
+  }) as DeviceRequestRow
+
+class SqliteDevices implements DeviceRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(r: DeviceRequestRow): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('device_requests')
+        throw error
+      }
+    })
+  }
+  getByDeviceCodeHash(hash: string): Promise<DeviceRequestRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM device_requests WHERE device_code_hash = ?').get(hash) as Record<string, string | number | null> | undefined
+      return r ? toDevice(r) : undefined
+    })
+  }
+  getByUserCode(userCode: string): Promise<DeviceRequestRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM device_requests WHERE user_code = ?').get(userCode) as Record<string, string | number | null> | undefined
+      return r ? toDevice(r) : undefined
+    })
+  }
+  list(statuses: readonly DeviceStatus[], limit: number): Promise<DeviceRequestRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare(`SELECT * FROM device_requests WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY created_at, id LIMIT ?`).all(...statuses, limit) as unknown as Array<Record<string, string | number | null>>).map(toDevice)
+    )
+  }
+  update(id: string, patch: Partial<Omit<DeviceRequestRow, 'id'>>): Promise<void> {
+    return this.wrap(() => {
+      const entries = Object.entries(patch) as Array<[keyof typeof DEVICE_COLUMNS, string | null]>
+      if (entries.length === 0) return
+      for (const [key] of entries) if (!(key in DEVICE_COLUMNS)) throw new Error(`不能更新的字段：${String(key)}`)
+      this.db.prepare(`UPDATE device_requests SET ${entries.map(([k]) => `${DEVICE_COLUMNS[k]} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([, v]) => v), id)
+    })
+  }
+  countOpen(nowIso: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare("SELECT COUNT(*) AS n FROM device_requests WHERE status = 'pending' AND expires_at > ?").get(nowIso) as { n: number }).n))
+  }
+  purgeExpired(nowIso: string, purgeBeforeIso: string): Promise<number> {
+    return this.wrap(() => {
+      const cleared = Number(this.db.prepare('UPDATE device_requests SET token_pending = NULL WHERE token_pending IS NOT NULL AND expires_at <= ?').run(nowIso).changes)
+      const deleted = Number(this.db.prepare('DELETE FROM device_requests WHERE expires_at <= ?').run(purgeBeforeIso).changes)
+      return cleared + deleted
+    })
+  }
+}
+
+class SqliteAdmin implements AdminRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insertAdmin(name: string, tokenHash: string, at: string): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO admins (name, token_hash, created_at) VALUES (?, ?, ?)').run(name, tokenHash, at)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('admins')
+        throw error
+      }
+    })
+  }
+  getAdminByTokenHash(tokenHash: string): Promise<AdminRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT name, created_at, revoked_at FROM admins WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as { name: string; created_at: string; revoked_at: string | null } | undefined
+      return r ? { name: r.name, createdAt: r.created_at, revokedAt: r.revoked_at } : undefined
+    })
+  }
+  listAdmins(): Promise<AdminRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT name, created_at, revoked_at FROM admins ORDER BY created_at, name').all() as Array<{ name: string; created_at: string; revoked_at: string | null }>).map(r => ({ name: r.name, createdAt: r.created_at, revokedAt: r.revoked_at })))
+  }
+  revokeAdmin(name: string, at: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE admins SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)
+  }
+  insertService(name: string, types: string[], tokenHash: string, at: string): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO services (name, token_hash, types_json, created_at) VALUES (?, ?, ?, ?)').run(name, tokenHash, JSON.stringify(types), at)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('services')
+        throw error
+      }
+    })
+  }
+  getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT name, types_json, created_at, revoked_at FROM services WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as RawService | undefined
+      return r ? serviceOf(r) : undefined
+    })
+  }
+  listServices(): Promise<ServiceRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT name, types_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
+  }
+  revokeService(name: string, at: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE services SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)
+  }
+  listKill(): Promise<KillRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT scope, target, reason, by_admin, at FROM kill_switches ORDER BY at').all() as Array<{ scope: KillRow['scope']; target: string; reason: string; by_admin: string; at: string }>).map(r => ({ scope: r.scope, target: r.target, reason: r.reason, by: r.by_admin, at: r.at })))
+  }
+  putKill(row: KillRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO kill_switches (scope, target, reason, by_admin, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(scope, target) DO UPDATE SET reason = excluded.reason, by_admin = excluded.by_admin, at = excluded.at').run(row.scope, row.target, row.reason, row.by, row.at))
+  }
+  deleteKill(scope: string, target: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM kill_switches WHERE scope = ? AND target = ?').run(scope, target).changes) > 0)
+  }
+  addPresence(row: PresenceRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO presence_events (bot_id, instance, event, at, reason) VALUES (?, ?, ?, ?, ?)').run(row.botId, row.instance, row.event, row.at, row.reason))
+  }
+  listPresence(botId: string, sinceIso?: string): Promise<PresenceRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare(`SELECT bot_id, instance, event, at, reason FROM presence_events WHERE bot_id = ? ${sinceIso ? 'AND at >= ?' : ''} ORDER BY seq`).all(...(sinceIso ? [botId, sinceIso] : [botId])) as Array<{ bot_id: string; instance: string; event: PresenceRow['event']; at: string; reason: string | null }>).map(r => ({ botId: r.bot_id, instance: r.instance, event: r.event, at: r.at, reason: r.reason }))
+    )
+  }
+  lastPresencePerBot(): Promise<PresenceRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare('SELECT bot_id, instance, event, at, reason FROM presence_events WHERE seq IN (SELECT MAX(seq) FROM presence_events GROUP BY bot_id)').all() as Array<{ bot_id: string; instance: string; event: PresenceRow['event']; at: string; reason: string | null }>).map(r => ({ botId: r.bot_id, instance: r.instance, event: r.event, at: r.at, reason: r.reason }))
+    )
+  }
+  putHealth(row: HealthRow): Promise<void> {
+    const { botId, reportedAt, ...report } = row
+    return this.wrap(() => void this.db.prepare('INSERT INTO bot_health (bot_id, reported_at, report_json) VALUES (?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET reported_at = excluded.reported_at, report_json = excluded.report_json').run(botId, reportedAt, JSON.stringify(report)))
+  }
+  listHealth(): Promise<HealthRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_health').all() as Array<{ bot_id: string; reported_at: string; report_json: string }>).map(r => ({ botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<HealthRow, 'botId' | 'reportedAt'>) })))
+  }
+}
+
+class SqliteLimits implements LimitRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  hit(key: string, windowMs: number, nowMs: number): Promise<number> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT window_start, count FROM rate_counters WHERE counter_key = ?').get(key) as { window_start: number; count: number } | undefined
+      if (!r || nowMs - Number(r.window_start) >= windowMs) {
+        this.db.prepare('INSERT INTO rate_counters (counter_key, window_start, count) VALUES (?, ?, 1) ON CONFLICT(counter_key) DO UPDATE SET window_start = excluded.window_start, count = 1').run(key, nowMs)
+        return 1
+      }
+      this.db.prepare('UPDATE rate_counters SET count = count + 1 WHERE counter_key = ?').run(key)
+      return Number(r.count) + 1
+    })
+  }
+  peek(key: string, windowMs: number, nowMs: number): Promise<number> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT window_start, count FROM rate_counters WHERE counter_key = ?').get(key) as { window_start: number; count: number } | undefined
+      return r && nowMs - Number(r.window_start) < windowMs ? Number(r.count) : 0
+    })
+  }
+  reset(key: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare('DELETE FROM rate_counters WHERE counter_key = ?').run(key))
+  }
+  prune(olderThanMs: number): Promise<number> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM rate_counters WHERE window_start < ?').run(olderThanMs).changes))
+  }
+}
+
+const PROPOSAL_COLUMNS: Record<keyof Omit<TeamProposalRow, 'id'>, string> = {
+  space: 'space',
+  op: 'op',
+  key: 'entry_key',
+  topic: 'topic',
+  text: 'text',
+  by: 'author',
+  sourceKind: 'source_kind',
+  via: 'via',
+  localRef: 'local_ref',
+  idempotencyKey: 'idempotency_key',
+  requestHash: 'request_hash',
+  status: 'status',
+  reason: 'reason',
+  createdAt: 'created_at',
+  decidedBy: 'decided_by',
+  decidedAt: 'decided_at',
+  seq: 'seq'
+}
+
+const toProposal = (r: Record<string, string | number | null>): TeamProposalRow =>
+  ({
+    id: r.id,
+    space: r.space,
+    op: r.op,
+    key: r.entry_key,
+    topic: r.topic,
+    text: r.text,
+    by: r.author,
+    sourceKind: r.source_kind,
+    via: r.via,
+    localRef: r.local_ref,
+    idempotencyKey: r.idempotency_key,
+    requestHash: r.request_hash,
+    status: r.status,
+    reason: r.reason,
+    createdAt: r.created_at,
+    decidedBy: r.decided_by,
+    decidedAt: r.decided_at,
+    seq: r.seq === null ? null : Number(r.seq)
+  }) as TeamProposalRow
+
+const toEntry = (r: Record<string, string | number | null>): TeamEntry =>
+  ({ seq: Number(r.seq), space: r.space, op: r.op, key: r.entry_key, topic: r.topic, text: r.text, by: r.author, approvedBy: r.approved_by, proposalId: r.proposal_id, via: r.via, at: r.at }) as TeamEntry
+
+class SqliteTeamMemory implements TeamMemoryRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insertProposal(p: TeamProposalRow): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db
+          .prepare(
+            `INSERT INTO team_memory_proposals (id, space, op, entry_key, topic, text, author, source_kind, via, local_ref, idempotency_key, request_hash, status, reason, created_at, decided_by, decided_at, seq)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          )
+          .run(p.id, p.space, p.op, p.key, p.topic, p.text, p.by, p.sourceKind, p.via, p.localRef, p.idempotencyKey, p.requestHash, p.status, p.reason, p.createdAt, p.decidedBy, p.decidedAt, p.seq)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('team_memory_proposals')
+        throw error
+      }
+    })
+  }
+  getProposal(id: string): Promise<TeamProposalRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM team_memory_proposals WHERE id = ?').get(id) as Record<string, string | number | null> | undefined
+      return r ? toProposal(r) : undefined
+    })
+  }
+  findProposalByIdempotencyKey(via: string, key: string): Promise<TeamProposalRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM team_memory_proposals WHERE via = ? AND idempotency_key = ?').get(via, key) as Record<string, string | number | null> | undefined
+      return r ? toProposal(r) : undefined
+    })
+  }
+  updateProposal(id: string, patch: Partial<Omit<TeamProposalRow, 'id'>>): Promise<void> {
+    return this.wrap(() => {
+      const entries = Object.entries(patch) as Array<[keyof typeof PROPOSAL_COLUMNS, string | number | null]>
+      if (entries.length === 0) return
+      for (const [key] of entries) if (!(key in PROPOSAL_COLUMNS)) throw new Error(`不能更新的字段：${String(key)}`)
+      this.db.prepare(`UPDATE team_memory_proposals SET ${entries.map(([k]) => `${PROPOSAL_COLUMNS[k]} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([, v]) => v), id)
+    })
+  }
+  listProposals(statuses: readonly ProposalStatus[], limit: number): Promise<TeamProposalRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare(`SELECT * FROM team_memory_proposals WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY created_at, id LIMIT ?`).all(...statuses, limit) as unknown as Array<Record<string, string | number | null>>).map(toProposal)
+    )
+  }
+  countProposalsSince(via: string, sinceIso: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COUNT(*) AS n FROM team_memory_proposals WHERE via = ? AND created_at >= ?').get(via, sinceIso) as { n: number }).n))
+  }
+  appendEntry(e: NewTeamEntry): Promise<TeamEntry> {
+    return this.wrap(() => {
+      // 先用占位编号插入，拿到自己的 seq 以后，add 的编号就是 TM-<seq>
+      const placeholder = e.key ?? `pending-${e.proposalId}`
+      const r = this.db
+        .prepare('INSERT INTO team_memory_entries (space, op, entry_key, topic, text, author, approved_by, proposal_id, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(e.space, e.op, placeholder, e.topic, e.text, e.by, e.approvedBy, e.proposalId, e.via, e.at)
+      const seq = Number(r.lastInsertRowid)
+      const key = e.key ?? `TM-${seq}`
+      if (!e.key) this.db.prepare('UPDATE team_memory_entries SET entry_key = ? WHERE seq = ?').run(key, seq)
+      return { ...e, seq, key }
+    })
+  }
+  entriesSince(space: string, after: number, limit: number): Promise<TeamEntry[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM team_memory_entries WHERE space = ? AND seq > ? ORDER BY seq LIMIT ?').all(space, after, limit) as unknown as Array<Record<string, string | number | null>>).map(toEntry))
+  }
+  latestEntry(space: string, key: string): Promise<TeamEntry | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM team_memory_entries WHERE space = ? AND entry_key = ? ORDER BY seq DESC LIMIT 1').get(space, key) as Record<string, string | number | null> | undefined
+      return r ? toEntry(r) : undefined
+    })
+  }
+  maxSeq(space: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM team_memory_entries WHERE space = ?').get(space) as { n: number }).n))
+  }
+}
+
+/**
+ * SQLite 实现：一个文件，WAL 模式。node:sqlite 是同步的单连接，所以用一条 Promise 链把「事务」和「单条语句」串行起来：
+ * 事务期间别的调用排队，不会混进事务里。事务里用传进来的 tx（不排队、直接执行），不能用 store 本身的仓库（会排在自己后面，死锁）。
+ */
+export class SqliteStore implements MothershipStore {
+  private readonly db: DatabaseSync
+  private chain: Promise<unknown> = Promise.resolve()
+  readonly bots: BotRepo
+  readonly leases: LeaseRepo
+  readonly messages: MessageRepo
+  readonly journal: JournalRepo
+  readonly devices: DeviceRepo
+  readonly limits: LimitRepo
+  readonly teamMemory: TeamMemoryRepo
+  readonly admin: AdminRepo
+  private readonly txRepos: Tx
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true }) // 默认位置 ~/.bot-mothership/ 第一次用时还不存在
+    this.db = new DatabaseSync(path)
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;')
+    this.migrate()
+    const queued: Wrap = work => this.exclusive(async () => work())
+    const direct: Wrap = work => {
+      try {
+        return Promise.resolve(work())
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
+    this.bots = new SqliteBots(this.db, queued)
+    this.leases = new SqliteLeases(this.db, queued)
+    this.messages = new SqliteMessages(this.db, queued)
+    this.journal = new SqliteJournal(this.db, queued)
+    this.devices = new SqliteDevices(this.db, queued)
+    this.limits = new SqliteLimits(this.db, queued)
+    this.teamMemory = new SqliteTeamMemory(this.db, queued)
+    this.admin = new SqliteAdmin(this.db, queued)
+    this.txRepos = {
+      bots: new SqliteBots(this.db, direct),
+      leases: new SqliteLeases(this.db, direct),
+      messages: new SqliteMessages(this.db, direct),
+      journal: new SqliteJournal(this.db, direct),
+      devices: new SqliteDevices(this.db, direct),
+      limits: new SqliteLimits(this.db, direct),
+      teamMemory: new SqliteTeamMemory(this.db, direct),
+      admin: new SqliteAdmin(this.db, direct)
+    }
+  }
+
+  private migrate(): void {
+    const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
+    const latest = MIGRATIONS[MIGRATIONS.length - 1]!.version
+    if (version > latest) throw new Error(`数据库版本 ${version} 比这份代码认识的（${latest}）新，请升级母体`)
+    if (version === 0 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bots'").get()) {
+      throw new Error('这是旧版试验留下的数据库（没有版本号）。试验数据可以丢：删掉这个文件再重新注册 bot')
+    }
+    for (const m of MIGRATIONS.filter(x => x.version > version)) {
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        this.db.exec(m.sql)
+        this.db.exec(`PRAGMA user_version = ${m.version}`)
+        this.db.exec('COMMIT')
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
+      }
+    }
+  }
+
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(work, work)
+    this.chain = run.catch(() => undefined)
+    return run
+  }
+
+  transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        const result = await fn(this.txRepos)
+        this.db.exec('COMMIT')
+        return result
+      } catch (error) {
+        this.db.exec('ROLLBACK')
+        throw error
+      }
+    })
+  }
+
+  async close(): Promise<void> {
+    await this.chain
+    this.db.close()
+  }
+}

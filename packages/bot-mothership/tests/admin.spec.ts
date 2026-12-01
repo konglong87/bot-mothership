@@ -1,0 +1,579 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as vt from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { ConfigSchema } from '../src/collab/config.ts'
+import { runCli } from '../src/cli.ts'
+import { startMothership } from '../src/server.ts'
+import { api, bots, connect, startRig } from './helpers.ts'
+import type { Rig } from './helpers.ts'
+
+/** 管理接口的约定检查（admin-ui/tests/contract.mjs）：假接口和这里的真接口跑同一套。 */
+const contractPath = '../admin-ui/tests/contract.mjs'
+const { describeAdminContract } = (await import(/* @vite-ignore */ new URL(contractPath, import.meta.url).href)) as { describeAdminContract: (vt: unknown, name: string, factory: () => Promise<{ base: string; token: string; adminName: string; close: () => Promise<void> }>) => void }
+
+const setup = async (over: Record<string, unknown> = {}) => {
+  const rig = await startRig({ memoryApprovers: ['lilei'], ...over })
+  const dev = await rig.add('li-dev', 'dev', 'local', 'lilei')
+  const design = await rig.add('zhang-design', 'design', 'local', 'zhangsan')
+  const admin = (await rig.m.adminTokens.create('lilei')).token
+  const viewer = (await rig.m.adminTokens.create('viewer')).token
+  return { rig, dev, design, admin, viewer }
+}
+
+const adm = (rig: Rig, token: string | undefined, method: 'GET' | 'POST', path: string, body?: unknown) => api(rig, method, `/admin/v1/${path}`, { ...(token ? { token } : {}), ...(body !== undefined ? { body } : {}) })
+
+// ---------- 约定检查（真接口） ----------
+
+describeAdminContract(vt, '真接口（母体）', async () => {
+  // 契约检查要在整组用例之间共用一个母体，所以这里自己起（helpers 的 startRig 每个用例结束就关）
+  const dir = mkdtempSync(join(tmpdir(), 'mothership-contract-'))
+  const parsed = ConfigSchema.parse({ root: join(dir, 'artifacts'), owners: { 'REQ-M001': 'lilei' }, mergers: ['lilei'], defaultPerson: 'lead' })
+  const m = await startMothership({ dbPath: join(dir, 'mothership.db'), collab: { ...parsed, auditPath: join(dir, 'audit.jsonl') }, memoryApprovers: ['lilei'] })
+  const dev = (await m.registry.register({ id: 'li-dev', owner: 'lilei', role: 'dev', trust: 'local' })).token
+  await m.registry.register({ id: 'zhang-design', owner: 'zhangsan', role: 'design', trust: 'local' })
+  const admin = (await m.adminTokens.create('lilei')).token
+  // 给检查准备一点数据：一条消息（「看正文」要用）
+  const client = await connect({ url: m.url } as Rig, dev)
+  await client.call('notify', { to: 'zhang-design', body: '契约检查用的消息' })
+  await client.client.close()
+  return {
+    base: m.url,
+    token: admin,
+    adminName: 'lilei',
+    close: async () => {
+      await m.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+// ---------- 鉴权和页面 ----------
+
+describe('管理员令牌', () => {
+  it('bot 令牌进不了管理接口，管理员令牌也进不了 bot 接口；吊销后立刻失效', async () => {
+    const { rig, dev, admin } = await setup()
+    expect((await adm(rig, dev, 'GET', 'overview')).status).toBe(401)
+    expect((await adm(rig, undefined, 'GET', 'overview')).status).toBe(401)
+    expect((await adm(rig, admin, 'GET', 'overview')).status).toBe(200)
+    expect((await api(rig, 'GET', '/v1/me', { token: admin })).status).toBe(401)
+    expect((await api(rig, 'POST', '/mcp', { token: admin, body: { jsonrpc: '2.0', id: 1, method: 'ping' } })).status).toBe(401)
+    await rig.m.adminTokens.revoke('lilei')
+    expect((await adm(rig, admin, 'GET', 'overview')).status).toBe(401)
+    const audit = await rig.m.audit.read()
+    expect(audit.filter(e => e.kind === 'auth.denied' && String((e as { path?: string }).path).startsWith('/admin/v1')).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('命令行 admin token create / list / revoke：令牌只显示一次，库里只有哈希', async () => {
+    const dir = (await startRig()).dir
+    const run = async (...args: string[]) => {
+      const lines: string[] = []
+      const code = await runCli([...args, '--db', join(dir, 'cli.db'), '--config', join(dir, 'cli-config.json'), '--by', 'admin1'], line => lines.push(line))
+      return { code, text: lines.join('\n') }
+    }
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(dir, 'cli-config.json'), JSON.stringify({ root: join(dir, 'cli-artifacts'), owners: {}, mergers: ['lilei'], defaultPerson: 'lead', auditPath: join(dir, 'cli-audit.jsonl') }))
+    const created = await run('admin', 'token', 'create', '--name', 'lilei')
+    expect(created.code).toBe(0)
+    const token = /msa_[A-Za-z0-9_-]+/.exec(created.text)?.[0]
+    expect(token).toBeTruthy()
+    expect((await run('admin', 'token', 'create', '--name', 'lilei')).code).toBe(1) // 重名
+    const list = await run('admin', 'token', 'list')
+    expect(list.text).toContain('lilei')
+    expect(list.text).not.toContain(token!)
+    expect(readFileSync(join(dir, 'cli.db')).includes(Buffer.from(token!))).toBe(false)
+    expect((await run('admin', 'token', 'revoke', 'lilei')).code).toBe(0)
+    expect((await run('admin', 'token', 'list')).text).toContain('已吊销')
+    expect((await run('admin', 'token', 'revoke', 'nobody')).code).toBe(1)
+  })
+
+  it('/admin/ 提供管理页面；路径穿越取不到；别的来源的 Origin 被拒，同源的放行', async () => {
+    const { rig, admin } = await setup()
+    const page = await fetch(`${rig.url}/admin/`)
+    expect(page.status).toBe(200)
+    expect(page.headers.get('content-type')).toContain('text/html')
+    expect(await page.text()).toContain('母体管理后台')
+    expect((await fetch(`${rig.url}/admin/js/app.js`)).status).toBe(200)
+    expect([401, 404]).toContain((await fetch(`${rig.url}/admin/%2e%2e/dev/fake-admin.mjs`)).status)
+    expect((await fetch(`${rig.url}/admin/nope.js`)).status).toBe(404)
+    const host = rig.url.replace('http://', '')
+    const foreign = await fetch(`${rig.url}/admin/v1/overview`, { headers: { authorization: `Bearer ${admin}`, origin: 'http://evil.example' } })
+    expect(foreign.status).toBe(403)
+    const same = await fetch(`${rig.url}/admin/v1/kill`, { method: 'POST', headers: { authorization: `Bearer ${admin}`, origin: `http://${host}`, 'content-type': 'application/json' }, body: JSON.stringify({ scope: 'global', on: false, reason: '同源检查' }) })
+    expect(same.status).toBe(200)
+    // bot 接口对浏览器来源仍然一律拒绝
+    expect((await fetch(`${rig.url}/v1/me`, { headers: { origin: `http://${host}` } })).status).toBe(403)
+  })
+})
+
+// ---------- 管理操作 ----------
+
+describe('管理操作都写审计，记下管理员', () => {
+  it('停用 / 启用：停用后 bot 令牌不认（推送断开），启用后恢复；吊销不可恢复', async () => {
+    const { rig, dev, admin } = await setup()
+    expect((await api(rig, 'GET', '/v1/me', { token: dev })).status).toBe(200)
+    const off = await adm(rig, admin, 'POST', 'bots/li-dev/disable', { reason: '换电脑' })
+    expect(off.body.bot.status).toBe('disabled')
+    expect((await api(rig, 'GET', '/v1/me', { token: dev })).status).toBe(401)
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/disable')).status).toBe(200) // 重复停用无害
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/enable')).body.bot.status).toBe('active')
+    expect((await api(rig, 'GET', '/v1/me', { token: dev })).status).toBe(200)
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/enable')).status).toBe(409)
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/revoke')).body.bot.status).toBe('revoked')
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/enable')).status).toBe(409)
+    expect((await api(rig, 'GET', '/v1/me', { token: dev })).status).toBe(401)
+    const kinds = (await rig.m.audit.read()).filter(e => String(e.kind).startsWith('admin.bot.'))
+    expect(kinds.map(e => e.kind)).toEqual(['admin.bot.disable', 'admin.bot.disable', 'admin.bot.enable', 'admin.bot.revoke'])
+    expect(kinds.every(e => (e as { admin?: string }).admin === 'lilei')).toBe(true)
+    expect((kinds[0] as { reason?: string }).reason).toBe('换电脑')
+  })
+
+  it('强制释放租约', async () => {
+    const { rig, admin } = await setup()
+    await rig.m.registry.acquireLease('li-dev', 'mac-1', 60_000)
+    expect((await adm(rig, admin, 'GET', 'bots?owner=lilei')).body.bots[0].lease.instance).toBe('mac-1')
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/lease/release')).body.bot.lease).toBeNull()
+    expect((await adm(rig, admin, 'POST', 'bots/li-dev/lease/release')).status).toBe(409)
+  })
+
+  it('设备码登录：管理员在页面里批准，设备领到令牌；换发（已存在）和规则报错', async () => {
+    const { rig, admin } = await setup()
+    const start = await api(rig, 'POST', '/v1/device/start', { body: { client: { name: 'dsh-plugin', version: '0.1.0' }, localBotId: 'wang-dev', displayName: '王五的开发', wantBotId: 'wang-dev' } })
+    const list = await adm(rig, admin, 'GET', 'devices')
+    expect(list.body.devices).toHaveLength(1)
+    expect(list.body.devices[0]).toMatchObject({ userCode: start.body.userCode, wantBotExists: false, status: 'pending' })
+    expect(JSON.stringify(list.body)).not.toContain(start.body.deviceCode)
+    expect((await adm(rig, admin, 'POST', `devices/${start.body.userCode}/approve`, { botId: 'wang-dev', owner: 'wangwu', role: 'review', trust: 'local' })).status).toBe(400) // 评审只能托管
+    const ok = await adm(rig, admin, 'POST', `devices/${start.body.userCode}/approve`, { botId: 'wang-dev', owner: 'wangwu', role: 'dev', trust: 'local' })
+    expect(ok.body).toEqual({ ok: true, botId: 'wang-dev', replaced: false })
+    const got = await api(rig, 'POST', '/v1/device/token', { body: { deviceCode: start.body.deviceCode } })
+    expect(got.status).toBe(200)
+    expect(got.body.token).toMatch(/^mst_/)
+    expect((await adm(rig, admin, 'POST', `devices/${start.body.userCode}/approve`, { botId: 'wang-dev', owner: 'wangwu', role: 'dev' })).status).toBeGreaterThanOrEqual(400)
+    // 换发
+    const again = await api(rig, 'POST', '/v1/device/start', { body: { client: { name: 'dsh-plugin', version: '0.1.0' }, localBotId: 'li-dev', displayName: '李雷', wantBotId: 'li-dev' } })
+    expect((await adm(rig, admin, 'GET', 'devices')).body.devices[0].wantBotExists).toBe(true)
+    expect((await adm(rig, admin, 'POST', `devices/${again.body.userCode}/approve`, { botId: 'li-dev', owner: 'someone-else', role: 'dev' })).status).toBe(400) // 身份必须一致
+    expect((await adm(rig, admin, 'POST', `devices/${again.body.userCode}/approve`, { botId: 'li-dev', owner: 'lilei', role: 'dev' })).body.replaced).toBe(true)
+    // 拒绝
+    const third = await api(rig, 'POST', '/v1/device/start', { body: { client: { name: 'x', version: '1' }, localBotId: 'x-bot', displayName: 'x' } })
+    expect((await adm(rig, admin, 'POST', `devices/${third.body.userCode}/deny`, { reason: '不认识' })).status).toBe(200)
+    expect((await api(rig, 'POST', '/v1/device/token', { body: { deviceCode: third.body.deviceCode } })).status).toBe(403)
+    expect((await adm(rig, admin, 'POST', `devices/${third.body.userCode}/deny`)).status).toBeGreaterThanOrEqual(400)
+    const approved = (await rig.m.audit.read()).filter(e => e.kind === 'admin.device.approve')
+    expect(approved).toHaveLength(2)
+    expect(approved[0]).toMatchObject({ admin: 'lilei', botId: 'wang-dev', owner: 'wangwu' })
+  })
+
+  it('团队记忆提议：审批人能批准 / 拒绝，不在名单里的得到 403 not_approver；改动前后对照', async () => {
+    const { rig, dev, admin, viewer } = await setup()
+    const post = (body: unknown) => api(rig, 'POST', '/v1/memory/team/proposals', { token: dev, body })
+    const a = await post({ space: 'team', op: 'add', topic: '提交规范', text: '提交信息用中文。', source: { kind: 'bot', id: 'li-dev' } })
+    expect(a.body.status).toBe('pending')
+    const me = await adm(rig, admin, 'GET', 'overview')
+    expect(me.body.admin).toEqual({ name: 'lilei', canApproveMemory: true })
+    expect((await adm(rig, viewer, 'GET', 'overview')).body.admin.canApproveMemory).toBe(false)
+
+    const list = await adm(rig, admin, 'GET', 'memory/proposals')
+    expect(list.body.proposals).toHaveLength(1)
+    expect((await adm(rig, viewer, 'POST', `memory/proposals/${a.body.proposalId}/approve`)).body.error).toBe('not_approver')
+    expect((await adm(rig, viewer, 'POST', `memory/proposals/${a.body.proposalId}/approve`)).status).toBe(403)
+    expect((await adm(rig, admin, 'POST', `memory/proposals/${a.body.proposalId}/approve`, { note: '好' })).body.proposal.status).toBe('applied')
+    expect((await adm(rig, admin, 'POST', `memory/proposals/${a.body.proposalId}/approve`)).status).toBe(409)
+    const team = await adm(rig, admin, 'GET', 'memory/team')
+    expect(team.body.current).toHaveLength(1)
+    expect(team.body.history[0]).toMatchObject({ op: 'add', approvedBy: 'person:lilei' })
+
+    const key = team.body.current[0].key
+    const r = await post({ space: 'team', op: 'replace', key, text: '提交信息用中文，不超过 72 字。', source: { kind: 'bot', id: 'li-dev' } })
+    const pending = (await adm(rig, admin, 'GET', 'memory/proposals')).body.proposals[0]
+    expect(pending.current).toEqual({ topic: '提交规范', text: '提交信息用中文。' })
+    expect((await adm(rig, admin, 'POST', `memory/proposals/${r.body.proposalId}/reject`, {})).status).toBe(400) // 拒绝要理由
+    const rej = await adm(rig, admin, 'POST', `memory/proposals/${r.body.proposalId}/reject`, { reason: '太啰嗦' })
+    expect(rej.body.proposal).toMatchObject({ status: 'rejected', reason: '太啰嗦' })
+    expect((await adm(rig, admin, 'GET', 'memory/team')).body.current[0].text).toBe('提交信息用中文。')
+    expect((await adm(rig, admin, 'GET', 'memory/proposals?status=all')).body.proposals).toHaveLength(2)
+    const kinds = (await rig.m.audit.read()).map(e => e.kind)
+    expect(kinds).toContain('admin.memory.approve')
+    expect(kinds).toContain('admin.memory.reject')
+  })
+
+  it('看消息正文：列表没有正文；要理由；审计 admin.body.viewed 不含正文', async () => {
+    const { rig, dev, admin } = await setup()
+    const { call } = await connect(rig, dev)
+    const sent = await call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '这是一条不该出现在列表里的秘密正文' })
+    expect(sent.isError).toBe(false)
+    const list = await adm(rig, admin, 'GET', 'messages')
+    expect(JSON.stringify(list.body)).not.toContain('秘密正文')
+    expect(list.body.messages[0]).toMatchObject({ sender: 'li-dev', recipient: 'zhang-design', kind: 'ask', workItem: 'REQ-M001', status: 'pending', bodyChars: 17 })
+    expect((await adm(rig, admin, 'GET', 'messages?bot=zhang-design&status=pending')).body.messages).toHaveLength(1)
+    expect((await adm(rig, admin, 'GET', 'messages?bot=nobody')).body.messages).toHaveLength(0)
+    const id = list.body.messages[0].id
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '' })).status).toBe(400)
+    const body = await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '排查卡住' })
+    expect(body.body.body).toBe('这是一条不该出现在列表里的秘密正文')
+    const viewed = (await rig.m.audit.read()).filter(e => e.kind === 'admin.body.viewed')
+    expect(viewed).toHaveLength(1)
+    expect(viewed[0]).toMatchObject({ admin: 'lilei', messageId: id, reason: '排查卡住' })
+    expect(JSON.stringify(viewed[0])).not.toContain('秘密正文')
+  })
+
+  it('死信重新投递、熔断重置、审计筛选', async () => {
+    const { rig, dev, admin } = await setup({ limits: { maxPairMessages: 2 } })
+    const { call } = await connect(rig, dev)
+    for (let i = 0; i < 3; i++) await call('notify', { to: 'zhang-design', workItem: 'REQ-M001', body: `第 ${i} 条` })
+    const br = await adm(rig, admin, 'GET', 'breakers')
+    expect(br.body.breakers).toHaveLength(1)
+    expect((await adm(rig, admin, 'POST', `breakers/${encodeURIComponent(br.body.breakers[0].id)}/reset`)).status).toBe(200)
+    expect((await adm(rig, admin, 'GET', 'breakers')).body.breakers).toHaveLength(0)
+    expect((await adm(rig, admin, 'POST', `breakers/${encodeURIComponent(br.body.breakers[0].id)}/reset`)).status).toBe(404)
+
+    const first = (await adm(rig, admin, 'GET', 'messages')).body.messages.at(-1).id
+    await rig.m.store.messages.update(first, { status: 'dead', deadAt: new Date(rig.clock.ms).toISOString(), lastError: '处理超时' })
+    expect((await adm(rig, admin, 'GET', 'dead-letters')).body.deadLetters).toHaveLength(1)
+    expect((await adm(rig, admin, 'POST', `dead-letters/${first}/redeliver`)).body.message.status).toBe('pending')
+    expect((await adm(rig, admin, 'POST', `dead-letters/${first}/redeliver`)).status).toBe(409)
+    const audit = await adm(rig, admin, 'GET', 'audit?actor=lilei')
+    expect(audit.body.entries.map((e: { kind: string }) => e.kind)).toEqual(expect.arrayContaining(['admin.breaker.reset', 'admin.dead.redeliver']))
+    expect(audit.body.entries.every((e: { admin?: string; actor?: { id: string } }) => e.admin === 'lilei' || e.actor?.id === 'lilei')).toBe(true)
+    expect(audit.body.kinds).toContain('admin.breaker.reset')
+  })
+})
+
+// ---------- 紧急停止 ----------
+
+const send = async (c: Awaited<ReturnType<typeof connect>>, to: string, body = '你好') => c.call('notify', { to, body })
+
+describe('紧急停止', () => {
+  it('停某个 bot：它发不出、别人也发不给它；别的 bot 之间不受影响；恢复后正常，期间攒下的消息还在', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const [a, b] = [await connect(rig, dev), await connect(rig, design)]
+    const c = await connect(rig, await rig.add('wang-req', 'requirement', 'local', 'wangwu'))
+    expect((await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'zhang-design', on: true, reason: '行为异常' })).body.kill.bots[0]).toMatchObject({ target: 'zhang-design', reason: '行为异常', by: 'lilei' })
+
+    const out = await send(b, 'li-dev')
+    expect(out.isError).toBe(true)
+    expect(out.data.code).toBe('PAUSED')
+    expect((await send(a, 'zhang-design')).data.code).toBe('PAUSED')
+    expect((await b.call('inbox_pull', {})).data.code).toBe('PAUSED')
+    expect((await send(a, 'wang-req', '不受影响')).isError).toBe(false) // 别的 bot 之间照常
+    expect((await send(c, 'li-dev', '不受影响')).isError).toBe(false)
+
+    const listed = (await adm(rig, admin, 'GET', 'bots')).body.bots
+    expect(listed.find((x: { id: string }) => x.id === 'zhang-design').paused).toMatchObject({ scope: 'bot', reason: '行为异常' })
+    expect(listed.find((x: { id: string }) => x.id === 'li-dev').paused).toBeNull()
+
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'zhang-design', on: false, reason: '已排查' })
+    expect((await send(a, 'zhang-design', '恢复后')).isError).toBe(false)
+    expect((await b.call('inbox_pull', {})).data.messages ?? (await b.call('inbox_pull', {})).data).toBeTruthy()
+    const rejected = (await rig.m.audit.read()).filter(e => e.kind === 'message.rejected' && (e as { code?: string }).code === 'PAUSED')
+    expect(rejected.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('停某个人名下的全部 bot', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const [a, b] = [await connect(rig, dev), await connect(rig, design)]
+    const extra = await connect(rig, await rig.add('li-review', 'review', 'hosted', 'lilei'))
+    await adm(rig, admin, 'POST', 'kill', { scope: 'owner', target: 'lilei', on: true, reason: '休假' })
+    expect((await send(a, 'zhang-design')).data.code).toBe('PAUSED')
+    expect((await send(b, 'li-dev')).data.code).toBe('PAUSED')
+    expect((await send(extra, 'zhang-design')).data.code).toBe('PAUSED')
+    const bs = (await adm(rig, admin, 'GET', 'bots')).body.bots
+    expect(bs.filter((x: { paused: unknown }) => x.paused).map((x: { id: string }) => x.id).sort()).toEqual(['li-dev', 'li-review'])
+    await adm(rig, admin, 'POST', 'kill', { scope: 'owner', target: 'lilei', on: false, reason: '回来了' })
+    expect((await send(a, 'zhang-design')).isError).toBe(false)
+  })
+
+  it('全局停止：所有 bot 之间的消息都停，管理接口不停；恢复后继续。多档叠加时，恢复一档不会放开另一档', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const [a, b] = [await connect(rig, dev), await connect(rig, design)]
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: true, reason: '全停' })
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: true, reason: '单停' })
+    expect((await send(a, 'zhang-design')).data.code).toBe('PAUSED')
+    expect((await send(b, 'li-dev')).data.code).toBe('PAUSED')
+    expect((await adm(rig, admin, 'GET', 'overview')).status).toBe(200)
+    expect((await adm(rig, admin, 'GET', 'overview')).body.kill.global).toMatchObject({ reason: '全停', by: 'lilei' })
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: false, reason: '解除全局' })
+    expect((await send(a, 'zhang-design')).data.code).toBe('PAUSED') // li-dev 还被单独停着
+    expect((await adm(rig, admin, 'GET', 'bots')).body.bots.find((x: { id: string }) => x.id === 'li-dev').paused.scope).toBe('bot')
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: false, reason: '解除单停' })
+    expect((await send(a, 'zhang-design')).isError).toBe(false)
+  })
+
+  it('状态持久化：母体重启后仍然有效，恢复也持久', async () => {
+    const { rig, dev, design, admin } = await setup()
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: true, reason: '重启测试' })
+    await rig.m.close()
+    const parsed = ConfigSchema.parse({ root: join(rig.dir, 'artifacts'), owners: { 'REQ-M001': 'lilei' }, mergers: ['lilei'], defaultPerson: 'lead' })
+    const m2 = await startMothership({ dbPath: join(rig.dir, 'mothership.db'), collab: { ...parsed, auditPath: join(rig.dir, 'audit.jsonl') }, memoryApprovers: ['lilei'] })
+    rig.m = m2
+    rig.url = m2.url
+    const [a] = [await connect(rig, dev)]
+    expect((await send(a, 'zhang-design')).data.code).toBe('PAUSED')
+    expect((await adm(rig, admin, 'GET', 'overview')).body.kill.global.reason).toBe('重启测试')
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: false, reason: '恢复' })
+    expect((await send(a, 'zhang-design')).isError).toBe(false)
+    void design
+  })
+
+  it('门铃：连着的 bot 收到 event: paused / resumed；停止期间不推消息门铃，恢复后补推；重连时先告诉当前状态', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const sender = await connect(rig, design)
+    const ac = new AbortController()
+    const res = await fetch(`${rig.url}/v1/push`, { headers: { authorization: `Bearer ${dev}`, 'x-bot-instance': 'test-1' }, signal: ac.signal })
+    let seen = ''
+    const reader = res.body!.getReader()
+    const pump = (async () => {
+      const dec = new TextDecoder()
+      for (;;) {
+        const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true }))
+        if (done) return
+        seen += dec.decode(value)
+      }
+    })()
+    const until = async (text: string, count = 1) => {
+      const t0 = Date.now()
+      while (seen.split(text).length - 1 < count) {
+        if (Date.now() - t0 > 4000) throw new Error(`没等到 ${text}：${seen}`)
+        await new Promise(r => setTimeout(r, 20))
+      }
+    }
+    await until('event: ready')
+    await adm(rig, admin, 'POST', 'kill', { scope: 'owner', target: 'lilei', on: true, reason: '门铃测试' })
+    await until('event: paused')
+    expect(seen).toContain('"scope":"owner"')
+    const before = seen.split('event: message').length - 1
+    // 发给被停 bot 的消息：直接落库（发送方 zhang-design 不在被停名单里的情况下才能发，这里让别的 owner 发给它也会被拒绝，所以先放行再停不了）
+    expect((await send(sender, 'li-dev')).data.code).toBe('PAUSED')
+    await adm(rig, admin, 'POST', 'kill', { scope: 'owner', target: 'lilei', on: false, reason: '解除' })
+    await until('event: resumed')
+    expect(seen.split('event: message').length - 1).toBe(before)
+    expect((await send(sender, 'li-dev', '恢复后')).isError).toBe(false)
+    await until('event: message')
+    ac.abort()
+    await pump
+    // 重连时：仍在停止状态 → 先收到 paused
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: true, reason: '再停' })
+    const ac2 = new AbortController()
+    const res2 = await fetch(`${rig.url}/v1/push`, { headers: { authorization: `Bearer ${dev}`, 'x-bot-instance': 'test-1' }, signal: ac2.signal })
+    const reader2 = res2.body!.getReader()
+    let seen2 = ''
+    const dec = new TextDecoder()
+    const t0 = Date.now()
+    while (!seen2.includes('event: paused') && Date.now() - t0 < 4000) {
+      const { value, done } = await reader2.read()
+      if (done) break
+      seen2 += dec.decode(value)
+    }
+    expect(seen2).toContain('event: ready')
+    expect(seen2).toContain('event: paused')
+    ac2.abort()
+  })
+
+  it('参数不合规 → 400，不写状态；停止和恢复都写审计', async () => {
+    const { rig, admin } = await setup()
+    expect((await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'li-dev', on: true })).status).toBe(400)
+    expect((await adm(rig, admin, 'POST', 'kill', { scope: 'owner', target: 'ghost', on: true, reason: 'x' })).status).toBe(404)
+    expect((await adm(rig, admin, 'GET', 'overview')).body.kill.bots).toEqual([])
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: true, reason: '一' })
+    await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: false, reason: '二' })
+    const k = (await rig.m.audit.read()).filter(e => e.kind === 'admin.kill')
+    expect(k.map(e => (e as { on?: boolean }).on)).toEqual([true, false])
+    expect(k[0]).toMatchObject({ admin: 'lilei', scope: 'global', reason: '一' })
+  })
+})
+
+// ---------- 健康上报 ----------
+
+describe('POST /v1/health（插件健康上报）', () => {
+  it('记下最新一份，名录里显示；校验字段；无令牌 401', async () => {
+    const { rig, dev, admin } = await setup()
+    const report = { plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 5, failures1h: 1, usage: { tokens1h: 1200 } }
+    expect((await api(rig, 'POST', '/v1/health', { body: report })).status).toBe(401)
+    expect((await api(rig, 'POST', '/v1/health', { token: dev, body: report })).body).toEqual({ ok: true })
+    expect((await adm(rig, admin, 'GET', 'bots')).body.bots.find((b: { id: string }) => b.id === 'li-dev').health).toMatchObject({ ...report, reportedAt: new Date(rig.clock.ms).toISOString() })
+    rig.clock.ms += 60_000
+    await api(rig, 'POST', '/v1/health', { token: dev, body: { ...report, wakeups1h: 9, usage: undefined } })
+    const h = (await adm(rig, admin, 'GET', 'bots')).body.bots.find((b: { id: string }) => b.id === 'li-dev').health
+    expect(h.wakeups1h).toBe(9)
+    expect(h.usage).toBeUndefined()
+    for (const bad of [{ ...report, binding: 'weird' }, { ...report, wakeups1h: -1 }, { ...report, wakeups1h: 1.5 }, { ...report, plugin: 'x'.repeat(100) }, { ...report, usage: { a: 'b' } }, 'not-object']) {
+      expect((await api(rig, 'POST', '/v1/health', { token: dev, body: bad })).status, JSON.stringify(bad)).toBe(400)
+    }
+    expect((await api(rig, 'GET', '/v1/health', { token: dev })).status).toBe(405)
+    // 没上报过的 bot：health 是 null
+    expect((await adm(rig, admin, 'GET', 'bots')).body.bots.find((b: { id: string }) => b.id === 'zhang-design').health).toBeNull()
+    void bots
+  })
+})
+
+// ---------- 产物、bot 详情、对话（方案 16.5） ----------
+
+const openPush = async (rig: Rig, token: string, instance: string) => {
+  const ac = new AbortController()
+  const res = await fetch(`${rig.url}/v1/push`, { headers: { authorization: `Bearer ${token}`, 'x-bot-instance': instance }, signal: ac.signal })
+  const reader = res.body!.getReader()
+  let seen = ''
+  const dec = new TextDecoder()
+  const pump = (async () => {
+    for (;;) {
+      const r = await reader.read().catch(() => ({ done: true, value: undefined }))
+      if (r.done) return
+      seen += dec.decode(r.value)
+    }
+  })()
+  const t0 = Date.now()
+  while (!seen.includes('event: ready') && Date.now() - t0 < 4000) await new Promise(r => setTimeout(r, 10))
+  return { close: async () => { ac.abort(); await pump }, seen: () => seen }
+}
+
+describe('产物页', () => {
+  it('列表带作者和作者的主人；详情带版本历史和相关审计；正文要理由并写审计 admin.artifact.viewed', async () => {
+    const { rig, admin } = await setup()
+    const bot = { actor: { kind: 'bot' as const, id: 'li-dev' } }
+    const person = { actor: { kind: 'person' as const, id: 'lilei' } }
+    const v1 = await rig.m.collab.store.put(bot, { project: 'pilot', workItem: 'REQ-M001', type: 'design', content: '# 设计稿 v1\n秘密设计内容' })
+    const v2 = await rig.m.collab.store.put(bot, { project: 'pilot', workItem: 'REQ-M001', type: 'design', content: '# 设计稿 v2', parentVersion: 1 })
+    await rig.m.collab.store.confirm(person, `REQ-M001/design@v${v2.version}`)
+    void v1
+
+    const list = await adm(rig, admin, 'GET', 'artifacts?workItem=REQ-M001')
+    expect(list.body.artifacts).toHaveLength(2)
+    const newest = list.body.artifacts[0]
+    expect(newest).toMatchObject({ ref: 'REQ-M001/design@v2', type: 'design', status: 'confirmed', author: { kind: 'bot', id: 'li-dev' }, authorOwner: 'lilei', confirmedBy: 'lilei' })
+    expect(list.body.artifacts[1]).toMatchObject({ version: 1, status: 'draft', supersededBy: null }) // 只有已确认的旧版本才会被取代
+    expect(JSON.stringify(list.body)).not.toContain('秘密设计内容') // 列表和详情都没有正文
+    expect((await adm(rig, admin, 'GET', 'artifacts?author=zhang-design')).body.artifacts).toHaveLength(0)
+    expect((await adm(rig, admin, 'GET', 'artifacts?status=confirmed')).body.artifacts).toHaveLength(1)
+
+    const detail = await adm(rig, admin, 'GET', 'artifacts/REQ-M001/design/1')
+    expect(detail.body.artifact.version).toBe(1)
+    expect(detail.body.versions.map((v: { version: number }) => v.version)).toEqual([1, 2])
+    expect(detail.body.events.map((e: { kind: string }) => e.kind)).toEqual(expect.arrayContaining(['artifact.put', 'artifact.confirm']))
+    expect(JSON.stringify(detail.body)).not.toContain('秘密设计内容')
+    expect((await adm(rig, admin, 'GET', 'artifacts/REQ-M001/design/9')).status).toBe(404)
+    expect((await adm(rig, admin, 'GET', 'artifacts/REQ-M001/nope/1')).status).toBe(400)
+
+    expect((await adm(rig, admin, 'POST', 'artifacts/REQ-M001/design/1/content', {})).status).toBe(400)
+    const body = await adm(rig, admin, 'POST', 'artifacts/REQ-M001/design/1/content', { reason: '核对设计稿' })
+    expect(body.body).toMatchObject({ ref: 'REQ-M001/design@v1', format: 'md' })
+    expect(body.body.content).toContain('秘密设计内容')
+    const viewed = (await rig.m.audit.read()).filter(e => e.kind === 'admin.artifact.viewed')
+    expect(viewed).toHaveLength(1)
+    expect(viewed[0]).toMatchObject({ admin: 'lilei', ref: 'REQ-M001/design@v1', reason: '核对设计稿' })
+    expect(JSON.stringify(viewed[0])).not.toContain('秘密设计内容')
+  })
+})
+
+describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
+  it('推送连上 / 断开都记成历史；每天活跃时长按本地零点切开；母体重启补记断开', async () => {
+    const { rig, dev, admin } = await setup()
+    rig.clock.ms = Date.parse('2026-12-01T03:00:00.000Z')
+    const c1 = await openPush(rig, dev, 'mac-1')
+    expect((await adm(rig, admin, 'GET', 'bots/li-dev')).body.presence.online).toBe(true)
+    rig.clock.ms += 3_600_000 // 在线 1 小时（租约按假时钟已过期，但连接还在：以上线历史为准）
+    let detail = (await adm(rig, admin, 'GET', 'bots/li-dev')).body
+    expect(detail.presence.connectedSince).toBe('2026-12-01T03:00:00.000Z')
+    expect(detail.presence.sessions[0]).toMatchObject({ instance: 'mac-1', to: null, seconds: 3600 })
+    expect(detail.presence.daily).toHaveLength(14)
+    expect(detail.presence.daily.reduce((n: number, x: { activeSeconds: number }) => n + x.activeSeconds, 0)).toBe(3600)
+    await c1.close()
+    await new Promise(r => setTimeout(r, 100))
+    detail = (await adm(rig, admin, 'GET', 'bots/li-dev')).body
+    expect(detail.presence.connectedSince).toBeNull()
+    expect(detail.presence.sessions[0]).toMatchObject({ instance: 'mac-1', seconds: 3600, endReason: 'closed' })
+    expect(detail.presence.lastDisconnectAt).toBe('2026-12-01T04:00:00.000Z')
+    expect(detail.token).toMatchObject({ status: 'active', expiresAt: null })
+    expect(detail.stats).toEqual({ sent: 0, received: 0, dead: 0 })
+    expect((await adm(rig, admin, 'GET', 'bots/nobody')).status).toBe(404)
+
+    // 母体崩了（没有记断开）→ 重启时补记
+    const c2 = await openPush(rig, dev, 'mac-2')
+    await rig.m.store.admin.addPresence({ botId: 'zhang-design', instance: 'x', event: 'connect', at: new Date(rig.clock.ms).toISOString(), reason: null }) // 孤立的连接
+    await rig.m.close()
+    void c2
+    const parsed = ConfigSchema.parse({ root: join(rig.dir, 'artifacts'), owners: {}, mergers: ['lilei'], defaultPerson: 'lead' })
+    const m2 = await startMothership({ dbPath: join(rig.dir, 'mothership.db'), collab: { ...parsed, auditPath: join(rig.dir, 'audit.jsonl') }, memoryApprovers: ['lilei'], now: () => new Date(rig.clock.ms) })
+    rig.m = m2
+    rig.url = m2.url
+    const ev = await m2.store.admin.listPresence('zhang-design')
+    expect(ev.map(e => [e.event, e.reason])).toEqual([['connect', null], ['disconnect', 'mothership-restart']])
+  })
+
+  it('活动轨迹：连上/断开、发出和收到的消息、领取、交接、产物、记忆提议、管理员操作，按时间从新到旧，可翻页和筛选', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const a = await connect(rig, dev)
+    const b = await connect(rig, design)
+    const push = await openPush(rig, dev, 'mac-1')
+    await a.call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '问个问题' })
+    await b.call('notify', { to: 'li-dev', workItem: 'REQ-M001', body: '给你的通知' })
+    expect((await a.call('inbox_pull', {})).isError).toBe(false)
+    await rig.m.collab.store.put({ actor: { kind: 'bot', id: 'li-dev' } }, { project: 'pilot', workItem: 'REQ-M001', type: 'design', content: '# x' })
+    await api(rig, 'POST', '/v1/memory/team/proposals', { token: dev, body: { space: 'team', op: 'add', topic: 't', text: '提议', source: { kind: 'bot', id: 'li-dev' } } })
+    await adm(rig, admin, 'POST', 'bots/li-dev/disable', { reason: '测试' })
+    await rig.m.audit.flush()
+    await push.close()
+
+    const r = await adm(rig, admin, 'GET', 'bots/li-dev/activity?limit=200')
+    const types = r.body.events.map((e: { type: string }) => e.type)
+    expect(types).toEqual(expect.arrayContaining(['presence.connect', 'message.send', 'message.incoming', 'message.deliver', 'artifact.put', 'memory.propose', 'admin.bot.disable']))
+    const times = r.body.events.map((e: { at: string }) => e.at)
+    expect([...times].sort().reverse()).toEqual(times)
+    expect(r.body.events.find((e: { type: string }) => e.type === 'message.send').summary).toContain('→ zhang-design')
+    expect(JSON.stringify(r.body)).not.toContain('问个问题') // 轨迹里没有消息正文
+    expect(JSON.stringify(r.body)).not.toContain('给你的通知')
+    // zhang-design 的轨迹里没有 li-dev 自己的操作
+    const other = (await adm(rig, admin, 'GET', 'bots/zhang-design/activity')).body.events
+    expect(other.some((e: { type: string }) => e.type === 'artifact.put')).toBe(false)
+    // 筛选和翻页
+    expect((await adm(rig, admin, 'GET', 'bots/li-dev/activity?type=message')).body.events.every((e: { type: string }) => e.type.startsWith('message.'))).toBe(true)
+    const p1 = await adm(rig, admin, 'GET', 'bots/li-dev/activity?limit=2')
+    expect(p1.body.events).toHaveLength(2)
+    expect(p1.body.next).toBeTruthy()
+    expect((await adm(rig, admin, 'GET', `bots/li-dev/activity?limit=2&before=${encodeURIComponent(p1.body.next)}`)).body.events.every((e: { at: string }) => e.at < p1.body.next)).toBe(true)
+    expect((await adm(rig, admin, 'GET', 'bots/nobody/activity')).status).toBe(404)
+    // 详情里的消息统计
+    const d = (await adm(rig, admin, 'GET', 'bots/li-dev')).body
+    expect(d.stats).toMatchObject({ sent: 1, received: 1 })
+    expect(d.bot.status).toBe('disabled')
+  })
+})
+
+describe('对话视图', () => {
+  it('bot 之间的消息按工作项或按两个 bot 串成对话；有序；不含正文；看正文走原来的理由 + 审计', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const a = await connect(rig, dev)
+    const b = await connect(rig, design)
+    const ask = await a.call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '第一句' })
+    await b.call('inbox_pull', {})
+    await b.call('answer', { replyTo: ask.data.id, body: '第二句' })
+    await a.call('notify', { to: 'zhang-design', body: '没有工作项的一句' })
+    await rig.m.mailbox.systemNotify({ kind: 'person', id: 'lilei' }, '系统通知不算对话', undefined, { actor: { kind: 'bot', id: 'mothership' } })
+    await rig.m.mailbox.send({ kind: 'bot', id: 'li-dev' }, { kind: 'notify', to: 'person:lilei', body: '发给人的不算 bot 之间' }, { actor: { kind: 'bot', id: 'li-dev' } })
+
+    const byWork = (await adm(rig, admin, 'GET', 'conversations')).body.conversations
+    expect(byWork.map((c: { id: string }) => c.id).sort()).toEqual(['w~-', 'w~REQ-M001'])
+    const req = byWork.find((c: { id: string }) => c.id === 'w~REQ-M001')
+    expect(req).toMatchObject({ group: 'workItem', workItem: 'REQ-M001', bots: ['li-dev', 'zhang-design'], messageCount: 2 })
+    const thread = (await adm(rig, admin, 'GET', `conversations/${encodeURIComponent('w~REQ-M001')}`)).body
+    expect(thread.messages.map((m: { sender: string }) => m.sender)).toEqual(['li-dev', 'zhang-design'])
+    expect(JSON.stringify(thread)).not.toContain('第一句')
+
+    const byPair = (await adm(rig, admin, 'GET', 'conversations?group=pair')).body.conversations
+    expect(byPair).toHaveLength(1)
+    expect(byPair[0]).toMatchObject({ id: 'p~li-dev~zhang-design', messageCount: 3, workItems: ['REQ-M001'] })
+    const pairThread = (await adm(rig, admin, 'GET', `conversations/${encodeURIComponent('p~li-dev~zhang-design')}`)).body
+    expect(pairThread.messages).toHaveLength(3)
+    expect((await adm(rig, admin, 'GET', 'conversations?bot=nobody')).body.conversations).toHaveLength(0)
+    expect((await adm(rig, admin, 'GET', 'conversations?workItem=REQ-M001')).body.conversations).toHaveLength(1)
+    expect((await adm(rig, admin, 'GET', 'conversations/w~NOPE')).status).toBe(404)
+    // messages 接口也能按「两个 bot 之间」筛、按时间正序
+    const pair = await adm(rig, admin, 'GET', 'messages?bot=li-dev&with=zhang-design')
+    expect(pair.body.messages).toHaveLength(3)
+
+    const id = thread.messages[0].id
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '看对话' })).body.body).toBe('第一句')
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.body.viewed')).toHaveLength(1)
+  })
+})

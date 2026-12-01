@@ -1,0 +1,247 @@
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { defaultDirs, tokenReader } from './config.ts'
+import { DsBotClient } from './dsbot.ts'
+import { addMcpCapability, defaultSecretName, dsHostRunning, findBotInState, hasCapability, readSecretValue, writeSecret } from './dsfiles.ts'
+import { LoginError, deviceLogin } from './login.ts'
+import { MothershipClient } from './mothership.ts'
+import { fetchAll, replayRows } from './personal-memory.ts'
+import { PluginStore } from './store.ts'
+import { HttpFailure } from './types.ts'
+import type { Credentials } from './types.ts'
+
+export const USAGE = `用法：mothership-plugin <命令> [参数]
+
+命令：
+  login   --bot <本机 bot> [--as <母体 bot id>] [--display <显示名>] [--description <说明>]   设备码登录：打印登录码，等管理员在母体上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示
+  setup   [--bot <本机 bot>]                                          给 bot 挂上母体的远程 MCP 能力、把令牌放进 Secrets。要在 DSH 停着时运行（DS Bot 的本机 API 不能写能力）
+  status  [--bot <本机 bot>]                                          看各绑定的状态（令牌有效期、Secret、能力、DSH 是否在跑）；不显示令牌
+  restore --bot <本机 bot> [--target <DS Bot 里的 bot>] [--force]     新电脑上从母体取回这个 bot 的个人记忆，通过 DS Bot 本机 API 回放（要 DSH 在跑；目标 bot 非空要加 --force）
+  logout  --bot <本机 bot>                                            删掉本机的凭据（令牌在母体那边仍然有效，要作废请管理员吊销）
+
+通用参数：
+  --mothership <地址>           母体地址（或环境变量 MOTHERSHIP_URL；已登录的绑定会记着）
+  --state-dir <目录>            插件状态目录（默认 $DSH_HOME/mothership，没设 DSH_HOME 就是 ~/.dsh/mothership）
+  --ds-home <目录>              DS Bot 数据目录（默认 $DSH_HOME/bot）
+  --ds-api <地址>               DS Bot 本机 API（默认 http://127.0.0.1:17830）
+  --ds-token-file <文件>        DS Bot 本机 API 令牌文件（默认 <状态目录>/ds-bot-api.token）；或 --ds-token-env <环境变量名>
+  --token-secret <名字>         令牌在 Secrets 里的名字（默认 MOTHERSHIP_TOKEN_<母体 bot id 大写>）
+  --description <说明>          login 时带给母体名录的「说明」（默认取 DS Bot 里这个 bot 的角色说明）
+  --capability <名字>           能力名 = 模型看到的工具前缀 mcp__<名字>__*（默认 mothership）
+`
+
+export interface CliIo {
+  out: (line: string) => void
+  err: (line: string) => void
+  env: NodeJS.ProcessEnv
+  fetch?: typeof fetch
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+const VERSION = (() => {
+  try {
+    return (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+  } catch {
+    return '0.0.0'
+  }
+})()
+
+export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<number> {
+  const { out, err, env, ...rest }: CliIo = { out: console.log, err: console.error, env: process.env, ...io }
+  let parsed: ReturnType<typeof parseArgs<{ allowPositionals: true; options: Record<string, { type: 'string' | 'boolean' }> }>>
+  try {
+    parsed = parseArgs({
+      args: argv,
+      allowPositionals: true,
+      options: {
+        bot: { type: 'string' },
+        as: { type: 'string' },
+        display: { type: 'string' },
+        description: { type: 'string' },
+        target: { type: 'string' },
+        mothership: { type: 'string' },
+        'state-dir': { type: 'string' },
+        'ds-home': { type: 'string' },
+        'ds-api': { type: 'string' },
+        'ds-token-file': { type: 'string' },
+        'ds-token-env': { type: 'string' },
+        'token-secret': { type: 'string' },
+        capability: { type: 'string' },
+        force: { type: 'boolean' },
+        help: { type: 'boolean', short: 'h' }
+      }
+    })
+  } catch (error) {
+    err(`参数错误：${(error as Error).message}\n\n${USAGE}`)
+    return 2
+  }
+  const { values, positionals } = parsed
+  const cmd = positionals[0]
+  if (values.help || !cmd) {
+    out(USAGE)
+    return cmd || values.help ? 0 : 2
+  }
+  const str = (k: string): string | undefined => values[k] as string | undefined
+  const dirs = defaultDirs(env, { ...(str('state-dir') ? { stateDir: str('state-dir')! } : {}), ...(str('ds-home') ? { dsHome: str('ds-home')! } : {}) })
+  const need = (k: string): string => {
+    const v = str(k)
+    if (!v) throw new UsageError(`缺少参数 --${k}`)
+    return v
+  }
+  const makeDs = (): DsBotClient => {
+    const apiToken = tokenReader(str('ds-token-env') ? { env: str('ds-token-env')! } : { file: str('ds-token-file') ?? join(dirs.stateDir, 'ds-bot-api.token') }, env)
+    return new DsBotClient({ apiUrl: (str('ds-api') ?? 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken, ...(rest.fetch ? { fetch: rest.fetch } : {}) })
+  }
+  const motherUrl = (c?: Credentials): string => {
+    const url = str('mothership') ?? env.MOTHERSHIP_URL ?? c?.mothershipUrl
+    if (!url) throw new UsageError('缺少母体地址：--mothership <地址> 或环境变量 MOTHERSHIP_URL')
+    return url
+  }
+
+  /** 把令牌放进 DS Bot Secrets、给 bot 挂母体能力。能做多少做多少，没做的写明原因和下一步。 */
+  async function applyToDsBot(c: Credentials): Promise<boolean> {
+    const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId)
+    const capability = str('capability') ?? 'mothership'
+    let bot = findBotInState(dirs.dsHome, c.localBotId)
+    if (!bot) {
+      try {
+        bot = await makeDs().resolveBot(c.localBotId)
+      } catch {
+        /* 下面报 */
+      }
+    }
+    if (!bot) {
+      err(`找不到本机 bot「${c.localBotId}」：${dirs.dsHome}/state.json 里没有，DS Bot 本机 API 也问不到。令牌已经存好，建好 bot（或启动 DSH）后再运行 setup`)
+      return false
+    }
+    let ok = true
+    const w = writeSecret(dirs.dsHome, { name: secretName, value: c.token, botId: bot.id, purpose: `母体 bot ${c.motherBotId} 的访问令牌（由母体插件管理，请勿手动改）` }, rest.now)
+    if (w.ok) out(w.changed ? `令牌已写入 DS Bot 的 Secrets：${secretName}（只有 bot「${bot.name}」能用，模型看不到值）` : `Secrets 里的 ${secretName} 已经是最新的`)
+    else {
+      ok = false
+      err(`没能把令牌放进 Secrets：${w.detail}`)
+    }
+    if (dsHostRunning(dirs.dsHome, rest.now)) {
+      ok = false
+      out(`DSH 正在运行，现在不能给 bot 挂母体的 MCP 能力（DS Bot 的本机 API 没有改能力的接口，state.json 要在 DSH 停着时才能改）。\n停掉 DSH 后运行：mothership-plugin setup --bot ${c.localBotId}${str('state-dir') ? ` --state-dir ${str('state-dir')}` : ''}${str('ds-home') ? ` --ds-home ${str('ds-home')}` : ''}`)
+    } else {
+      const cap = addMcpCapability(dirs.dsHome, { name: capability, url: `${c.mothershipUrl}/mcp`, secretName, bot: bot.id }, rest.now)
+      if (cap.ok) out(cap.changed ? `已给 bot「${cap.botName}」挂上母体能力「${capability}」（streamable-http → ${c.mothershipUrl}/mcp，令牌用 \${DSH_SECRET_${secretName}} 引用）；启动 DSH 后生效` : `bot「${cap.botName}」已经有母体能力「${capability}」`)
+      else {
+        ok = false
+        err(`没能挂上母体能力：${cap.reason}`)
+      }
+    }
+    return ok
+  }
+
+  try {
+    const store = new PluginStore(dirs.stateDir, rest.now ? () => new Date(rest.now!()) : undefined)
+
+    if (cmd === 'login') {
+      const bot = need('bot')
+      const mothership = new MothershipClient({ url: motherUrl(store.loadCredentials(bot)), ...(rest.fetch ? { fetch: rest.fetch } : {}) })
+      // 名录里的「说明」：--description，否则 DS Bot 里这个 bot 的角色说明（一句话；不带 instructions，那可能很长也可能是私有的）
+      const description = (str('description') ?? findBotInState(dirs.dsHome, bot)?.role ?? '').replace(/\s+/g, ' ').trim().slice(0, 200)
+      const controller = new AbortController()
+      const onSigint = () => controller.abort()
+      process.once('SIGINT', onSigint)
+      try {
+        // 母体的 device/start 只收 ASCII 的 localBotId（它只是名录里的标签）：bot 叫中文名字时改发 DS Bot 里的 bot id（没有就用名字的短哈希）
+        const remoteLocalId = /^[A-Za-z0-9._-]{1,64}$/.test(bot) ? bot : (() => { const id = findBotInState(dirs.dsHome, bot)?.id; return id && /^[A-Za-z0-9._-]{1,64}$/.test(id) ? id : `bot-${createHash('sha256').update(bot).digest('hex').slice(0, 8)}` })()
+        const c = await deviceLogin({ mothership, store, localBotId: bot, remoteLocalId, displayName: str('display') ?? bot, ...(str('as') ? { wantBotId: str('as')! } : {}), ...(description ? { description } : {}), client: { name: 'bot-team-dsh-mothership', version: VERSION }, print: out, signal: controller.signal, ...(rest.sleep ? { sleep: rest.sleep } : {}), ...(rest.now ? { now: rest.now } : {}) })
+        out(`登录成功：母体 bot「${c.motherBotId}」，主人 ${c.owner}，角色 ${c.role}，信任等级 ${c.trust}，令牌有效期到 ${c.expiresAt ?? '不过期'}`)
+        out(`令牌已保存到 ${join(dirs.stateDir, 'bindings')}（0600），没有显示。`)
+        const done = await applyToDsBot(c)
+        out(done ? '全部就绪：启动（或重启）DSH 后，插件会自动连上母体。' : '登录已完成，但上面有一步没做完，按提示处理后再启动 DSH。')
+        return done ? 0 : 1
+      } finally {
+        process.off('SIGINT', onSigint)
+      }
+    }
+
+    if (cmd === 'setup') {
+      const list = store.listCredentials().filter(c => !str('bot') || c.localBotId === str('bot'))
+      if (list.length === 0) throw new UsageError(str('bot') ? `${str('bot')} 还没有登录：先运行 login --bot ${str('bot')}` : '还没有任何登录的绑定：先运行 login')
+      let all = true
+      for (const c of list) {
+        out(`— ${c.localBotId} → ${c.motherBotId}`)
+        all = (await applyToDsBot(c)) && all
+      }
+      return all ? 0 : 1
+    }
+
+    if (cmd === 'status') {
+      const list = store.listCredentials().filter(c => !str('bot') || c.localBotId === str('bot'))
+      out(`状态目录 ${dirs.stateDir}；DS Bot 数据目录 ${dirs.dsHome}；DSH ${dsHostRunning(dirs.dsHome, rest.now) ? '在运行' : '没在运行'}`)
+      if (list.length === 0) out('（还没有登录的绑定）')
+      for (const c of list) {
+        const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId)
+        const capability = str('capability') ?? 'mothership'
+        const secret = readSecretValue(dirs.dsHome, secretName)
+        const cap = hasCapability(dirs.dsHome, c.localBotId, capability)
+        const left = c.expiresAt ? Math.round((Date.parse(c.expiresAt) - (rest.now?.() ?? Date.now())) / 86_400_000) : undefined
+        out([
+          `${c.localBotId} → ${c.motherBotId}`,
+          `主人=${c.owner}`,
+          `角色=${c.role}`,
+          `令牌到期=${c.expiresAt ?? '不过期'}${left !== undefined ? `（还剩 ${left} 天）` : ''}`,
+          c.revokedAt ? `已停止（${c.revokedAt} 令牌被拒：${c.revokedReason ?? ''}，要重新 login）` : '正常',
+          `Secrets=${secret === undefined ? '没有' : secret === c.token ? '一致' : '和凭据不一致'}`,
+          `能力=${cap === undefined ? '未知' : cap ? '已挂' : '没挂（运行 setup）'}`
+        ].join('  '))
+        const st = store.loadState(c.localBotId)
+        out(`    团队记忆序号=${st.teamSeq}  对照条目=${Object.keys(st.teamMap).length}  自己起的任务=${st.ownRuns.length}${st.rejected.length ? `  被母体拒绝的提议=${st.rejected.length}（最近：${st.rejected.at(-1)!.reason}）` : ''}`)
+      }
+      return 0
+    }
+
+    if (cmd === 'restore') {
+      const bot = need('bot')
+      const c = store.loadCredentials(bot)
+      if (!c?.token) throw new UsageError(`${bot} 还没有登录：先运行 login --bot ${bot}`)
+      const mothership = new MothershipClient({ url: motherUrl(c), ...(rest.fetch ? { fetch: rest.fetch } : {}) })
+      const ds = makeDs()
+      const target = await ds.resolveBot(str('target') ?? bot)
+      const existing = (await ds.botMemory(target.id)).length
+      if (existing > 0 && !values.force) throw new UsageError(`bot「${target.name}」里已经有 ${existing} 条个人记忆。restore 只用于新（空）的 bot：整段历史重放不是幂等的，重复回放会把已经改掉或删掉的旧条目加回来。确实要继续请加 --force`)
+      const rows = await fetchAll(mothership, c.token)
+      out(`从母体取回 ${rows.length} 条记忆日志，回放到 bot「${target.name}」……`)
+      // 防回环登记只在「回放到绑定自己的 bot」时才有意义（插件会推送这个 bot 的 journal）；回放到别的 bot 不登记，免得登记永远不被消耗、24 小时内吞掉一次同样内容的人写条目
+      const own = await ds.resolveBot(bot).catch(() => undefined)
+      const stats = await replayRows(rows, { ds, botId: target.id, ...(own?.id === target.id ? { store, stateKey: bot } : {}) })
+      out(`完成：新增 ${stats.added}，修改 ${stats.replaced}，删除 ${stats.removed}，修改找不到旧条目按新增 ${stats.replacedAsAdd}，跳过 ${stats.skipped}`)
+      out('提示：回放用的是 DS Bot 本机 API，条目 id、添加日期、来源会按回放时重新生成，内容和主题不变。')
+      return 0
+    }
+
+    if (cmd === 'logout') {
+      const bot = need('bot')
+      out(store.deleteCredentials(bot) ? `已删除 ${bot} 的本机凭据。令牌在母体那边仍然有效，要作废请管理员吊销（revoke）。DS Bot Secrets 里的那份请在设置 → Secrets 里删掉。` : `${bot} 没有登录`)
+      return 0
+    }
+
+    err(`未知命令：${cmd}\n\n${USAGE}`)
+    return 2
+  } catch (error) {
+    if (error instanceof UsageError) {
+      err(`${error.message}\n\n${USAGE}`)
+      return 2
+    }
+    if (error instanceof LoginError) {
+      err(`登录没有完成：${error.message}`)
+      return 1
+    }
+    if (error instanceof HttpFailure && error.status === 429) {
+      err(`母体限速了这个请求（429）${error.retryAfterMs ? `，${Math.ceil(error.retryAfterMs / 1000)} 秒后再试` : '，过一会儿再试'}`)
+      return 1
+    }
+    err(`错误：${(error as Error).message}`)
+    return 1
+  }
+}
+
+class UsageError extends Error {}

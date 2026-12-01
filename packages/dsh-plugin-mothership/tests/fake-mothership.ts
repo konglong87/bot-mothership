@@ -1,0 +1,338 @@
+import { createServer } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import type { Doorbell, JournalRow, MemoryBell, TeamEntry, TeamProposal, TeamProposalResult } from '../src/types.ts'
+
+/**
+ * 假母体：按方案 15.3 的接口约定实现（设备码登录、令牌续期、门铃 + 租约、个人记忆 journal、团队记忆和提议）。
+ * 只给测试用，行为尽量贴近真母体 ae4116f 已有的部分（租约是「拒绝」不是「顶掉」、401 一律不说原因、同一个提议幂等键只收一次）。
+ */
+
+interface TokenInfo {
+  botId: string
+  owner: string
+  role: string
+  trust: string
+  expiresAt: string | null
+  revoked: boolean
+}
+
+export interface RecordedRequest {
+  method: string
+  path: string
+  token?: string
+  instance?: string
+  idempotencyKey?: string
+  body?: unknown
+}
+
+export interface FakeMothership {
+  url: string
+  requests: RecordedRequest[]
+  /** 注册一个 bot，直接发令牌（测试里不走设备码时用）。 */
+  issue: (botId: string, opts?: { owner?: string; ttlMs?: number | null; role?: string; trust?: string }) => string
+  tokenOf: (botId: string) => string | undefined
+  /** 设备码登录：批准 / 拒绝。 */
+  approveDevice: (userCode: string, opts: { botId: string; owner: string; role?: string; trust?: string; ttlMs?: number | null }) => void
+  denyDevice: (userCode: string) => void
+  pendingDevices: () => Array<{ userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string }>
+  revokeBot: (botId: string) => void
+  /** 敲门铃。 */
+  ring: (botId: string, bell: Partial<Doorbell> & { id: string; kind: string }) => boolean
+  memoryBell: (botId: string, bell: MemoryBell) => boolean
+  /** 任意门铃事件（paused / resumed 之类）。 */
+  emit: (botId: string, event: string, data: unknown) => boolean
+  /** 收到的健康上报（POST /v1/health），最新的在最后。 */
+  healthReports: (botId: string) => Array<Record<string, unknown>>
+  dropPush: (botId: string) => void
+  pushConnections: (botId: string) => number
+  leaseHolder: (botId: string) => string | undefined
+  setLeaseHolder: (botId: string, instance: string | undefined) => void
+  /** 个人记忆：母体存的行。 */
+  journal: (botId: string) => Array<JournalRow & { seq: number }>
+  /** 预置母体里已有的个人记忆行（restore 测试用）。 */
+  seedJournal: (botId: string, rows: JournalRow[]) => void
+  /** 团队记忆。 */
+  team: { entries: TeamEntry[]; proposals: Array<{ id: string; proposal: TeamProposal; status: string; by: string; key: string | null; reason?: string | null }> }
+  /** 每个 bot 每天最多提议几条；超了回 429（带 retry-after）。 */
+  setProposalLimit: (n: number | undefined) => void
+  addTeamEntry: (e: Omit<TeamEntry, 'seq'>) => TeamEntry
+  /** 批准待批准的提议；opts.text = 审批人改过正文（母体下发的和本机的不一样）。 */
+  approveProposal: (id: string, opts?: { text?: string }) => void
+  /** 拒绝待批准的提议（审批人在命令行拒绝）：不下发任何条目，只是提议的状态变成 rejected。 */
+  rejectProposal: (id: string, reason?: string) => void
+  /** 让下一次对这个路径（前缀）的请求返回指定状态码。 */
+  failNext: (pathPrefix: string, status: number, times?: number, retryAfterSec?: number) => void
+  tokenRefreshes: () => number
+  close: () => Promise<void>
+}
+
+export async function startFakeMothership(): Promise<FakeMothership> {
+  const tokens = new Map<string, TokenInfo>()
+  const botToken = new Map<string, string>()
+  const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string } }>()
+  /** 续过期的旧令牌：宽限期内别的调用还能用，但再拿它 refresh 回 409。 */
+  const superseded = new Set<string>()
+  const liveKeys = new Set<string>()
+  let proposalLimit: number | undefined
+  const proposalCount = new Map<string, number>()
+  const leases = new Map<string, string>()
+  const pushes = new Map<string, Array<{ res: ServerResponse; instance: string }>>()
+  const journals = new Map<string, Array<JournalRow & { seq: number }>>()
+  const healths = new Map<string, Array<Record<string, unknown>>>()
+  const team: FakeMothership['team'] = { entries: [], proposals: [] }
+  const idem = new Map<string, { fingerprint: string; result: TeamProposalResult }>()
+  const failures: Array<{ prefix: string; status: number; left: number; retryAfterSec?: number }> = []
+  const requests: RecordedRequest[] = []
+  let seq = 0
+  let counter = 0
+  let refreshes = 0
+
+  const mint = (): string => `mst_fake_${++counter}_${Math.random().toString(36).slice(2, 10)}`
+  const issue: FakeMothership['issue'] = (botId, opts = {}) => {
+    const token = mint()
+    tokens.set(token, { botId, owner: opts.owner ?? 'alice', role: opts.role ?? 'dev', trust: opts.trust ?? 'local', expiresAt: opts.ttlMs === null ? null : new Date(Date.now() + (opts.ttlMs ?? 30 * 86_400_000)).toISOString(), revoked: false })
+    botToken.set(botId, token)
+    return token
+  }
+
+  const json = (res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}) => {
+    res.writeHead(status, { 'content-type': 'application/json', ...headers })
+    res.end(JSON.stringify(value))
+  }
+  const readBody = async (req: IncomingMessage): Promise<unknown> => {
+    const chunks: Buffer[] = []
+    for await (const c of req) chunks.push(c as Buffer)
+    const text = Buffer.concat(chunks).toString('utf8')
+    return text ? JSON.parse(text) : undefined
+  }
+  const bearer = (req: IncomingMessage) => /^Bearer +(\S+)$/i.exec(String(req.headers.authorization ?? ''))?.[1]
+  const live = (token: string | undefined): (TokenInfo & { token: string }) | undefined => {
+    const info = token ? tokens.get(token) : undefined
+    if (!info || info.revoked || (info.expiresAt && Date.parse(info.expiresAt) <= Date.now())) return undefined
+    return { ...info, token: token! }
+  }
+
+  const push = (botId: string, event: string, data: unknown, id?: string): boolean => {
+    const conns = pushes.get(botId) ?? []
+    for (const c of conns) c.res.write(`${id ? `id: ${id}\n` : ''}event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+    return conns.length > 0
+  }
+
+  const applyEntry = (e: Omit<TeamEntry, 'seq'>): TeamEntry => {
+    const entry = { ...e, seq: ++seq }
+    team.entries.push(entry)
+    if (e.op === 'remove') liveKeys.delete(e.key)
+    else liveKeys.add(e.key)
+    for (const botId of pushes.keys()) push(botId, 'memory', { space: 'team', seq: entry.seq })
+    return entry
+  }
+
+  const server = createServer((req, res) => {
+    void (async () => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://fake')
+        const path = url.pathname
+        const body = req.method === 'POST' ? await readBody(req) : undefined
+        const instance = typeof req.headers['x-bot-instance'] === 'string' ? req.headers['x-bot-instance'] : undefined
+        const idemKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined
+        requests.push({ method: req.method ?? 'GET', path: path + url.search, ...(bearer(req) ? { token: bearer(req)! } : {}), ...(instance ? { instance } : {}), ...(idemKey ? { idempotencyKey: idemKey } : {}), ...(body !== undefined ? { body } : {}) })
+
+        const fail = failures.find(f => path.startsWith(f.prefix) && f.left > 0)
+        if (fail) {
+          fail.left -= 1
+          return json(res, fail.status, { error: 'injected failure', message: 'injected failure' }, fail.retryAfterSec ? { 'retry-after': String(fail.retryAfterSec) } : {})
+        }
+
+        // ---- 设备码（无令牌）----
+        if (path === '/v1/device/start' && req.method === 'POST') {
+          const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string }
+          if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
+          if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母体一样
+          const deviceCode = `dc_${++counter}`
+          const userCode = `ABCD-${String(1000 + counter)}`
+          devices.set(deviceCode, { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}) })
+          return json(res, 200, { deviceCode, userCode, expiresIn: 600, interval: 1 })
+        }
+        if (path === '/v1/device/token' && req.method === 'POST') {
+          const d = devices.get((body as { deviceCode: string }).deviceCode)
+          if (!d) return json(res, 410, { error: 'expired' })
+          if (!d.result) return json(res, 428, { error: 'authorization_pending' })
+          if (d.result.status === 'denied') return json(res, 403, { error: 'access_denied' })
+          if (d.claimed) return json(res, 410, { error: 'gone', message: '令牌已经领过了（只返回一次）' })
+          d.claimed = true
+          const info = d.result.info!
+          return json(res, 200, { token: d.result.token, botId: info.botId, owner: info.owner, role: info.role, trust: info.trust, expiresAt: info.expiresAt })
+        }
+
+        // ---- 以下都要令牌；401 一律不说原因 ----
+        const auth = live(bearer(req))
+        if (!auth) return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
+
+        if (path === '/v1/health' && req.method === 'POST') {
+          const list = healths.get(auth.botId) ?? []
+          list.push(body as Record<string, unknown>)
+          healths.set(auth.botId, list)
+          return json(res, 200, { ok: true })
+        }
+
+        if (path === '/v1/token/refresh' && req.method === 'POST') {
+          if (superseded.has(auth.token)) return json(res, 409, { error: 'conflict', message: '这个令牌已经续过期了，旧令牌只在宽限期内能用，不能再续' })
+          refreshes += 1
+          superseded.add(auth.token)
+          const info = tokens.get(auth.token)!
+          const token = mint()
+          tokens.set(token, { ...info, expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString() })
+          botToken.set(info.botId, token)
+          return json(res, 200, { token, expiresAt: tokens.get(token)!.expiresAt })
+        }
+        if (path === '/v1/me') return json(res, 200, { id: auth.botId, owner: auth.owner, role: auth.role, trust: auth.trust, expiresAt: auth.expiresAt })
+
+        if (path === '/v1/push' && req.method === 'GET') {
+          if (!instance) return json(res, 400, { code: 'BAD_INSTANCE' })
+          const holder = leases.get(auth.botId)
+          if (holder && holder !== instance) return json(res, 409, { code: 'LEASE_HELD', heldBy: holder })
+          leases.set(auth.botId, instance)
+          res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+          res.write(`event: ready\ndata: ${JSON.stringify({ bot: auth.botId, instance })}\n\n`)
+          const conn = { res, instance }
+          pushes.set(auth.botId, [...(pushes.get(auth.botId) ?? []), conn])
+          req.on('close', () => {
+            pushes.set(auth.botId, (pushes.get(auth.botId) ?? []).filter(c => c !== conn))
+            if (leases.get(auth.botId) === instance && (pushes.get(auth.botId) ?? []).length === 0) leases.delete(auth.botId)
+          })
+          return
+        }
+
+        if (path === '/v1/sync/journal') {
+          if (req.method === 'POST') {
+            if (leases.get(auth.botId) !== instance) return json(res, 409, { code: 'LEASE_REQUIRED' })
+            const rows = ((body as { rows: JournalRow[] }).rows ?? []) as JournalRow[]
+            const list = journals.get(auth.botId) ?? []
+            const out = { accepted: 0, duplicates: 0, rejected: [] as Array<{ id: string; reason: string }> }
+            for (const row of rows) {
+              if (!row.scope.startsWith('bot:')) out.rejected.push({ id: row.id, reason: '只同步 bot 自己的记忆' })
+              else if (list.some(r => r.id === row.id)) out.duplicates += 1
+              else {
+                list.push({ ...row, seq: ++seq })
+                out.accepted += 1
+              }
+            }
+            journals.set(auth.botId, list)
+            return json(res, 200, out)
+          }
+          const since = Number(url.searchParams.get('since') ?? 0)
+          const rows = (journals.get(auth.botId) ?? []).filter(r => r.seq > since).slice(0, 500)
+          return json(res, 200, { rows, last: rows.at(-1)?.seq ?? since })
+        }
+
+        if (path.startsWith('/v1/memory/team') && auth.trust === 'external') return json(res, 403, { error: 'forbidden', message: 'external 令牌没有团队记忆权限' })
+        if (path === '/v1/memory/team' && req.method === 'GET') {
+          const after = Number(url.searchParams.get('after') ?? 0)
+          const limit = Number(url.searchParams.get('limit') ?? 200)
+          const entries = team.entries.filter(e => e.seq > after).slice(0, limit)
+          return json(res, 200, { entries, next: entries.at(-1)?.seq ?? after })
+        }
+        if (path === '/v1/memory/team/proposals' && req.method === 'POST') {
+          const p = body as TeamProposal
+          if (!['add', 'replace', 'remove'].includes(p?.op) || p?.space !== 'team' || !p?.source?.kind || !p?.localRef) return json(res, 400, { error: 'bad_request', message: '提议格式不对（要有 space=team、op、source、localRef）' })
+          const fingerprint = JSON.stringify([p.op, p.key ?? null, p.topic ?? null, p.text ?? null])
+          const cached = idemKey ? idem.get(`${auth.botId}:${idemKey}`) : undefined
+          if (cached) {
+            if (cached.fingerprint !== fingerprint) return json(res, 409, { error: 'idempotency_conflict', message: '同一个 Idempotency-Key 内容不同' })
+            return json(res, 200, { ...cached.result, duplicate: true })
+          }
+          const used = proposalCount.get(auth.botId) ?? 0
+          if (proposalLimit !== undefined && used >= proposalLimit) return json(res, 429, { error: 'rate_limited', message: '今天的提议数超限' }, { 'retry-after': '1' })
+          proposalCount.set(auth.botId, used + 1)
+          const id = `p${++counter}`
+          let result: TeamProposalResult
+          if (!p.text && p.op !== 'remove') result = { proposalId: id, status: 'rejected', reason: '正文不能为空', key: null }
+          else if (p.text && /sk-[A-Za-z0-9]{10,}/.test(p.text)) result = { proposalId: id, status: 'rejected', reason: '疑似密钥', key: null }
+          else if (p.op !== 'add' && !(p.key && liveKeys.has(p.key))) result = { proposalId: id, status: 'rejected', reason: 'key 不存在', key: null }
+          else if (p.source.kind === 'person' && auth.trust !== 'external') {
+            const key = p.op === 'add' ? `k${++counter}` : p.key!
+            const e = applyEntry({ op: p.op, key, ...(p.topic ? { topic: p.topic } : {}), ...(p.text ? { text: p.text } : {}), by: p.source.id, approvedBy: p.source.id, at: new Date().toISOString(), proposalId: id, via: auth.botId })
+            result = { proposalId: id, status: 'applied', seq: e.seq, key }
+          } else result = { proposalId: id, status: 'pending', key: p.op === 'add' ? null : p.key! }
+          team.proposals.push({ id, proposal: p, status: result.status, by: auth.botId, key: result.key ?? null })
+          if (idemKey) idem.set(`${auth.botId}:${idemKey}`, { fingerprint, result })
+          return json(res, 200, result)
+        }
+
+        if (path === '/v1/memory/team/proposals' && req.method === 'GET') {
+          const ids = (url.searchParams.get('ids') ?? '').split(',').filter(Boolean)
+          if (ids.length === 0 || ids.length > 50) return json(res, 400, { error: 'bad_request', message: 'ids 要带 1～50 个' })
+          const proposals = ids.flatMap(id => team.proposals.filter(p => p.id === id && p.by === auth.botId)).map(p => ({ proposalId: p.id, op: p.proposal.op, key: p.key, status: p.status, reason: p.reason ?? null, seq: null, decidedBy: p.status === 'pending' ? null : 'admin', decidedAt: p.status === 'pending' ? null : new Date().toISOString() }))
+          return json(res, 200, { proposals })
+        }
+
+        json(res, 404, { error: 'not found' })
+      } catch (error) {
+        if (!res.headersSent) json(res, 500, { error: (error as Error).message })
+        else res.end()
+      }
+    })()
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    issue,
+    tokenOf: botId => botToken.get(botId),
+    approveDevice: (userCode, o) => {
+      const d = [...devices.values()].find(x => x.userCode === userCode)
+      if (!d) throw new Error(`没有这个登录码：${userCode}`)
+      const token = mint()
+      const info: TokenInfo = { botId: o.botId, owner: o.owner, role: o.role ?? 'dev', trust: o.trust ?? 'local', expiresAt: o.ttlMs === null ? null : new Date(Date.now() + (o.ttlMs ?? 30 * 86_400_000)).toISOString(), revoked: false }
+      tokens.set(token, info)
+      botToken.set(o.botId, token)
+      d.result = { status: 'approved', info, token }
+    },
+    denyDevice: userCode => {
+      const d = [...devices.values()].find(x => x.userCode === userCode)
+      if (d) d.result = { status: 'denied' }
+    },
+    pendingDevices: () => [...devices.values()].filter(d => !d.result).map(({ userCode, localBotId, displayName, wantBotId, description }) => ({ userCode, localBotId, displayName, ...(wantBotId ? { wantBotId } : {}), ...(description ? { description } : {}) })),
+    revokeBot: botId => {
+      for (const info of tokens.values()) if (info.botId === botId) info.revoked = true
+      for (const c of pushes.get(botId) ?? []) c.res.end()
+    },
+    ring: (botId, bell) => push(botId, 'message', { hop: 1, from: 'someone', createdAt: new Date().toISOString(), ...bell }, bell.id),
+    memoryBell: (botId, bell) => push(botId, 'memory', bell),
+    emit: (botId, event, data) => push(botId, event, data),
+    healthReports: botId => healths.get(botId) ?? [],
+    dropPush: botId => {
+      for (const c of pushes.get(botId) ?? []) c.res.destroy()
+    },
+    pushConnections: botId => (pushes.get(botId) ?? []).length,
+    leaseHolder: botId => leases.get(botId),
+    setLeaseHolder: (botId, instance) => (instance ? leases.set(botId, instance) : leases.delete(botId)),
+    journal: botId => journals.get(botId) ?? [],
+    seedJournal: (botId, rows) => journals.set(botId, [...(journals.get(botId) ?? []), ...rows.map(r => ({ ...r, seq: ++seq }))]),
+    team,
+    addTeamEntry: applyEntry,
+    approveProposal: (id, opts) => {
+      const p = team.proposals.find(x => x.id === id)
+      if (!p || p.status !== 'pending') throw new Error(`没有待批准的提议：${id}`)
+      p.status = 'applied'
+      applyEntry({ op: p.proposal.op, key: p.proposal.key ?? `k${++counter}`, ...(p.proposal.topic ? { topic: p.proposal.topic } : {}), ...((opts?.text ?? p.proposal.text) ? { text: opts?.text ?? p.proposal.text } : {}), by: p.proposal.source.id, approvedBy: 'admin', proposalId: p.id, via: p.by })
+    },
+    rejectProposal: (id, reason) => {
+      const p = team.proposals.find(x => x.id === id)
+      if (!p || p.status !== 'pending') throw new Error(`没有待批准的提议：${id}`)
+      p.status = 'rejected'
+      p.reason = reason ?? null
+    },
+    failNext: (pathPrefix, status, times = 1, retryAfterSec) => void failures.push({ prefix: pathPrefix, status, left: times, ...(retryAfterSec ? { retryAfterSec } : {}) }),
+    setProposalLimit: n => void (proposalLimit = n),
+    tokenRefreshes: () => refreshes,
+    close: async () => {
+      for (const conns of pushes.values()) for (const c of conns) c.res.destroy()
+      server.closeAllConnections()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  }
+}

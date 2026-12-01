@@ -1,0 +1,164 @@
+/** 插件里各层共用的类型。接口形状按方案 15.3（插件 ↔ 母体接口约定）。 */
+
+export type Log = (entry: Record<string, unknown>) => void
+
+/** 门铃：母体通过 /v1/push 发来，只有消息的元数据，没有正文。 */
+export interface Doorbell {
+  id: string
+  kind: string
+  from: string
+  workItem?: string
+  hop: number
+  createdAt: string
+}
+
+/** 门铃 `event: memory` 的数据。 */
+export interface MemoryBell {
+  space: string
+  seq: number
+}
+
+/** 一个绑定登录后拿到的凭据（存在插件自己的状态目录里，0600）。 */
+export interface Credentials {
+  version: 1
+  localBotId: string
+  motherBotId: string
+  owner: string
+  role: string
+  trust: string
+  mothershipUrl: string
+  token: string
+  issuedAt: string
+  expiresAt: string | null
+  /** 常驻实例编号：推送通道、记忆同步共用（租约按它区分实例）。 */
+  instance: string
+  /** 记下这个实例编号是哪个进程用的：进程还活着就不复用，免得两个 DSH 绕过租约。 */
+  instancePid: number
+  /** 令牌被吊销（401）后写入，绑定停止；重新 login 会清掉。 */
+  revokedAt?: string
+  revokedReason?: string
+}
+
+export interface DeviceStartResult {
+  deviceCode: string
+  userCode: string
+  expiresIn: number
+  interval: number
+}
+
+export type DeviceTokenResult =
+  | { kind: 'pending' }
+  | { kind: 'denied' }
+  /** 410：deviceCode 过期，或者令牌已经被领走过（令牌只返回一次）。 */
+  | { kind: 'expired' }
+  /** 429：被限速，等一会儿再轮询。 */
+  | { kind: 'rate-limited'; retryAfterMs?: number }
+  | { kind: 'approved'; token: string; botId: string; owner: string; role: string; trust: string; expiresAt: string | null }
+
+export interface TeamEntry {
+  seq: number
+  op: 'add' | 'replace' | 'remove'
+  key: string
+  topic?: string | null
+  text?: string
+  by?: string
+  approvedBy?: string
+  at?: string
+  /** 12-01 补充：这条记录来自哪个提议（插件自己提议的，下发时靠它对上，不再写一遍）。 */
+  proposalId?: string
+  /** 12-01 补充：提议的 bot。 */
+  via?: string
+}
+
+export interface TeamProposal {
+  space: 'team'
+  op: 'add' | 'replace' | 'remove'
+  key?: string
+  topic?: string
+  text?: string
+  source: { kind: 'person' | 'bot'; id: string }
+  localRef: string
+}
+
+export interface TeamProposalResult {
+  proposalId: string
+  status: 'applied' | 'pending' | 'rejected'
+  seq?: number
+  reason?: string
+  /** 12-01 补充：add 生效后的新编号；replace / remove 是原编号；add 待批准时为 null。 */
+  key?: string | null
+  /** 12-01 补充：同一个 Idempotency-Key 重复提交，返回的是第一次的结果。 */
+  duplicate?: boolean
+}
+
+/** `GET /v1/memory/team/proposals?ids=` 返回的一条：提议方查自己提议的结果。 */
+export interface ProposalStatusView {
+  proposalId: string
+  op: 'add' | 'replace' | 'remove'
+  key: string | null
+  status: 'pending' | 'applied' | 'rejected'
+  reason: string | null
+  seq: number | null
+  decidedBy: string | null
+  decidedAt: string | null
+}
+
+/** DS Bot journal.jsonl 的一行（只列我们用到的字段）。 */
+export interface JournalRow {
+  time?: string
+  id: string
+  op: string
+  scope: string
+  file?: string
+  actor?: string
+  actorName?: string
+  before?: string
+  after?: string
+}
+
+/** DS Bot 本机 API 返回的记忆条目。 */
+export interface DsMemoryEntry {
+  id: string
+  scope: string
+  topic: string | null
+  text: string
+  pinned?: boolean
+}
+
+/** 令牌被吊销（或过期）：绑定要停止，重试没有意义。 */
+export class RevokedError extends Error {
+  constructor(message = '令牌被母体拒绝（吊销或已过期）') {
+    super(message)
+    this.name = 'RevokedError'
+  }
+}
+
+/** 母体或 DS Bot 返回了非 2xx。 */
+export class HttpFailure extends Error {
+  readonly status: number
+  readonly body: unknown
+  readonly retryAfterMs: number | undefined
+  constructor(what: string, status: number, body: unknown, retryAfterMs?: number) {
+    super(`${what} → HTTP ${status}${body && typeof body === 'object' && 'message' in body ? `：${String((body as { message: unknown }).message)}` : ''}`)
+    this.name = 'HttpFailure'
+    this.status = status
+    this.body = body
+    this.retryAfterMs = retryAfterMs
+  }
+  /** 4xx（除了 408/429）是请求本身有问题，重试不会变好。 */
+  get permanent(): boolean {
+    return this.status >= 400 && this.status < 500 && this.status !== 408 && this.status !== 429
+  }
+}
+
+/** POST /v1/health 的内容（插件每 5 分钟上报一次）。 */
+export interface HealthReport {
+  plugin: string
+  dsh: string | null
+  dsBot: string | null
+  /** bound：已连上母体、本机 DS Bot 也在；error：连上母体但本机 DS Bot 连不上（唤醒会失败）。 */
+  binding: 'bound' | 'unbound' | 'error'
+  wakeups1h: number
+  failures1h: number
+  usage?: Record<string, number>
+}

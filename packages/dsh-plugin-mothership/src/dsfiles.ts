@@ -1,0 +1,181 @@
+import { randomBytes } from 'node:crypto'
+import { chmodSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import { pidAlive } from './store.ts'
+
+/**
+ * DS Bot 的本机 API **没有** Secrets 和「能力」的接口（0.4.3：`PATCH /v1/bots/:id` 只收 name/role/instructions/color/avatar/model/effort；
+ * Secrets 只有网页界面用的内部通道）。所以令牌放进 Secrets、给 bot 挂上母体的远程 MCP，只能走 DS Bot 文档里写明的数据文件：
+ *   <ds-bot 数据目录>/secrets.json   {version:1, secrets:[{name, purpose, scope, value, ...}]}   0600，原子替换；宿主按文件戳发现变化并重读
+ *   <ds-bot 数据目录>/state.json     宿主整份写、整份读，内存里有一份：**只能在 DSH 停着时改**
+ * 这是本插件唯一不走「本机 API」的地方，REPORT 里列了请上游补的接口。
+ */
+
+export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
+
+/** 令牌在 Secrets 里的默认名字：由母体 bot id 推出来，login 命令和插件配置不用各写一遍就能对上。 */
+export const defaultSecretName = (motherBotId: string): string => `MOTHERSHIP_TOKEN_${motherBotId.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40)}`
+
+const writeAtomic = (path: string, content: string, mode: number): void => {
+  const temp = `${path}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`
+  writeFileSync(temp, content, { mode })
+  chmodSync(temp, mode)
+  renameSync(temp, path)
+}
+
+// ---------------------------------------------------------------- Secrets
+
+export type SecretWrite = { ok: true; changed: boolean } | { ok: false; reason: 'encrypted' | 'unreadable'; detail: string }
+
+interface SecretEntry {
+  name: string
+  purpose?: string
+  scope?: 'all' | string[]
+  requestedBy?: string | null
+  createdAt?: number
+  updatedAt?: number
+  value?: string
+  [k: string]: unknown
+}
+
+type SecretsFile = { version: number; secrets: SecretEntry[] }
+
+function readSecretsFile(home: string): { ok: true; file: SecretsFile } | { ok: false; reason: 'encrypted' | 'unreadable'; detail: string } {
+  const path = join(home, 'secrets.json')
+  if (!existsSync(path)) return { ok: true, file: { version: 1, secrets: [] } }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    return { ok: false, reason: 'unreadable', detail: `${path} 读不出来：${(error as Error).message}` }
+  }
+  const p = parsed as { encrypted?: unknown; ciphertext?: unknown; secrets?: unknown }
+  if (p && typeof p === 'object' && (p.encrypted === true || typeof p.ciphertext === 'string')) {
+    return { ok: false, reason: 'encrypted', detail: `${path} 开了「静态加密」（口令锁），插件不能替你写；请在 DS Bot 设置 → Secrets 里手动加这个 Secret，或先关掉加密` }
+  }
+  if (!p || typeof p !== 'object' || !Array.isArray(p.secrets)) return { ok: false, reason: 'unreadable', detail: `${path} 格式不对（没有 secrets 数组）` }
+  return { ok: true, file: parsed as SecretsFile }
+}
+
+/** 读某个 Secret 的值（只读，给「镜像是否一致」的检查用）。读不到、加密了都返回 undefined。 */
+export function readSecretValue(home: string, name: string): string | undefined {
+  const r = readSecretsFile(home)
+  if (!r.ok) return undefined
+  return r.file.secrets.find(s => s.name === name)?.value
+}
+
+/**
+ * 把令牌写进 DS Bot 的 Secrets。scope 限定只有这个本机 bot 能用。
+ * 已有同名 Secret：值一样就不动；值不同就更新值（保留它原来的其他字段）。
+ */
+export function writeSecret(home: string, input: { name: string; value: string; botId: string; purpose: string }, now: () => number = Date.now): SecretWrite {
+  if (!SECRET_NAME.test(input.name)) return { ok: false, reason: 'unreadable', detail: `Secret 名字不合法：${input.name}（要 A-Z 开头，只含大写字母数字下划线，最长 64）` }
+  const r = readSecretsFile(home)
+  if (!r.ok) return r
+  const file = r.file
+  const existing = file.secrets.find(s => s.name === input.name)
+  if (existing) {
+    const scopeOk = existing.scope === 'all' || (Array.isArray(existing.scope) && existing.scope.includes(input.botId))
+    if (existing.value === input.value && scopeOk) return { ok: true, changed: false }
+    existing.value = input.value
+    existing.updatedAt = now()
+    if (existing.scope !== 'all') existing.scope = [...new Set([...(Array.isArray(existing.scope) ? existing.scope : []), input.botId])]
+  } else {
+    file.secrets.push({ name: input.name, purpose: input.purpose, scope: [input.botId], requestedBy: null, createdAt: now(), updatedAt: now(), value: input.value })
+  }
+  writeAtomic(join(home, 'secrets.json'), `${JSON.stringify({ ...file, version: file.version ?? 1 }, null, 2)}\n`, 0o600)
+  return { ok: true, changed: true }
+}
+
+// ---------------------------------------------------------------- 宿主是否在跑
+
+/** DS Bot 宿主用 <数据目录>/state.lock 表示「有一个宿主在写 state.json」：pid 活着且心跳（mtime）在 60 秒内 = 在跑。 */
+export function dsHostRunning(home: string, now: () => number = Date.now): boolean {
+  const path = join(home, 'state.lock')
+  try {
+    const holder = JSON.parse(readFileSync(path, 'utf8')) as { pid?: number; host?: string }
+    const age = now() - statSync(path).mtimeMs
+    if (age >= 60_000) return false
+    if (holder.host && holder.host !== hostname()) return true
+    return typeof holder.pid === 'number' ? pidAlive(holder.pid) : true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+    return true // 读不出来（正在写）：保守当成在跑
+  }
+}
+
+// ---------------------------------------------------------------- 能力（state.json）
+
+export interface CapabilityInput {
+  /** 能力名，也是模型看到的工具前缀：mcp__<name>__inbox_pull。 */
+  name: string
+  url: string
+  secretName: string
+  /** 本机 bot：id 或名字。 */
+  bot: string
+}
+
+export type CapabilityResult = { ok: true; changed: boolean; botId: string; botName: string } | { ok: false; reason: string }
+
+/** 在 DSH 停着时给 bot 加一个 streamable-http 的远程 MCP 能力，令牌用 ${DSH_SECRET_名字} 引用（state.json 里没有明文）。 */
+export function addMcpCapability(home: string, input: CapabilityInput, now: () => number = Date.now): CapabilityResult {
+  if (dsHostRunning(home)) return { ok: false, reason: 'DSH 还在运行（state.lock 有效）：DS Bot 把整份 state.json 放在内存里，现在改会被它覆盖。请先停掉 DSH 再运行 setup' }
+  const path = join(home, 'state.json')
+  let state: { bots?: Record<string, { id?: string; name?: string; capabilities?: string[] }>; capabilities?: { items?: Record<string, unknown> }; revision?: number }
+  try {
+    state = JSON.parse(readFileSync(path, 'utf8'))
+  } catch (error) {
+    return { ok: false, reason: `读不了 ${path}：${(error as Error).message}` }
+  }
+  const bot = Object.entries(state.bots ?? {}).map(([key, b]) => ({ ...b, id: b.id ?? key })).find(b => b.id === input.bot || b.name === input.bot)
+  if (!bot || !bot.id) return { ok: false, reason: `state.json 里没有 bot：${input.bot}` }
+  const header = `Bearer \${DSH_SECRET_${input.secretName}}`
+  state.capabilities ??= { items: {} }
+  state.capabilities.items ??= {}
+  const previous = state.capabilities.items[input.name] as { createdAt?: number; url?: string; headers?: { Authorization?: string }; approved?: boolean } | undefined
+  const owned = (state.bots?.[bot.id] ?? bot) as { capabilities?: string[] }
+  const alreadyThere = previous?.url === input.url && previous.headers?.Authorization === header && previous.approved === true && (owned.capabilities ?? []).includes(input.name)
+  if (alreadyThere) return { ok: true, changed: false, botId: bot.id, botName: bot.name ?? bot.id }
+  state.capabilities.items[input.name] = {
+    name: input.name,
+    kind: 'mcp',
+    description: '母体：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。',
+    createdBy: null,
+    createdAt: previous?.createdAt ?? now(),
+    updatedAt: now(),
+    transport: 'streamable-http',
+    url: input.url,
+    headers: { Authorization: header },
+    approved: true
+  }
+  owned.capabilities = [...new Set([...(owned.capabilities ?? []), input.name])]
+  if (state.bots?.[bot.id]) state.bots[bot.id] = { ...state.bots[bot.id], ...owned }
+  state.revision = (state.revision ?? 0) + 1
+  const mode = statSync(path).mode & 0o777
+  writeAtomic(path, JSON.stringify(state), mode)
+  return { ok: true, changed: true, botId: bot.id, botName: bot.name ?? bot.id }
+}
+
+/** 只读：这个 bot 是不是已经挂了这个能力（status 命令用）。 */
+export function hasCapability(home: string, bot: string, name: string): boolean | undefined {
+  try {
+    const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')) as { bots?: Record<string, { id?: string; name?: string; capabilities?: string[] }>; capabilities?: { items?: Record<string, unknown> } }
+    const b = Object.entries(state.bots ?? {}).map(([k, v]) => ({ ...v, id: v.id ?? k })).find(x => x.id === bot || x.name === bot)
+    if (!b) return undefined
+    return (b.capabilities ?? []).includes(name) && Boolean(state.capabilities?.items?.[name])
+  } catch {
+    return undefined
+  }
+}
+
+/** 只读：在 state.json 里按 id 或名字找 bot（DSH 停着时没有本机 API 可问）。 */
+export function findBotInState(home: string, bot: string): { id: string; name: string; role: string } | undefined {
+  try {
+    const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')) as { bots?: Record<string, { id?: string; name?: string; role?: string }> }
+    const hit = Object.entries(state.bots ?? {}).map(([k, v]) => ({ id: v.id ?? k, name: v.name ?? v.id ?? k, role: v.role ?? '' })).find(b => b.id === bot || b.name === bot)
+    return hit
+  } catch {
+    return undefined
+  }
+}

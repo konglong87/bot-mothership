@@ -1,0 +1,621 @@
+import { createServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
+import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js'
+import { createCollab } from './collab/collab.ts'
+import type { Collab } from './collab/collab.ts'
+import type { CollabConfig } from './collab/config.ts'
+import { readArtifact } from './collab/collab.ts'
+import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, MrRefSchema, ROLES } from './collab/types.ts'
+import type { Ctx } from './collab/types.ts'
+import { dirname, resolve as resolvePath } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { z } from 'zod'
+import { AdminTokens } from './admin-auth.ts'
+import { createAdminHandler } from './admin-api.ts'
+import { ANONYMOUS, MothershipAudit } from './audit.ts'
+import { DeviceLogin } from './device-login.ts'
+import type { DeviceLimits } from './device-login.ts'
+import { Directory } from './directory.ts'
+import { HandoffDispatcher } from './dispatcher.ts'
+import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
+import { KillSwitch, pausedOf } from './kill.ts'
+import type { KillChange } from './kill.ts'
+import { Mailbox } from './mailbox.ts'
+import type { Limits } from './mailbox.ts'
+import { buildMcpServer, toolsFor } from './mcp.ts'
+import type { BotRow, HealthReport } from './model.ts'
+import { Registry, TOKEN_GRACE_MS } from './registry.ts'
+import { ServiceTokens } from './service-auth.ts'
+import { SqliteStore } from './store/sqlite.ts'
+import type { MothershipStore } from './store/types.ts'
+import { TeamMemory } from './team-memory.ts'
+import type { TeamMemoryLimits } from './team-memory.ts'
+
+export interface MothershipOptions {
+  /** SQLite 文件：令牌表、租约、邮箱、熔断、记忆同步都在这一个文件里。给了 store 就不用这个。 */
+  dbPath?: string
+  /** 自己提供存储实现（以后换 MySQL 就从这里传进来）。 */
+  store?: MothershipStore
+  /** 协作层配置（产物目录、审计路径、负责人、合并人名单、测试仓库）。其中 bots 名单会被注册表覆盖。 */
+  collab: CollabConfig
+  /** 0 = 随机端口（测试用）。 */
+  port?: number
+  /** 监听地址，默认 127.0.0.1（只有本机能连）。放进容器或要给别的机器用时才改，前面要有做 TLS 的反向代理（令牌是明文 Bearer）。 */
+  host?: string
+  /** 除 127.0.0.1:端口 和 localhost:端口 之外还接受的 Host 头（挡 DNS 重绑定）。 */
+  extraHosts?: string[]
+  now?: () => Date
+  /** 租约有效期，常驻实例要在这之内续租（推送通道的心跳会自动续）。 */
+  leaseTtlMs?: number
+  heartbeatMs?: number
+  scanIntervalMs?: number
+  sweepIntervalMs?: number
+  limits?: Partial<Limits>
+  /** 设备码登录的期限和限速（测试里改小）。 */
+  deviceLimits?: Partial<DeviceLimits>
+  /** 团队记忆审批人（配置文件 mothership.memoryApprovers）：只有他们能在命令行批准 / 拒绝 bot 写的提议。命令行批准那一边自己读配置，服务这边只在这里用来展示和校验。 */
+  memoryApprovers?: string[]
+  teamMemory?: Partial<TeamMemoryLimits>
+  /** 管理页面目录（默认包内的 admin-ui/public）；目录不存在就没有 /admin/ 页面，但 /admin/v1 接口照常。 */
+  adminWebDir?: string
+  /** 允许嵌入管理页面的网页来源（见 admin-api 的 frameAncestors）。 */
+  adminFrameAncestors?: string[]
+  /** 每个请求一行日志（方法、路径、协议版本头、JSON-RPC 方法、状态码、认证的 bot），排查客户端协商用；不记请求体和令牌。 */
+  trace?: (line: string) => void
+}
+
+export interface Mothership {
+  url: string
+  port: number
+  collab: Collab
+  store: MothershipStore
+  registry: Registry
+  mailbox: Mailbox
+  journal: JournalStore
+  audit: MothershipAudit
+  dispatcher: HandoffDispatcher
+  deviceLogin: DeviceLogin
+  directory: Directory
+  teamMemory: TeamMemory
+  kill: KillSwitch
+  adminTokens: AdminTokens
+  serviceTokens: ServiceTokens
+  /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
+  refreshRoles: () => Promise<void>
+  close: () => Promise<void>
+}
+
+/** 管理页面默认位置：包目录下的 admin-ui/public（从 src/ 直接跑和从 lib/ 跑，相对位置一样）。 */
+const defaultAdminWebDir = (): string => resolvePath(dirname(fileURLToPath(import.meta.url)), '..', 'admin-ui', 'public')
+
+const MAX_BODY_BYTES = 1_000_000
+/** 没登录就能调的接口（设备码）只收很小的请求体。 */
+const MAX_PUBLIC_BODY_BYTES = 16_384
+const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
+
+/** 业务错误码 → HTTP 状态和 error 字符串（给新增的 REST 接口用；其余错误还是 500）。 */
+const API_ERRORS: Record<string, { status: number; error: string }> = {
+  BAD_INPUT: { status: 400, error: 'bad_request' },
+  UNSUPPORTED_SPACE: { status: 400, error: 'unsupported_space' },
+  NOT_ALLOWED: { status: 403, error: 'forbidden' },
+  RATE_LIMITED: { status: 429, error: 'rate_limited' },
+  QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
+  IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' }
+}
+const INSTANCE_RE = /^[A-Za-z0-9._-]{1,64}$/
+const SYSTEM: Ctx = { actor: { kind: 'bot', id: 'mothership' } }
+
+class HttpError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+async function readBody(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > maxBytes) throw new HttpError(413, '请求体太大')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+const json = (res: ServerResponse, status: number, value: unknown, headers: Record<string, string> = {}) => {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers })
+  res.end(JSON.stringify(value))
+}
+
+async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
+  try {
+    return JSON.parse(await readBody(req, maxBytes))
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, '请求体不是合法的 JSON')
+  }
+}
+
+const bearer = (req: IncomingMessage): string | undefined => {
+  const header = req.headers.authorization
+  const m = typeof header === 'string' ? /^Bearer +(\S+)$/i.exec(header) : null
+  return m?.[1]
+}
+
+export async function startMothership(opts: MothershipOptions): Promise<Mothership> {
+  const now = opts.now ?? (() => new Date())
+  const store = opts.store ?? new SqliteStore(opts.dbPath ?? ':memory:')
+  const registry = new Registry(store, now)
+  const collab = createCollab(opts.collab, now)
+  const audit = new MothershipAudit(collab.audit)
+  const mailbox = new Mailbox(store, registry, audit, now, opts.limits)
+  const journal = new JournalStore(store, audit, now)
+  const dispatcher = new HandoffDispatcher(collab, mailbox)
+  const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
+  const directory = new Directory(registry)
+  const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
+  teamMemory.events.setMaxListeners(200)
+  const kill = new KillSwitch(store, registry, audit, now)
+  kill.events.setMaxListeners(200)
+  const adminTokens = new AdminTokens(store, now)
+  const serviceTokens = new ServiceTokens(store, now)
+  const adminHandler = createAdminHandler({ store, registry, mailbox, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  await teamMemory.initAnnounce()
+  const leaseTtlMs = opts.leaseTtlMs ?? 45_000
+  const heartbeatMs = opts.heartbeatMs ?? 15_000
+
+  const refreshRoles = async () => {
+    for (const role of ROLES) collab.config.bots[role] = await registry.botsInRole(role)
+  }
+  await refreshRoles()
+
+  const pushConns = new Map<string, { instance: string; res: ServerResponse }>()
+  /** 推送连接结束的原因（记在上线历史里）；没特别说明的就是对方自己关了。 */
+  const endReasons = new WeakMap<ServerResponse, string>()
+  // 母体上一次是不是正常停的不知道：没有记「断开」的连接，在这里补一条，免得上线历史里一直「在线」
+  for (const last of await store.admin.lastPresencePerBot()) {
+    if (last.event === 'connect') await store.admin.addPresence({ botId: last.botId, instance: last.instance, event: 'disconnect', at: now().toISOString(), reason: 'mothership-restart' })
+  }
+
+  async function handleMcp(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') {
+      // 无状态：没有服务器主动发起的流（推送走 /v1/push），GET/DELETE 一律不支持
+      res.writeHead(405, { allow: 'POST', 'content-type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: '只支持 POST（无状态模式）' }, id: null }))
+      return
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req))
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      res.writeHead(400, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }))
+      return
+    }
+    const calls = (Array.isArray(body) ? body : [body]) as Array<{ method?: string; params?: { protocolVersion?: string; clientInfo?: { name?: string; version?: string }; name?: string } } | null>
+    ;(req as IncomingMessage & { _rpc?: string })._rpc = calls.map(c => `${c?.method ?? '?'}${c?.params?.name ? `(${c.params.name})` : ''}`).join(',')
+    const init = calls.find(c => c?.method === 'initialize')
+    if (init) {
+      const requested = init.params?.protocolVersion
+      const negotiated = requested && SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LATEST_PROTOCOL_VERSION
+      await registry.touch(bot.id, { ...(init.params?.clientInfo?.name ? { name: init.params.clientInfo.name } : {}), ...(init.params?.clientInfo?.version ? { version: init.params.clientInfo.version } : {}), protocolVersion: negotiated })
+      void audit.append('client.initialize', { actor: { kind: 'bot', id: bot.id } }, { client: init.params?.clientInfo, requestedProtocol: requested, negotiatedProtocol: negotiated })
+    } else {
+      await registry.touch(bot.id)
+    }
+    const fresh = await registry.mustGet(bot.id)
+    const client = fresh.clientName ? { name: fresh.clientName, ...(fresh.clientVersion ? { version: fresh.clientVersion } : {}) } : undefined
+    const allowed = toolsFor(fresh.trust)
+    for (const c of calls) {
+      if (c?.method === 'tools/call' && c.params?.name && !allowed.includes(c.params.name)) {
+        void audit.append('tool.denied', { actor: { kind: 'bot', id: bot.id }, ...(client ? { client } : {}) }, { tool: c.params.name, trust: fresh.trust })
+      }
+    }
+
+    await refreshRoles()
+    const server = buildMcpServer({ collab, mailbox, directory }, fresh, client)
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
+    res.on('close', () => {
+      void transport.close()
+      void server.close()
+    })
+    await server.connect(transport as never)
+    await transport.handleRequest(req, res, body)
+    // 交接是协作层的文件；有人调过工具，就让调度器立刻扫一遍，不用等定时
+    if (calls.some(c => c?.method === 'tools/call')) void dispatcher.scan(SYSTEM)
+  }
+
+  async function handlePush(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    const raw = req.headers['x-bot-instance']
+    const instance = typeof raw === 'string' ? raw : ''
+    if (!INSTANCE_RE.test(instance)) {
+      json(res, 400, { code: 'BAD_INSTANCE', message: '要带 X-Bot-Instance 头（这个常驻实例自己生成的编号，1～64 个字母数字点横线）' })
+      return
+    }
+    const lease = await registry.acquireLease(bot.id, instance, leaseTtlMs)
+    const who: Ctx = { actor: { kind: 'bot', id: bot.id } }
+    if (!lease.ok) {
+      void audit.append('lease.denied', who, { instance, heldBy: lease.heldBy, expiresInMs: lease.expiresInMs })
+      json(res, 409, { code: 'LEASE_HELD', message: `${bot.id} 已经有一个常驻实例在线（${lease.heldBy}），同一个 bot 同一时间只允许一个；租约 ${Math.ceil(lease.expiresInMs / 1000)} 秒后到期，或让主人用命令行释放`, heldBy: lease.heldBy })
+      return
+    }
+    if (!lease.renewed) void audit.append('lease.acquire', who, { instance, via: 'push' })
+    const prev = pushConns.get(bot.id)
+    if (prev) {
+      pushConns.delete(bot.id)
+      endReasons.set(prev.res, 'replaced')
+      prev.res.end() // 同一个实例重连：关掉旧连接
+      await store.admin.addPresence({ botId: bot.id, instance: prev.instance, event: 'disconnect', at: now().toISOString(), reason: 'replaced' })
+    }
+    await store.admin.addPresence({ botId: bot.id, instance, event: 'connect', at: now().toISOString(), reason: null })
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+    pushConns.set(bot.id, { instance, res })
+    // 推送只是「门铃」：不带正文，bot 收到后用 inbox_pull 读（读取才会写投递审计、才受 hop/信任等级约束）
+    let paused = await pausedOf(store.admin, bot)
+    const send = (e: { id: string; kind: string; from: string; workItem?: string; hop: number; createdAt: string }) => {
+      if (paused) return
+      res.write(`id: ${e.id}\nevent: message\ndata: ${JSON.stringify({ id: e.id, kind: e.kind, from: e.from, workItem: e.workItem, hop: e.hop, createdAt: e.createdAt })}\n\n`)
+    }
+    res.write(`event: ready\ndata: ${JSON.stringify({ bot: bot.id, instance, serverTime: now().toISOString() })}\n\n`)
+    // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母体重启后也是）
+    if (paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: paused.scope, reason: paused.reason })}\n\n`)
+    // 先订阅再补推：两者之间到达的消息不会漏（可能重复，桥接按消息 id 去重）
+    mailbox.events.on(`to:${bot.id}`, send)
+    // 团队记忆有新条目生效：只推「门铃」（space + 最新 seq），插件收到后自己拉 GET /v1/memory/team。external 不看团队记忆，也不推。
+    const sendMemory = (e: { space: string; seq: number }) => res.write(`event: memory\ndata: ${JSON.stringify({ space: e.space, seq: e.seq })}\n\n`)
+    if (bot.trust !== 'external') teamMemory.events.on('memory', sendMemory)
+    const onKill = (c: KillChange) => {
+      if (!c.affected.includes(bot.id)) return
+      void (async () => {
+        const now2 = await pausedOf(store.admin, bot)
+        if (now2 && !paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: now2.scope, reason: now2.reason })}\n\n`)
+        else if (!now2 && paused) {
+          res.write('event: resumed\ndata: {}\n\n')
+          paused = null
+          for (const e of await mailbox.claimable(bot.id)) send(e) // 恢复后把停止期间攒下的消息重新响铃
+        }
+        paused = now2
+      })().catch(() => res.end())
+    }
+    kill.events.on('change', onKill)
+    if (!paused) for (const e of await mailbox.claimable(bot.id)) send(e)
+    const timer = setInterval(() => {
+      void (async () => {
+        // 令牌可能在命令行里被吊销（另一个进程改了数据库）：心跳时重新核对，吊销或过期就断开
+        const current = await registry.get(bot.id)
+        if (!current || current.status !== 'active' || current.disabledAt || (current.expiresAt && Date.parse(current.expiresAt) <= now().getTime())) {
+          endReasons.set(res, 'revoked-or-disabled')
+          res.end()
+          return
+        }
+        res.write(': ping\n\n')
+        await registry.acquireLease(bot.id, instance, leaseTtlMs)
+      })().catch(() => res.end())
+    }, heartbeatMs)
+    timer.unref()
+    req.on('close', () => {
+      clearInterval(timer)
+      mailbox.events.off(`to:${bot.id}`, send)
+      teamMemory.events.off('memory', sendMemory)
+      kill.events.off('change', onKill)
+      if (pushConns.get(bot.id)?.res === res) {
+        void store.admin.addPresence({ botId: bot.id, instance, event: 'disconnect', at: now().toISOString(), reason: endReasons.get(res) ?? 'closed' }).catch(() => {})
+        pushConns.delete(bot.id)
+        void registry.releaseLease(bot.id, instance).then(released => {
+          if (released) void audit.append('lease.release', who, { instance, via: 'push-closed' })
+        })
+      }
+    })
+  }
+
+  async function handleLease(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    const who: Ctx = { actor: { kind: 'bot', id: bot.id } }
+    const header = req.headers['x-bot-instance']
+    let instance = typeof header === 'string' ? header : ''
+    if (req.method === 'POST') {
+      const text = await readBody(req)
+      if (!instance && text) instance = String((JSON.parse(text) as { instance?: string }).instance ?? '')
+      if (!INSTANCE_RE.test(instance)) return json(res, 400, { code: 'BAD_INSTANCE', message: '要给 instance（X-Bot-Instance 头或 JSON 里）' })
+      const lease = await registry.acquireLease(bot.id, instance, leaseTtlMs)
+      if (!lease.ok) {
+        void audit.append('lease.denied', who, { instance, heldBy: lease.heldBy, expiresInMs: lease.expiresInMs })
+        return json(res, 409, { code: 'LEASE_HELD', message: `${bot.id} 已经有一个常驻实例在线（${lease.heldBy}）`, heldBy: lease.heldBy })
+      }
+      if (!lease.renewed) void audit.append('lease.acquire', who, { instance, via: 'api' })
+      return json(res, 200, { ok: true, renewed: lease.renewed, ttlMs: leaseTtlMs })
+    }
+    if (req.method === 'DELETE') {
+      if (!INSTANCE_RE.test(instance)) return json(res, 400, { code: 'BAD_INSTANCE', message: '要带 X-Bot-Instance 头' })
+      const released = await registry.releaseLease(bot.id, instance)
+      if (released) void audit.append('lease.release', who, { instance, via: 'api' })
+      return json(res, 200, { ok: true, released })
+    }
+    json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'POST（拿/续租约）或 DELETE（释放）' }, { allow: 'POST, DELETE' })
+  }
+
+  /** 记忆同步：POST 推送（只有持有租约的实例能写，保证只有一个写入方），GET 恢复（按令牌只能读自己的）。 */
+  async function handleSync(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    const who: Ctx = { actor: { kind: 'bot', id: bot.id } }
+    if (req.method === 'GET') {
+      const since = Number(url.searchParams.get('since') ?? 0)
+      const limit = Number(url.searchParams.get('limit') ?? MAX_ROWS_PER_PUSH)
+      return json(res, 200, await journal.since(bot.id, Number.isFinite(since) ? since : 0, Number.isFinite(limit) ? limit : MAX_ROWS_PER_PUSH))
+    }
+    if (req.method !== 'POST') return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'GET（恢复）或 POST（推送）' }, { allow: 'GET, POST' })
+    const header = req.headers['x-bot-instance']
+    const instance = typeof header === 'string' ? header : ''
+    const held = await registry.leaseOf(bot.id)
+    if (!held || held.instance !== instance) {
+      void audit.append('sync.denied', who, { instance, heldBy: held?.instance ?? null })
+      return json(res, 409, { code: 'LEASE_REQUIRED', message: '只有持有租约的常驻实例才能推送记忆（先 POST /v1/lease）；同一个 bot 同一时间只有一个写入方，就不会有合并冲突' })
+    }
+    let rows: unknown
+    try {
+      rows = (JSON.parse(await readBody(req)) as { rows?: unknown }).rows
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      return json(res, 400, { code: 'BAD_JSON', message: '请求体不是合法的 JSON' })
+    }
+    if (!Array.isArray(rows) || rows.length > MAX_ROWS_PER_PUSH) return json(res, 400, { code: 'BAD_ROWS', message: `rows 要是数组，一次最多 ${MAX_ROWS_PER_PUSH} 行` })
+    await registry.acquireLease(bot.id, instance, leaseTtlMs) // 推送也算一次续租
+    json(res, 200, await journal.append(bot.id, rows, who, instance))
+  }
+
+
+  /** 没登录就能调的两个接口：设备码登录（start 发起，token 轮询领令牌）。 */
+  async function handleDevice(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const remote = req.socket.remoteAddress ?? 'unknown'
+    const noStore = { 'cache-control': 'no-store' }
+    if (url.pathname === '/v1/device/start') {
+      return json(res, 200, await deviceLogin.start(await readJson(req, MAX_PUBLIC_BODY_BYTES), remote), noStore)
+    }
+    const body = (await readJson(req, MAX_PUBLIC_BODY_BYTES)) as { deviceCode?: unknown } | null
+    const r = await deviceLogin.poll(body?.deviceCode, remote)
+    if (r.status === 'pending') return json(res, 428, { error: 'authorization_pending', message: '还没有批准，请按 interval 继续轮询' }, noStore)
+    if (r.status === 'denied') return json(res, 403, { error: 'access_denied', message: '管理员拒绝了这次登录' }, noStore)
+    if (r.status === 'expired') return json(res, 410, { error: 'expired_token', message: '登录请求已过期（或不存在），请重新发起' }, noStore)
+    if (r.status === 'delivered') return json(res, 410, { error: 'already_delivered', message: '令牌已经交付过一次，不会再给第二次；要重新登录请重新发起' }, noStore)
+    return json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, noStore)
+  }
+
+  /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
+  async function handleRefresh(req: IncomingMessage, res: ServerResponse, bot: BotRow, viaGrace: boolean): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const superseded = () => json(res, 409, { error: 'token_superseded', message: '这个令牌已经被换发过了，请用新令牌（拿不到了就重新走设备码登录）' })
+    if (viaGrace) return superseded()
+    const rotated = await registry.rotateToken(bot.id, { graceMs: TOKEN_GRACE_MS, expectedToken: bearer(req)! })
+    if (!rotated) return superseded() // 两个并发的续期，另一个先成功了
+    void audit.append('token.refresh', { actor: { kind: 'bot', id: bot.id } }, { bot: bot.id, oldValidUntil: new Date(now().getTime() + TOKEN_GRACE_MS).toISOString(), expiresAt: rotated.bot.expiresAt })
+    json(res, 200, { token: rotated.token, expiresAt: rotated.bot.expiresAt }, { 'cache-control': 'no-store' })
+  }
+
+  function intParam(url: URL, name: string, min: number): number | undefined {
+    const raw = url.searchParams.get(name)
+    if (raw === null) return undefined
+    const n = Number(raw)
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n) || n < min) throw new HttpError(400, `${name} 要是 ≥ ${min} 的整数`)
+    return n
+  }
+
+  async function handleDirectory(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    const p = url.searchParams
+    json(res, 200, await directory.list(bot, { role: p.get('role') ?? undefined, owner: p.get('owner') ?? undefined, q: p.get('q') ?? undefined }))
+  }
+
+  async function handleTeamMemory(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    json(res, 200, await teamMemory.entries(bot, { space: url.searchParams.get('space') ?? undefined, after: intParam(url, 'after', 0), limit: intParam(url, 'limit', 1) }))
+  }
+
+  async function handleProposals(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method === 'GET') {
+      const ids = (url.searchParams.get('ids') ?? '').split(',').map(s => s.trim()).filter(Boolean)
+      return json(res, 200, await teamMemory.proposalStatuses(bot, ids))
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
+    const header = req.headers['idempotency-key']
+    if (header !== undefined && (typeof header !== 'string' || !IDEMPOTENCY_KEY_RE.test(header))) throw new HttpError(400, 'Idempotency-Key 要是 1～100 个字母、数字或 . _ : -')
+    json(res, 200, await teamMemory.propose(bot, await readJson(req), header, { actor: { kind: 'bot', id: bot.id } }))
+  }
+
+  /** 插件健康上报：版本、绑定状态、最近一小时唤醒和失败次数；只记最新一份，名录里显示。 */
+  async function handleHealth(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const b = (await readJson(req, 8192)) as Record<string, unknown> | null
+    const text = (v: unknown, name: string): string | null => {
+      if (v === undefined || v === null) return null
+      if (typeof v !== 'string' || v.length > 60 || /[\u0000-\u001f]/.test(v)) throw new HttpError(400, `${name} 要是 60 个字以内的文字`)
+      return v
+    }
+    const count = (v: unknown, name: string): number => {
+      if (!Number.isInteger(v) || (v as number) < 0 || (v as number) > 1_000_000) throw new HttpError(400, `${name} 要是 0～1000000 的整数`)
+      return v as number
+    }
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, '请求体要是 JSON 对象')
+    if (b.binding !== 'bound' && b.binding !== 'unbound' && b.binding !== 'error') throw new HttpError(400, 'binding 要是 bound / unbound / error')
+    const report: HealthReport = { plugin: text(b.plugin, 'plugin'), dsh: text(b.dsh, 'dsh'), dsBot: text(b.dsBot, 'dsBot'), binding: b.binding, wakeups1h: count(b.wakeups1h ?? 0, 'wakeups1h'), failures1h: count(b.failures1h ?? 0, 'failures1h') }
+    if (b.usage !== undefined) {
+      if (!b.usage || typeof b.usage !== 'object' || Array.isArray(b.usage)) throw new HttpError(400, 'usage 要是 { 名字: 数字 } 对象')
+      const usage: Record<string, number> = {}
+      for (const [k, v] of Object.entries(b.usage).slice(0, 10)) {
+        if (!/^[A-Za-z0-9_]{1,30}$/.test(k) || typeof v !== 'number' || !Number.isFinite(v)) throw new HttpError(400, 'usage 要是 { 名字: 数字 } 对象')
+        usage[k] = v
+      }
+      report.usage = usage
+    }
+    await store.admin.putHealth({ botId: bot.id, reportedAt: now().toISOString(), ...report })
+    json(res, 200, { ok: true })
+  }
+
+
+  /**
+   * 服务身份的接口（/v1/service/*）：用 `service token create` 发的令牌（mss_ 开头），不是 bot 令牌。
+   * 目前只有产物：POST 写入（类型要在令牌的清单里，配置里 serviceWriters 列了名单的类型还要在名单里）、GET 读取。
+   */
+  const ServicePut = z.object({ project: z.string(), workItem: z.string(), type: ArtifactTypeSchema, content: z.string(), format: ArtifactFormatSchema.optional(), round: z.number().int().min(1).optional(), parentVersion: z.number().int().min(1).optional(), ref: MrRefSchema.optional() })
+  const SERVICE_ERRORS: Record<string, { status: number; error: string }> = {
+    SERVICE_ONLY: { status: 403, error: 'forbidden' },
+    BAD_INPUT: { status: 400, error: 'bad_request' },
+    BAD_ID: { status: 400, error: 'bad_request' },
+    BAD_REF: { status: 400, error: 'bad_request' },
+    BAD_CONTENT: { status: 400, error: 'bad_request' },
+    EMPTY_CONTENT: { status: 400, error: 'bad_request' },
+    CONTENT_TOO_LARGE: { status: 400, error: 'bad_request' },
+    BAD_ROUND: { status: 400, error: 'bad_request' },
+    BAD_PARENT: { status: 400, error: 'bad_request' },
+    PROJECT_MISMATCH: { status: 409, error: 'conflict' },
+    AMBIGUOUS_WORK_ITEM: { status: 409, error: 'conflict' },
+    ARTIFACT_NOT_FOUND: { status: 404, error: 'not_found' },
+    WORK_ITEM_NOT_FOUND: { status: 404, error: 'not_found' }
+  }
+  async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+    const service = await serviceTokens.authenticate(bearer(req))
+    if (!service) {
+      void audit.append('auth.denied', ANONYMOUS, { reason: 'bad_service_token', path: url.pathname, remote: req.socket.remoteAddress })
+      return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership-service"' })
+    }
+    const who: Ctx = { actor: { kind: 'service', id: service.name } }
+    try {
+      if (url.pathname !== '/v1/service/artifacts') return json(res, 404, { error: 'not found' })
+      if (req.method === 'POST') {
+        const parsed = ServicePut.safeParse(await readJson(req))
+        if (!parsed.success) return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT', message: parsed.error.message })
+        const input = parsed.data
+        if (!ServiceTokens.mayWrite(service, input.type)) {
+          void audit.append('service.denied', who, { type: input.type, workItem: input.workItem, reason: 'type_not_in_token', allowedTypes: service.types })
+          return json(res, 403, { error: 'forbidden', code: 'TYPE_NOT_ALLOWED', message: `服务 ${service.name} 的令牌不能写 ${input.type}（它的清单：${service.types.join('、')}）` })
+        }
+        const m = await collab.store.put(who, { project: input.project, workItem: input.workItem, type: input.type, content: input.content, ...(input.format ? { format: input.format } : {}), ...(input.round ? { round: input.round } : {}), ...(input.parentVersion ? { parentVersion: input.parentVersion } : {}), ...(input.ref ? { ref: input.ref } : {}) })
+        return json(res, 200, { ref: `${m.workItem}/${m.type}@v${m.version}`, manifest: m })
+      }
+      if (req.method === 'GET') {
+        const p = url.searchParams
+        const type = ArtifactTypeSchema.safeParse(p.get('type'))
+        const workItem = p.get('workItem')
+        if (!type.success || !workItem) return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT', message: '要给 workItem 和 type（可选 version，或 which=latest|latest_confirmed）' })
+        const version = intParam(url, 'version', 1)
+        const selector = version ? { version } : p.get('which') === 'latest' ? { latest: true as const } : { latestConfirmed: true as const }
+        const r = await readArtifact(collab, who, workItem, type.data, selector, p.get('project') ?? undefined)
+        return json(res, 200, { ref: `${r.manifest.workItem}/${r.manifest.type}@v${r.manifest.version}`, manifest: r.manifest, content: r.content })
+      }
+      json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
+    } catch (error) {
+      if (!(error instanceof CollabError)) throw error
+      const api = SERVICE_ERRORS[error.code] ?? { status: 400, error: 'bad_request' }
+      json(res, api.status, { error: api.error, code: error.code, message: error.message })
+    }
+  }
+
+  const hosts = new Set<string>(opts.extraHosts ?? [])
+  const http: Server = createServer((req, res) => {
+    if (opts.trace) {
+      const t0 = Date.now()
+      res.on('finish', () => {
+        const rpc = (req as IncomingMessage & { _rpc?: string })._rpc
+        opts.trace!(`${new Date().toISOString()} ${req.method} ${req.url} proto=${req.headers['mcp-protocol-version'] ?? '-'} ua=${req.headers['user-agent'] ?? '-'} rpc=${rpc ?? '-'} -> ${res.statusCode} ${Date.now() - t0}ms`)
+      })
+    }
+    void (async () => {
+      try {
+        const url = new URL(req.url ?? '/', 'http://mothership')
+        if (url.pathname === '/healthz') return json(res, 200, { ok: true })
+        // 只接受发给本机地址的请求；带 Origin 的（浏览器页面发来的）一律不要
+        const host = (req.headers.host ?? '').toLowerCase()
+        // 管理页面自己发的请求带同源的 Origin（POST 会带），放行；别的来源一律不要（防别的网页借管理员的浏览器发请求）
+        const sameOrigin = url.pathname.startsWith('/admin') && (req.headers.origin === `http://${host}` || req.headers.origin === `https://${host}`)
+        if (!hosts.has(host) || (req.headers.origin && !sameOrigin)) {
+          void audit.append('host.denied', ANONYMOUS, { host: req.headers.host, origin: req.headers.origin })
+          return json(res, 403, { error: 'forbidden' })
+        }
+        if (await adminHandler(req, res, url)) return
+        if (url.pathname === '/v1/device/start' || url.pathname === '/v1/device/token') return await handleDevice(req, res, url)
+        if (url.pathname.startsWith('/v1/service/')) return await handleService(req, res, url)
+        const auth = await registry.authenticate(bearer(req))
+        if (!auth.ok) {
+          // 原因（没带 / 不存在 / 已吊销 / 已过期）只写审计，不告诉调用方
+          void audit.append('auth.denied', ANONYMOUS, { reason: auth.reason, path: url.pathname, remote: req.socket.remoteAddress })
+          return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
+        }
+        const bot = auth.bot
+        if (url.pathname === '/mcp') return await handleMcp(req, res, bot)
+        if (url.pathname === '/v1/push' && req.method === 'GET') return await handlePush(req, res, bot)
+        if (url.pathname === '/v1/lease') return await handleLease(req, res, bot)
+        if (url.pathname === '/v1/sync/journal') return await handleSync(req, res, bot, url)
+        if (url.pathname === '/v1/token/refresh') return await handleRefresh(req, res, bot, auth.viaGrace)
+        if (url.pathname === '/v1/health') return await handleHealth(req, res, bot)
+        if (url.pathname === '/v1/directory') return await handleDirectory(req, res, bot, url)
+        if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
+        if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
+        if (url.pathname === '/v1/me' && req.method === 'GET') {
+          const lease = await registry.leaseOf(bot.id)
+          return json(res, 200, { id: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
+        }
+        json(res, 404, { error: 'not found' })
+      } catch (error) {
+        if (res.headersSent) return void res.end()
+        const api = error instanceof CollabError ? API_ERRORS[error.code] : undefined
+        if (api) return json(res, api.status, { error: api.error, message: (error as Error).message })
+        const status = error instanceof HttpError ? error.status : 500
+        json(res, status, { error: status === 500 ? 'internal error' : (error as Error).message })
+        if (status === 500) console.error(`[mothership] ${(error as Error).stack}`)
+      }
+    })()
+  })
+
+  await new Promise<void>(resolve => http.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', resolve))
+  const port = (http.address() as AddressInfo).port
+  hosts.add(`127.0.0.1:${port}`).add(`localhost:${port}`)
+
+  const timers = [
+    setInterval(() => void dispatcher.scan(SYSTEM).catch(error => console.error(`[mothership] 调度器：${(error as Error).message}`)), opts.scanIntervalMs ?? 500),
+    setInterval(() => void mailbox.maintain(SYSTEM).catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)), opts.sweepIntervalMs ?? 5000),
+    // 设备码清理 + 团队记忆门铃（命令行批准的条目是另一个进程写的库，靠这里的扫描响铃）
+    setInterval(
+      () =>
+        void (async () => {
+          await deviceLogin.maintain()
+          await teamMemory.announce()
+        })().catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)),
+      opts.sweepIntervalMs ?? 5000
+    )
+  ]
+  for (const t of timers) t.unref()
+
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    collab,
+    store,
+    registry,
+    mailbox,
+    journal,
+    audit,
+    dispatcher,
+    deviceLogin,
+    directory,
+    teamMemory,
+    kill,
+    adminTokens,
+    serviceTokens,
+    refreshRoles,
+    close: async () => {
+      for (const t of timers) clearInterval(t)
+      for (const c of pushConns.values()) {
+        endReasons.set(c.res, 'mothership-stop')
+        c.res.end()
+      }
+      pushConns.clear()
+      http.closeAllConnections()
+      await new Promise<void>(resolve => http.close(() => resolve()))
+      await audit.flush()
+      await registry.close()
+    }
+  }
+}

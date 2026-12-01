@@ -1,0 +1,12 @@
+# 一条命令起：docker compose up -d
+# 管理员令牌：docker compose exec mothership node bin/bot-mothership.js admin token create --name <你的名字>
+services:
+  mothership:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18700:18700"   # 只绑本机；要给别人用，放反向代理（TLS）在前面
+    volumes:
+      - mothership-data:/data
+volumes:
+  mothership-data:

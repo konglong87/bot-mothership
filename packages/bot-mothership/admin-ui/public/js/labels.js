@@ -1,0 +1,54 @@
+/** 页面上用的中文名。接口返回的是英文代号，这里统一翻译；不认识的原样显示。 */
+
+const table = map => value => map[value] ?? String(value ?? '—')
+
+export const roleLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '评审', assistant: '个人助手' })
+export const trustLabel = table({ hosted: '托管', local: '本地', external: '外部' })
+export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知' })
+export const messageStatusLabel = table({ pending: '待投递', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期' })
+export const handoffStateLabel = table({
+  new: '新建', routed: '已路由', in_progress: '进行中', needs_review: '待评审', in_review: '评审中', done: '完成', blocked: '受阻', failed: '失败', cancelled: '已取消'
+})
+export const opLabel = table({ add: '新增', replace: '修改', remove: '删除' })
+export const proposalStatusLabel = table({ pending: '待批准', applied: '已生效', rejected: '已拒绝' })
+export const deviceStatusLabel = table({ pending: '待批准', approved: '已批准', denied: '已拒绝', expired: '已过期' })
+export const bindingLabel = table({ bound: '已绑定', unbound: '未绑定', error: '绑定异常' })
+export const scopeLabel = table({ global: '全局', owner: '按人', bot: '按 bot' })
+
+export const ROLES = ['requirement', 'design', 'dev', 'review', 'assistant']
+export const TRUSTS = ['hosted', 'local', 'external']
+export const KINDS = ['handoff', 'ask', 'answer', 'notify']
+export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired']
+export const HANDOFF_STATES = ['new', 'routed', 'in_progress', 'needs_review', 'in_review', 'done', 'blocked', 'failed', 'cancelled']
+
+/** actor：{kind, id} → 「bot li-dev」/「人 lilei」。 */
+export function actorLabel(actor) {
+  if (!actor) return '—'
+  if (typeof actor === 'string') return actor
+  if (actor.id === '-') return '母体（系统）'
+  return `${actor.kind === 'person' ? '人' : actor.kind === 'bot' ? 'bot' : actor.kind} ${actor.id}`
+}
+
+/** 记忆的作者：person:lilei / bot:li-dev。 */
+export function authorLabel(by) {
+  const m = /^(person|bot):(.+)$/.exec(by ?? '')
+  return m ? `${m[1] === 'person' ? '人' : 'bot'} ${m[2]}` : String(by ?? '—')
+}
+
+export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '计划', mr: '合并请求', review: '评审', merge: '合并' })
+export const artifactStatusLabel = table({ draft: '草稿', confirmed: '已确认', superseded: '已取代' })
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge']
+export const ARTIFACT_STATUSES = ['draft', 'confirmed', 'superseded']
+export const endReasonLabel = table({
+  closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母体重启', 'mothership-stop': '母体停止', superseded: '被新连接取代'
+})
+
+/** 秒数 → 「3 小时 20 分」。 */
+export function fmtDuration(seconds) {
+  const s = Math.max(0, Math.round(seconds))
+  if (s < 60) return `${s} 秒`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} 分`
+  const h = Math.floor(m / 60)
+  return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`
+}

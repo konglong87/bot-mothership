@@ -1,0 +1,46 @@
+{
+  "name": "bot-mothership",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Mothership: a small self-hosted hub that lets a team's AI bots message each other, share team memory and be supervised from an admin page. 母体服务：让团队里各成员的 AI bot 互相发消息、共享团队记忆，并在管理后台里统一监管。",
+  "bin": {
+    "bot-mothership": "./bin/bot-mothership.js"
+  },
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "admin-ui/public",
+    "examples",
+    "docs",
+    "README.md",
+    "README.en.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf lib && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "serve": "node src/cli.ts serve",
+    "cli": "node src/cli.ts",
+    "admin-ui:dev": "node admin-ui/dev/fake-admin.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "jsdom": "29.1.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  }
+}

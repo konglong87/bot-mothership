@@ -1,0 +1,564 @@
+/**
+ * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
+ * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
+ *
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver]
+ *
+ * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
+ */
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import http from 'node:http'
+import { dirname, extname, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { buildSampleState } from './fake-data.mjs'
+
+const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
+const ROLES = ['requirement', 'design', 'dev', 'review', 'assistant']
+const TRUSTS = ['hosted', 'local', 'external']
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8' }
+
+class ApiError extends Error {
+  constructor(status, error, message) {
+    super(message)
+    this.status = status
+    this.error = error
+  }
+}
+const bad = message => new ApiError(400, 'bad_request', message)
+const notFound = message => new ApiError(404, 'not_found', message)
+const conflict = message => new ApiError(409, 'conflict', message)
+
+const hash = text => createHash('sha256').update(text).digest()
+
+export async function startFakeAdmin(options = {}) {
+  const token = options.token ?? randomBytes(18).toString('base64url')
+  const adminName = options.admin ?? 'demo-admin'
+  const approvers = options.approvers ?? [adminName]
+  const now = options.now ?? (() => new Date())
+  const state = buildSampleState(now().getTime())
+  const tokenHash = hash(token)
+  /** 测试用：让下一个（或接下来 N 个）管理接口请求直接失败 / 变慢。 */
+  const inject = { failNext: null, delayMs: 0 }
+  /** 测试用：收到过的请求（方法、路径、鉴权头是否对），断言页面的调用用。 */
+  const requests = []
+
+  const iso = () => now().toISOString()
+  const writeAudit = (kind, data = {}) => state.audit.push({ at: iso(), kind, actor: { kind: 'person', id: adminName }, admin: adminName, ...data })
+
+  // ---------- 派生 ----------
+  const pausedOf = bot => {
+    const k = state.kill
+    const b = k.bots.find(x => x.target === bot.id)
+    if (b) return { scope: 'bot', reason: b.reason, by: b.by, at: b.at }
+    const o = k.owners.find(x => x.target === bot.owner)
+    if (o) return { scope: 'owner', reason: o.reason, by: o.by, at: o.at }
+    if (k.global) return { scope: 'global', reason: k.global.reason, by: k.global.by, at: k.global.at }
+    return null
+  }
+  const view = bot => ({ ...bot, online: bot.status === 'active' && bot.lease !== null, paused: pausedOf(bot) })
+  const effectiveDevice = d => (d.status === 'pending' && Date.parse(d.expiresAt) < now().getTime() ? { ...d, status: 'expired' } : d)
+  const deviceView = d => {
+    const e = effectiveDevice(d)
+    return { ...e, wantBotExists: e.wantBotId ? state.bots.some(b => b.id === e.wantBotId && b.status !== 'revoked') : false }
+  }
+  const currentEntries = () => {
+    const map = new Map()
+    for (const e of [...state.entries].sort((a, b) => a.seq - b.seq)) {
+      if (e.op === 'remove') map.delete(e.key)
+      else map.set(e.key, { key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, seq: e.seq, at: e.at })
+    }
+    return [...map.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }))
+  }
+  const proposalView = p => {
+    const cur = p.op === 'add' ? undefined : currentEntries().find(e => e.key === p.key)
+    return { ...p, ...(cur ? { current: { topic: cur.topic, text: cur.text } } : {}) }
+  }
+  const startOfToday = () => {
+    const d = now()
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString()
+  }
+  const killView = () => ({ global: state.kill.global, owners: [...state.kill.owners], bots: [...state.kill.bots] })
+  const botOrThrow = id => state.bots.find(b => b.id === id) ?? (() => { throw notFound(`没有这个 bot：${id}`) })()
+  const reasonOf = body => (typeof body?.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {})
+
+  // ---------- 路由 ----------
+  const routes = []
+  const route = (method, pattern, handler) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), handler })
+
+  route('GET', '/overview', () => {
+    const since = startOfToday()
+    const today = state.messages.filter(m => m.createdAt >= since)
+    return {
+      now: iso(),
+      admin: { name: adminName, canApproveMemory: approvers.includes(adminName) },
+      bots: {
+        total: state.bots.length,
+        active: state.bots.filter(b => b.status === 'active').length,
+        online: state.bots.filter(b => view(b).online).length,
+        disabled: state.bots.filter(b => b.status === 'disabled').length,
+        revoked: state.bots.filter(b => b.status === 'revoked').length
+      },
+      today: { since, messages: today.length, wakeups: today.reduce((n, m) => n + m.attempts, 0) },
+      deadLetters: state.messages.filter(m => m.status === 'dead').length,
+      breakers: state.breakers.length,
+      pending: {
+        devices: state.devices.filter(d => effectiveDevice(d).status === 'pending').length,
+        proposals: state.proposals.filter(p => p.status === 'pending').length
+      },
+      kill: killView()
+    }
+  })
+
+  route('GET', '/bots', ({ query }) => {
+    let list = state.bots.map(view)
+    for (const key of ['owner', 'role', 'trust', 'status']) if (query.get(key)) list = list.filter(b => b[key] === query.get(key))
+    return { bots: list }
+  })
+  const botAction = (name, apply) =>
+    route('POST', name === 'lease/release' ? '/bots/:id/lease/release' : `/bots/:id/${name}`, ({ params, body }) => {
+      const bot = botOrThrow(params.id)
+      apply(bot)
+      writeAudit(`admin.bot.${name.replace('/', '.')}`, { botId: bot.id, ...reasonOf(body) })
+      return { ok: true, bot: view(bot) }
+    })
+  botAction('disable', bot => {
+    if (bot.status === 'revoked') throw conflict(`${bot.id} 的令牌已经吊销，不能再停用`)
+    bot.status = 'disabled'
+    bot.lease = null
+  })
+  botAction('enable', bot => {
+    if (bot.status !== 'disabled') throw conflict(`${bot.id} 现在不是停用状态`)
+    bot.status = 'active'
+  })
+  botAction('revoke', bot => {
+    if (bot.status === 'revoked') throw conflict(`${bot.id} 已经吊销过了`)
+    bot.status = 'revoked'
+    bot.lease = null
+  })
+  botAction('lease/release', bot => {
+    if (!bot.lease) throw conflict(`${bot.id} 现在没有租约`)
+    bot.lease = null
+  })
+
+  route('GET', '/devices', ({ query }) => {
+    const status = query.get('status') || 'pending'
+    const list = state.devices.map(deviceView).filter(d => status === 'all' || d.status === status)
+    return { devices: list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
+  })
+  const deviceOrThrow = code => state.devices.find(d => d.userCode === code.toUpperCase()) ?? (() => { throw notFound(`没有这个短码：${code}`) })()
+  route('POST', '/devices/:code/approve', ({ params, body }) => {
+    const device = deviceOrThrow(params.code)
+    const status = effectiveDevice(device).status
+    if (status !== 'pending') throw conflict(`这个申请已经是「${status}」，不能再批准`)
+    const botId = String(body?.botId ?? '').trim()
+    const owner = String(body?.owner ?? '').trim()
+    const role = String(body?.role ?? '')
+    const trust = String(body?.trust ?? 'local')
+    if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(botId)) throw bad('bot id 只能用小写字母、数字和短横线，2～32 位')
+    if (!owner) throw bad('必须填主人')
+    if (!ROLES.includes(role)) throw bad(`角色必须是：${ROLES.join(' / ')}`)
+    if (!TRUSTS.includes(trust)) throw bad(`信任等级必须是：${TRUSTS.join(' / ')}`)
+    if (role === 'review' && trust !== 'hosted') throw bad('评审（review）角色只能由托管（hosted）bot 担任')
+    const existing = state.bots.find(b => b.id === botId)
+    if (existing?.status === 'revoked') throw bad(`${botId} 吊销过，id 不能复用`)
+    if (existing && (existing.owner !== owner || existing.role !== role || existing.trust !== trust))
+      throw bad(`${botId} 已经存在：设备码只换令牌，主人、角色、信任等级必须和现有的一致（${existing.owner} / ${existing.role} / ${existing.trust}）`)
+    if (!existing) {
+      state.bots.push({
+        id: botId, displayName: device.displayName, description: device.description ?? '', owner, role, trust, status: 'active',
+        lastSeenAt: null, createdAt: iso(), expiresAt: null, lease: null, client: { name: device.clientName, version: device.clientVersion }, health: null
+      })
+    }
+    device.status = 'approved'
+    device.decidedBy = adminName
+    device.decidedAt = iso()
+    device.botId = botId
+    writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, role, trust, replaced: Boolean(existing) })
+    return { ok: true, botId, replaced: Boolean(existing) }
+  })
+  route('POST', '/devices/:code/deny', ({ params, body }) => {
+    const device = deviceOrThrow(params.code)
+    const status = effectiveDevice(device).status
+    if (status !== 'pending') throw conflict(`这个申请已经是「${status}」，不能再拒绝`)
+    device.status = 'denied'
+    device.decidedBy = adminName
+    device.decidedAt = iso()
+    writeAudit('admin.device.deny', { userCode: device.userCode, ...reasonOf(body) })
+    return { ok: true }
+  })
+
+  route('GET', '/memory/proposals', ({ query }) => {
+    const status = query.get('status') || 'pending'
+    const list = state.proposals.filter(p => status === 'all' || p.status === status)
+    return { proposals: list.map(proposalView).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
+  })
+  const decide = (id, action, body) => {
+    if (!approvers.includes(adminName)) throw new ApiError(403, 'not_approver', '你不在团队记忆审批人名单里，不能批准或拒绝')
+    const p = state.proposals.find(x => x.id === id) ?? (() => { throw notFound(`没有这个提议：${id}`) })()
+    if (p.status !== 'pending') throw conflict(`这个提议已经处理过了（${p.status}）`)
+    if (action === 'reject') {
+      const reason = String(body?.reason ?? '').trim()
+      if (!reason) throw bad('拒绝要写理由')
+      p.status = 'rejected'
+      p.reason = reason
+    } else {
+      const seq = Math.max(0, ...state.entries.map(e => e.seq)) + 1
+      let key = p.key
+      if (p.op === 'add') {
+        const n = Math.max(0, ...state.entries.map(e => Number(e.key.slice(3)))) + 1
+        key = `TM-${n}`
+      } else if (!currentEntries().some(e => e.key === p.key)) {
+        throw conflict(`要${p.op === 'replace' ? '改' : '删'}的条目 ${p.key} 已经不存在了`)
+      }
+      state.entries.push({ seq, op: p.op, key, topic: p.topic ?? '', text: p.op === 'remove' ? '' : p.text ?? '', by: p.by, approvedBy: adminName, at: iso(), proposalId: p.id, via: p.via })
+      p.status = 'applied'
+      p.seq = seq
+      p.key = key
+    }
+    p.decidedBy = adminName
+    p.decidedAt = iso()
+    writeAudit(`admin.memory.${action}`, { proposalId: p.id, op: p.op, key: p.key, ...(action === 'reject' ? { reason: p.reason } : reasonOf({ reason: body?.note })) })
+    return { ok: true, proposal: proposalView(p) }
+  }
+  route('POST', '/memory/proposals/:id/approve', ({ params, body }) => decide(params.id, 'approve', body))
+  route('POST', '/memory/proposals/:id/reject', ({ params, body }) => decide(params.id, 'reject', body))
+  route('GET', '/memory/team', () => ({ current: currentEntries(), history: [...state.entries].sort((a, b) => b.seq - a.seq).slice(0, 200) }))
+
+  route('GET', '/messages', ({ query }) => {
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 50) || 50, 1), 200)
+    const before = query.get('before') ? Number(query.get('before')) : Infinity
+    if (Number.isNaN(before)) throw bad('before 要是消息序号（数字）')
+    let list = [...state.messages].sort((a, b) => b.seq - a.seq).filter(m => m.seq < before)
+    const bot = query.get('bot')
+    if (bot) list = list.filter(m => m.sender === bot || m.recipient === bot)
+    if (bot && query.get('with')) list = list.filter(m => (m.sender === bot && m.recipient === query.get('with')) || (m.sender === query.get('with') && m.recipient === bot))
+    if (query.get('workItem')) list = list.filter(m => m.workItem === query.get('workItem'))
+    if (query.get('kind')) list = list.filter(m => m.kind === query.get('kind'))
+    if (query.get('status')) list = list.filter(m => m.status === query.get('status'))
+    if (query.get('since')) list = list.filter(m => m.createdAt >= query.get('since'))
+    const page = list.slice(0, limit)
+    const metas = page.map(({ body, refs, ...meta }) => ({ ...meta, bodyChars: [...body].length }))
+    return { messages: metas, next: list.length > limit ? page[page.length - 1].seq : null }
+  })
+  route('POST', '/messages/:id/body', ({ params, body }) => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length < 2) throw bad('看正文要写理由（至少 2 个字）')
+    const m = state.messages.find(x => x.id === params.id) ?? (() => { throw notFound(`没有这条消息：${params.id}`) })()
+    writeAudit('admin.body.viewed', { messageId: m.id, sender: m.sender, recipient: m.recipient, reason })
+    return { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, workItem: m.workItem, body: m.body, refs: m.refs }
+  })
+
+  route('GET', '/handoffs', ({ query }) => {
+    let list = [...state.handoffs]
+    if (query.get('workItem')) list = list.filter(h => h.workItem === query.get('workItem'))
+    if (query.get('state')) list = list.filter(h => h.state === query.get('state'))
+    return { handoffs: list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }
+  })
+
+  route('GET', '/dead-letters', () => ({
+    deadLetters: state.messages
+      .filter(m => m.status === 'dead')
+      .sort((a, b) => b.deadAt.localeCompare(a.deadAt))
+      .map(m => ({ id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, workItem: m.workItem, attempts: m.attempts, lastError: m.lastError, createdAt: m.createdAt, deadAt: m.deadAt }))
+  }))
+  route('POST', '/dead-letters/:id/redeliver', ({ params }) => {
+    const m = state.messages.find(x => x.id === params.id) ?? (() => { throw notFound(`没有这条消息：${params.id}`) })()
+    if (m.status !== 'dead') throw conflict(`${m.id} 现在不是死信（${m.status}）`)
+    m.status = 'pending'
+    m.attempts = 0
+    m.lastError = null
+    m.deadAt = null
+    writeAudit('admin.dead.redeliver', { messageId: m.id })
+    return { ok: true, message: { id: m.id, status: m.status } }
+  })
+
+  route('GET', '/breakers', () => ({ breakers: [...state.breakers].sort((a, b) => b.openedAt.localeCompare(a.openedAt)) }))
+  route('POST', '/breakers/:id/reset', ({ params }) => {
+    const i = state.breakers.findIndex(b => b.id === decodeURIComponent(params.id))
+    if (i < 0) throw notFound('这个熔断已经不存在了')
+    const [b] = state.breakers.splice(i, 1)
+    writeAudit('admin.breaker.reset', { pairKey: b.pairKey, workItem: b.workItem })
+    return { ok: true }
+  })
+
+  route('GET', '/audit', ({ query }) => {
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 100) || 100, 1), 500)
+    let list = [...state.audit].reverse()
+    const actor = query.get('actor')
+    if (actor) list = list.filter(e => e.actor?.id === actor || e.admin === actor)
+    if (query.get('kind')) list = list.filter(e => e.kind === query.get('kind'))
+    if (query.get('since')) list = list.filter(e => e.at >= query.get('since'))
+    return { entries: list.slice(0, limit), kinds: [...new Set(state.audit.map(e => e.kind))].sort() }
+  })
+
+  // ---------- 产物、bot 详情、对话（方案 16.5） ----------
+  const artifactView = ({ content: _c, ...a }) => ({ ...a, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
+  route('GET', '/artifacts', ({ query }) => {
+    let list = [...state.artifacts]
+    for (const k of ['workItem', 'type', 'status']) if (query.get(k)) list = list.filter(a => a[k] === query.get(k))
+    if (query.get('author')) list = list.filter(a => a.author.id === query.get('author'))
+    list.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.version - a.version)
+    return { artifacts: list.slice(0, 200).map(artifactView) }
+  })
+  route('GET', '/artifacts/:workItem/:type/:version', ({ params }) => {
+    const a = findArtifact(params.workItem, params.type, params.version)
+    const versions = state.artifacts.filter(x => x.workItem === a.workItem && x.type === a.type).sort((x, y) => x.version - y.version)
+    const refs = new Set(versions.map(v => v.ref))
+    const events = state.audit.filter(e => e.ref && refs.has(e.ref)).reverse()
+    for (const v of versions) {
+      events.push({ at: v.createdAt, kind: 'artifact.put', actor: v.author, ref: v.ref })
+      if (v.confirmedAt) events.push({ at: v.confirmedAt, kind: 'artifact.confirm', actor: { kind: 'person', id: v.confirmedBy }, ref: v.ref, confirmedBy: v.confirmedBy })
+    }
+    events.sort((x, y) => y.at.localeCompare(x.at))
+    return { artifact: artifactView(a), versions: versions.map(artifactView), events }
+  })
+  route('POST', '/artifacts/:workItem/:type/:version/content', ({ params, body }) => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
+    const a = findArtifact(params.workItem, params.type, params.version)
+    writeAudit('admin.artifact.viewed', { ref: a.ref, reason })
+    return { ref: a.ref, format: a.format, content: a.content }
+  })
+
+  const DAYMS = 86_400_000
+  const sessionsOf = botId => (state.presence[botId] ?? []).map(s => ({ ...s, seconds: Math.round(((s.to ? Date.parse(s.to) : now().getTime()) - Date.parse(s.from)) / 1000) }))
+  const dailyOf = sessions => {
+    const t = now()
+    const start0 = new Date(t.getFullYear(), t.getMonth(), t.getDate()).getTime()
+    return Array.from({ length: 14 }, (_, i) => {
+      const d0 = new Date(start0 - (13 - i) * DAYMS)
+      const a = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime()
+      const b = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 1).getTime()
+      let ms = 0
+      for (const s of sessions) ms += Math.max(0, Math.min(s.to ? Date.parse(s.to) : now().getTime(), b) - Math.max(Date.parse(s.from), a))
+      return { date: `${d0.getFullYear()}-${String(d0.getMonth() + 1).padStart(2, '0')}-${String(d0.getDate()).padStart(2, '0')}`, activeSeconds: Math.round(ms / 1000) }
+    })
+  }
+  route('GET', '/bots/:id', ({ params }) => {
+    const b = botOrThrow(params.id)
+    const v = view(b)
+    const sessions = sessionsOf(b.id)
+    const open = sessions.find(s => s.to === null)
+    const mine = state.messages.filter(m => m.sender === b.id || m.recipient === b.id)
+    return {
+      bot: v,
+      token: { createdAt: b.createdAt, expiresAt: b.expiresAt, status: v.status === 'active' && b.status === 'disabled' ? 'disabled' : b.status, revokedAt: b.status === 'revoked' ? b.createdAt : null, disabledAt: b.status === 'disabled' ? iso() : null },
+      presence: {
+        online: v.online, connectedSince: open?.from ?? null, lastDisconnectAt: [...sessions].reverse().find(s => s.to)?.to ?? null,
+        sessions: [...sessions].reverse().slice(0, 20), daily: dailyOf(sessions)
+      },
+      stats: { sent: mine.filter(m => m.sender === b.id).length, received: mine.filter(m => m.recipient === b.id).length, dead: mine.filter(m => m.status === 'dead').length }
+    }
+  })
+  route('GET', '/bots/:id/activity', ({ params, query }) => {
+    const id = botOrThrow(params.id).id
+    const ev = []
+    for (const m of state.messages) {
+      if (m.sender === id) ev.push({ at: m.createdAt, type: 'message.send', summary: `发出${m.kind} → ${m.recipient}${m.workItem ? ` · ${m.workItem}` : ''}`, data: { messageId: m.id, to: m.recipient, workItem: m.workItem } })
+      if (m.recipient === id) {
+        ev.push({ at: m.createdAt, type: 'message.incoming', summary: `${m.sender} 发来${m.kind}（待领取）${m.workItem ? ` · ${m.workItem}` : ''}`, data: { messageId: m.id, from: m.sender, workItem: m.workItem } })
+        if (m.deliveredAt) ev.push({ at: m.deliveredAt, type: 'message.deliver', summary: `领取 ${m.sender} 的${m.kind}（第 1 次投递；通常是被唤醒后来拉）`, data: { messageId: m.id, from: m.sender } })
+        if (m.ackedAt) ev.push({ at: m.ackedAt, type: 'message.ack', summary: '确认处理完一条消息', data: { messageId: m.id } })
+      }
+    }
+    for (const h of state.handoffs) for (const t of h.history) if (t.by.id === id) ev.push({ at: t.at, type: t.from ? 'handoff.transition' : 'handoff.create', summary: t.from ? `交接 ${h.id}：${t.from} → ${t.to}` : `创建交接 ${h.id}`, data: { handoffId: h.id } })
+    for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写产物 ${a.ref}`, data: { ref: a.ref } })
+    for (const p of state.proposals) if (p.via === id) ev.push({ at: p.createdAt, type: 'memory.propose', summary: `提议团队记忆（${p.op}）`, data: { proposalId: p.id } })
+    for (const s of state.presence[id] ?? []) {
+      ev.push({ at: s.from, type: 'presence.connect', summary: `连上母体（实例 ${s.instance}）`, data: { instance: s.instance } })
+      if (s.to) ev.push({ at: s.to, type: 'presence.disconnect', summary: `断开（${({ closed: '对方关闭连接', 'mothership-restart': '母体重启', 'revoked-or-disabled': '令牌被吊销或停用' })[s.endReason] ?? s.endReason}）`, data: { instance: s.instance } })
+    }
+    for (const e of state.audit) if (e.kind.startsWith('admin.') && e.botId === id) ev.push({ at: e.at, type: e.kind, summary: `管理员 ${e.admin}：${e.kind}${e.reason ? `（${e.reason}）` : ''}`, data: {} })
+    let list = ev.sort((a, b) => b.at.localeCompare(a.at))
+    if (query.get('type')) list = list.filter(e => e.type === query.get('type') || e.type.startsWith(`${query.get('type')}.`))
+    if (query.get('before')) list = list.filter(e => e.at < query.get('before'))
+    const limit = Math.min(Math.max(Number(query.get('limit') ?? 100) || 100, 1), 500)
+    const page = list.slice(0, limit)
+    return { events: page, next: list.length > limit ? page[page.length - 1].at : null }
+  })
+
+  const convsOf = group => {
+    const map = new Map()
+    for (const m of [...state.messages].sort((a, b) => a.seq - b.seq)) {
+      const pair = [m.sender, m.recipient].sort()
+      const key = group === 'workItem' ? `w~${m.workItem ?? '-'}` : `p~${pair[0]}~${pair[1]}`
+      let c = map.get(key)
+      if (!c) { c = { id: key, group, workItem: group === 'workItem' ? m.workItem : null, bots: [], workItems: [], messageCount: 0, firstAt: m.createdAt, lastAt: m.createdAt, deadCount: 0, pendingCount: 0, messages: [] }; map.set(key, c) }
+      for (const x of pair) if (!c.bots.includes(x)) c.bots.push(x)
+      if (m.workItem && !c.workItems.includes(m.workItem)) c.workItems.push(m.workItem)
+      c.messageCount += 1; c.lastAt = m.createdAt
+      if (m.status === 'dead') c.deadCount += 1
+      if (m.status === 'pending' || m.status === 'claimed') c.pendingCount += 1
+      c.messages.push(m)
+    }
+    for (const c of map.values()) c.bots.sort()
+    return [...map.values()]
+  }
+  const convMeta = ({ messages: _m, ...c }) => c
+  const metaOf = ({ body, refs, ...meta }) => ({ ...meta, bodyChars: [...body].length })
+  route('GET', '/conversations', ({ query }) => {
+    let list = convsOf(query.get('group') === 'pair' ? 'pair' : 'workItem')
+    if (query.get('bot')) list = list.filter(c => c.bots.includes(query.get('bot')))
+    if (query.get('workItem')) list = list.filter(c => c.workItems.includes(query.get('workItem')))
+    return { conversations: list.map(convMeta).sort((a, b) => b.lastAt.localeCompare(a.lastAt)).slice(0, 200) }
+  })
+  route('GET', '/conversations/:id', ({ params }) => {
+    const id = decodeURIComponent(params.id)
+    const c = convsOf(id.startsWith('p~') ? 'pair' : 'workItem').find(x => x.id === id)
+    if (!c) throw notFound('没有这个对话')
+    return { conversation: convMeta(c), messages: c.messages.map(metaOf) }
+  })
+
+  route('POST', '/kill', ({ body }) => {
+    const scope = body?.scope
+    const on = body?.on
+    const reason = String(body?.reason ?? '').trim()
+    if (!['global', 'owner', 'bot'].includes(scope)) throw bad('scope 必须是 global / owner / bot')
+    if (typeof on !== 'boolean') throw bad('on 必须是 true（停止）或 false（恢复）')
+    if (!reason) throw bad('紧急停止和恢复都要写理由')
+    const target = scope === 'global' ? null : String(body?.target ?? '').trim()
+    if (scope !== 'global' && !target) throw bad(`scope 是 ${scope} 时必须带 target`)
+    if (scope === 'bot') botOrThrow(target)
+    if (scope === 'owner' && !state.bots.some(b => b.owner === target)) throw notFound(`没有这个主人：${target}`)
+    const entry = { reason, by: adminName, at: iso() }
+    if (scope === 'global') state.kill.global = on ? entry : null
+    else {
+      const list = scope === 'owner' ? state.kill.owners : state.kill.bots
+      const rest = list.filter(x => x.target !== target)
+      const next = on ? [...rest, { target, ...entry }] : rest
+      if (scope === 'owner') state.kill.owners = next
+      else state.kill.bots = next
+    }
+    writeAudit('admin.kill', { scope, ...(target ? { target } : {}), on, reason })
+    return { ok: true, kill: killView() }
+  })
+
+  // ---------- HTTP ----------
+  const securityHeaders = {
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+  }
+  const sendJson = (res, status, payload) => {
+    res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...securityHeaders })
+    res.end(JSON.stringify(payload))
+  }
+  const readBody = req =>
+    new Promise((resolveBody, reject) => {
+      const chunks = []
+      let size = 0
+      req.on('data', chunk => {
+        size += chunk.length
+        if (size > 64 * 1024) reject(new ApiError(413, 'payload_too_large', '请求体太大'))
+        else chunks.push(chunk)
+      })
+      req.on('end', () => {
+        if (chunks.length === 0) return resolveBody(undefined)
+        try {
+          resolveBody(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        } catch {
+          reject(bad('请求体不是合法的 JSON'))
+        }
+      })
+      req.on('error', reject)
+    })
+  const authorized = req => {
+    const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')
+    return m !== null && timingSafeEqual(hash(m[1]), tokenHash)
+  }
+
+  async function serveStatic(res, pathname) {
+    const rel = pathname === '/admin' || pathname === '/admin/' ? 'index.html' : decodeURIComponent(pathname.slice('/admin/'.length))
+    const file = resolve(join(PUBLIC_DIR, rel))
+    if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) return sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
+    try {
+      const data = await readFile(file)
+      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', ...securityHeaders })
+      res.end(data)
+    } catch {
+      sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      if (url.pathname === '/') {
+        res.writeHead(302, { Location: '/admin/' })
+        return void res.end()
+      }
+      if (url.pathname === '/admin' || (url.pathname.startsWith('/admin/') && !url.pathname.startsWith('/admin/v1/'))) {
+        if (url.pathname === '/admin') {
+          res.writeHead(302, { Location: '/admin/' })
+          return void res.end()
+        }
+        return await serveStatic(res, url.pathname)
+      }
+      if (!url.pathname.startsWith('/admin/v1/')) return sendJson(res, 404, { error: 'not_found', message: '没有这个接口' })
+
+      requests.push({ method: req.method, path: url.pathname + url.search, authorized: authorized(req) })
+      if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized', message: '管理员令牌不对，或者已经被吊销' })
+      if (inject.delayMs) await new Promise(r => setTimeout(r, inject.delayMs))
+      if (inject.failNext) {
+        const f = inject.failNext
+        inject.failNext = null
+        if (f.drop) return void req.socket.destroy()
+        return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母体出错了' })
+      }
+      const path = url.pathname.slice('/admin/v1'.length)
+      for (const r of routes) {
+        if (r.method !== req.method) continue
+        const match = r.re.exec(path)
+        if (!match) continue
+        const body = req.method === 'POST' ? await readBody(req) : undefined
+        return sendJson(res, 200, r.handler({ params: match.groups ?? {}, query: url.searchParams, body }))
+      }
+      const methods = routes.filter(r => r.re.test(path)).map(r => r.method)
+      if (methods.length > 0) return sendJson(res, 405, { error: 'method_not_allowed', message: `这个接口不支持 ${req.method}` })
+      sendJson(res, 404, { error: 'not_found', message: '没有这个接口' })
+    } catch (error) {
+      if (error instanceof ApiError) return sendJson(res, error.status, { error: error.error, message: error.message })
+      console.error('[fake-admin]', error)
+      sendJson(res, 500, { error: 'internal_error', message: '假接口出错了' })
+    }
+  })
+
+  await new Promise((ok, fail) => {
+    server.once('error', fail)
+    server.listen(options.port ?? 0, '127.0.0.1', ok)
+  })
+  const port = server.address().port
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    adminUrl: `http://127.0.0.1:${port}/admin/`,
+    token,
+    adminName,
+    state,
+    inject,
+    requests,
+    close: () => new Promise(done => { server.closeAllConnections(); server.close(() => done()) })
+  }
+}
+
+// ---------- 命令行 ----------
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const arg = name => {
+    const i = process.argv.indexOf(`--${name}`)
+    return i >= 0 ? process.argv[i + 1] : undefined
+  }
+  const fake = await startFakeAdmin({
+    port: arg('port') ? Number(arg('port')) : 18701,
+    token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
+    admin: arg('admin'),
+    ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
+  })
+  console.log(`假管理接口已启动（只在本机）：${fake.adminUrl}`)
+  console.log(`管理员令牌：${fake.token}`)
+  console.log(`管理员：${fake.adminName}${process.argv.includes('--no-approver') ? '（不在团队记忆审批人名单里）' : ''}`)
+  const stop = () => fake.close().then(() => process.exit(0))
+  process.on('SIGINT', stop)
+  process.on('SIGTERM', stop)
+}

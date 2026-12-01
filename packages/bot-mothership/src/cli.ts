@@ -1,0 +1,357 @@
+import { chmodSync, writeFileSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
+import { join } from 'node:path'
+import { parseArgs } from 'node:util'
+import { runCli as runCollabCli, terminalIo } from './collab/cli.ts'
+import { createCollab } from './collab/collab.ts'
+import { loadConfig } from './collab/config.ts'
+import { CollabError, SAFE_ID } from './collab/types.ts'
+import type { Ctx } from './collab/types.ts'
+import { isMain } from './collab/is-main.ts'
+import { AdminTokens } from './admin-auth.ts'
+import { ServiceTokens } from './service-auth.ts'
+import { MothershipAudit } from './audit.ts'
+import { DeviceLogin } from './device-login.ts'
+import { Mailbox } from './mailbox.ts'
+import { BOT_ROLES, TRUST_LEVELS } from './model.ts'
+import type { BotRole, Trust } from './model.ts'
+import { loadMothershipSettings } from './mothership-settings.ts'
+import { Registry } from './registry.ts'
+import { SqliteStore } from './store/sqlite.ts'
+import { startMothership } from './server.ts'
+import { TeamMemory } from './team-memory.ts'
+
+export const USAGE = `用法：bot-mothership <命令> [参数]
+
+全局参数：--db <SQLite 文件>（默认 $MOTHERSHIP_DB 或 ~/.bot-mothership/mothership.db）  --config <配置文件>（默认 $MOTHERSHIP_CONFIG 或 ~/.bot-mothership/config.json）  --by <你的名字>（默认 $MOTHERSHIP_USER 或系统用户名）
+
+母体：
+  serve [--port 18700] [--host 127.0.0.1] [--trace]             启动母体（默认只监听 127.0.0.1；端点 /mcp、/v1/*、/admin/ 管理页面）
+  register --id <bot id> --owner <主人> --role <角色> --trust hosted|local|external [--ttl-days n] [--token-file <文件>] [--display-name <名字>] [--description <说明>]
+                                                        注册一个 bot，令牌只打印一次（或写进 0600 文件）；external 默认 30 天有效；名字和说明显示在名录里
+  revoke <bot id>                                       吊销（立即生效，也释放租约）
+  list                                                  列出所有 bot（不含令牌）
+  device list [--all]                                   看设备码登录请求（默认只列待批准的；--all 连已批准 / 已拒绝 / 已过期的也列）
+  device approve <短码> --bot <id> --owner <人> --role <角色> [--trust local]
+                                                        批准：新 bot 当场注册；已有 bot 换发令牌（旧令牌立即作废，主人 / 角色 / 信任等级要和现有的一致）。令牌不在这里显示，设备下一次轮询时领走
+  device deny <短码>                                    拒绝
+  memory proposals [--status pending|applied|rejected|all]
+                                                        看团队记忆提议（默认待审批的）
+  memory approve <提议 id> | memory reject <提议 id> [--reason <理由>]
+                                                        批准 / 拒绝 bot 写的团队记忆提议（--by 要是配置里 mothership.memoryApprovers 的人）；决定后通知提议 bot 的主人
+  admin token create --name <人> [--token-file <文件>] | admin token revoke <人> | admin token list
+                                                        管理后台的管理员令牌（只存哈希，和 bot 令牌分开；明文只显示一次）
+  service token create --name <服务名> --types review[,mr,...] [--token-file <文件>] | service token revoke <服务名> | service token list
+                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的产物类型。配置里 serviceWriters 列了名单的类型，还必须在名单里
+  lease release <bot id>                                强制释放这个 bot 的租约（例如旧实例死了又不想等到期）
+  inbox <人> [--ack]                                    看发给某个人的消息（熔断、问询到期都会发到主人这里）
+  breaker list | breaker reset <配对> <工作项>             看熔断 / 人处理完以后重置
+  dead list | dead requeue <消息 id>                    看死信（多次投递都没处理成功的消息）/ 人处理完以后重新投递
+  queue                                                 各状态的消息数（pending / claimed / acked / dead / expired）
+
+协作层（产物、交接、审计；确认只能在这里由人做）：
+  artifact put|get|list|confirm  handoff get|list|move  route <产物引用>  audit [--tail n]
+                                                        详细用法：bot-mothership artifact --help
+`
+
+const defaultDb = () => process.env.MOTHERSHIP_DB ?? join(homedir(), '.bot-mothership', 'mothership.db')
+
+export async function runCli(argv: string[], out: (line: string) => void = console.log): Promise<number> {
+  if (['artifact', 'handoff', 'route', 'audit'].includes(argv[0] ?? '')) {
+    // 协作层命令交给协作层的命令行（它有自己的一套参数；这里多出来的 --db 它不认识，先去掉）
+    const rest = argv.filter((a, i) => a !== '--db' && argv[i - 1] !== '--db' && !a.startsWith('--db='))
+    return runCollabCli(rest, { ...terminalIo(), out })
+  }
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      db: { type: 'string' },
+      config: { type: 'string' },
+      by: { type: 'string' },
+      port: { type: 'string' },
+      id: { type: 'string' },
+      owner: { type: 'string' },
+      role: { type: 'string' },
+      trust: { type: 'string' },
+      'ttl-days': { type: 'string' },
+      host: { type: 'string' },
+      types: { type: 'string' },
+      'token-file': { type: 'string' },
+      'display-name': { type: 'string' },
+      description: { type: 'string' },
+      bot: { type: 'string' },
+      name: { type: 'string' },
+      reason: { type: 'string' },
+      status: { type: 'string' },
+      all: { type: 'boolean' },
+      ack: { type: 'boolean' },
+      trace: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' }
+    }
+  })
+  const [cmd, sub, ...rest] = positionals
+  if (values.help || !cmd) {
+    out(USAGE)
+    return cmd || values.help ? 0 : 2
+  }
+  try {
+    const by = values.by ?? process.env.MOTHERSHIP_USER ?? userInfo().username
+    if (!SAFE_ID.test(by)) throw new CollabError('BAD_ID', `--by 不合法：${by}`)
+    const ctx: Ctx = { actor: { kind: 'person', id: by } }
+    const config = loadConfig(values.config ? { configPath: values.config } : {})
+    const dbPath = values.db ?? defaultDb()
+    const need = (v: string | undefined, name: string): string => {
+      if (!v) throw new CollabError('USAGE', `缺少参数 ${name}`)
+      return v
+    }
+
+    if (cmd === 'serve') {
+      const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
+      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      out(`母体已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
+      const stop = async () => {
+        await m.close()
+        process.exit(0)
+      }
+      process.on('SIGINT', () => void stop())
+      process.on('SIGTERM', () => void stop())
+      return await new Promise<number>(() => {}) // 一直运行
+    }
+
+    const store = new SqliteStore(dbPath)
+    const registry = new Registry(store)
+    const audit = new MothershipAudit(createCollab(config).audit)
+    try {
+      if (cmd === 'register') {
+        const role = need(values.role, '--role') as BotRole
+        const trust = need(values.trust, '--trust') as Trust
+        if (!BOT_ROLES.includes(role)) throw new CollabError('USAGE', `--role 应为 ${BOT_ROLES.join(' | ')}`)
+        if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
+        const { bot, token } = await registry.register({
+          id: need(values.id, '--id'),
+          owner: need(values.owner, '--owner'),
+          role,
+          trust,
+          ...(values['ttl-days'] ? { ttlDays: Number(values['ttl-days']) } : {}),
+          ...(values['display-name'] ? { displayName: values['display-name'] } : {}),
+          ...(values.description ? { description: values.description } : {})
+        })
+        await audit.append('bot.register', ctx, { bot: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, expiresAt: bot.expiresAt })
+        out(`已注册 ${bot.id}（主人 ${bot.owner}，角色 ${bot.role}，信任等级 ${bot.trust}，有效期 ${bot.expiresAt ?? '不过期'}）`)
+        if (values['token-file']) {
+          writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
+          chmodSync(values['token-file'], 0o600)
+          out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销重注册。`)
+        } else {
+          out('令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+          out(token)
+        }
+        return 0
+      }
+      if (cmd === 'device') {
+        const devices = new DeviceLogin(store, registry, audit)
+        if (sub === 'list') {
+          const views = await devices.list(!!values.all)
+          for (const { request: r, state, existingBot } of views) {
+            out(
+              [
+                r.userCode,
+                { pending: '待批准', approved: '已批准', denied: '已拒绝', expired: '已过期' }[state],
+                `显示名=${r.displayName}`,
+                `本机bot=${r.localBotId}`,
+                `想要的id=${r.wantBotId ?? '-'}${existingBot ? '（已存在：批准 = 换发令牌）' : ''}`,
+                `客户端=${r.clientName ?? '-'}/${r.clientVersion ?? '-'}`,
+                `来源=${r.remote ?? '-'}`,
+                `发起=${r.createdAt}`,
+                `期限=${r.expiresAt}`,
+                `说明=${r.description ?? '-'}`
+              ].join('  ')
+            )
+          }
+          if (views.length === 0) out('（没有待批准的登录请求）')
+          return 0
+        }
+        if (sub === 'approve') {
+          const role = need(values.role, '--role') as BotRole
+          const trust = (values.trust ?? 'local') as Trust
+          if (!BOT_ROLES.includes(role)) throw new CollabError('USAGE', `--role 应为 ${BOT_ROLES.join(' | ')}`)
+          if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
+          const { bot, rotated } = await devices.approve(need(rest[0], '<短码>'), { botId: need(values.bot, '--bot'), owner: need(values.owner, '--owner'), role, trust, by }, ctx)
+          out(rotated ? `已批准：${bot.id} 已经注册，令牌已换发，旧令牌已作废。设备下一次轮询时领走新令牌（不在这里显示）。` : `已批准：新注册 ${bot.id}（主人 ${bot.owner}，角色 ${bot.role}，信任等级 ${bot.trust}，有效期 ${bot.expiresAt ?? '不过期'}）。令牌在设备下一次轮询时交给它（不在这里显示）。`)
+          return 0
+        }
+        if (sub === 'deny') {
+          const r = await devices.deny(need(rest[0], '<短码>'), by, ctx)
+          out(`已拒绝 ${r.userCode}（${r.displayName}）`)
+          return 0
+        }
+      }
+      if (cmd === 'memory') {
+        const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
+        const team = new TeamMemory(store, registry, audit, new Mailbox(store, registry, audit), { approvers: settings.memoryApprovers, limits: settings.teamMemory })
+        if (sub === 'proposals') {
+          const status = values.status ?? 'pending'
+          if (!['pending', 'applied', 'rejected', 'all'].includes(status)) throw new CollabError('USAGE', '--status 应为 pending | applied | rejected | all')
+          const list = await team.list(status as 'pending' | 'applied' | 'rejected' | 'all')
+          for (const p of list) {
+            out([p.id, p.status, p.createdAt, `by=${p.by}`, `via=${p.via}`, p.op, p.key ?? '-', `[${p.topic ?? '-'}]`, p.text === null ? '（无正文）' : p.text, ...(p.reason ? [`原因=${p.reason}`] : []), ...(p.seq !== null ? [`seq=${p.seq}`] : [])].join('  '))
+          }
+          if (list.length === 0) out('（没有提议）')
+          return 0
+        }
+        if (sub === 'approve') {
+          const { entry } = await team.approve(need(rest[0], '<提议 id>'), by, ctx)
+          out(`已批准，进入团队记忆：seq=${entry.seq}  ${entry.op}  ${entry.key}  [${entry.topic}]  ${entry.text}`)
+          return 0
+        }
+        if (sub === 'reject') {
+          const p = await team.reject(need(rest[0], '<提议 id>'), by, values.reason, ctx)
+          out(`已拒绝 ${p.id}${p.reason ? `（${p.reason}）` : ''}`)
+          return 0
+        }
+      }
+      if (cmd === 'admin' && sub === 'token') {
+        const admins = new AdminTokens(store)
+        const action = rest[0]
+        if (action === 'create') {
+          const { admin, token } = await admins.create(need(values.name, '--name'))
+          await audit.append('admin.token.create', ctx, { admin: admin.name })
+          out(`已创建管理员 ${admin.name}`)
+          if (values['token-file']) {
+            writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
+            chmodSync(values['token-file'], 0o600)
+            out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销后换个名字重建。`)
+          } else {
+            out('管理员令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+            out(token)
+          }
+          return 0
+        }
+        if (action === 'revoke') {
+          const name = need(rest[1], '<管理员名字>')
+          await admins.revoke(name)
+          await audit.append('admin.token.revoke', ctx, { admin: name })
+          out(`已吊销管理员 ${name} 的令牌`)
+          return 0
+        }
+        if (action === 'list') {
+          const list = await admins.list()
+          for (const a of list) out(`${a.name}  创建于 ${a.createdAt}  ${a.revokedAt ? `已吊销 ${a.revokedAt}` : '有效'}`)
+          if (list.length === 0) out('（还没有管理员）')
+          return 0
+        }
+      }
+      if (cmd === 'service' && sub === 'token') {
+        const services = new ServiceTokens(store)
+        const action = rest[0]
+        if (action === 'create') {
+          const name = need(values.name, '--name')
+          const types = need(values.types, '--types').split(',').map(t => t.trim()).filter(Boolean)
+          const { service, token } = await services.create(name, types)
+          await audit.append('service.token.create', ctx, { service: service.name, types: service.types })
+          out(`已创建服务身份 ${service.name}（可写：${service.types.join('、')}）`)
+          for (const t of service.types) {
+            const listed = (config.serviceWriters as Record<string, string[] | undefined>)[t]
+            if (!listed) out(`提示：配置里没有把 ${t} 列为「只能由服务写」，所以 bot 和人仍然能写它。要让 ${service.name} 成为唯一写入方，在配置里加 "serviceWriters": { "${t}": ["${service.name}"] }。`)
+            else if (!listed.includes(service.name)) out(`提示：配置里 serviceWriters.${t} 的名单是 ${listed.join('、')}，不包含 ${service.name}，它写 ${t} 会被拒绝。`)
+          }
+          if (values['token-file']) {
+            writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
+            chmodSync(values['token-file'], 0o600)
+            out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销后换个名字重建。`)
+          } else {
+            out('服务令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+            out(token)
+          }
+          return 0
+        }
+        if (action === 'revoke') {
+          const name = need(rest[1], '<服务名>')
+          await services.revoke(name)
+          await audit.append('service.token.revoke', ctx, { service: name })
+          out(`已吊销服务 ${name} 的令牌`)
+          return 0
+        }
+        if (action === 'list') {
+          const list = await services.list()
+          for (const x of list) out(`${x.name}  可写：${x.types.join('、')}  创建于 ${x.createdAt}  ${x.revokedAt ? `已吊销 ${x.revokedAt}` : '有效'}`)
+          if (list.length === 0) out('（还没有服务身份）')
+          return 0
+        }
+      }
+      if (cmd === 'revoke') {
+        const bot = await registry.revoke(need(sub, '<bot id>'))
+        await audit.append('bot.revoke', ctx, { bot: bot.id })
+        out(`已吊销 ${bot.id}`)
+        return 0
+      }
+      if (cmd === 'list') {
+        for (const b of await registry.list()) {
+          const lease = await registry.leaseOf(b.id)
+          out([b.id, `主人=${b.owner}`, `角色=${b.role}`, `信任=${b.trust}`, b.status, `到期=${b.expiresAt ?? '-'}`, `最后在线=${b.lastSeenAt ?? '-'}`, `客户端=${b.clientName ? `${b.clientName}/${b.clientVersion ?? '?'}` : '-'}`, `协议=${b.protocolVersion ?? '-'}`, `租约=${lease ? lease.instance : '-'}`].join('  '))
+        }
+        return 0
+      }
+      if (cmd === 'lease' && sub === 'release') {
+        const id = need(rest[0], '<bot id>')
+        const released = await registry.releaseLease(id)
+        if (released) await audit.append('lease.release', ctx, { bot: id, via: 'cli' })
+        out(released ? `已释放 ${id} 的租约` : `${id} 没有有效的租约`)
+        return 0
+      }
+      if (cmd === 'inbox') {
+        const mailbox = new Mailbox(store, registry, audit)
+        const person = need(sub, '<人>')
+        const list = await mailbox.personInbox(person)
+        for (const e of list) out(`${e.id}  ${e.createdAt}  ${e.from} → ${e.to}  [${e.kind}]  ${e.workItem ?? '-'}  ${e.refs.length ? `引用=${e.refs.join(',')}  ` : ''}${e.body}`)
+        if (list.length === 0) out('（没有消息）')
+        if (values.ack) out(`已确认 ${await mailbox.ackPerson(person, list.map(e => e.id))} 条`)
+        return 0
+      }
+      if (cmd === 'dead') {
+        const mailbox = new Mailbox(store, registry, audit)
+        if (sub === 'list') {
+          const list = await mailbox.deadLetters()
+          for (const e of list) out(`${e.id}  ${e.createdAt}  ${e.from} → ${e.to}  [${e.kind}]  ${e.workItem ?? '-'}  已领取 ${e.attempt} 次  原因：${(e as { lastError?: string }).lastError ?? '-'}`)
+          if (list.length === 0) out('（没有死信）')
+          return 0
+        }
+        if (sub === 'requeue') {
+          const e = await mailbox.requeue(need(rest[0], '<消息 id>'), ctx)
+          out(`已重新放回队列：${e.id} → ${e.to}`)
+          return 0
+        }
+      }
+      if (cmd === 'queue') {
+        out(JSON.stringify(await new Mailbox(store, registry, audit).stats()))
+        return 0
+      }
+      if (cmd === 'breaker') {
+        const mailbox = new Mailbox(store, registry, audit)
+        if (sub === 'list') {
+          for (const b of await mailbox.openBreakers()) out(`${b.pairKey}  工作项=${b.workItem}  熔断于 ${b.openedAt}`)
+          return 0
+        }
+        if (sub === 'reset') {
+          const ok = await mailbox.resetBreaker(need(rest[0], '<配对>'), need(rest[1], '<工作项>'), ctx)
+          out(ok ? '已重置' : '没有这个熔断')
+          return ok ? 0 : 1
+        }
+      }
+    } finally {
+      await audit.flush()
+      await registry.close()
+    }
+    out(`未知命令：${[cmd, sub].filter(Boolean).join(' ')}\n\n${USAGE}`)
+    return 2
+  } catch (error) {
+    const e = error as Error & { code?: string }
+    console.error(`错误${e.code ? `（${e.code}）` : ''}：${e.message}`)
+    return e.code === 'USAGE' ? 2 : 1
+  }
+}
+
+if (isMain(import.meta.url)) {
+  runCli(process.argv.slice(2)).then(code => process.exit(code))
+}

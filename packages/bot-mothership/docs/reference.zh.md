@@ -1,0 +1,127 @@
+# 母体：设计与接口参考（中文）
+
+分层、可靠投递、换存储、接口细节、设备码登录、团队记忆。入门和命令见 [`../README.md`](../README.md)；审核服务写入结论见 [`review-service.zh.md`](review-service.zh.md)。
+
+## 分层
+
+```
+ HTTP / MCP / CLI           server.ts（路由、认证、推送、租约、服务身份接口）  mcp.ts（工具）  cli.ts（给人用）
+        │
+ 服务层（规则都在这里）       registry.ts（bot、令牌、租约）  mailbox.ts（邮箱：规则 + 可靠投递）  dispatcher.ts（交接 → 消息）
+        │                   journal-store.ts（个人记忆日志）  device-login.ts（设备码登录）  directory.ts（名录）
+        │                   team-memory.ts（团队记忆）  kill.ts（紧急停止）  admin-api.ts（管理接口）  service-auth.ts（服务身份）
+        │
+ 协作层（collab/）           产物（只增不改、人确认）· 交接状态机 · 规则路由 · 审计 · 通用检查接口 gates.ts
+        │
+ 存储接口                    store/types.ts：BotRepo / LeaseRepo / MessageRepo / JournalRepo / DeviceRepo / LimitRepo / TeamMemoryRepo / AdminRepo + transaction
+        │
+ 存储实现                    store/sqlite.ts（现在）      MySQL（以后：只写这一个实现，跑通 tests/store-contract.ts）
+```
+
+- **领域类型**在 `model.ts`，不依赖任何数据库；服务层只认 `store/types.ts` 里的接口。
+- **所有方法都是异步的**，因为 MySQL 驱动是异步的。「先检查再写」的业务（发消息、领取、拿租约）都放在 `store.transaction` 里；事务里只能用传进来的 `tx`，事务提交以后才写审计、发门铃。
+- 协作层的产物、交接、审计目前**仍然是文件**（`root` 目录下的目录树和 `audit.jsonl`），换 MySQL 时这三样也要搬到 store 后面（见下面「换存储」）。
+
+## 可靠投递（邮箱）
+
+| 要求 | 做法 |
+|---|---|
+| **先写进数据库再投递** | `send` 在一个事务里检查规则（跳数、来回熔断、长度）并写入；提交以后才发门铃。门铃丢了、母体重启了，消息都在库里 |
+| **投递失败可以重试** | 收件人用 `inbox_pull` **领取**：消息变 `claimed`，期限内（默认 60 秒，可用 `visibilitySeconds` 调）别人领不到；期限内没 `inbox_ack`（处理者崩了、超时）就回到可领取状态再投递，`attempt` 加一；处理失败可以 `inbox_nack`，按退避（5 秒 ×4，最长 15 分钟）再投递 |
+| **同一条消息不处理两次** | 发送方可带 `idempotencyKey`，同一个发送方同一个键只存一条（返回第一次的，`duplicate: true`）；`inbox_ack` 幂等；领取期限内只有一个处理者；重新投递时消息带 `attempt > 1`，收件人按消息 id 去重 |
+| **多次失败放到一边，不丢** | 领取满 5 次（`maxAttempts`）还没确认 → 状态 `dead`（死信），审计、通知收件人的主人；人用 `dead list` 看、`dead requeue <id>` 重新投递。nack 到了次数上限也一样 |
+| **对方不在线** | 门铃按 30 秒 ×2 的退避重发（最长 1 小时），桥接据此再唤醒；超过保留期（7 天）标记 `expired`，通知发送方；问询另有自己的到期时间（到期转提问方的主人） |
+
+状态：`pending → claimed → acked`；`claimed` 超时回到 `pending`（次数用完则 `dead`）；`pending` 超过保留期 → `expired`。限额都在 `mailbox.ts` 的 `DEFAULT_LIMITS`，可以按实例覆盖。
+
+后台每 5 秒跑一次 `mailbox.maintain`：领取超时转死信、问询到期、保留期到期、门铃重发——每一步只处理「到点了」的，可以重复调用。
+
+## 换存储（MySQL）
+
+1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / journal / devices / limits / teamMemory / admin` 八个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1、2 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
+2. 新建一个 spec：`describeStoreContract('MySQL', factory)`，跑通 `tests/store-contract.ts` 的全部用例（包括「20 个并发事务不会被穿插」）。
+3. `startMothership({ store })` 把新实现传进去。服务层不用改。
+4. 协作层的产物和交接是文件（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。
+
+多实例部署还要换掉**门铃**：现在是进程内的 `EventEmitter`（`mailbox.events`），多个母体进程之间不互通；消息本身已经在库里，所以不会丢，最坏是等下一次门铃重发。
+
+## 接口
+
+已有的：`POST /mcp`（无状态 MCP，Bearer 令牌）、`GET /v1/push`（SSE 门铃，要 `X-Bot-Instance` 头，同时占租约）、`/v1/lease`、`/v1/sync/journal`（个人记忆日志推送 / 取回）、`GET /v1/me`、`/healthz`。
+
+**第 3 步新增**（给 DSH 插件用；约定见 `docs/plans/2026-12-01-bot-mothership.md` 第 15.3 节）：
+
+| 接口 | 鉴权 | 说明 |
+|---|---|---|
+| `POST /v1/device/start` | 无 | 发起设备码登录 |
+| `POST /v1/device/token` | 无 | 轮询、领令牌（只给一次） |
+| `POST /v1/token/refresh` | Bearer（当前令牌） | 换新令牌，旧令牌再认 5 分钟 |
+| `GET /v1/directory?role=&owner=&q=` · MCP 工具 `bot_directory` | Bearer | 名录 |
+| `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
+| `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
+| `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
+| 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
+
+错误一律 `{ "error": "<snake_case>", "message": "…" }`：400 `bad_request` / `unsupported_space`、401 `unauthorized`、403 `forbidden`（external 碰团队记忆）、409 `idempotency_conflict` / `token_superseded`、413、429 `rate_limited` / `quota_exceeded`。
+
+### 设备码登录
+
+```
+插件  POST /v1/device/start { client:{name,version}, localBotId, displayName, wantBotId?, description? }
+      ← 200 { deviceCode（只有插件知道）, userCode（形如 ABCD-1234，给管理员看）, expiresIn: 600, interval: 3 }
+管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei --role dev [--trust local]
+插件  POST /v1/device/token { deviceCode }（每 interval 秒一次）
+      ← 428 { error: "authorization_pending" }   还没批准
+      ← 403 { error: "access_denied" }           被拒绝
+      ← 410 { error: "expired_token" }           过期 / 不存在（对设备来说是一回事：重新发起）
+      ← 410 { error: "already_delivered" }       令牌已经领走过，不会给第二次
+      ← 200 { token, botId, owner, role, trust, expiresAt }   令牌只在这一次响应里出现
+```
+
+- **批准时 bot 当场注册**，规则和命令行 `register` 一样：必须有主人、`review` 只能 `hosted`、id 不能复用（吊销过的也不能）。已有的 active bot 再登录 = **换发令牌**：旧令牌（包括宽限期里的）立即作废；`--owner / --role / --trust` 必须和现有的一致，设备码只换令牌、不改身份。`trust` 由管理员定，不是设备声明的。
+- 显示名和说明来自 `start`，写进注册表（名录用）；`--bot` 由管理员定（`wantBotId` 只是建议，`device list` 会提示「想要的 id 已存在：批准 = 换发令牌」）。
+- 设备码是 256 位随机数，母体只存哈希；短码只用来让管理员找到请求，**领不到令牌**。令牌明文**只在「批准 → 设备领走」之间**暂存在请求行里（正常几秒），领走、过期、被拒绝都会清掉（后台每 5 秒清理）；审计里没有设备码和令牌。批准晚了也至少留 2 分钟让设备来领；过了期限还没领 = 令牌作废，重新走设备码（用同一个 `--bot` 就是换发）。
+- **防暴力 / 防刷**（计数存数据库，命令行和服务两个进程共用）：同一来源每分钟最多发起 10 次、同时挂着的请求最多 100 个；同一个设备码每分钟最多轮询 60 次；同一来源 10 分钟内用了 20 次不存在的设备码就先停一会儿（429）；管理员 10 分钟内输错 10 次短码就先停一会儿（连正确的也要等）。请求体里的文字不许有控制字符（防终端转义），未登录接口的请求体上限 16 KB。所有动作写审计（`device.start / approve / deny / token / denied`）。
+- 请求 10 分钟过期；`device list` 默认只列待批准的，`--all` 看全部。
+
+### 令牌续期
+
+`POST /v1/token/refresh`（Bearer）→ `{ token, expiresAt }`。新令牌马上生效，旧令牌再认 5 分钟（让客户端有时间换进去），之后失效；同一时间最多留一个宽限令牌。有过期时间的（external）从现在起重新算 30 天，不过期的（local / hosted）`expiresAt` 为 `null`。**只有当前令牌能续**：宽限期里的旧令牌续期 → 409 `token_superseded`；两个并发的续期只有一个成功。已过期、已吊销的令牌（含宽限期里的）续不了（401）：要重新走设备码。
+
+### 名录
+
+`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, owner, role, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
+
+### 团队记忆
+
+母体保存已生效的团队记忆（`team_memory_entries`，按 `seq` 递增的变更日志：`add / replace / remove`），各成员的插件把它同步进本机；本机新写的变成**提议**交上来。
+
+| 提议来源 | 结果 |
+|---|---|
+| `source.kind = person`（人写的），令牌是 hosted / local | 直接生效：`{ status: "applied", seq, key }`，`approvedBy` = 这个人 |
+| `source.kind = bot` | `pending`，等「团队记忆审批人」在命令行批准；`by` 永远是令牌对应的 bot（`source.id` 填别人的没用） |
+| 令牌是 external | 403，读也不行（团队记忆是内部的） |
+
+`POST /v1/memory/team/proposals` 请求：`{ space: "team", op, key?, topic?, text?, source: { kind, id }, localRef? }`，可带 `Idempotency-Key` 头。`add` 不带 `key`（编号 `TM-<seq>` 由母体分配）；`replace / remove` 要带 `key`，`replace` 不填 `topic` 就沿用原来的。响应 `{ proposalId, status: applied | pending | rejected, key, seq?, reason?, duplicate? }`：
+
+- **规则在母体执行**，违反的不是 4xx 而是 `200 { status: "rejected", reason }`（永久性的，客户端不要重试）：`TEXT_TOO_LONG`（正文 > 500 字）、`TOPIC_TOO_LONG`（> 60 字）、`LOOKS_SECRET`（复用个人记忆同步的密钥扫描；**被拒绝的不存正文**，数据库和审计里都没有）、`KEY_NOT_FOUND`（要改 / 删的编号不存在或已删）。
+- 每个 bot 每 24 小时最多 50 条提议（被规则拒绝的也算，不然可以刷），超了 → 429 `quota_exceeded`（暂时性的，明天再来）。
+- **幂等**：同一个 bot 同一个 `Idempotency-Key`、同样的内容重复提交 → 返回第一次的结果（`duplicate: true`，状态是最新的，不占提议数、不重复生效）；同键不同内容 → 409；键按 bot 隔离。
+- 格式错误（缺 `text`、`add` 带 `key`、`replace` 不带 `key`、非法的 op / source、控制字符、不认识的 `space`）→ 400，不占提议数。
+- 所有提议和审批写审计（`memory.propose / apply / reject / denied`），只记元数据（哪个 bot、什么操作、字数和短哈希），不记正文。**「人写的」是插件按本机记忆日志自报的，母体核实不了**，所以自报为 person 而自动生效的，单独记一种事件 `memory.apply.self_declared`（带 `declaredPerson`、`via`（令牌对应的 bot）、`trust`、`seq`、`key`、`localRef`）；`memory.apply` 只留给审批人批准的。查「哪些记忆没经人批准就进了团队记忆」就筛这一种。
+
+**提议结果查询**（集成验收补的，只增不改）：`GET /v1/memory/team/proposals?ids=<逗号分隔，1～50 个>` → `{ proposals: [{ proposalId, op, key, status: pending | applied | rejected, reason, seq, decidedBy, decidedAt }] }`。只返回 `via` = 令牌对应 bot 自己的提议，别人的、不存在的编号直接不出现（探不出来）；被拒绝的不带正文；external 403；没带 / 太多 / 不合规的 `ids` 400。为什么要有它：被审批人拒绝的提议不会进入 `entries`，提议方（插件）没有别的办法知道，本机那条会留着和母体不一致；插件按自己记着的 `proposalId` 查，无状态，重启 / 离线 / 门铃丢了都能补。
+
+`GET /v1/memory/team?after=<seq>&limit=200&space=team` → `{ entries: [{ seq, op, key, topic, text, by, approvedBy, at, proposalId, via }], next }`；`next` 是最后一条的 `seq`（没有新条目就是 `after`），下次当 `after` 用；`limit` 最大 500。`remove` 的 `text` 是空串，`topic` 沿用原来的。`proposalId` 让提议方把「我刚提交的」和「母体下发的」对上（别重复写进本机）。拉的人按 seq 回放就得到当前状态。`space` 现在只认 `team`，字段留给以后的角色记忆。
+
+**审批**（命令行，只有配置里的审批人能批）：`memory proposals / approve <id> / reject <id> [--reason]`。批准 → 进入条目、响门铃；批准或拒绝后用系统通知告诉**提议 bot 的主人**（进他的收件箱：`inbox <人>`）。命令行是另一个进程，所以服务每 5 秒扫一遍有没有比上次通知更新的条目，补响门铃（HTTP 提交的人写条目是马上响）。`--by` 是自报的名字，只在本机可信的前提下算数；面板（第 5 步）接绿洲登录以后才有真正的身份。
+
+### 配置
+
+团队记忆审批人和限额放在配置文件（`--config` / `$MOTHERSHIP_CONFIG`）的 `mothership` 键下——协作层的配置模式会原样保留不认识的键。完整配置见 README。
+
+```json
+{ "root": "…", "mothership": { "memoryApprovers": ["lilei"], "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
+```
+
+没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。

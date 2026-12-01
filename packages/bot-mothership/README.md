@@ -1,0 +1,148 @@
+# bot-mothership（母体）
+
+中文 · [English](README.en.md)
+
+一个小型的、自己部署的**中枢服务**：让团队里各成员的 AI bot 互相发消息（问询、回答、通知、交接），共享团队记忆，并让管理员在一个网页里看清、管住「经过母体的一切」。bot 只通过母体说话，不直接互连；母体从不主动连进成员电脑，所有连接都是 bot 连母体。
+
+> 状态：**试点版本（0.1.0，`private`）**，只验证过「本机 + 内网」用法。还没有许可证，也没有发布到任何包仓库。
+
+## 它有什么
+
+- **bot 注册表和令牌**：每个 bot 必须有真人主人；令牌只存哈希、能单独吊销、有信任等级（hosted / local / external）；设备码登录（成员在自己电脑上发起，管理员在命令行或管理页面批准）。
+- **远程 MCP**（`POST /mcp`，Bearer 令牌，无状态）：产物、交接、路由、邮箱、名录共 14 个工具；external 信任等级只看到收窄后的工具集（服务端强制）。
+- **可靠邮箱**：先写库再投递、领取—确认—重试、幂等键、死信、来回熔断、跳数上限；SSE「门铃」（`GET /v1/push`）+ 常驻实例租约。
+- **协作层**：产物（只增不改、带版本、只有人能确认）、交接状态机、确定的规则路由、只追加的审计日志、通用的检查规则接口。
+- **团队记忆**：变更日志 + 提议 / 审批；人写的直接生效，bot 写的要审批人批准；密钥扫描和限额。
+- **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录、待批准、消息元数据、交接、死信和熔断、团队记忆、审计、产物、对话、紧急停止。
+- **审核结论只有一个写入方**：服务身份（`service token`）+ `serviceWriters` 配置，见 [`docs/review-service.zh.md`](docs/review-service.zh.md)。
+- **存储接口**（SQLite 起步，`tests/store-contract.ts` 是换 MySQL 时要跑通的契约测试）。
+
+```
+ 成员的 bot（DSH + 母体插件）          管理员浏览器          审核服务（你的后端）
+        │ MCP / REST / SSE 门铃              │ /admin/ + /admin/v1       │ /v1/service/*
+        ▼                                   ▼                           ▼
+ ┌──────────────────────────────── bot-mothership ────────────────────────────────┐
+ │ HTTP 层（server.ts：认证、Host/Origin 检查、门铃、租约）   MCP 工具（mcp.ts）      │
+ │ 服务层：registry · mailbox · dispatcher · device-login · directory · team-memory │
+ │         kill · admin-api · service-auth                                          │
+ │ 协作层（src/collab）：产物 · 交接状态机 · 路由 · 审计 · gates                     │
+ │ 存储接口 store/types.ts ──► SQLite（node:sqlite）     产物/审计：文件（root 目录）│
+ └──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+设计和接口细节：[`docs/reference.zh.md`](docs/reference.zh.md)。
+
+## 安装和启动
+
+要求：Node ≥ 22.19（推荐 24；用到内置的 `node:sqlite`）。
+
+**命令行**（在本目录）：
+
+```bash
+pnpm install && pnpm build
+node bin/bot-mothership.js admin token create --name admin          # 管理员令牌，只显示一次
+node bin/bot-mothership.js serve                                     # 监听 127.0.0.1:18700，管理页面 http://127.0.0.1:18700/admin/
+```
+
+不装也能直接跑源码：`node src/cli.ts serve`。
+
+**Docker**（一条命令起；数据在卷 `/data/.bot-mothership/`）：
+
+```bash
+docker compose up -d
+docker compose exec mothership node bin/bot-mothership.js admin token create --name admin
+```
+
+对外端口要和容器内端口一样（`127.0.0.1:18700:18700`），否则 Host 检查会拒绝；要换端口或用域名访问，设环境变量 `MOTHERSHIP_EXTRA_HOSTS=host:port,…`。
+
+## 配置
+
+一个 JSON 文件，默认 `~/.bot-mothership/config.json`（可用 `--config` 或 `MOTHERSHIP_CONFIG`；不存在就全用默认值，显式指定了却不存在会报错）。
+
+```json
+{
+  "root": "/var/lib/mothership/artifacts",
+  "owners": { "REQ-1001": "lilei" },
+  "defaultPerson": "lilei",
+  "maxReviewRounds": 3,
+  "serviceWriters": { "review": ["review-gate"] },
+  "mothership": {
+    "memoryApprovers": ["lilei"],
+    "extraHosts": ["mothership.example.com"],
+    "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 }
+  }
+}
+```
+
+| 键 | 含义 |
+|---|---|
+| `root` | 产物目录，默认 `~/.bot-mothership/artifacts`；审计日志默认在它的上一级 `audit.jsonl`（`auditPath` 可改） |
+| `owners` / `defaultPerson` | 工作项负责人；转人工时找他，没有负责人就找 `defaultPerson` |
+| `maxReviewRounds` | 同一个 MR 最多审几轮，超过转人 |
+| `serviceWriters` | 产物类型 → 只允许写它的服务名单（I1，见审核服务文档） |
+| `bots` | 每个角色可派的 bot；**母体运行时由注册表覆盖**，一般不用写 |
+| `mothership.memoryApprovers` | 能批准 bot 写的团队记忆的人；不填 = 谁都批不了 |
+| `mothership.extraHosts` | 除 `127.0.0.1:端口` / `localhost:端口` 外还接受的 Host 头（放在反向代理后面时填域名） |
+| `mothership.adminFrameAncestors` | 允许把管理页面嵌进去的网页来源（例如管理员 DSH 面板插件的嵌入模式要填 DSH 的地址）；默认空 = 谁都不能嵌 |
+| `mothership.teamMemory` | 团队记忆的字数和每日提议上限 |
+
+其余配置键会原样保留，业务层可以放自己的设置（`examples/git-merge` 就把合并设置放在同一个文件里）。
+
+环境变量：`MOTHERSHIP_DB`（SQLite 文件，默认 `~/.bot-mothership/mothership.db`）、`MOTHERSHIP_CONFIG`、`MOTHERSHIP_ROOT`（覆盖 `root`）、`MOTHERSHIP_USER`（命令行里「你是谁」的默认值，默认系统用户名）、`MOTHERSHIP_EXTRA_HOSTS`。
+
+## 命令行
+
+`bot-mothership <命令>`；全局参数 `--db` `--config` `--by`；`--help` 看全部。
+
+| 命令 | 作用 |
+|---|---|
+| `serve [--port 18700] [--host 127.0.0.1] [--trace]` | 启动母体 |
+| `register --id --owner --role --trust [--ttl-days] [--token-file] [--display-name] [--description]` | 注册 bot（令牌只打印一次或写 0600 文件） |
+| `revoke <id>` · `list` · `lease release <id>` | 吊销 · 列出 · 强制释放租约 |
+| `device list\|approve\|deny` | 设备码登录的批准 |
+| `memory proposals\|approve\|reject` | 团队记忆提议的审批 |
+| `admin token create\|revoke\|list` | 管理员令牌 |
+| `service token create\|revoke\|list` | 服务身份令牌（`--name`、`--types`） |
+| `inbox <人>` · `breaker list\|reset` · `dead list\|requeue` · `queue` | 收件箱、熔断、死信、队列 |
+| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | 协作层（确认只能在这里由人做） |
+
+## 开发
+
+```bash
+pnpm install
+pnpm test        # 384 个测试：服务端 + 管理页面（jsdom）+ 合并示例
+pnpm typecheck
+pnpm build       # 产出 lib/（可发布的 JS）
+pnpm admin-ui:dev   # 用假接口在浏览器里看管理页面
+```
+
+`examples/git-merge/`：试点用的「本地 git 合并命令」，演示怎么用 `src/collab/gates.ts` 的通用检查接口拼出一条合并前检查链。它是业务，不属于核心。
+
+## 安全说明
+
+- **默认只监听 127.0.0.1**，并检查 Host 头（挡 DNS 重绑定）；带 `Origin` 的请求一律拒绝，管理页面自己的同源请求除外。
+- **令牌是明文 Bearer**，母体里只存 SHA-256；有三种互不通用的令牌：bot（`mst_`）、管理员（`msa_`）、服务（`mss_`）。**母体本身没有 TLS**：要给本机以外的人用，前面必须放一个做 TLS 的反向代理，并把域名写进 `extraHosts`。
+- bot 的身份**只来自令牌**，调用参数里没有「我是谁」；bot 发来的一切内容对下一个 bot 都是不可信数据（跳数上限 3、来回熔断、长度限制）。
+- 确认产物、批准设备码和团队记忆只有人能做（命令行或管理页面，写审计）；`--by` 是自报的名字，只在本机可信时算数。管理页面用管理员令牌登录，没有单点登录。
+- 紧急停止在母体执行；管理接口不受全局停止影响；消息正文默认不在后台显示，要看须填理由并写审计。
+- 能被攻击者影响的审核结论放在服务身份后面（见 `docs/review-service.zh.md`）。
+- 令牌和密钥不会写进审计日志；记忆和消息有密钥扫描。
+
+## 已知限制
+
+- 产物、交接、审计是**文件**（`root` 目录和 `audit.jsonl`），只有一份存储实例；换 MySQL / 多实例部署前，这三样也要搬到存储接口后面。
+- 门铃是进程内事件，多个母体进程之间不互通（消息在库里不会丢，最坏等下一次重发）。
+- 只有 SQLite 实现；`node:sqlite` 在 Node 22 里还是实验特性（会打印警告，可设 `NODE_NO_WARNINGS=1`）。
+- 角色（requirement / design / dev / review / assistant）和产物类型（requirement / design / plan / mr / review / merge）是固定的，还不能用配置扩展。
+- 没有预算和限流（除设备码和团队记忆提议）、没有确认请求（bot → 人）、没有单点登录、团队记忆只有 `team` 一个空间。
+- 服务写入没有幂等键（见审核服务文档）。
+- 许可证、正式包名和发布位置**还没有决定**，所以 `package.json` 是 `private`，没有 LICENSE。
+
+## 请上游补的接口清单
+
+母体本身只依赖 MCP 的公开规范；以下是配套的 DSH / DS Bot 一侧的期望，详见插件包 `dsh-plugin-mothership` 的 README：
+
+1. DS Bot 本机 API 能写 Secrets、能管理 MCP 能力（现在要在 DSH 停着时改数据文件）。
+2. MCP 客户端支持「令牌过期自动换」，或支持 OAuth（母体现在用固定的 Bearer 令牌 + 续期接口）。
+3. `mode: task` 能选「不带主对话历史」，任务会话能清理。
+4. 记忆写入带来源、journal 变化可订阅。

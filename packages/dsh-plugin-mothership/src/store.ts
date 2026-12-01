@@ -1,0 +1,210 @@
+import { createHash, randomBytes } from 'node:crypto'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
+import { join } from 'node:path'
+import type { Credentials } from './types.ts'
+
+/**
+ * 插件自己的状态目录（默认 <DSH_HOME>/mothership，权限 0700，文件 0600）：
+ *   bindings/<bot>.json   登录凭据（令牌的主存放处；DS Bot Secrets 里放一份给 bot 的 MCP 能力用，见 secrets.ts）
+ *   state/<bot>.json      同步游标、团队记忆的「母体 key ↔ 本机条目」对照、自己起的任务编号
+ *   state/<bot>.echo      防回环登记簿（追加写，+ 登记 / - 消耗）
+ * 所有写入都是「临时文件 + rename」，崩溃时不会留下半个文件。
+ */
+
+/** 文件名：非 ASCII（中文 bot 名）按码点转成 ~xxxx，不同的名字不会撞成同一个文件。 */
+export const keyOf = (localBotId: string): string => localBotId.replace(/[^A-Za-z0-9._-]/gu, c => `~${c.codePointAt(0)!.toString(16)}`).slice(0, 120) || '_'
+
+export interface TeamMapEntry {
+  topic: string | null
+  text: string
+  localId?: string
+}
+
+export interface BindingState {
+  version: 1
+  /** 个人记忆：每个 journal 文件读到哪个字节了（文件变短 = 被轮转，从头来，母体按行 id 去重）。 */
+  personalCursors: Record<string, number>
+  /** 团队记忆：共享 journal 里 scope=team 的新行读到哪个字节了；没有 = 还没初始化（首次从文件末尾开始，不提议历史）。 */
+  teamCursor?: number
+  /** 已经从母体同步到哪个序号。 */
+  teamSeq: number
+  /** 母体 key ↔ 本机条目。本机条目 id 是 DS Bot 按内容算的，改了正文就变，所以对不上时靠主题 + 正文找。 */
+  teamMap: Record<string, TeamMapEntry>
+  /** 插件自己提议的团队记忆（最近 200 条）：母体下发时按 proposalId 对上，本机已经有这条了，不要再写一遍。 */
+  teamProposals: Record<string, { op: string; text?: string; topic: string | null; key: string | null; at: string; /** 母体最近一次告诉我们的状态；没有这个字段 = 旧版本写的，当 pending 看。 */ status?: 'pending' | 'applied' }>
+  /** 插件自己起的 DS Bot 任务（只清理这些，不碰别人通过同一个 API 令牌起的）。 */
+  ownRuns: Array<{ runId: string; at: string; mode: string }>
+  /** 母体拒绝的团队记忆提议（最近 20 条），给 status 命令看。 */
+  rejected: Array<{ at: string; localRef: string; reason: string }>
+}
+
+const emptyState = (): BindingState => ({ version: 1, personalCursors: {}, teamSeq: 0, teamMap: {}, teamProposals: {}, ownRuns: [], rejected: [] })
+
+export type Scope = 'personal' | 'team'
+
+/** 防回环指纹：范围 + 操作 + 正文（不含主题：同一段正文在 API 写入和 journal 里的主题名不一定一样）。 */
+export const fingerprint = (scope: Scope, op: string, text: string): string => createHash('sha256').update(`${scope}\0${op}\0${text.trim()}`).digest('hex').slice(0, 24)
+
+const ECHO_TTL_MS = 24 * 3600_000
+const ECHO_COMPACT_LINES = 2000
+
+function writeAtomic(path: string, content: string): void {
+  const temp = `${path}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`
+  writeFileSync(temp, content, { mode: 0o600 })
+  chmodSync(temp, 0o600)
+  renameSync(temp, path)
+}
+
+function readJson<T>(path: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+export function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false // 0 和负数在 kill 里表示进程组，不能当成一个进程
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+export const newInstance = (): string => `${hostname().replace(/[^A-Za-z0-9._-]/g, '').slice(0, 30) || 'host'}-${randomBytes(4).toString('hex')}`
+
+export class PluginStore {
+  readonly dir: string
+  private readonly now: () => Date
+
+  constructor(dir: string, now: () => Date = () => new Date()) {
+    this.dir = dir
+    this.now = now
+    for (const sub of ['bindings', 'state']) mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 })
+    try {
+      chmodSync(dir, 0o700)
+    } catch {
+      /* 不是自己建的目录 */
+    }
+  }
+
+  private bindingPath = (localBotId: string) => join(this.dir, 'bindings', `${keyOf(localBotId)}.json`)
+  private statePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.json`)
+  private echoPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`)
+
+  // ---- 凭据 ----
+  loadCredentials(localBotId: string): Credentials | undefined {
+    return readJson<Credentials>(this.bindingPath(localBotId))
+  }
+
+  saveCredentials(c: Credentials): void {
+    writeAtomic(this.bindingPath(c.localBotId), `${JSON.stringify(c, null, 2)}\n`)
+  }
+
+  deleteCredentials(localBotId: string): boolean {
+    const path = this.bindingPath(localBotId)
+    if (!existsSync(path)) return false
+    unlinkSync(path) // 令牌在母体那边仍然有效，要作废得让管理员吊销；这里只删本机这份
+    return true
+  }
+
+  /** 状态目录里所有已登录的绑定（status / setup 用）。 */
+  listCredentials(): Credentials[] {
+    const dir = join(this.dir, 'bindings')
+    return readdirSync(dir)
+      .filter(f => f.endsWith('.json'))
+      .flatMap(f => {
+        try {
+          const c = JSON.parse(readFileSync(join(dir, f), 'utf8')) as Credentials
+          return c.localBotId && c.token ? [c] : []
+        } catch {
+          return []
+        }
+      })
+  }
+
+  /** 凭据文件的「戳」：login 在另一个进程里写了新凭据，运行中的插件靠它发现。 */
+  credentialsStamp(localBotId: string): string {
+    try {
+      const s = statSync(this.bindingPath(localBotId))
+      return `${s.mtimeMs}:${s.size}`
+    } catch {
+      return ''
+    }
+  }
+
+  markRevoked(localBotId: string, reason: string): void {
+    const c = this.loadCredentials(localBotId)
+    if (!c) return
+    this.saveCredentials({ ...c, revokedAt: this.now().toISOString(), revokedReason: reason })
+  }
+
+  /** 拿一个能用的实例编号：记录里的进程已经死了（或就是自己）才复用，否则新生成一个（母体的租约会挡住重复的实例）。 */
+  claimInstance(localBotId: string): string {
+    const c = this.loadCredentials(localBotId)
+    if (!c) throw new Error(`${localBotId} 还没有登录`)
+    const reusable = c.instance && (c.instancePid === process.pid || !pidAlive(c.instancePid))
+    const instance = reusable ? c.instance : newInstance()
+    if (instance !== c.instance || c.instancePid !== process.pid) this.saveCredentials({ ...c, instance, instancePid: process.pid })
+    return instance
+  }
+
+  // ---- 同步状态 ----
+  loadState(localBotId: string): BindingState {
+    return { ...emptyState(), ...(readJson<Partial<BindingState>>(this.statePath(localBotId)) ?? {}) }
+  }
+
+  saveState(localBotId: string, state: BindingState): void {
+    writeAtomic(this.statePath(localBotId), `${JSON.stringify(state)}\n`)
+  }
+
+  // ---- 防回环登记簿 ----
+  /** 在「向本机 DS Bot 写一条记忆」之前登记：这条写入会在 journal 里留下一行，扫描时认出来就不当成新提议。 */
+  echoAdd(localBotId: string, fp: string): void {
+    appendFileSync(this.echoPath(localBotId), `+${fp}\t${this.now().getTime()}\n`, { mode: 0o600 })
+  }
+
+  /** 写入失败了：撤销登记。 */
+  echoUndo(localBotId: string, fp: string): void {
+    appendFileSync(this.echoPath(localBotId), `-${fp}\n`, { mode: 0o600 })
+  }
+
+  /** 读出当前还没被消耗的登记（过期的不算）。扫描一批 journal 前读一次，扫完把消耗的写回。 */
+  echoLoad(localBotId: string): Map<string, number> {
+    const path = this.echoPath(localBotId)
+    let text: string
+    try {
+      text = readFileSync(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+      throw error
+    }
+    const lines = text.split('\n').filter(Boolean)
+    const cutoff = this.now().getTime() - ECHO_TTL_MS
+    const counts = new Map<string, number>()
+    for (const line of lines) {
+      const fp = line.slice(1, 25)
+      if (line[0] === '+') {
+        const at = Number(line.split('\t')[1] ?? 0)
+        if (at >= cutoff) counts.set(fp, (counts.get(fp) ?? 0) + 1)
+      } else if (line[0] === '-') {
+        const left = (counts.get(fp) ?? 0) - 1
+        if (left > 0) counts.set(fp, left)
+        else counts.delete(fp)
+      }
+    }
+    if (lines.length > ECHO_COMPACT_LINES) {
+      const at = this.now().getTime()
+      writeAtomic(path, [...counts].flatMap(([fp, n]) => Array.from({ length: n }, () => `+${fp}\t${at}\n`)).join(''))
+    }
+    return counts
+  }
+
+  echoConsume(localBotId: string, fps: string[]): void {
+    if (fps.length > 0) appendFileSync(this.echoPath(localBotId), fps.map(fp => `-${fp}\n`).join(''), { mode: 0o600 })
+  }
+}

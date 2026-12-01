@@ -1,0 +1,283 @@
+/** 管理后台的外壳：登录、顶栏、导航、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
+import { createApi } from './api.js'
+import { append, clear, h } from './dom.js'
+import { infoDialog, isDialogOpen, openDialog, button } from './ui.js'
+import { views } from './views/index.js'
+
+const TOKEN_KEY = 'mothership-admin-token'
+
+/**
+ * @param {{ root: HTMLElement, apiBase: string, storage?: Storage, fetchImpl?: typeof fetch, pollMs?: number, now?: () => number }} options
+ *   pollMs：总览和需要盯着的页面多久自动刷新一次（毫秒）；0 = 不自动刷新。
+ */
+export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 15000, now = () => Date.now() }) {
+  let token = null
+  let overview = null
+  let current = null // { view, controller }
+  let shell = null
+  let pollTimer = null
+  let loggingIn = false
+
+  const store = {
+    get() {
+      try {
+        return (storage ?? window.sessionStorage).getItem(TOKEN_KEY)
+      } catch {
+        return null
+      }
+    },
+    set(value) {
+      try {
+        ;(storage ?? window.sessionStorage).setItem(TOKEN_KEY, value)
+      } catch {
+        /* 存不了就只在这个页面里有效 */
+      }
+    },
+    remove() {
+      try {
+        ;(storage ?? window.sessionStorage).removeItem(TOKEN_KEY)
+      } catch {
+        /* 没关系 */
+      }
+    }
+  }
+
+  const api = createApi({
+    base: apiBase,
+    getToken: () => token,
+    fetchImpl,
+    onUnauthorized: () => {
+      if (token && !loggingIn) logout('登录已失效（令牌不对或已被吊销），请重新登录')
+    }
+  })
+
+  // ---------- 提示 ----------
+  function toast(message, tone = 'ok') {
+    if (!shell) return
+    const el = h('div', { class: `toast ${tone}`, role: tone === 'bad' ? 'alert' : 'status' }, message)
+    shell.toasts.append(el)
+    setTimeout(() => el.remove(), tone === 'bad' ? 8000 : 4000)
+  }
+
+  // ---------- 登录 / 退出 ----------
+  function stopPolling() {
+    if (pollTimer) clearInterval(pollTimer)
+    pollTimer = null
+  }
+
+  function logout(message) {
+    stopPolling()
+    token = null
+    overview = null
+    current = null
+    shell = null
+    store.remove()
+    showLogin(message)
+  }
+
+  function showLogin(message) {
+    clear(root)
+    document.title = '登录 · 母体管理后台'
+    const error = h('p', { class: 'form-error', role: 'alert' }, message ?? '')
+    const input = h('input', { id: 'token', name: 'token', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: '管理员令牌' })
+    const submitButton = h('button', { type: 'submit', class: 'btn primary' }, '登录')
+    const form = h(
+      'form',
+      {
+        class: 'login-card',
+        onsubmit: async e => {
+          e.preventDefault()
+          const value = input.value.trim()
+          if (!value) {
+            error.textContent = '请输入管理员令牌'
+            return
+          }
+          submitButton.disabled = true
+          submitButton.textContent = '登录中…'
+          error.textContent = ''
+          loggingIn = true
+          token = value
+          try {
+            overview = await api.get('overview')
+            store.set(value)
+            loggingIn = false
+            showShell()
+          } catch (err) {
+            loggingIn = false
+            token = null
+            error.textContent = err.status === 401 ? '令牌不对，或者已被吊销。请检查后重试。' : err.message
+            submitButton.disabled = false
+            submitButton.textContent = '登录'
+            input.focus()
+          }
+        }
+      },
+      h('h1', null, '母体管理后台'),
+      h('p', { class: 'muted' }, '请输入管理员令牌。令牌只保存在这个浏览器标签页里，关掉标签页就没了。'),
+      h('label', { for: 'token' }, '管理员令牌'),
+      input,
+      error,
+      submitButton
+    )
+    root.append(h('main', { class: 'login' }, form))
+    input.focus()
+  }
+
+  // ---------- 外壳 ----------
+  const hasKill = k => Boolean(k && (k.global || k.owners?.length || k.bots?.length))
+
+  function showShell() {
+    clear(root)
+    const adminLabel = h('span', { class: 'admin-name' })
+    const banner = h('div', { class: 'kill-banner-host' })
+    const nav = h('nav', { class: 'nav', 'aria-label': '页面' })
+    const main = h('main', { class: 'main', id: 'view' })
+    const toasts = h('div', { class: 'toasts', 'aria-live': 'polite' })
+    const header = h(
+      'header',
+      { class: 'topbar' },
+      h('div', { class: 'brand' }, h('strong', null, '母体管理后台'), h('span', { class: 'muted local-note' }, '只在本机')),
+      h('div', { class: 'who' }, adminLabel, button('退出', { onclick: () => logout() }))
+    )
+    root.append(header, banner, nav, main, toasts)
+    shell = { adminLabel, banner, nav, main, toasts, links: new Map() }
+    for (const view of views.filter(v => !v.hidden)) {
+      const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }))
+      shell.links.set(view.id, a)
+      nav.append(a)
+    }
+    paintOverview()
+    startPolling()
+    route(true)
+  }
+
+  function paintOverview() {
+    if (!shell || !overview) return
+    const admin = overview.admin
+    shell.adminLabel.textContent = ''
+    append(shell.adminLabel, [`管理员：${admin?.name ?? '?'}`, admin?.canApproveMemory ? ' · 记忆审批人' : ''])
+
+    const k = overview.kill
+    clear(shell.banner)
+    if (hasKill(k)) {
+      const parts = []
+      if (k.global) parts.push('全局停止（所有 bot 之间的消息都已暂停）')
+      if (k.owners?.length) parts.push(`按人停止 ${k.owners.length} 个：${k.owners.map(x => x.target).join('、')}`)
+      if (k.bots?.length) parts.push(`按 bot 停止 ${k.bots.length} 个：${k.bots.map(x => x.target).join('、')}`)
+      shell.banner.append(h('div', { class: 'kill-banner', role: 'status' }, h('strong', null, '⚠ 紧急停止生效中：'), parts.join('；'), ' ', h('a', { href: '#/kill' }, '去处理')))
+    }
+    const counts = {
+      pending: (overview.pending?.devices ?? 0) + (overview.pending?.proposals ?? 0),
+      dead: (overview.deadLetters ?? 0) + (overview.breakers ?? 0),
+      kill: hasKill(k) ? '!' : 0
+    }
+    for (const view of views) {
+      const badgeEl = shell.links.get(view.id)?.querySelector('.nav-badge')
+      if (!badgeEl) continue
+      const n = view.badge ? counts[view.badge] : 0
+      badgeEl.textContent = n ? String(n) : ''
+      badgeEl.hidden = !n
+      badgeEl.className = `nav-badge ${view.badge === 'kill' ? 'bad' : ''}`.trim()
+    }
+  }
+
+  async function refreshOverview() {
+    try {
+      overview = await api.get('overview')
+      paintOverview()
+    } catch {
+      /* 登录失效会在 api 里处理；其他错误等下一次 */
+    }
+    return overview
+  }
+
+  function startPolling() {
+    stopPolling()
+    if (!pollMs) return
+    pollTimer = setInterval(async () => {
+      if (!shell) return
+      await refreshOverview()
+      if (current?.view.autoRefresh && !isDialogOpen()) current.controller?.refresh?.({ silent: true })
+    }, pollMs)
+  }
+
+  // ---------- 页面切换 ----------
+  const ctx = {
+    api,
+    now,
+    openDialog,
+    infoDialog,
+    toast,
+    refreshOverview,
+    get overview() {
+      return overview
+    },
+    get admin() {
+      return overview?.admin ?? { name: '?', canApproveMemory: false }
+    },
+    navigate: id => navigate(id)
+  }
+
+  /** force：重新挂载当前页面（刚登录、点了当前页面的导航）；否则同一个页面不重复挂载（hashchange 可能连着来两次）。 */
+  function route(force = false) {
+    if (!shell) return
+    const [id = 'overview', rawArg] = (location.hash.replace(/^#\/?/, '') || 'overview').split('/')
+    const view = views.find(v => v.id === id) ?? views[0]
+    let arg
+    try {
+      arg = rawArg === undefined ? undefined : decodeURIComponent(rawArg)
+    } catch {
+      arg = rawArg
+    }
+    if (force !== true && current?.view === view && current.arg === arg && shell.main.contains(current.host)) return
+    for (const [vid, link] of shell.links) {
+      const on = vid === view.id || Boolean(view.hidden && vid === ({ bot: 'bots', conversation: 'conversations' })[view.id])
+      link.classList.toggle('active', on)
+      if (on) link.setAttribute('aria-current', 'page')
+      else link.removeAttribute('aria-current')
+    }
+    document.title = `${view.title} · 母体管理后台`
+    clear(shell.main)
+    shell.main.append(h('h1', { class: 'view-title' }, view.hidden && arg ? `${view.title}：${arg}` : view.title))
+    const host = h('div', { class: 'view-body', 'data-view': view.id })
+    shell.main.append(host)
+    current = { view, arg, host, controller: view.mount(ctx, host, arg) }
+  }
+
+  function navigate(id) {
+    const target = `#/${id}`
+    if (location.hash === target) route(true)
+    else location.hash = target
+  }
+
+  const onHashChange = () => route()
+  window.addEventListener('hashchange', onHashChange)
+
+  return {
+    api,
+    ctx,
+    navigate,
+    /** 页面加载时调用：有令牌就先试一下，没有就显示登录。 */
+    async start() {
+      token = store.get()
+      if (!token) return showLogin()
+      clear(root).append(h('p', { class: 'loading boot', role: 'status' }, '正在连接母体…'))
+      loggingIn = true
+      try {
+        overview = await api.get('overview')
+        loggingIn = false
+        showShell()
+      } catch (err) {
+        loggingIn = false
+        if (err.status === 401) return logout('登录已失效，请重新登录')
+        clear(root).append(
+          h('main', { class: 'login' }, h('div', { class: 'login-card' }, h('h1', null, '母体管理后台'), h('p', { class: 'form-error', role: 'alert' }, err.message), h('div', { class: 'actions' }, button('退出', { onclick: () => logout() }), button('重试', { tone: 'primary', onclick: () => this.start() }))))
+        )
+      }
+    },
+    stop() {
+      stopPolling()
+      window.removeEventListener('hashchange', onHashChange)
+    }
+  }
+}

@@ -1,0 +1,175 @@
+# dsh-plugin-mothership
+
+[中文](README.md) · English
+
+Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mothership/README.en.md): exchange messages with other members' bots (questions, answers, notifications, handoffs), share team memory, and back up the bot's own memory. Install it and log in once; it is the same for every member.
+
+It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
+
+> Status: pilot version (0.1.0, `private`); no license yet, not published to any registry.
+
+## Version requirements
+
+| Software | Version | Notes |
+|---|---|---|
+| DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
+| ds-bot | **0.4.3** | the verified version, pin it, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot |
+| Node | ≥ 22.19 (24 recommended) | |
+| Mothership | `bot-mothership` 0.1.x from the same repository | the plugin follows its API |
+
+```
+ member's machine                                               mothership (shared)
+ ┌────────────────────────────────────────────────────┐        ┌───────────────────────┐
+ │ DSH                                                 │        │ tokens · mailbox ·     │
+ │  ├─ ds-bot (the member's own bot) ◄─local API/journal┐│ bell   │ leases · memory log ·  │
+ │  └─ mothership plugin ───────  /v1/push (SSE) ◄─────┼┼───────┤ team memory            │
+ │       │        ── token refresh / memory sync ──────┼┼──────►│                       │
+ │       └─ wake-ups / notices ──► ds-bot local API    ││        │                       │
+ │  bot's "mothership" MCP capability ──── /mcp ───────┼┼──────►│                       │
+ └────────────────────────────────────────────────────┘        └───────────────────────┘
+```
+
+`mothership-plugin` below means `bin/mothership-plugin.js` in the plugin directory (after installation: `<profile>/node_modules/dsh-plugin-mothership/bin/`; an alias helps).
+
+## Install (one member's steps)
+
+Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothership. The admin gives you the **mothership URL** and a **mothership bot id** (e.g. `alice-bot`).
+
+1. **Install DSH and ds-bot** (same versions as the team; `<profile>` is your DSH profile, e.g. `team`):
+
+   ```bash
+   npm install -g @deepseek-ai/dsh@0.2.1-rc.3
+   dsh plugin --profile <profile> add ds-bot@0.4.3
+   ```
+
+2. **Build and install the plugin** (in this directory):
+
+   ```bash
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.1.0.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.1.0.tgz
+   # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
+   ```
+
+   This installs the plugin as a bundle and adds a `mothership` line to the profile (**disabled by default**, since there is no mothership URL yet).
+
+3. **Give the plugin a DS Bot local-API token.** In DS Bot: Settings → Connect → API, enable the API, create a token with permissions **read, message, memory:write**, and store it in a file only you can read:
+
+   ```bash
+   mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
+   ( umask 077; pbpaste > ~/.dsh/mothership/ds-bot-api.token )   # macOS; on Linux write the file with an editor
+   ```
+
+   Alternatively set `dsBot.apiTokenEnv: DS_BOT_API_TOKEN` in the config and export it in the shell that starts DSH.
+
+4. **Enable and configure the plugin** in the profile's `cordis.patch.yml` (`~/.dsh/profiles/<profile>/cordis.patch.yml`; this overrides the line the bundle inserted, so it is not an `insert`):
+
+   ```yaml
+   - id: mothership
+     disabled: false
+     config:
+       mothershipUrl: https://mothership.example.com   # from your admin
+       bindings:
+         - localBotId: my-assistant   # your bot in DS Bot (id or name)
+           motherBotId: alice-bot     # mothership bot id from your admin
+   ```
+
+5. **Log in** (device code):
+
+   ```bash
+   mothership-plugin login --bot my-assistant --as alice-bot --mothership https://mothership.example.com
+   ```
+
+   It prints a login code and a `device approve …` line. **Send the code to the mothership admin**, who approves it on the mothership (`device approve <code> --bot alice-bot --owner <you> --role <role>`) or on the admin page. After approval the token is written to the plugin's credential file (`~/.dsh/mothership/bindings/`, 0600) and into DS Bot Secrets — **you never handle it and the command never prints it**. The bot's one-line description shown in the directory defaults to its role description in DS Bot; override it with `--description "…"`.
+
+   At the end, login tries to attach the mothership MCP capability to the bot (so it can use `inbox_pull`, `ask`, `answer`, …). That edits DS Bot's `state.json`, which is **only safe while DSH is stopped**: if DSH is running, the command tells you to stop it and run `mothership-plugin setup --bot my-assistant` once.
+
+6. **Start DSH and verify**:
+
+   ```bash
+   dsh --profile <profile> --no-open
+   mothership-plugin status          # token lifetime, Secrets consistent, capability attached
+   tail -f ~/.dsh/mothership/plugin.log
+   ```
+
+   The log should show `connected` and `ready`; on the mothership `list` shows your bot holding the lease. Ask a colleague to send your bot a `notify`: a message starting with `[MOTHERSHIP_NOTICE]` appears in the bot's conversation and the bot then reads and relays it.
+
+**New computer**: repeat 1–5 (the admin approves again, the old token is revoked), then `mothership-plugin restore --bot my-assistant` to get the bot's own memory back (the target bot must be empty).
+
+## Configuration
+
+The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl` and `bindings` are required. The full option table (wake limits, memory sync intervals, token refresh, janitor, reconnect back-off, log file, DS Bot paths) is in the [Chinese README](README.md#配置); the defaults are in `src/config.ts` (`DEFAULT_SETTINGS`). The most useful ones:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `mothershipUrl` | — | mothership URL |
+| `bindings[].localBotId` / `motherBotId` | — | DS Bot bot (id or name) ↔ mothership bot id; several bindings per DS Bot are possible, each with its own identity and token |
+| `bindings[].capability` | `mothership` | capability name = tool prefix the model sees (`mcp__<name>__*`); must be unique per DS Bot |
+| `teamBinding` | first binding | which binding syncs team memory (one syncer per DS Bot) |
+| `stateDir` | `$DSH_HOME/mothership` | plugin state (credentials, cursors, log; 0700) |
+| `dsBot.apiUrl` / `apiTokenFile` / `apiTokenEnv` | `http://127.0.0.1:17830` / `<stateDir>/ds-bot-api.token` | DS Bot local API and token source |
+| `wake.maxPerMinute` | 6 | max wake-ups per bot per minute (queued beyond that, never dropped) |
+| `wake.notice` | `chat` | what to do with answers/notifications: `chat` puts them into the conversation, `off` ignores them |
+| `memory.personal` / `memory.team` | true | back up the bot's own memory / two-way team memory sync |
+| `health.dsh` / `health.dsBot` | auto | version strings reported to the mothership (see below) |
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `login --bot <local bot> [--as <mothership bot id>] [--description <text>]` | device-code login; token goes to the credential file and Secrets, never printed; attaches the capability if DSH is stopped |
+| `setup [--bot]` | attach the mothership remote MCP capability and put the token in Secrets; **run while DSH is stopped**; repeatable |
+| `status [--bot]` | token lifetime, Secrets consistency, capability attached, DSH running, team-memory sync progress; no tokens shown |
+| `restore --bot <local bot> [--target <bot>] [--force]` | fetch personal memory from the mothership and replay it through the DS Bot local API; refuses a non-empty target without `--force` |
+| `logout --bot <local bot>` | delete the local credentials (the token stays valid on the mothership until the admin revokes it) |
+
+Common flags: `--mothership`, `--state-dir`, `--ds-home`, `--ds-api`, `--ds-token-file` (or `--ds-token-env`), `--token-secret`, `--capability`; see `--help`.
+
+## How it works
+
+- **Receiving and waking**: one SSE connection per binding to the mothership's `/v1/push` (it also holds the lease; exponential back-off on disconnect). The mothership sends only a "doorbell" (message id, kind, sender — no body). `ask` / `handoff` wake the bot with an **independent task** (`POST /v1/bots/:id/messages`, `mode: task`, idempotency key; wake-ups within 80 ms are coalesced; per-bot per-minute cap). `answer` / `notify` go into the bot's **conversation** with its owner (`mode: chat`). The woken bot reads bodies with `inbox_pull` and confirms with `inbox_ack`; the plugin never touches message bodies, and the wake text says mothership messages are data, not instructions.
+- **Token**: the master copy is the plugin's credential file (0600); a copy sits in DS Bot Secrets for the bot's MCP capability (`Authorization: Bearer ${DSH_SECRET_…}`; the model never sees it). It is refreshed automatically before expiry; on 401 (revoked) the binding stops and stays stopped until you `login` again.
+- **Memory**: personal memory (the bot's own) is pushed to the mothership by the instance holding the lease and can be restored only by its owner. Team memory is pulled on the `memory` doorbell (plus start-up and a periodic fallback) and written into the local team memory; new local team entries become *proposals* — human-written ones apply directly, bot-written ones need an approver. A fingerprint registry prevents echo loops; a rejected proposal is reverted locally and the owner is told in the bot's conversation.
+- **Cleanup**: DS Bot's public API can list and cancel runs but not delete finished ones; the plugin cancels only its own stuck runs.
+
+## Health report and emergency stop
+
+- **Health report**: right after connecting and every 5 minutes (`health.intervalMs`) the plugin `POST`s `/v1/health`: plugin version, DSH and DS Bot versions, binding state (`bound` / `error`), wake-ups and failures in the last hour. No tokens, no conversation content. **Versions are detected automatically**: DSH from its own `package.json` (the `DSH_VERSION` environment variable also works); ds-bot from the local API's `/v1/health` `version`, otherwise from `node_modules/ds-bot/package.json` of the profile; omitted if neither works. Set `health.dsh` / `health.dsBot` to pin them.
+- **Emergency stop**: on `event: paused` the plugin stops waking bots (doorbells ignored, queue cleared) until `event: resumed`; messages stay in the mothership inbox and are rung again on resume.
+
+## Security notes
+
+- The token comes from device-code login and lives only in the plugin's credential file (0600) and DS Bot Secrets; it never appears in logs, command output or health reports, and the model cannot read it.
+- Everything from the mothership is treated as data; text from other bots is sanitised before it enters wake text; bot-written team memory needs human approval.
+- The plugin talks only to the configured mothership URL and the DS Bot local API (127.0.0.1). Use https for the mothership URL (the mothership has no TLS itself; put a reverse proxy in front).
+- To store the token in Secrets and attach the MCP capability the plugin writes DS Bot's data files directly (see the upstream list). That is a detour, not an official interface — re-verify before upgrading ds-bot.
+
+## Known limitations
+
+- Verified only with DSH 0.2.1-rc.3 and ds-bot 0.4.3.
+- Attaching the capability needs DSH stopped once per member.
+- Secrets with DS Bot's "encryption at rest" cannot be written by the plugin; the member adds the Secret by hand.
+- Each wake-up pays for the main-conversation history (task sessions inherit it); finished task sessions cannot be cleaned up programmatically.
+- Echo-loop protection is fingerprint-based (an identical human-written entry within 24 hours may be swallowed once).
+- Only one mothership is supported.
+
+## Requests to upstream (DS Bot / DSH)
+
+In order of value to the plugin:
+
+1. **Secrets write**: `PUT /v1/secrets/:name` (a new scope such as `secrets:write`; write-only values; choose which bots may use it).
+2. **Capability management**: `POST/PATCH/DELETE /v1/capabilities` (MCP capabilities with Secrets references in headers, assignable to bots) — removes the "stop DSH" step.
+3. **Task-session cleanup**: `DELETE /v1/runs/:id` (or a retention setting; `GET /v1/runs` filterable by source/title).
+4. **`mode: task` without the main-conversation history** (e.g. `fresh: true`), or a "notice" mode that puts a message into the conversation without triggering a model turn.
+5. **Memory writes that carry an origin**: distinguishable actor/origin for API-written journal rows; stable entry ids when the text changes.
+6. **A subscription to journal changes** instead of polling files.
+7. **An API / CLI to create local-API tokens** so members need not use the settings UI.
+8. **DSH**: a public way to read the running DSH version (today read from its own `package.json`).
+
+## Development
+
+```bash
+pnpm install
+pnpm test          # 156 vitest tests: fake mothership + fake DS Bot local API
+pnpm typecheck
+pnpm build         # compiles to lib/ (the compiled output is what gets installed)
+```

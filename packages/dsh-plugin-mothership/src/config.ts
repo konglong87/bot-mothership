@@ -1,0 +1,162 @@
+import { readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
+
+/**
+ * 插件配置（profile 的 cordis.patch.yml 里 `mothership` 这一行的 config）。除 mothershipUrl 和 bindings 外都有默认值。
+ *
+ *   mothershipUrl: https://mothership.example.com
+ *   stateDir: ~/.dsh/mothership            # 默认 $DSH_HOME/mothership（没设 DSH_HOME 就是 ~/.dsh/mothership）
+ *   dsBot:
+ *     home: ~/.dsh/bot                     # DS Bot 数据目录（journal、secrets.json、state.json 在这里）；默认 $DSH_HOME/bot
+ *     apiUrl: http://127.0.0.1:17830       # DS Bot 本机 API
+ *     apiTokenEnv: DS_BOT_API_TOKEN        # 令牌来源二选一：环境变量名 …
+ *     apiTokenFile: ~/.dsh/mothership/ds-bot-api.token   # … 或文件（默认这个）。需要 read、message、memory:write 三个权限
+ *   bindings:
+ *     - localBotId: 审核员                 # DS Bot 里的 bot（id 或名字）
+ *       motherBotId: review-alice          # 母体里的 bot id
+ *       tokenSecret: MOTHERSHIP_TOKEN_REVIEW_ALICE   # 可选。令牌在 DS Bot Secrets 里的名字（能力里写 ${DSH_SECRET_<名字>}）；默认 MOTHERSHIP_TOKEN_<母体 bot id 大写>，和 login 命令的默认值一致
+ *       capability: mothership             # 可选，默认 mothership。能力名 = 模型看到的工具前缀 mcp__mothership__*；多个绑定要不同
+ *   teamBinding: 审核员                    # 哪个绑定负责团队记忆同步（默认第一个）
+ *   logFile: ~/.dsh/mothership/plugin.log  # 插件日志（JSON 行，超过 2 MB 轮转成 .1）；false = 不写文件
+ *   wake / memory / token / janitor / push  见 DEFAULT_SETTINGS
+ */
+
+export interface BindingConfig {
+  localBotId: string
+  motherBotId: string
+  tokenSecret: string
+  capability: string
+}
+
+export interface Settings {
+  wake: { coalesceMs: number; maxPerMinute: number; waitSeconds: number; rewakeCooldownMs: number; maxWakesPerMessage: number; maxNoticeWakesPerMessage: number; notice: 'chat' | 'off' }
+  memory: { personal: boolean; team: boolean; intervalMs: number; teamPullIntervalMs: number; proposalCheckMs: number; proposeExisting: boolean }
+  /** refreshBeforeMs = null：自动（剩下的寿命不到 1/3 或不到 7 天，取小的那个）。 */
+  token: { refreshBeforeMs: number | null; checkIntervalMs: number }
+  janitor: { intervalMs: number; staleRunMs: number }
+  /** 健康上报：多久一次；dsh / dsBot 是版本号（不填就自动取：DSH 读它自己的 package.json（或 DSH_VERSION 环境变量），ds-bot 先问本机 API 的 /v1/health，再读 profile 里 node_modules/ds-bot 的 package.json；都取不到才上报空）。 */
+  health: { intervalMs: number; settleMs: number; dsh: string; dsBot: string }
+  push: { backoffInitialMs: number; backoffMaxMs: number; leaseHeldWaitMs: number }
+  credentialPollMs: number
+  mirrorCheckMs: number
+  /** DS Bot 本机 API 还没起来时，隔多久再试着把令牌写进 Secrets。 */
+  mirrorRetryMs: number
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 2, notice: 'chat' },
+  memory: { personal: true, team: true, intervalMs: 30_000, teamPullIntervalMs: 300_000, proposalCheckMs: 10_000, proposeExisting: false },
+  token: { refreshBeforeMs: null, checkIntervalMs: 60_000 },
+  janitor: { intervalMs: 600_000, staleRunMs: 1_800_000 },
+  health: { intervalMs: 300_000, settleMs: 20_000, dsh: '', dsBot: '' },
+  push: { backoffInitialMs: 500, backoffMaxMs: 30_000, leaseHeldWaitMs: 15_000 },
+  credentialPollMs: 5_000,
+  mirrorCheckMs: 600_000,
+  mirrorRetryMs: 5_000
+}
+
+export interface ResolvedConfig {
+  mothershipUrl: string
+  stateDir: string
+  dsHome: string
+  dsBot: { apiUrl: string; apiToken: () => string }
+  bindings: BindingConfig[]
+  teamBinding: string | undefined
+  /** 插件自己的日志文件（JSON 行）；null = 不写文件。 */
+  logFile: string | null
+  settings: Settings
+}
+
+export class ConfigError extends Error {
+  constructor(message: string) {
+    super(`母体插件配置有误：${message}`)
+    this.name = 'ConfigError'
+  }
+}
+
+export const expandHome = (p: string): string => (p === '~' ? homedir() : p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
+
+/** 状态目录和 DS Bot 数据目录的默认位置。 */
+export function defaultDirs(env: NodeJS.ProcessEnv, overrides: { stateDir?: string; dsHome?: string } = {}): { stateDir: string; dsHome: string } {
+  const dshHome = env.DSH_HOME ? expandHome(env.DSH_HOME) : join(homedir(), '.dsh')
+  return { stateDir: expandHome(overrides.stateDir ?? join(dshHome, 'mothership')), dsHome: expandHome(overrides.dsHome ?? join(dshHome, 'bot')) }
+}
+
+export function tokenReader(opts: { env?: string; file?: string }, envVars: NodeJS.ProcessEnv): () => string {
+  return () => {
+    const value = opts.env ? envVars[opts.env] : readFileSync(expandHome(opts.file!), 'utf8')
+    const token = (value ?? '').trim()
+    if (!token) throw new Error(opts.env ? `环境变量 ${opts.env} 是空的（DS Bot 本机 API 令牌）` : `${opts.file} 是空的（DS Bot 本机 API 令牌）`)
+    return token
+  }
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function section<K extends keyof Settings>(raw: unknown, key: K, base: Settings[K]): Settings[K] {
+  const given = isObj(raw) ? raw[key] : undefined
+  if (given === undefined) return base
+  if (!isObj(given)) throw new ConfigError(`${String(key)} 要是一个对象`)
+  const merged: Record<string, unknown> = { ...(base as object) }
+  for (const [k, v] of Object.entries(given)) {
+    if (!(k in merged)) throw new ConfigError(`${String(key)}.${k} 不是认识的选项（有：${Object.keys(merged).join('、')}）`)
+    const want = merged[k] === null ? 'number' : typeof merged[k]
+    if (typeof v !== want && !(merged[k] === null && v === null)) throw new ConfigError(`${String(key)}.${k} 要是 ${want}`)
+    merged[k] = v
+  }
+  return merged as Settings[K]
+}
+
+export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): ResolvedConfig {
+  if (!isObj(raw)) throw new ConfigError('config 要是一个对象')
+  const mothershipUrl = typeof raw.mothershipUrl === 'string' ? raw.mothershipUrl.trim().replace(/\/+$/, '') : ''
+  if (!/^https?:\/\//.test(mothershipUrl)) throw new ConfigError('mothershipUrl 要写成 http(s)://…')
+  const dirs = defaultDirs(env, { ...(typeof raw.stateDir === 'string' ? { stateDir: raw.stateDir } : {}) })
+  const ds = isObj(raw.dsBot) ? raw.dsBot : {}
+  const dsHome = expandHome(typeof ds.home === 'string' ? ds.home : dirs.dsHome)
+  const apiTokenEnv = typeof ds.apiTokenEnv === 'string' ? ds.apiTokenEnv : undefined
+  const apiTokenFile = typeof ds.apiTokenFile === 'string' ? ds.apiTokenFile : join(dirs.stateDir, 'ds-bot-api.token')
+  if (!Array.isArray(raw.bindings) || raw.bindings.length === 0) throw new ConfigError('bindings 至少要有一个：[{ localBotId, motherBotId }]')
+  const bindings = raw.bindings.map((b, i): BindingConfig => {
+    if (!isObj(b)) throw new ConfigError(`bindings[${i}] 要是一个对象`)
+    for (const f of ['localBotId', 'motherBotId'] as const) if (typeof b[f] !== 'string' || !(b[f] as string).trim()) throw new ConfigError(`bindings[${i}].${f} 必填`)
+    const tokenSecret = typeof b.tokenSecret === 'string' ? b.tokenSecret : defaultSecretName((b.motherBotId as string).trim())
+    if (!SECRET_NAME.test(tokenSecret)) throw new ConfigError(`bindings[${i}].tokenSecret「${tokenSecret}」不合法：要 A-Z 开头，只含大写字母数字下划线，最长 64`)
+    const capability = typeof b.capability === 'string' ? b.capability : 'mothership'
+    if (!/^[A-Za-z0-9_-]{1,32}$/.test(capability)) throw new ConfigError(`bindings[${i}].capability「${capability}」不合法：[A-Za-z0-9_-]{1,32}`)
+    return { localBotId: (b.localBotId as string).trim(), motherBotId: (b.motherBotId as string).trim(), tokenSecret, capability }
+  })
+  for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母体 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']] as const) {
+    const seen = new Set<string>()
+    for (const b of bindings) {
+      if (seen.has(b[field])) throw new ConfigError(`${label}「${b[field]}」在多个绑定里重复了${field === 'capability' ? '（一个 DS Bot 里能力名是全局唯一的：多个绑定要给不同的 capability）' : ''}`)
+      seen.add(b[field])
+    }
+  }
+  const teamBinding = typeof raw.teamBinding === 'string' ? raw.teamBinding : bindings[0]!.localBotId
+  if (!bindings.some(b => b.localBotId === teamBinding)) throw new ConfigError(`teamBinding「${teamBinding}」不在 bindings 里`)
+  const settings: Settings = {
+    wake: section(raw, 'wake', DEFAULT_SETTINGS.wake),
+    memory: section(raw, 'memory', DEFAULT_SETTINGS.memory),
+    token: section(raw, 'token', DEFAULT_SETTINGS.token),
+    janitor: section(raw, 'janitor', DEFAULT_SETTINGS.janitor),
+    health: section(raw, 'health', DEFAULT_SETTINGS.health),
+    push: section(raw, 'push', DEFAULT_SETTINGS.push),
+    credentialPollMs: typeof raw.credentialPollMs === 'number' ? raw.credentialPollMs : DEFAULT_SETTINGS.credentialPollMs,
+    mirrorCheckMs: typeof raw.mirrorCheckMs === 'number' ? raw.mirrorCheckMs : DEFAULT_SETTINGS.mirrorCheckMs,
+    mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs
+  }
+  if (settings.wake.notice !== 'chat' && settings.wake.notice !== 'off') throw new ConfigError('wake.notice 只能是 chat 或 off')
+  return {
+    mothershipUrl,
+    stateDir: dirs.stateDir,
+    dsHome,
+    dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
+    bindings,
+    teamBinding,
+    logFile: raw.logFile === false ? null : expandHome(typeof raw.logFile === 'string' ? raw.logFile : join(dirs.stateDir, 'plugin.log')),
+    settings
+  }
+}

@@ -1,0 +1,148 @@
+# bot-mothership
+
+[中文](README.md) · English
+
+A small, self-hosted **hub** that lets the AI bots of a team's members message each other (questions, answers, notifications, handoffs), share team memory, and be supervised from one admin page. Bots talk only through the mothership; the mothership never connects into a member's machine — every connection goes from the bot to the mothership.
+
+> Status: **pilot version (0.1.0, `private`)**, only exercised on a single machine and an internal network. No license yet, not published to any registry.
+
+## What it has
+
+- **Bot registry and tokens**: every bot has a human owner; tokens are stored hashed, individually revocable, with a trust level (hosted / local / external); device-code login (a member starts it on their machine, an admin approves it in the CLI or the admin page).
+- **Remote MCP** (`POST /mcp`, Bearer token, stateless): 14 tools for artifacts, handoffs, routing, mailbox and directory; the `external` trust level only sees a narrowed tool set (enforced server-side).
+- **Reliable mailbox**: write-then-deliver, claim–ack–retry, idempotency keys, dead letters, ping-pong circuit breaker, hop limit; an SSE "doorbell" (`GET /v1/push`) plus a lease for the resident instance.
+- **Collaboration core**: artifacts (append-only, versioned, only humans can confirm), a handoff state machine, deterministic rule routing, an append-only audit log, a generic check ("gate") interface.
+- **Team memory**: change log with proposals and approvals; human-written entries apply directly, bot-written ones need an approver; secret scanning and quotas.
+- **Admin pages** (`/admin/`, plain HTML + JS, Chinese UI): overview, bot directory, pending approvals, message metadata, handoffs, dead letters and breakers, team memory, audit, artifacts, conversations, emergency stop.
+- **A single writer for review verdicts**: service identities (`service token`) plus the `serviceWriters` setting — see [`docs/review-service.en.md`](docs/review-service.en.md).
+- **Storage interface** (SQLite for now; `tests/store-contract.ts` is the contract a MySQL implementation must pass).
+
+```
+ member bots (DSH + plugin)            admin browser          review service (your backend)
+        │ MCP / REST / SSE doorbell          │ /admin/ + /admin/v1       │ /v1/service/*
+        ▼                                   ▼                           ▼
+ ┌──────────────────────────────── bot-mothership ────────────────────────────────┐
+ │ HTTP layer (server.ts: auth, Host/Origin checks, doorbell, leases)  MCP tools   │
+ │ services: registry · mailbox · dispatcher · device-login · directory · team-memory│
+ │           kill · admin-api · service-auth                                        │
+ │ collaboration core (src/collab): artifacts · handoffs · routing · audit · gates  │
+ │ store interface store/types.ts ──► SQLite (node:sqlite)   artifacts/audit: files │
+ └──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Design and API details: [`docs/reference.zh.md`](docs/reference.zh.md) (Chinese).
+
+## Install and run
+
+Requires Node ≥ 22.19 (24 recommended; uses the built-in `node:sqlite`).
+
+**CLI** (in this directory):
+
+```bash
+pnpm install && pnpm build
+node bin/bot-mothership.js admin token create --name admin          # admin token, shown once
+node bin/bot-mothership.js serve                                     # listens on 127.0.0.1:18700, admin page at http://127.0.0.1:18700/admin/
+```
+
+You can also run from source without building: `node src/cli.ts serve`.
+
+**Docker** (one command; data lives in the volume at `/data/.bot-mothership/`):
+
+```bash
+docker compose up -d
+docker compose exec mothership node bin/bot-mothership.js admin token create --name admin
+```
+
+The published port must equal the container port (`127.0.0.1:18700:18700`), otherwise the Host check rejects requests; for another port or a domain name set `MOTHERSHIP_EXTRA_HOSTS=host:port,…`.
+
+## Configuration
+
+One JSON file, default `~/.bot-mothership/config.json` (override with `--config` or `MOTHERSHIP_CONFIG`; a missing default file means all defaults, an explicitly named file that is missing is an error).
+
+```json
+{
+  "root": "/var/lib/mothership/artifacts",
+  "owners": { "REQ-1001": "lilei" },
+  "defaultPerson": "lilei",
+  "maxReviewRounds": 3,
+  "serviceWriters": { "review": ["review-gate"] },
+  "mothership": {
+    "memoryApprovers": ["lilei"],
+    "extraHosts": ["mothership.example.com"],
+    "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 }
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `root` | artifact directory, default `~/.bot-mothership/artifacts`; the audit log defaults to `audit.jsonl` one level above it (`auditPath` overrides) |
+| `owners` / `defaultPerson` | work-item owners; hand-offs to a human go to the owner, else to `defaultPerson` |
+| `maxReviewRounds` | max review rounds per MR before it goes to a human |
+| `serviceWriters` | artifact type → the only services allowed to write it (I1, see the review-service doc) |
+| `bots` | bots available per role; **overwritten at runtime by the registry**, normally left out |
+| `mothership.memoryApprovers` | people who may approve bot-written team memory; empty = nobody can |
+| `mothership.extraHosts` | extra accepted Host headers besides `127.0.0.1:port` / `localhost:port` (use the domain name when behind a reverse proxy) |
+| `mothership.adminFrameAncestors` | page origins allowed to embed the admin page (e.g. for the embedded mode of the admin DSH plugin); empty = nobody may embed it |
+| `mothership.teamMemory` | team-memory length and daily proposal limits |
+
+Other keys are kept as-is so a business layer can keep its own settings in the same file (`examples/git-merge` does).
+
+Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/mothership.db`), `MOTHERSHIP_CONFIG`, `MOTHERSHIP_ROOT` (overrides `root`), `MOTHERSHIP_USER` (default for "who am I" in the CLI, default: system user name), `MOTHERSHIP_EXTRA_HOSTS`.
+
+## Commands
+
+`bot-mothership <command>`; global flags `--db` `--config` `--by`; `--help` lists everything (the help text is in Chinese).
+
+| Command | Purpose |
+|---|---|
+| `serve [--port 18700] [--host 127.0.0.1] [--trace]` | start the mothership |
+| `register --id --owner --role --trust [--ttl-days] [--token-file] [--display-name] [--description]` | register a bot (token printed once or written to a 0600 file) |
+| `revoke <id>` · `list` · `lease release <id>` | revoke · list · force-release a lease |
+| `device list\|approve\|deny` | approve device-code logins |
+| `memory proposals\|approve\|reject` | review team-memory proposals |
+| `admin token create\|revoke\|list` | admin tokens |
+| `service token create\|revoke\|list` | service-identity tokens (`--name`, `--types`) |
+| `inbox <person>` · `breaker list\|reset` · `dead list\|requeue` · `queue` | inbox, breakers, dead letters, queue |
+| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | collaboration core (confirming is only possible here, by a human) |
+
+## Development
+
+```bash
+pnpm install
+pnpm test        # 384 tests: server + admin pages (jsdom) + merge example
+pnpm typecheck
+pnpm build       # emits lib/ (publishable JS)
+pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API
+```
+
+`examples/git-merge/`: the pilot's "local git merge command". It shows how to build a pre-merge check chain with the generic gate interface in `src/collab/gates.ts`. It is business logic, not part of the core.
+
+## Security notes
+
+- **Listens on 127.0.0.1 by default** and checks the Host header (against DNS rebinding); any request with an `Origin` header is rejected, except same-origin requests from the admin page.
+- **Tokens are plaintext Bearer tokens**; only their SHA-256 is stored. There are three mutually unusable kinds: bot (`mst_`), admin (`msa_`), service (`mss_`). **There is no TLS in the mothership itself**: to serve anyone beyond the local machine, put a TLS-terminating reverse proxy in front and add the domain to `extraHosts`.
+- A bot's identity **comes only from its token**; no tool takes "who am I" as an argument. Everything a bot sends is untrusted data for the next bot (hop limit 3, ping-pong breaker, length limits).
+- Confirming artifacts and approving device codes / team memory is human-only (CLI or admin page, audited); `--by` is a self-reported name that only counts on a trusted machine. The admin page logs in with an admin token; there is no single sign-on.
+- The emergency stop is enforced in the mothership; admin APIs are unaffected by a global stop; message bodies are hidden in the admin by default, viewing needs a reason and is audited.
+- Verdicts an attacker could influence sit behind a service identity (see `docs/review-service.en.md`).
+- Tokens and secrets never go into the audit log; memory and message text are scanned for secrets.
+
+## Known limitations
+
+- Artifacts, handoffs and the audit log are **files** (the `root` directory and `audit.jsonl`) and assume one instance; before moving to MySQL or multiple instances these three must also move behind the store interface.
+- The doorbell is an in-process event; several mothership processes do not share it (messages are in the database, so nothing is lost; at worst the next resend wakes the bot).
+- Only a SQLite implementation exists; `node:sqlite` is still experimental in Node 22 (prints a warning; `NODE_NO_WARNINGS=1` silences it).
+- Roles (requirement / design / dev / review / assistant) and artifact types (requirement / design / plan / mr / review / merge) are fixed and not yet configurable.
+- No budgets or rate limits (except device codes and team-memory proposals), no confirmation requests (bot → human), no SSO, team memory has a single `team` space.
+- Service writes have no idempotency key (see the review-service doc).
+- License, final package name and publishing location are **undecided**, so `package.json` is `private` and there is no LICENSE.
+
+## Requests to upstream
+
+The mothership depends only on the public MCP specification; these are wishes for the companion DSH / DS Bot side (see the README of `dsh-plugin-mothership`):
+
+1. A DS Bot local API to write Secrets and manage MCP capabilities (today a data file is edited while DSH is stopped).
+2. MCP clients that refresh an expiring bearer token automatically, or support OAuth (the mothership uses a fixed Bearer token plus a refresh endpoint).
+3. `mode: task` with an option to run without the main conversation history; a way to clean up task sessions.
+4. Memory writes that carry their origin, and a subscribable journal.

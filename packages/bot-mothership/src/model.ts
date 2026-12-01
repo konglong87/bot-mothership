@@ -1,0 +1,258 @@
+/**
+ * 母体的领域类型：存储层（store/）、服务层（registry / mailbox / journal-store）和 HTTP / MCP 层共用，
+ * 本身不依赖任何数据库。
+ */
+
+/** 运行位置 = 信任等级：hosted 在我们服务器上，local 在成员电脑上，external 是接入方自己的客户端。 */
+export const TRUST_LEVELS = ['hosted', 'local', 'external'] as const
+export type Trust = (typeof TRUST_LEVELS)[number]
+
+/** 协作层的四个角色 + 个人助手（assistant 不参与路由）。 */
+export const BOT_ROLES = ['requirement', 'design', 'dev', 'review', 'assistant'] as const
+export type BotRole = (typeof BOT_ROLES)[number]
+
+/** 关键链路上的角色只能由托管 bot 担任（方案 2.5、5.2）。 */
+export const CRITICAL_ROLES: readonly BotRole[] = ['review']
+
+export interface BotRow {
+  id: string
+  owner: string
+  role: BotRole
+  trust: Trust
+  status: 'active' | 'revoked'
+  createdAt: string
+  expiresAt: string | null
+  revokedAt: string | null
+  lastSeenAt: string | null
+  clientName: string | null
+  clientVersion: string | null
+  protocolVersion: string | null
+  /** 名录里给人看的名字和一句话说明（设备码登录时由插件带来；托管 bot 可以用命令行补）。 */
+  displayName: string | null
+  description: string | null
+  /** 管理员停用的时间（没停用是 null）：令牌暂时不认，可以再启用。和吊销不同，吊销不可恢复。 */
+  disabledAt: string | null
+}
+
+export interface LeaseRow {
+  botId: string
+  instance: string
+  acquiredAt: string
+  /** 毫秒时间戳 */
+  expiresAt: number
+}
+
+/** 业务消息：交接（由调度器根据交接状态机生成）、问询、回答、通知。确认请求（bot → 人）第一版没做。 */
+export const KINDS = ['handoff', 'ask', 'answer', 'notify'] as const
+export type Kind = (typeof KINDS)[number]
+
+/**
+ * 消息的投递状态（队列语义）：
+ *   pending  → 等待领取（availableAt 之前不能领，用来做退避）
+ *   claimed  → 收件人领走了，claimedUntil 之前别人领不到；到点没确认就回到可领取状态（attempts 已 +1）
+ *   acked    → 收件人确认处理完了
+ *   dead     → 领取了 maxAttempts 次都没成功处理：放到一边（死信），等人看，不会丢
+ *   expired  → 没人领取、超过保留期（或问询到期没回答）
+ */
+export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired'] as const
+export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
+
+/** 一条消息在存储里的完整记录（时间都是 ISO 字符串，UTC，可以直接比较大小）。 */
+export interface MessageRecord {
+  /** 母体收到的顺序（单调递增，由存储分配） */
+  seq: number
+  id: string
+  sender: string
+  recipient: string
+  toSpec: string
+  kind: Kind
+  workItem: string | null
+  refs: string[]
+  body: string
+  hop: number
+  deadline: string | null
+  replyTo: string | null
+  causedBy: string | null
+  createdAt: string
+  status: MessageStatus
+  /** 已经领取（投递）过几次 */
+  attempts: number
+  availableAt: string
+  claimedUntil: string | null
+  lastError: string | null
+  /** 门铃已经重发几次、下一次什么时候重发（只对没人领取的 pending 消息有意义） */
+  ringCount: number
+  nextRingAt: string | null
+  /** 没人领取的话最晚保留到什么时候 */
+  expiresAt: string
+  deliveredAt: string | null
+  ackedAt: string | null
+  deadAt: string | null
+  answeredAt: string | null
+  /** 熔断用：两个 bot 的配对键、工作项键 */
+  pairKey: string | null
+  wiKey: string | null
+  /** 发送方给的幂等键：同一个 (sender, idempotencyKey) 只会存一条 */
+  idempotencyKey: string | null
+}
+
+/** 新消息：存储分配 seq，其余由服务层填好。 */
+export type NewMessage = Omit<MessageRecord, 'seq'>
+
+/** 记忆日志（DS Bot 的 memory/journal.jsonl）的一行：每次记忆改动一行，带改动前后的整行文本。 */
+export interface JournalRow {
+  id: string
+  time: string
+  op: 'add' | 'replace' | 'remove' | 'move'
+  /** bot:<DS Bot 里的 bot id>；团队（team）和群（group:）的记忆不同步，因为那是和别人共享的。 */
+  scope: string
+  file?: string
+  before?: string
+  after?: string
+  [key: string]: unknown
+}
+
+export interface BreakerRow {
+  pairKey: string
+  workItem: string
+  openedAt: string
+}
+
+/** 设备码登录请求：插件发起（start），管理员在命令行批准或拒绝，插件轮询（token）领走令牌。 */
+export type DeviceStatus = 'pending' | 'approved' | 'denied'
+
+export interface DeviceRequestRow {
+  id: string
+  /** 设备码只存哈希（设备码是插件轮询用的长随机串，母体不留明文）。 */
+  deviceCodeHash: string
+  /** 给人看的短码（形如 ABCD-1234），只用来让管理员找到这条请求，领不到令牌。 */
+  userCode: string
+  clientName: string | null
+  clientVersion: string | null
+  localBotId: string
+  displayName: string
+  description: string | null
+  wantBotId: string | null
+  /** 发起请求的网络地址，只用于审计和限速。 */
+  remote: string | null
+  createdAt: string
+  /** 批准前：请求过期时间；批准后：设备领令牌的最后期限（至少还有 2 分钟）。 */
+  expiresAt: string
+  status: DeviceStatus
+  decidedBy: string | null
+  decidedAt: string | null
+  botId: string | null
+  /** 批准后、设备领走之前，令牌明文暂存在这里；领走、过期、被拒绝都会清掉（见 DeviceLogin）。 */
+  tokenPending: string | null
+  deliveredAt: string | null
+}
+
+/** 团队记忆：先有「提议」，生效后才进入按 seq 递增的「条目」日志。space 现在只有 team，字段留给以后的角色记忆。 */
+export const MEMORY_OPS = ['add', 'replace', 'remove'] as const
+export type MemoryOp = (typeof MEMORY_OPS)[number]
+export type ProposalStatus = 'pending' | 'applied' | 'rejected'
+
+export interface TeamProposalRow {
+  id: string
+  space: string
+  op: MemoryOp
+  /** replace / remove 要改的条目编号；add 在生效时才分配（待审批时为 null）。 */
+  key: string | null
+  topic: string | null
+  /** 被规则拒绝的（像密钥、太长）不存正文。 */
+  text: string | null
+  /** 谁写的：person:<id> 或 bot:<id>。bot 一律由令牌决定，person 是插件声明的。 */
+  by: string
+  sourceKind: 'person' | 'bot'
+  /** 通过哪个 bot 的令牌提交的。 */
+  via: string
+  localRef: string | null
+  idempotencyKey: string | null
+  requestHash: string | null
+  status: ProposalStatus
+  reason: string | null
+  createdAt: string
+  decidedBy: string | null
+  decidedAt: string | null
+  seq: number | null
+}
+
+export interface TeamEntry {
+  seq: number
+  space: string
+  op: MemoryOp
+  key: string
+  topic: string
+  text: string
+  by: string
+  approvedBy: string
+  proposalId: string
+  via: string
+  at: string
+}
+
+/** 管理员（管理后台的登录身份）。令牌只存哈希，和 bot 令牌分开存。 */
+export interface AdminRow {
+  name: string
+  createdAt: string
+  revokedAt: string | null
+}
+
+/** 服务身份（例如审核服务）：和 bot 令牌分开发放，只能写 types 里列出的产物类型。 */
+export interface ServiceRow {
+  name: string
+  types: string[]
+  createdAt: string
+  revokedAt: string | null
+}
+
+/** 紧急停止：global 全部 bot 之间的消息、owner 某个人名下全部 bot、bot 某一个。target 在 global 时是空串。 */
+export type KillScope = 'global' | 'owner' | 'bot'
+export interface KillRow {
+  scope: KillScope
+  target: string
+  reason: string
+  by: string
+  at: string
+}
+
+/** 插件上报的健康（POST /v1/health）。 */
+export interface HealthReport {
+  plugin: string | null
+  dsh: string | null
+  dsBot: string | null
+  binding: 'bound' | 'unbound' | 'error'
+  wakeups1h: number
+  failures1h: number
+  usage?: Record<string, number>
+}
+export interface HealthRow extends HealthReport {
+  botId: string
+  reportedAt: string
+}
+
+/** 管理后台查消息的筛选。 */
+export interface MessageSearch {
+  bot?: string
+  workItem?: string
+  kind?: string
+  status?: string
+  since?: string
+  /** 只要 seq 比它小的（翻页） */
+  before?: number
+  /** 和 bot 对话的另一方（bot id）：bot 和 peer 之间的消息（两个方向）。 */
+  peer?: string
+  /** 默认从新到旧；asc = 从旧到新（对话视图按时间顺序看）。 */
+  order?: 'asc' | 'desc'
+  limit: number
+}
+
+/** 一个 bot 的推送通道连上 / 断开（租约心跳的历史）。 */
+export interface PresenceRow {
+  botId: string
+  instance: string
+  event: 'connect' | 'disconnect'
+  at: string
+  /** 断开的原因：closed（对方关了）、revoked（令牌吊销 / 停用）、mothership-restart（母体重启时补记）等。 */
+  reason: string | null
+}

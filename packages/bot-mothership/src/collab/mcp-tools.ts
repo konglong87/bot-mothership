@@ -1,0 +1,148 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { z } from 'zod'
+import { listArtifacts, readArtifact } from './collab.ts'
+import type { Collab } from './collab.ts'
+import { ArtifactFormatSchema, ArtifactStatusSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, RefSchema, TriggerSchema, formatRef, parseRef } from './types.ts'
+import type { Ctx } from './types.ts'
+
+/** 这些工具是给 bot 用的。artifact_confirm（确认）和合并命令不在这里：它们只在命令行里，由人执行。 */
+export const BOT_TOOL_NAMES = ['artifact_put', 'artifact_get', 'artifact_list', 'handoff_create', 'handoff_transition', 'handoff_get', 'route_next'] as const
+
+const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] })
+
+const failure = (error: unknown) => {
+  const e =
+    error instanceof CollabError
+      ? { code: error.code, message: error.message }
+      : error instanceof z.ZodError
+        ? { code: 'BAD_INPUT', message: error.message }
+        : { code: 'INTERNAL', message: (error as Error).message }
+  return { isError: true as const, content: [{ type: 'text' as const, text: JSON.stringify(e, null, 2) }] }
+}
+
+export interface ToolKitOptions {
+  /** 返回 false 的工具根本不注册（tools/list 里没有，调用是 Tool not found）。服务端强制，不是提示词。 */
+  allow?: (toolName: string) => boolean
+  /** 客户端自报的名字和版本。无状态模式下拿不到 initialize 里的，由调用方补上，审计才有 client 字段。 */
+  client?: { name: string; version?: string }
+}
+
+export type ToolFn = <S extends z.ZodRawShape>(name: string, description: string, shape: S, run: (args: z.infer<z.ZodObject<S>>, ctx: Ctx) => Promise<unknown>) => void
+
+/** 给一个 MCP 服务装上「以 actorId 的身份调用、出错统一成 {code, message}、可按名字收窄」的工具注册函数。母体的邮箱、名录工具也用它。 */
+export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions = {}): { tool: ToolFn; ctx: () => Ctx } {
+  /** 每次调用现取客户端自报的名字（initialize 之后才有），写进审计。 */
+  const ctx = (): Ctx => {
+    const client = opts.client ?? server.server.getClientVersion()
+    return { actor: { kind: 'bot', id: actorId }, ...(client ? { client: { name: client.name, ...(client.version ? { version: client.version } : {}) } } : {}) }
+  }
+  const tool: ToolFn = (name, description, shape, run) => {
+    if (opts.allow && !opts.allow(name)) return
+    server.registerTool(name, { description, inputSchema: shape }, (async (args: unknown) => {
+      try {
+        return text(await run(args as never, ctx()))
+      } catch (error) {
+        return failure(error)
+      }
+    }) as never)
+  }
+  return { tool, ctx }
+}
+
+/** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
+export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
+  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' })
+  const { tool } = toolKit(server, actorId, opts)
+
+  tool(
+    'artifact_put',
+    '写一个新的产物版本（只增不改，状态一定是 draft，确认只能由人在命令行里做）。content 是正文；review 必须是 {mr, sourceSha, verdict, findings, summary} 的 JSON；mr 必须带 ref。',
+    {
+      project: z.string().describe('项目名'),
+      workItem: z.string().describe('工作项编号，例如 REQ-P001'),
+      type: ArtifactTypeSchema.exclude(['merge']).describe('requirement | design | plan | mr | review（merge 只由合并命令产出）'),
+      content: z.string().describe('产物正文'),
+      format: ArtifactFormatSchema.optional().describe('md（默认）或 json；review 固定是 json'),
+      round: z.number().int().min(1).optional().describe('轮次；不填 = 当前最大轮次。审核退回修改后，新一轮请填交接里的 round'),
+      parentVersion: z.number().int().min(1).optional().describe('基于哪个版本；不填 = 上一个版本'),
+      ref: MrRefSchema.optional().describe('仅 mr 用：{repo, mrId, sourceSha}')
+    },
+    async (a, cx) => {
+      const m = await c.store.put(cx, a)
+      return { ref: formatRef(m.workItem, m.type, m.version), manifest: m }
+    }
+  )
+
+  tool(
+    'artifact_get',
+    '读一个产物。给 ref（如 REQ-P001/requirement@v2）读指定版本；或给 workItem + type，用 which 取最新版本（latest）或最新已确认版本（latest_confirmed，默认）。草稿只有作者和被交接授权的 bot 能读。',
+    {
+      ref: RefSchema.optional(),
+      workItem: z.string().optional(),
+      type: ArtifactTypeSchema.optional(),
+      which: z.enum(['latest', 'latest_confirmed']).optional(),
+      project: z.string().optional()
+    },
+    async (a, cx) => {
+      if (a.ref) {
+        const r = parseRef(a.ref)
+        return readArtifact(c, cx, r.workItem, r.type, { version: r.version }, a.project)
+      }
+      if (!a.workItem || !a.type) throw new CollabError('BAD_INPUT', '要么给 ref，要么给 workItem + type')
+      return readArtifact(c, cx, a.workItem, a.type, a.which === 'latest' ? { latest: true } : { latestConfirmed: true }, a.project)
+    }
+  )
+
+  tool(
+    'artifact_list',
+    '列产物（只返回 manifest，不含正文；你读不了的草稿不会出现）。',
+    {
+      project: z.string().optional(),
+      workItem: z.string().optional(),
+      type: ArtifactTypeSchema.optional(),
+      status: ArtifactStatusSchema.optional(),
+      round: z.number().int().min(1).optional()
+    },
+    async (a, cx) => ({ artifacts: (await listArtifacts(c, cx, a)).map(m => ({ ref: formatRef(m.workItem, m.type, m.version), ...m })) })
+  )
+
+  tool(
+    'handoff_create',
+    '创建交接。只带产物引用，不带正文。trigger=template：给 source（触发规则表的产物引用），由规则表决定交给谁；trigger=instant：给 to（直接指派给某个 bot 或人）和 artifactRefs；scheduled 还没实现。',
+    {
+      workItem: z.string(),
+      project: z.string().optional(),
+      trigger: TriggerSchema,
+      source: RefSchema.optional(),
+      to: z.object({ kind: z.enum(['bot', 'person']), id: z.string() }).optional(),
+      artifactRefs: z.array(RefSchema).optional()
+    },
+    async (a, cx) => c.handoffs.create(cx, a)
+  )
+
+  tool(
+    'handoff_transition',
+    '推进交接状态：new → routed → in_progress → needs_review → in_review → done；另有 blocked / failed / cancelled。from blocked/failed 转 routed 表示改派（同角色换一个 bot，没有就转人）。提交审核（needs_review）必须带 artifactRefs。reason 简短，不要写正文。',
+    { handoffId: z.string(), to: HandoffStateSchema, reason: z.string().min(1).max(200), artifactRefs: z.array(RefSchema).optional() },
+    async (a, cx) => c.handoffs.transition(cx, a.handoffId, a.to, a.reason, a.artifactRefs ?? [])
+  )
+
+  tool(
+    'handoff_get',
+    '读交接。给 handoffId 读一个（含完整转换历史和路由理由）；不给就按条件列出（assignee 填自己的 bot id 可以找到派给自己的活）。',
+    { handoffId: z.string().optional(), workItem: z.string().optional(), state: HandoffStateSchema.optional(), assignee: z.string().optional(), active: z.boolean().optional() },
+    async a => {
+      if (a.handoffId) return c.handoffs.get(a.handoffId)
+      return { handoffs: await c.handoffs.list({ ...(a.workItem ? { workItem: a.workItem } : {}), ...(a.state ? { state: a.state } : {}), ...(a.assignee ? { assignee: a.assignee } : {}), ...(a.active !== undefined ? { active: a.active } : {}) }) }
+    }
+  )
+
+  tool(
+    'route_next',
+    '问规则表：某个产物之后该交给谁。返回决策和理由（并写进审计），不创建交接；要创建请用 handoff_create(trigger=template)。',
+    { source: RefSchema.describe('触发的产物引用，例如 REQ-P001/requirement@v2') },
+    async (a, cx) => (await c.handoffs.decide(cx, a.source, 'template')).decision
+  )
+
+  return server
+}

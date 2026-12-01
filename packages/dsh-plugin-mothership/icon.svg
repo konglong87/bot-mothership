@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Mothership connector">
+  <circle cx="32" cy="32" r="30" fill="#1f2937"/>
+  <ellipse cx="32" cy="30" rx="20" ry="7" fill="#e5e7eb"/>
+  <path d="M22 30c0-7 4-12 10-12s10 5 10 12z" fill="#60a5fa"/>
+  <g stroke="#e5e7eb" stroke-width="2.4" stroke-linecap="round"><path d="M18 44l-5 8M32 46v8M46 44l5 8"/></g>
+  <g fill="#fbbf24"><circle cx="13" cy="53" r="2.4"/><circle cx="32" cy="55" r="2.4"/><circle cx="51" cy="53" r="2.4"/></g>
+</svg>

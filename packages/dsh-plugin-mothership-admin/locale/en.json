@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Mothership Admin",
+    "description": "Adds a sidebar entry that opens the configured bot-mothership admin page in a new window, or embedded in the panel."
+  }
+}

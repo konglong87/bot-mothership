@@ -1,0 +1,303 @@
+import { mkdir, readdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import type { ArtifactStore } from './artifacts.ts'
+import type { AuditLog } from './audit.ts'
+import type { CollabConfig } from './config.ts'
+import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
+import { parseReview, pickAssignee, route, sameMr } from './router.ts'
+import { assertTransition, isReassign } from './state-machine.ts'
+import { CollabError, HANDOFF_STATES, HUMAN_DECIDED_TYPES, HandoffSchema, ROLES, TERMINAL_STATES, parseRef } from './types.ts'
+import type { Assignee, Ctx, Handoff, HandoffState, RouteDecision, Trigger } from './types.ts'
+
+export interface CreateInput {
+  workItem: string
+  project?: string
+  trigger: Trigger
+  /** 模板触发：哪个产物触发了规则表。 */
+  source?: string
+  /** 即时触发：直接指派给谁。 */
+  to?: { kind: 'bot' | 'person'; id: string }
+  /** 随交接给下游的产物引用（只有引用，没有正文）。模板触发时 source 自动算一个。 */
+  artifactRefs?: string[]
+}
+
+export interface HandoffFilter {
+  workItem?: string
+  project?: string
+  state?: HandoffState
+  assignee?: string
+  active?: boolean
+}
+
+const ID_RE = /^HO-(.+)-([1-9][0-9]*)$/
+
+export class HandoffService {
+  private readonly store: ArtifactStore
+  private readonly audit: AuditLog
+  private readonly config: CollabConfig
+  private readonly now: () => Date
+
+  constructor(store: ArtifactStore, audit: AuditLog, config: CollabConfig, now: () => Date = () => new Date()) {
+    this.store = store
+    this.audit = audit
+    this.config = config
+    this.now = now
+  }
+
+  private dir(project: string, workItem: string): string {
+    return join(this.store.workItemDir(project, workItem), 'handoffs')
+  }
+
+  /** 这个 bot 在哪个角色的名单里（即时指派时用来校验，并补上 role）。 */
+  private roleOfBot(botId: string): Assignee['role'] {
+    return ROLES.find(role => this.config.bots[role].includes(botId))
+  }
+
+  async create(ctx: Ctx, input: CreateInput): Promise<Handoff> {
+    if (input.trigger === 'scheduled') throw new CollabError('NOT_IMPLEMENTED', '定时触发只留了接口，试点里还没有实现')
+    const project = await this.store.requireProject(input.workItem, input.project)
+    const now = this.now()
+
+    let decision: RouteDecision
+    let mr: string | undefined
+    const refs: string[] = []
+
+    if (input.trigger === 'template') {
+      if (!input.source) throw new CollabError('BAD_INPUT', '模板触发需要 source（触发规则表的产物引用）')
+      if (input.to) throw new CollabError('BAD_INPUT', '模板触发由规则表决定交给谁，不能同时指定 to')
+      const decided = await this.decide(ctx, input.source, 'template', input.workItem)
+      decision = decided.decision
+      mr = decided.mr
+      refs.push(input.source)
+      if (!decision.target) throw new CollabError('NOT_ROUTABLE', decision.reason)
+    } else {
+      if (!input.to) throw new CollabError('BAD_INPUT', '即时触发需要 to（指派给谁）')
+      const role = input.to.kind === 'bot' ? this.roleOfBot(input.to.id) : undefined
+      if (input.to.kind === 'bot' && !role) throw new CollabError('UNKNOWN_BOT', `${input.to.id} 不在任何角色的 bot 名单里`)
+      const round = await this.store.currentRound(project, input.workItem)
+      decision = {
+        id: `RD-instant-${now.getTime().toString(36)}`,
+        at: now.toISOString(),
+        trigger: 'instant',
+        workItem: input.workItem,
+        ruleId: 'instant',
+        target: { kind: input.to.kind, id: input.to.id, ...(role ? { role } : {}) },
+        round,
+        reason: `${ctx.actor.kind}:${ctx.actor.id} 直接指派给 ${input.to.kind}:${input.to.id}`
+      }
+      await this.audit.append('route.decision', ctx, { decision })
+    }
+
+    refs.push(...(input.artifactRefs ?? []))
+    const artifactRefs = [...new Set(refs)]
+    if (artifactRefs.length === 0) throw new CollabError('NO_REFS', '交接必须带至少一个产物引用（交接只传引用，不传正文）')
+    const target = decision.target!
+    await this.checkRefs(input.workItem, artifactRefs, target.kind === 'bot')
+
+    const handoff = await withLock(join(this.dir(project, input.workItem), '.lock'), async () => {
+      const existing = await this.listIn(project, input.workItem)
+      if (input.trigger === 'template') {
+        const dup = existing.find(h => !TERMINAL_STATES.includes(h.state) && h.assignee.id === target.id && h.routing[0]?.source === input.source)
+        if (dup) throw new CollabError('DUPLICATE_HANDOFF', `${input.source} 已经有一个进行中的交接 ${dup.id}（${dup.state}）派给 ${target.id}`)
+      }
+      const n = existing.reduce((max, h) => Math.max(max, Number(ID_RE.exec(h.id)?.[2] ?? 0)), 0) + 1
+      const at = now.toISOString()
+      const h: Handoff = {
+        id: `HO-${input.workItem}-${n}`,
+        project,
+        workItem: input.workItem,
+        trigger: input.trigger,
+        createdAt: at,
+        createdBy: ctx.actor,
+        assignee: target,
+        round: decision.round,
+        ...(mr ? { mr } : {}),
+        artifactRefs,
+        state: 'routed',
+        history: [
+          { from: null, to: 'new', by: ctx.actor, reason: input.trigger === 'template' ? `规则表触发：${input.source}` : '即时指派', at, artifactRefs },
+          { from: 'new', to: 'routed', by: { kind: 'bot', id: 'router' }, reason: decision.reason.slice(0, 200), at, artifactRefs: [] }
+        ],
+        routing: [decision],
+        updatedAt: at
+      }
+      await this.write(h)
+      return h
+    })
+    await this.audit.append('handoff.create', ctx, { handoffId: handoff.id, trigger: handoff.trigger, assignee: handoff.assignee, round: handoff.round, artifactRefs })
+    await this.audit.append('handoff.transition', ctx, { handoffId: handoff.id, from: 'new', to: 'routed', by: { kind: 'bot', id: 'router' }, reason: decision.reason, artifactRefs: [] })
+    return handoff
+  }
+
+  /** 只算路由决策（并写进审计），不创建交接。 */
+  async decide(ctx: Ctx, sourceRef: string, trigger: Trigger, workItem?: string): Promise<{ decision: RouteDecision; mr?: string }> {
+    const ref = parseRef(sourceRef)
+    if (workItem && ref.workItem !== workItem) throw new CollabError('WORK_ITEM_MISMATCH', `${sourceRef} 不属于工作项 ${workItem}`)
+    const source = await this.store.findByRef(sourceRef)
+    let review: { verdict: 'pass' | 'changes' | 'human'; mr: string } | undefined
+    let reviewRounds: number | undefined
+    let mr: string | undefined
+    if (source.type === 'review') {
+      review = parseReview(await this.store.content(source))
+      mr = review.mr
+      const reviews = (await this.store.list({ project: source.project, workItem: source.workItem, type: 'review' })).filter(m => m.version <= source.version)
+      let rounds = 0
+      for (const m of reviews) if (sameMr(parseReview(await this.store.content(m)).mr, review.mr)) rounds += 1
+      reviewRounds = rounds
+    } else if (source.type === 'mr') {
+      mr = source.ref?.mrId
+    }
+    const decision = route(this.config, { trigger, source, sourceRef, ...(review ? { review } : {}), ...(reviewRounds ? { reviewRounds } : {}) }, this.now())
+    await this.audit.append('route.decision', ctx, { decision })
+    return { decision, ...(mr ? { mr } : {}) }
+  }
+
+  async get(id: string): Promise<Handoff> {
+    const m = ID_RE.exec(id)
+    if (!m) throw new CollabError('BAD_ID', `交接编号格式应为 HO-<工作项>-<序号>，收到：${id}`)
+    const project = await this.store.requireProject(m[1]!)
+    const h = await readJson<unknown>(join(this.dir(project, m[1]!), `${id}.json`))
+    if (!h) throw new CollabError('HANDOFF_NOT_FOUND', `找不到交接：${id}`)
+    return HandoffSchema.parse(h)
+  }
+
+  async list(filter: HandoffFilter = {}): Promise<Handoff[]> {
+    const manifests = await this.store.list({ ...(filter.workItem ? { workItem: filter.workItem } : {}), ...(filter.project ? { project: filter.project } : {}) })
+    const keys = new Map<string, { project: string; workItem: string }>()
+    for (const m of manifests) keys.set(`${m.project}/${m.workItem}`, { project: m.project, workItem: m.workItem })
+    const out: Handoff[] = []
+    for (const { project, workItem } of keys.values()) out.push(...(await this.listIn(project, workItem)))
+    return out.filter(h => {
+      if (filter.state && h.state !== filter.state) return false
+      if (filter.assignee && h.assignee.id !== filter.assignee) return false
+      if (filter.active !== undefined && TERMINAL_STATES.includes(h.state) === filter.active) return false
+      return true
+    })
+  }
+
+  async transition(ctx: Ctx, id: string, to: HandoffState, reason: string, artifactRefs: string[] = []): Promise<Handoff> {
+    if (!HANDOFF_STATES.includes(to)) throw new CollabError('BAD_STATE', `未知状态：${to}`)
+    if (!reason.trim() || reason.length > 200) throw new CollabError('BAD_REASON', '理由必填，且不超过 200 字（交接只传引用，不传正文）')
+    const current = await this.get(id)
+    const deny = async (code: string, message: string): Promise<never> => {
+      await this.audit.append('handoff.denied', ctx, { handoffId: id, from: current.state, to, reason: message })
+      throw new CollabError(code, message)
+    }
+
+    try {
+      assertTransition(current.state, to)
+    } catch (error) {
+      return deny((error as CollabError).code, (error as Error).message)
+    }
+    const denial = this.authorize(ctx, current, to)
+    if (denial) return deny('NOT_ALLOWED', denial)
+    if (to === 'needs_review' && artifactRefs.length === 0) return deny('NO_REFS', '提交审核必须带上产出的产物引用')
+    try {
+      await this.checkRefs(current.workItem, artifactRefs, false)
+    } catch (error) {
+      return deny((error as CollabError).code, (error as Error).message)
+    }
+
+    let decision: RouteDecision | undefined
+    const updated = await withLock(join(this.dir(current.project, current.workItem), '.lock'), async () => {
+      const h = await this.get(id)
+      if (h.state !== current.state) throw new CollabError('STATE_CHANGED', `${id} 刚被别人改成了 ${h.state}，请重新读取后再试`)
+      const at = this.now().toISOString()
+      let assignee = h.assignee
+      const routing = [...h.routing]
+      if (isReassign(h.state, to)) {
+        const tried = [...new Set([h.assignee.id, ...h.routing.map(r => r.target?.id).filter((x): x is string => !!x)])]
+        const role = h.assignee.role
+        const picked = role
+          ? pickAssignee(this.config, role, h.workItem, tried)
+          : { assignee: { kind: 'person' as const, id: this.config.owners[h.workItem] ?? this.config.defaultPerson }, fellBack: true }
+        assignee = picked.assignee
+        decision = {
+          id: `RD-reassign-${Date.now().toString(36)}`,
+          at,
+          trigger: 'template',
+          workItem: h.workItem,
+          ruleId: picked.fellBack ? 'reassign-no-bot' : 'reassign',
+          target: assignee,
+          round: h.round,
+          reason: picked.fellBack ? `${h.assignee.id} 未能完成，同角色没有其他可派的 bot，转人工（${assignee.id}）` : `${h.assignee.id} 未能完成，改派给同角色的 ${assignee.id}`
+        }
+        routing.push(decision)
+      }
+      const next: Handoff = {
+        ...h,
+        assignee,
+        state: to,
+        routing,
+        updatedAt: at,
+        history: [...h.history, { from: h.state, to, by: ctx.actor, reason, at, artifactRefs }]
+      }
+      await this.write(next)
+      return next
+    })
+    if (decision) await this.audit.append('route.decision', ctx, { decision, handoffId: id })
+    await this.audit.append('handoff.transition', ctx, { handoffId: id, from: current.state, to, reason, artifactRefs, ...(decision ? { reassignedTo: decision.target } : {}) })
+    return updated
+  }
+
+  /** bot 只能推进派给自己的交接；审核环节必须由「别人」来做；人不受限。 */
+  private authorize(ctx: Ctx, h: Handoff, to: HandoffState): string | undefined {
+    if (ctx.actor.kind === 'person') return undefined
+    const id = ctx.actor.id
+    const isAssignee = h.assignee.kind === 'bot' && h.assignee.id === id
+    const isCreator = h.createdBy.kind === 'bot' && h.createdBy.id === id
+    const isReviewBot = this.config.bots.review.includes(id)
+    const reviewStage = h.state === 'needs_review' || h.state === 'in_review'
+    if ((h.state === 'needs_review' && to === 'in_review') || (h.state === 'in_review' && to === 'done')) {
+      if (isAssignee) return '不能审自己的工作：审核环节要由别的 bot 或人来做'
+      if (!isReviewBot) return `${id} 不是 review 角色的 bot，不能做审核环节的转换`
+      return undefined
+    }
+    if (reviewStage && (to === 'blocked' || to === 'failed')) return isAssignee || isReviewBot ? undefined : `${id} 不是这个交接的承办方或审核方`
+    if (to === 'cancelled' || isReassign(h.state, to)) return isAssignee || isCreator ? undefined : `${id} 不是这个交接的承办方或发起方`
+    if (h.state === 'new') return isCreator ? undefined : `${id} 不是这个交接的发起方`
+    return isAssignee ? undefined : `${id} 不是这个交接的承办方（当前派给 ${h.assignee.kind}:${h.assignee.id}）`
+  }
+
+  /** 引用都要存在、属于同一工作项；交给 bot 的 requirement / design / plan 必须已确认。 */
+  private async checkRefs(workItem: string, refs: readonly string[], forBot: boolean): Promise<void> {
+    for (const text of refs) {
+      const ref = parseRef(text)
+      if (ref.workItem !== workItem) throw new CollabError('WORK_ITEM_MISMATCH', `${text} 不属于工作项 ${workItem}`)
+      const m = await this.store.findByRef(text)
+      if (forBot && HUMAN_DECIDED_TYPES.includes(m.type) && m.status !== 'confirmed') {
+        throw new CollabError('NOT_CONFIRMED', `${text} 还没有被人确认（${m.status}），不能交给 bot`)
+      }
+    }
+  }
+
+  private async listIn(project: string, workItem: string): Promise<Handoff[]> {
+    const dir = this.dir(project, workItem)
+    let names: string[]
+    try {
+      names = (await readdir(dir)).filter(n => /^HO-.+\.json$/.test(n))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const out: Handoff[] = []
+    for (const name of names) out.push(HandoffSchema.parse(await readJson(join(dir, name))))
+    return out.sort((a, b) => Number(ID_RE.exec(a.id)?.[2]) - Number(ID_RE.exec(b.id)?.[2]))
+  }
+
+  /** 某个 bot 因交接而被授权读取的产物引用（它名下交接里出现过的引用）。 */
+  async grantedRefs(project: string, workItem: string, botId: string): Promise<Set<string>> {
+    const out = new Set<string>()
+    for (const h of await this.listIn(project, workItem)) {
+      if (h.assignee.id !== botId) continue
+      for (const r of h.artifactRefs) out.add(r)
+      for (const t of h.history) for (const r of t.artifactRefs) out.add(r)
+    }
+    return out
+  }
+
+  private async write(h: Handoff): Promise<void> {
+    await mkdir(this.dir(h.project, h.workItem), { recursive: true })
+    await writeFileAtomic(join(this.dir(h.project, h.workItem), `${h.id}.json`), `${JSON.stringify(h, null, 2)}\n`)
+  }
+}
