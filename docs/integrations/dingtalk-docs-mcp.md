@@ -9,7 +9,7 @@ bot 默认打不开钉钉文档链接（要登录、要权限）。给自己的 
    - DS Bot（DSH）的 MCP 客户端不支持 OAuth，所以用 API Key；Claude Code、Codex 可以用 **OAuth2.0** 那一栏的地址。
 3. 在 DS Bot 里给你的 bot 添加能力：**MCP → Streamable HTTP**，地址和请求头照复制的 JSON 填。
    - **密钥不要明文写在配置里**：放进 DS Bot 的「密钥（Secrets）」，配置里用 `${DSH_SECRET_DINGTALK_DOCS}` 引用（地址或请求头里含密钥的部分都这样替换）。
-4. 对 bot 说「搜一下我能看的『1.16 技术方案』」，能返回结果就成功了。
+4. 对 bot 说「搜一下我能看的『项目计划』」，能返回结果就成功了。
 
 ## 注意
 
