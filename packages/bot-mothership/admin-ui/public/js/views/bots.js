@@ -157,7 +157,7 @@ export default {
           { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
           { label: '状态', render: b => statusCell(ctx, b) },
           { label: '租约', render: b => leaseCell(ctx, b) },
-          { label: '令牌', render: b => tokenCell(ctx, b.expiresAt) },
+          { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },
           { label: '健康', render: b => healthCell(ctx, b) },
           { label: '操作', render: actions }
         ],

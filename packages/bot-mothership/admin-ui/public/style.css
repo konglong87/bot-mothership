@@ -1002,3 +1002,7 @@ table.daily meter {
 .card.unread {
   border-left: 4px solid var(--warn);
 }
+
+.composer .field.inline select {
+  width: auto;
+}
