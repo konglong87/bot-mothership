@@ -159,7 +159,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
-      'messages：增（seq 递增）、查、局部更新、引用列表往返；幂等键唯一（只对非空键），不同发送方互不影响',
+      'messages：增（seq 递增）、查、局部更新、引用列表往返；幂等键在（发件人，收件人）内唯一（只对非空键），不同发送方、不同收件人互不影响',
       withStore(async s => {
         const a = await s.messages.insert(msg({ refs: ['REQ-1/mr@v1'], idempotencyKey: 'k1' }))
         const b = await s.messages.insert(msg({ idempotencyKey: null }))
@@ -168,10 +168,12 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect(c.seq).toBeGreaterThan(b.seq)
         expect(await s.messages.get(a.id)).toEqual(a)
         expect((await s.messages.get(a.id))?.refs).toEqual(['REQ-1/mr@v1'])
-        expect((await s.messages.findByIdempotencyKey('bot:a', 'k1'))?.id).toBe(a.id)
-        expect(await s.messages.findByIdempotencyKey('bot:x', 'k1')).toBeUndefined()
+        expect((await s.messages.findByIdempotencyKey(a.sender, a.toSpec, 'k1'))?.id).toBe(a.id)
+        expect(await s.messages.findByIdempotencyKey('bot:x', a.toSpec, 'k1')).toBeUndefined()
+        expect(await s.messages.findByIdempotencyKey(a.sender, 'person:别人', 'k1')).toBeUndefined() // 同一个键、不同收件人 = 另一条
         await expect(s.messages.insert(msg({ idempotencyKey: 'k1' }))).rejects.toBeInstanceOf(StoreConflictError)
         await s.messages.insert(msg({ sender: 'bot:x', idempotencyKey: 'k1' }))
+        await s.messages.insert(msg({ toSpec: 'person:别人', recipient: 'person:别人', idempotencyKey: 'k1' }))
         await s.messages.update(a.id, { status: 'claimed', attempts: 2, claimedUntil: at(60_000), refs: ['REQ-1/mr@v2'], lastError: '超时' })
         expect(await s.messages.get(a.id)).toMatchObject({ status: 'claimed', attempts: 2, claimedUntil: at(60_000), refs: ['REQ-1/mr@v2'], lastError: '超时', body: '你好' })
         await s.messages.update(a.id, {}) // 空补丁不报错

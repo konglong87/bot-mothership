@@ -58,4 +58,31 @@ describe('SQLite 实现自己的事', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+  it('第 5 版库升级（幂等键范围收窄）：旧消息、seq 和键原样保留，同一个键发给另一个人不再冲突', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-test-'))
+    try {
+      const path = join(dir, 'v5.db')
+      const { DatabaseSync } = await import('node:sqlite')
+      const old = new DatabaseSync(path)
+      for (const m of MIGRATIONS.filter(x => x.version <= 5)) old.exec(m.sql)
+      old.exec('PRAGMA user_version = 5')
+      const row = (id: string, to: string) =>
+        old
+          .prepare("INSERT INTO messages (id, sender, recipient, to_spec, kind, refs, body, hop, created_at, status, available_at, expires_at, idempotency_key) VALUES (?, 'bot:a', ?, ?, 'notify', '[]', 'hi', 1, '2026-12-01T00:00:00.000Z', 'pending', '2026-12-01T00:00:00.000Z', '2026-12-08T00:00:00.000Z', 'k1')")
+          .run(id, to, to)
+      row('MSG-old', 'person:lilei')
+      old.close()
+
+      const store = new SqliteStore(path)
+      const kept = await store.messages.findByIdempotencyKey('bot:a', 'person:lilei', 'k1')
+      expect(kept).toMatchObject({ id: 'MSG-old', seq: 1 })
+      expect(await store.messages.findByIdempotencyKey('bot:a', 'person:wangwu', 'k1')).toBeUndefined()
+      const created = await store.messages.insert({ ...kept!, id: 'MSG-new', toSpec: 'person:wangwu', recipient: 'person:wangwu' } as never)
+      expect(created.seq).toBe(2)
+      await expect(store.messages.insert({ ...kept!, id: 'MSG-dup' } as never)).rejects.toThrow()
+      await store.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

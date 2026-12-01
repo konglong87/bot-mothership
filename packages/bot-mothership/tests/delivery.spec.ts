@@ -169,6 +169,27 @@ describe('同一条消息不处理两次：幂等', () => {
     expect((await b['dev-a']!.call('notify', { to: 'dev-b', body: 'x', idempotencyKey: '含 空格' })).data.code).toBe('BAD_INPUT')
   })
 
+  it('同一个键发给两个不同的人是两条消息（各自重试仍然去重）；不带键时母体自动生成，连发两条相同内容也是两条', async () => {
+    const rig = await startRig()
+    const b = await bots(rig, [['dev-a', 'dev'], ['dev-b', 'dev']])
+    const one = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '通知', idempotencyKey: 'same' })
+    const two = await b['dev-a']!.call('notify', { to: 'person:wangwu', body: '通知', idempotencyKey: 'same' })
+    expect(two.isError).toBe(false)
+    expect(two.data.duplicate).toBeUndefined()
+    expect(two.data.id).not.toBe(one.data.id)
+    expect((await b['dev-a']!.call('notify', { to: 'person:wangwu', body: '通知', idempotencyKey: 'same' })).data).toMatchObject({ id: two.data.id, duplicate: true })
+    expect((await b['dev-a']!.call('notify', { to: 'person:lilei', body: '通知', idempotencyKey: 'same' })).data).toMatchObject({ id: one.data.id, duplicate: true })
+    expect(await rig.m.mailbox.personInbox('lilei')).toHaveLength(1)
+    expect(await rig.m.mailbox.personInbox('wangwu')).toHaveLength(1)
+    // 没带键：每条都带一个母体生成的键，不会互相当成重复
+    const x = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '一样' })
+    const y = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '一样' })
+    expect(y.data.id).not.toBe(x.data.id)
+    expect(y.data.duplicate).toBeUndefined()
+    expect((await rig.m.store.messages.get(x.data.id))?.idempotencyKey).toMatch(/^auto-/)
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'message.send' && 'idempotencyKey' in e && String(e.idempotencyKey).startsWith('auto-'))).toHaveLength(0)
+  })
+
   it('answer 也能带幂等键；调度器给交接发的消息同一个交接同一个状态只发一次', async () => {
     const rig = await startRig()
     const b = await bots(rig, [['dev-a', 'dev'], ['rev-1', 'review', 'hosted']])

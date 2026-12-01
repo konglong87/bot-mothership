@@ -215,6 +215,53 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         revoked_at TEXT
       );
     `
+  },
+  {
+    // 幂等键的范围从 (发件人, 键) 收窄到 (发件人, 收件人, 键)：同一个键发给两个人是两条消息。SQLite 改不了唯一约束，只能重建表。
+    version: 6,
+    sql: `
+      CREATE TABLE messages_v6 (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        sender TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        to_spec TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        work_item TEXT,
+        refs TEXT NOT NULL,
+        body TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        deadline TEXT,
+        reply_to TEXT,
+        caused_by TEXT,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending','claimed','acked','dead','expired')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        available_at TEXT NOT NULL,
+        claimed_until TEXT,
+        last_error TEXT,
+        ring_count INTEGER NOT NULL DEFAULT 0,
+        next_ring_at TEXT,
+        expires_at TEXT NOT NULL,
+        delivered_at TEXT,
+        acked_at TEXT,
+        dead_at TEXT,
+        answered_at TEXT,
+        pair_key TEXT,
+        wi_key TEXT,
+        idempotency_key TEXT,
+        UNIQUE (sender, to_spec, idempotency_key)
+      );
+      INSERT INTO messages_v6 SELECT seq, id, sender, recipient, to_spec, kind, work_item, refs, body, hop, deadline, reply_to, caused_by, created_at, status, attempts, available_at, claimed_until,
+        last_error, ring_count, next_ring_at, expires_at, delivered_at, acked_at, dead_at, answered_at, pair_key, wi_key, idempotency_key FROM messages;
+      DROP TABLE messages;
+      ALTER TABLE messages_v6 RENAME TO messages;
+      CREATE INDEX idx_messages_inbox ON messages (recipient, status, available_at);
+      CREATE INDEX idx_messages_ring ON messages (status, next_ring_at);
+      CREATE INDEX idx_messages_retention ON messages (status, expires_at);
+      CREATE INDEX idx_messages_ask ON messages (kind, deadline);
+      CREATE INDEX idx_messages_pair ON messages (pair_key, wi_key);
+    `
   }
 ]
 
@@ -466,8 +513,8 @@ class SqliteMessages implements MessageRepo {
     return this.wrap(() => this.many('SELECT * FROM messages WHERE id = ?', id)[0])
   }
 
-  findByIdempotencyKey(sender: string, key: string): Promise<MessageRecord | undefined> {
-    return this.wrap(() => this.many('SELECT * FROM messages WHERE sender = ? AND idempotency_key = ?', sender, key)[0])
+  findByIdempotencyKey(sender: string, toSpec: string, key: string): Promise<MessageRecord | undefined> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE sender = ? AND to_spec = ? AND idempotency_key = ?', sender, toSpec, key)[0])
   }
 
   update(id: string, patch: Partial<Omit<MessageRecord, 'seq' | 'id'>>): Promise<void> {

@@ -95,7 +95,7 @@ export interface SendInput {
   /** answer：回答哪条 ask。 */
   replyTo?: string
   deadlineSeconds?: number
-  /** 幂等键：同一个发送方用同一个键重复发送（例如超时后重试），只会存一条，返回第一次的。 */
+  /** 幂等键：同一个发送方发给同一个收件人时用同一个键重复发送（例如超时后重试），只会存一条，返回第一次的；发给别人是另一条。不给就由母体自动生成（每条都不同，等于不去重）。 */
   idempotencyKey?: string
 }
 
@@ -218,6 +218,8 @@ export class Mailbox {
     }
     const from = fmtAddr(fromAddr)
 
+    const givenKey = input.idempotencyKey
+    if (givenKey === undefined) input = { ...input, idempotencyKey: `auto-${randomUUID()}` }
     const body = input.body.trim()
     if (!body) throw reject('BAD_INPUT', '消息正文不能为空')
     const chars = [...body].length
@@ -241,8 +243,10 @@ export class Mailbox {
 
     const deadlineSeconds = Math.min(input.deadlineSeconds ?? this.limits.defaultDeadlineSeconds, this.limits.maxDeadlineSeconds)
     const outcome = await this.store.transaction<SendOutcome>(async tx => {
+      // 幂等：按「发件人 + 收件人 + 键」判断。answer 的收件人是它回答的那条 ask 的发件人
       if (input.idempotencyKey) {
-        const earlier = await tx.messages.findByIdempotencyKey(from, input.idempotencyKey)
+        const toSpec = input.kind === 'answer' ? (await tx.messages.get(input.replyTo!))?.sender : input.to
+        const earlier = toSpec ? await tx.messages.findByIdempotencyKey(from, toSpec, input.idempotencyKey) : undefined
         if (earlier) return { kind: 'duplicate', message: earlier }
       }
       const after: After = []
@@ -327,7 +331,7 @@ export class Mailbox {
         })
       )
       if (parent) await tx.messages.update(parent.id, { answeredAt: created.toISOString() })
-      after.push(() => void this.audit.append('message.send', ctx, { id: record.id, from, to: record.recipient, toSpec, msgKind: input.kind, workItem, hop, refs, replyTo: input.replyTo, causedBy: input.causedBy, bodyChars: chars, bodySha: sha8(body), idempotencyKey: input.idempotencyKey }))
+      after.push(() => void this.audit.append('message.send', ctx, { id: record.id, from, to: record.recipient, toSpec, msgKind: input.kind, workItem, hop, refs, replyTo: input.replyTo, causedBy: input.causedBy, bodyChars: chars, bodySha: sha8(body), ...(givenKey ? { idempotencyKey: givenKey } : {}) }))
       return { kind: 'sent', message: record, after }
     })
 

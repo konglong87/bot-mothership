@@ -92,7 +92,7 @@ export interface MessageRecord {
   /** 熔断用：两个 bot 的配对键、工作项键 */
   pairKey: string | null
   wiKey: string | null
-  /** 发送方给的幂等键：同一个 (sender, idempotencyKey) 只会存一条 */
+  /** 发送方给的幂等键：同一个 (sender, toSpec, idempotencyKey) 只会存一条 */
   idempotencyKey: string | null
 }
 

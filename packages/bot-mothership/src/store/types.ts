@@ -52,10 +52,11 @@ export interface LeaseRepo {
 }
 
 export interface MessageRepo {
-  /** 新增，分配 seq；(sender, idempotencyKey) 重复 → StoreConflictError。 */
+  /** 新增，分配 seq；(sender, toSpec, idempotencyKey) 重复 → StoreConflictError。 */
   insert(message: NewMessage): Promise<MessageRecord>
   get(id: string): Promise<MessageRecord | undefined>
-  findByIdempotencyKey(sender: string, key: string): Promise<MessageRecord | undefined>
+  /** 幂等键按「发件人 + 收件人（发送时给的 to）+ 键」判断：同一个键发给不同的人是不同的消息。 */
+  findByIdempotencyKey(sender: string, toSpec: string, key: string): Promise<MessageRecord | undefined>
   /** 只改给出的字段。 */
   update(id: string, patch: Partial<Omit<MessageRecord, 'seq' | 'id'>>): Promise<void>
 
