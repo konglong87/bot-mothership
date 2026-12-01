@@ -72,10 +72,10 @@ describe('周知：发出', () => {
     const token = rig.tokens.get('li-dev')!
     const push = await openPush(rig, token, 'inst-1')
     await push.waitFor(1) // ready
-    await adm('POST', 'broadcasts', { title: '门铃', body: '这是正文', target: { bots: ['li-dev'] } })
+    await adm('POST', 'broadcasts', { title: '门铃', body: '这是正文', target: { bots: ['li-dev'] }, priority: 'important', requireAck: true })
     await push.waitFor(2)
     const bell = push.events.find(e => e.event === 'message')!
-    expect(bell.data).toMatchObject({ kind: 'broadcast', from: 'admin:boss' })
+    expect(bell.data).toMatchObject({ kind: 'broadcast', from: 'admin:boss', title: '门铃', priority: 'important', requireAck: true })
     expect(JSON.stringify(bell.data)).not.toContain('这是正文')
     push.close()
   })

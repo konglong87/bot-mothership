@@ -209,7 +209,11 @@ export class Mailbox {
 
   /** 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。 */
   ring(m: MessageRecord): void {
-    if (m.recipient.startsWith('bot:')) this.events.emit(`to:${m.recipient.slice(4)}`, toEnvelope(m))
+    if (!m.recipient.startsWith('bot:')) return
+    const to = `to:${m.recipient.slice(4)}`
+    if (!m.broadcastId) return void this.events.emit(to, toEnvelope(m))
+    // 周知：门铃里多带标题、重要程度、要不要确认（不带正文）
+    void this.envelopes([m]).then(([e]) => this.events.emit(to, e!), () => this.events.emit(to, toEnvelope(m)))
   }
 
   private runAfter(after: After): void {
@@ -412,7 +416,7 @@ export class Mailbox {
 
   /** 现在有没有可领取的（不改状态）：推送通道连上时补推门铃、长轮询判断用。 */
   async claimable(botId: string): Promise<Envelope[]> {
-    return (await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50)).map(toEnvelope)
+    return this.envelopes(await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50))
   }
 
   /** 确认处理完。幂等：重复确认返回 alreadyAcked；只能确认发给自己的，别人的 id 一律当不存在。 */

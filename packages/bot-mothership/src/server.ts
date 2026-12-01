@@ -260,9 +260,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     pushConns.set(bot.id, { instance, res })
     // 推送只是「门铃」：不带正文，bot 收到后用 inbox_pull 读（读取才会写投递审计、才受 hop/信任等级约束）
     let paused = await pausedOf(store.admin, bot)
-    const send = (e: { id: string; kind: string; from: string; workItem?: string; hop: number; createdAt: string }) => {
+    const send = (e: { id: string; kind: string; from: string; workItem?: string; hop: number; createdAt: string; title?: string; priority?: string; requireAck?: boolean }) => {
       if (paused) return
-      res.write(`id: ${e.id}\nevent: message\ndata: ${JSON.stringify({ id: e.id, kind: e.kind, from: e.from, workItem: e.workItem, hop: e.hop, createdAt: e.createdAt })}\n\n`)
+      // 周知（kind = broadcast）多带 title / priority / requireAck；正文仍然只能 inbox_pull 读
+      const extra = e.kind === 'broadcast' ? { title: e.title, priority: e.priority, requireAck: e.requireAck } : {}
+      res.write(`id: ${e.id}\nevent: message\ndata: ${JSON.stringify({ id: e.id, kind: e.kind, from: e.from, workItem: e.workItem, hop: e.hop, createdAt: e.createdAt, ...extra })}\n\n`)
     }
     res.write(`event: ready\ndata: ${JSON.stringify({ bot: bot.id, instance, serverTime: now().toISOString() })}\n\n`)
     // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母体重启后也是）

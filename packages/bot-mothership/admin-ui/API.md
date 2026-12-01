@@ -87,7 +87,7 @@
 
 ## 周知（管理员广播）
 
-管理员对全部 bot / 某些角色 / 某些主人 / 指定 bot 发一条消息。投递走邮箱：消息种类 `broadcast`，发件人 `admin:<管理员名>`，**不计跳数（hop 0）、不进来回熔断**；被紧急停止的 bot 这次不发（记成「跳过」）；门铃照常推（`event: message`，`data.kind = "broadcast"`）。bot 用 `inbox_pull` 读，信封里带 `title`、`priority`、`requireAck`；`inbox_ack` = 已读。
+管理员对全部 bot / 某些角色 / 某些主人 / 指定 bot 发一条消息。投递走邮箱：消息种类 `broadcast`，发件人 `admin:<管理员名>`，**不计跳数（hop 0）、不进来回熔断**；被紧急停止的 bot 这次不发（记成「跳过」）；门铃照常推（`event: message`，`data.kind = "broadcast"`，另带 `title`、`priority`、`requireAck`；**不带正文**，正文用 `inbox_pull` 读）。bot 用 `inbox_pull` 读，信封里带 `title`、`priority`、`requireAck`；`inbox_ack` = 已读。
 
 `POST /admin/v1/broadcasts`
 
