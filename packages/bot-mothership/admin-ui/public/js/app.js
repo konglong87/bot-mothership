@@ -1,6 +1,7 @@
 /** 管理后台的外壳：登录、顶栏、导航、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
 import { createApi } from './api.js'
 import { append, clear, fmtClock, h } from './dom.js'
+import { setRoleCatalog } from './labels.js'
 import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
 import { views } from './views/index.js'
 
@@ -70,6 +71,8 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   function logout(message) {
     stopPolling()
     botNames.clear()
+    roles = []
+    setRoleCatalog([])
     token = null
     overview = null
     current = null
@@ -127,6 +130,8 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   }
 
   // ---------- 外壳 ----------
+  /** 待批准的总数：设备码登录 + 团队记忆提议 + 改角色申请。 */
+  const pendingTotal = o => (o.pending?.devices ?? 0) + (o.pending?.proposals ?? 0) + (o.pending?.roleRequests ?? 0)
   const hasKill = k => Boolean(k && (k.global || k.owners?.length || k.bots?.length))
 
   function showShell() {
@@ -165,7 +170,22 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   }
   onPanelLoaded(markUpdated)
 
+  /** 角色清单（给页面里的下拉框和中文名用）；管理员在「角色」页改了以后会重新读。 */
+  let roles = []
+  async function loadRoles(force = false) {
+    if (force || roles.length === 0) {
+      try {
+        roles = (await api.get('roles')).roles
+        setRoleCatalog(roles)
+      } catch {
+        /* 读不到就用旧版写死的名字 */
+      }
+    }
+    return roles
+  }
+
   async function refreshNames() {
+    void loadRoles()
     try {
       const { bots } = await api.get('bots')
       const next = new Map(bots.filter(b => b.displayName).map(b => [b.id, b.displayName]))
@@ -195,7 +215,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     }
     // 全局状态条：有要处理的事就列出来，点一下直达
     const chips = []
-    const pendingN = (overview.pending?.devices ?? 0) + (overview.pending?.proposals ?? 0)
+    const pendingN = pendingTotal(overview)
     if (pendingN) chips.push(h('a', { class: 'chip warn', href: '#/pending' }, `${pendingN} 项待批准`))
     if (overview.deadLetters) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.deadLetters} 条死信`))
     if (overview.breakers) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.breakers} 个熔断`))
@@ -203,7 +223,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     if (hasKill(k)) chips.unshift(h('a', { class: 'chip bad', href: '#/kill' }, '紧急停止中'))
     if (chips.length) shell.banner.append(h('div', { class: 'status-bar', role: 'status', 'aria-label': '需要处理' }, h('span', { class: 'muted' }, '需要处理：'), chips))
     const counts = {
-      pending: (overview.pending?.devices ?? 0) + (overview.pending?.proposals ?? 0),
+      pending: pendingTotal(overview),
       dead: (overview.deadLetters ?? 0) + (overview.breakers ?? 0),
       inbox: overview.inbox?.unread ?? 0,
       kill: hasKill(k) ? '!' : 0
@@ -254,6 +274,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     infoDialog,
     toast,
     refreshOverview,
+    loadRoles,
     get overview() {
       return overview
     },

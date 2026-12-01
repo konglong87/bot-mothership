@@ -76,7 +76,9 @@ describe('周知页：写一条周知', () => {
     await waitFor(() => preview() === '还没选对象')
     type($('#bc-body'), '开发请注意')
     expect(byText('button', '发送…').disabled).toBe(true)
-    check('role', 'dev')
+    check('role', 'backend')
+    await waitFor(() => preview().includes('将发给 1 个 bot')) // li-dev
+    check('role', 'frontend')
     await waitFor(() => preview().includes('将发给 2 个 bot')) // li-dev、partner-x
     expect(byText('button', '发送…').disabled).toBe(false)
   })

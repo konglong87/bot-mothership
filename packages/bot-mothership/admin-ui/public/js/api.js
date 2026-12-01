@@ -64,6 +64,8 @@ export function createApi({ base, getToken, onUnauthorized, fetchImpl, timeoutMs
   }
   return {
     get: path => request('GET', path),
-    post: (path, body = {}) => request('POST', path, { body })
+    post: (path, body = {}) => request('POST', path, { body }),
+    patch: (path, body = {}) => request('PATCH', path, { body }),
+    delete: path => request('DELETE', path)
   }
 }

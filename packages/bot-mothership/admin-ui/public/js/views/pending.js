@@ -1,9 +1,11 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { ROLES, TRUSTS, authorLabel, deviceStatusLabel, opLabel, proposalStatusLabel, roleLabel, trustLabel } from '../labels.js'
+import { TRUSTS, authorLabel, deviceStatusLabel, opLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, section } from '../ui.js'
+import { avatarEl } from './shared.js'
 
 const statusTone = s => ({ pending: 'warn', approved: 'ok', applied: 'ok', denied: 'bad', rejected: 'bad', expired: 'muted' })[s] ?? 'muted'
+const DEFAULT_ROLE = 'frontend'
 
 const statusSelect = (value, onChange) =>
   h('select', { 'aria-label': '显示哪些', onchange: e => onChange(e.target.value) }, [['pending', '只看待批准'], ['all', '包括已处理的']].map(([v, t]) => h('option', { value: v, selected: v === value }, t)))
@@ -16,27 +18,34 @@ export default {
   mount(ctx, host) {
     let devStatus = 'pending'
     let propStatus = 'pending'
+    let roleStatus = 'pending'
     const devHost = h('div')
     const propHost = h('div')
+    const roleHost = h('div')
     let reloadDevices = () => {}
     let reloadProposals = () => {}
+    let reloadRoleRequests = () => {}
 
     const refreshAll = () => {
       reloadDevices({ silent: true })
       reloadProposals({ silent: true })
+      reloadRoleRequests({ silent: true })
     }
 
     // ---------- 设备码登录 ----------
-    function approveDevice(device, botsById) {
+    async function approveDevice(device, botsById) {
+      await ctx.loadRoles()
       const existing = botsById.get(device.wantBotId ?? device.localBotId)
+      const roles = roleOptions()
+      if (existing && !roles.some(([k]) => k === existing.role)) roles.push([existing.role, roleLabel(existing.role)]) // 旧版写死的角色不在清单里，但已有的 bot 还在用
       return runAction(ctx, {
         title: `批准设备码登录 ${device.userCode}`,
         intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母体。',
         fields: [
           { name: 'botId', label: 'bot id', value: device.wantBotId ?? device.localBotId, required: true, hint: '小写字母、数字、短横线。由你决定，设备想要的 id 只是建议。' },
           { name: 'owner', label: '主人', value: existing?.owner ?? '', required: true, hint: 'bot 的责任人，必须填。' },
-          { name: 'role', label: '角色', type: 'select', options: ROLES.map(r => [r, roleLabel(r)]), value: existing?.role ?? 'dev' },
-          { name: 'trust', label: '信任等级', type: 'select', options: TRUSTS.map(t => [t, trustLabel(t)]), value: existing?.trust ?? 'local', hint: '评审（review）角色只能选「托管」。外部接入方选「外部」。' }
+          { name: 'role', label: '角色', type: 'select', options: roles, value: existing?.role ?? device.role ?? roles.find(([k]) => k === DEFAULT_ROLE)?.[0] ?? roles[0]?.[0], hint: device.role ? `成员申请的是「${roleLabel(device.role)}」；你可以改。` : '成员没有选角色，由你定。' },
+          { name: 'trust', label: '信任等级', type: 'select', options: TRUSTS.map(t => [t, trustLabel(t)]), value: existing?.trust ?? 'local', hint: '审核（review）角色只能选「托管」。外部接入方选「外部」。' }
         ],
         confirmLabel: existing ? '批准并换发令牌' : '批准',
         path: `devices/${encodeURIComponent(device.userCode)}/approve`,
@@ -50,7 +59,7 @@ export default {
       return h(
         'article',
         { class: 'card item' },
-        h('div', { class: 'item-head' }, h('span', { class: 'user-code' }, device.userCode), badge(deviceStatusLabel(device.status), statusTone(device.status)), h('span', { class: 'muted' }, '发起 ', timeEl(device.createdAt, ctx.now()), isPending ? [' · 过期 ', timeEl(device.expiresAt, ctx.now())] : '')),
+        h('div', { class: 'item-head' }, avatarEl(device.avatar, device.displayName), h('span', { class: 'user-code' }, device.userCode), badge(deviceStatusLabel(device.status), statusTone(device.status)), h('span', { class: 'muted' }, '发起 ', timeEl(device.createdAt, ctx.now()), isPending ? [' · 过期 ', timeEl(device.expiresAt, ctx.now())] : '')),
         h(
           'dl',
           { class: 'facts' },
@@ -59,6 +68,8 @@ export default {
           h('dt', null, '想要的 id'),
           h('dd', null, device.wantBotId ?? device.localBotId, ' ', device.wantBotExists ? badge('已存在：批准 = 换发令牌', 'warn') : null),
           device.description ? [h('dt', null, '说明'), h('dd', null, device.description)] : null,
+          h('dt', null, '想要的角色'),
+          h('dd', null, device.role ? roleLabel(device.role) : h('span', { class: 'muted' }, '没选（批准时由你定）')),
           h('dt', null, '来源'),
           h('dd', null, `${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
           device.decidedBy ? [h('dt', null, '处理'), h('dd', null, `${device.decidedBy} · `, timeEl(device.decidedAt, ctx.now()), device.botId ? ` · bot ${device.botId}` : '')] : null
@@ -133,10 +144,36 @@ export default {
     })
     reloadProposals = proposalsPanel
 
+    // ---------- 改角色申请 ----------
+    function roleRequestCard(r) {
+      const isPending = r.status === 'pending'
+      return h(
+        'article',
+        { class: 'card item' },
+        h('div', { class: 'item-head' }, h('code', null, r.id), badge(roleRequestStatusLabel(r.status), statusTone(r.status)), h('span', { class: 'muted' }, `${r.displayName || r.botId} · 主人 ${r.owner} · `), timeEl(r.createdAt, ctx.now())),
+        h('p', null, h('strong', null, roleLabel(r.fromRole)), ' → ', h('strong', null, r.toRoleLabel), ' ', h('code', null, r.botId), r.trust && r.trust !== 'hosted' && r.toRole === 'review' ? badge('审核只能由托管 bot 担任', 'warn') : null),
+        r.reason ? h('p', { class: 'muted' }, `理由：${r.reason}`) : null,
+        r.decidedBy ? h('p', { class: 'muted' }, `处理：${r.decidedBy} · `, timeEl(r.decidedAt, ctx.now()), r.decisionReason ? ` · ${r.decisionReason}` : '') : null,
+        isPending
+          ? h(
+              'div',
+              { class: 'row-actions' },
+              button('批准…', { tone: 'primary', onclick: async () => (await runAction(ctx, { title: `批准改角色 ${r.botId} → ${r.toRoleLabel}`, intro: '角色影响「按角色交接给谁」和名录分组，批准后立即生效，并通知它的主人。', fields: [reasonField({ label: '备注' })], confirmLabel: '批准', path: `role-requests/${encodeURIComponent(r.id)}/approve`, buildBody: v => (v.reason ? { note: v.reason } : {}), success: `已批准，${r.botId} 现在是「${r.toRoleLabel}」` })) && (await ctx.loadRoles(true), refreshAll()) }),
+              button('拒绝…', { onclick: async () => (await runAction(ctx, { title: `拒绝改角色 ${r.botId} → ${r.toRoleLabel}`, intro: '拒绝后角色不变，会通知它的主人。', fields: [reasonField({ required: true })], confirmLabel: '拒绝', danger: true, path: `role-requests/${encodeURIComponent(r.id)}/reject`, buildBody: v => ({ reason: v.reason }), success: '已拒绝' })) && refreshAll() })
+            )
+          : null
+      )
+    }
+    reloadRoleRequests = asyncPanel(roleHost, async () => {
+      const { requests } = await ctx.api.get(`role-requests?status=${roleStatus}`)
+      return requests.length ? h('div', { class: 'items' }, requests.map(roleRequestCard)) : emptyState(roleStatus === 'pending' ? '没有待批准的改角色申请' : '没有改角色申请记录', '成员想换角色（会影响按角色交接）时，申请会出现在这里。')
+    })
+
     host.append(
       section('设备码登录', { actions: statusSelect(devStatus, v => { devStatus = v; reloadDevices() }), intro: '成员的 DS Bot 插件第一次接入（或换电脑）时发起。核对短码和显示名是不是你认识的人，再批准。' }, devHost),
+      section('改角色申请', { actions: statusSelect(roleStatus, v => { roleStatus = v; reloadRoleRequests() }), intro: '成员想换角色。角色会影响「按角色交接给谁」，所以要你批准；昵称、头像、简介他们自己改，不用批准。' }, roleHost),
       section('团队记忆提议', { actions: statusSelect(propStatus, v => { propStatus = v; reloadProposals() }), intro: 'bot 想写进团队记忆的内容。批准后所有成员的 bot 都会同步到。' }, propHost)
     )
-    return { refresh: opts => { reloadDevices(opts); reloadProposals(opts) } }
+    return { refresh: opts => { reloadDevices(opts); reloadProposals(opts); reloadRoleRequests(opts) } }
   }
 }

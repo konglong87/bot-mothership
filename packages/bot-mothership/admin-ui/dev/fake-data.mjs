@@ -6,6 +6,9 @@
 const MIN = 60_000
 const HOUR = 60 * MIN
 
+/** 1×1 的小图，示例头像用（真头像是 ≤64 KB 的 data:image 或 https 链接）。 */
+const AVATAR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+
 export function buildSampleState(nowMs) {
   const at = ago => new Date(nowMs - ago).toISOString()
   const ahead = ms => new Date(nowMs + ms).toISOString()
@@ -13,21 +16,21 @@ export function buildSampleState(nowMs) {
   // ---------- bot ----------
   const bots = [
     {
-      id: 'li-dev', displayName: '李雷的开发 bot', description: '写代码、提 MR', owner: 'lilei', role: 'dev', trust: 'local',
+      id: 'li-dev', displayName: '李雷的开发 bot', description: '写代码、提 MR', owner: 'lilei', role: 'backend', trust: 'local', avatar: AVATAR,
       status: 'active', lastSeenAt: at(20_000), createdAt: at(9 * 24 * HOUR), expiresAt: null,
       lease: { instance: 'mac-lilei', acquiredAt: at(2 * HOUR), expiresAt: ahead(40_000) },
       client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
       health: { reportedAt: at(2 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 5, failures1h: 0, usage: { tokens1h: 48200 } }
     },
     {
-      id: 'zhang-design', displayName: '张三的设计 bot', description: '出设计稿和切图说明', owner: 'zhangsan', role: 'design', trust: 'local',
+      id: 'zhang-design', displayName: '张三的设计 bot', description: '出设计稿和切图说明', owner: 'zhangsan', role: 'ui-design', trust: 'local',
       status: 'active', lastSeenAt: at(45_000), createdAt: at(8 * 24 * HOUR), expiresAt: null,
       lease: { instance: 'mac-zhangsan', acquiredAt: at(5 * HOUR), expiresAt: ahead(30_000) },
       client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
       health: { reportedAt: at(3 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 9, failures1h: 3 }
     },
     {
-      id: 'wang-req', displayName: '王五的需求 bot', description: '', owner: 'wangwu', role: 'requirement', trust: 'local',
+      id: 'wang-req', displayName: '王五的需求 bot', description: '', owner: 'wangwu', role: 'product', trust: 'local',
       status: 'active', lastSeenAt: at(3 * HOUR), createdAt: at(6 * 24 * HOUR), expiresAt: null,
       lease: null,
       client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
@@ -41,7 +44,7 @@ export function buildSampleState(nowMs) {
       health: null
     },
     {
-      id: 'partner-x', displayName: '合作方的开发 bot', description: '外部接入方', owner: 'acme', role: 'dev', trust: 'external',
+      id: 'partner-x', displayName: '合作方的开发 bot', description: '外部接入方', owner: 'acme', role: 'frontend', trust: 'external',
       status: 'active', lastSeenAt: at(26 * HOUR), createdAt: at(10 * 24 * HOUR), expiresAt: ahead(20 * 24 * HOUR),
       lease: null,
       client: { name: 'acme-client', version: '2.3.0' },
@@ -55,7 +58,7 @@ export function buildSampleState(nowMs) {
       health: { reportedAt: at(31 * HOUR), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 0, failures1h: 0 }
     },
     {
-      id: 'old-test', displayName: '', description: '测试用，已作废', owner: 'lilei', role: 'dev', trust: 'local',
+      id: 'old-test', displayName: '', description: '测试用，已作废', owner: 'lilei', role: 'backend', trust: 'local',
       status: 'revoked', lastSeenAt: at(5 * 24 * HOUR), createdAt: at(11 * 24 * HOUR), expiresAt: null,
       lease: null,
       client: null,
@@ -182,6 +185,15 @@ export function buildSampleState(nowMs) {
     }
   ]
 
+  devices[0].avatar = AVATAR
+  devices[0].role = 'frontend'
+  devices[1].avatar = null
+  devices[1].role = 'backend'
+  for (const d of devices) {
+    d.avatar ??= null
+    d.role ??= null
+  }
+
   // ---------- 团队记忆 ----------
   const entries = [
     { seq: 1, op: 'add', key: 'TM-1', topic: '提交规范', text: '提交信息用中文，第一行不超过 72 个字，说明改了什么、为什么。', by: 'person:lilei', approvedBy: 'lilei', at: at(8 * 24 * HOUR), proposalId: 'TMP-a1', via: 'li-dev' },
@@ -224,7 +236,7 @@ export function buildSampleState(nowMs) {
   // ---------- 产物 ----------
   const art = (workItem, type, version, status, author, ago, content, extra = {}) => ({
     ref: `${workItem}/${type}@v${version}`, project: 'pilot', workItem, type, version, round: 1, status, format: type === 'review' ? 'json' : 'md',
-    author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null,
+    author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null, summary: null, link: null,
     sha256: `${workItem}${type}${version}`.padEnd(64, 'a').slice(0, 64).replace(/[^0-9a-f]/g, 'b'), content, ...extra
   })
   const artifacts = [
@@ -235,6 +247,15 @@ export function buildSampleState(nowMs) {
     art('REQ-0008', 'review', 1, 'confirmed', { kind: 'bot', id: 'review-1' }, 8, JSON.stringify({ mr: '!140', sourceSha: 'abcdef1234567', verdict: 'pass', findings: [], summary: '无阻塞意见' }, null, 2), { confirmedBy: 'lilei', confirmedAt: at(6 * MIN) }),
     art('BUG-3454', 'plan', 1, 'draft', { kind: 'person', id: 'lilei' }, 140, '# 排查计划\n先复现 iOS 15 白屏。')
   ]
+
+  artifacts.push(
+    {
+      ...art('REQ-0011', 'design', 1, 'draft', { kind: 'bot', id: 'zhang-design' }, 15, ''),
+      format: 'md',
+      summary: '报告页改版的设计稿：趋势图、导出入口、空状态。',
+      link: { url: 'https://docs.example.com/design/report-v2', title: '报告页改版设计稿（飞书）', registeredAt: at(15 * MIN) }
+    }
+  )
 
   // ---------- 上线历史（每个 bot 的连接段，从旧到新；to 为 null = 还连着） ----------
   const presence = {
@@ -280,8 +301,25 @@ export function buildSampleState(nowMs) {
     { id: 'P-0003', person: 'zhangsan', from: 'system', kind: 'notify', workItem: 'BUG-3454', body: '问询 M-0009（发给 bot:wang-req）到期没有回答，已转给你处理。', createdAt: at(2 * HOUR), read: true, readAt: at(HOUR) }
   ]
 
+  // ---------- 角色清单、改角色申请、收发设置 ----------
+  const roles = [
+    { key: 'product', label: '产品', description: '写需求、定优先级', step: 'requirement' },
+    { key: 'ui-design', label: 'UI 设计', description: '做界面和交互设计', step: 'design' },
+    { key: 'frontend', label: '前端', description: '写页面和交互代码', step: 'dev' },
+    { key: 'backend', label: '后端', description: '写服务端和接口', step: 'dev' },
+    { key: 'qa', label: '测试', description: '写测试、验证功能', step: null },
+    { key: 'review', label: '审核', description: '审代码和产物', step: 'review' },
+    { key: 'assistant', label: '个人助手', description: '只服务自己的主人，不参与协作路由', step: null }
+  ]
+  const roleRequests = [
+    { id: 'RR-0001', botId: 'zhang-design', reason: '最近主要在做前端联调', toRole: 'frontend', status: 'pending', createdAt: at(18 * MIN), decidedBy: null, decidedAt: null, decisionReason: null },
+    { id: 'RR-0002', botId: 'wang-req', reason: null, toRole: 'qa', status: 'rejected', createdAt: at(2 * 24 * HOUR), decidedBy: 'lilei', decidedAt: at(2 * 24 * HOUR - HOUR), decisionReason: '先把手上的需求做完' }
+  ]
+  const defaultSettings = () => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] })
+  const settings = { 'zhang-design': { ...defaultSettings(), accept: 'allowlist', allowlist: ['li-dev', 'review-1'], contactRequests: 'on' }, 'li-assistant': { ...defaultSettings(), directory: 'hidden', presence: 'invisible' } }
+
   return {
-    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox,
+    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox, roles, roleRequests, settings,
     kill: { global: null, owners: [], bots: [] }
   }
 }

@@ -1,8 +1,9 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { fmtSpan, fmtTime, h, timeEl } from '../dom.js'
-import { ROLES, TRUSTS, bindingLabel, roleLabel, scopeLabel, trustLabel } from '../labels.js'
+import { TRUSTS, bindingLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
+import { avatarEl } from './shared.js'
 
 const STALE_HEALTH_MS = 15 * 60_000
 /** 令牌 7 天内到期标黄。 */
@@ -15,7 +16,7 @@ function statusCell(ctx, bot) {
   else if (bot.status === 'disabled') out.push(badge('已停用', 'warn'))
   else if (bot.online) out.push(badge(bot.connectedSince ? `在线 · 已连接 ${fmtSpan(ctx.now() - Date.parse(bot.connectedSince))}` : '在线', 'ok', bot.connectedSince ? `从 ${fmtTime(bot.connectedSince)} 起` : '最近有过请求'))
   else out.push(badge('离线', 'muted'))
-  if (bot.paused) out.push(badge(`已紧急停止（${scopeLabel(bot.paused.scope)}）`, 'bad', bot.paused.reason))
+  if (bot.paused) out.push(bot.paused.by === 'system' ? badge('系统自动隔离', 'bad', bot.paused.reason) : badge(`已紧急停止（${scopeLabel(bot.paused.scope)}）`, 'bad', bot.paused.reason))
   const online = bot.status === 'active' && bot.online
   return h('div', { class: 'badges' }, out, online ? null : h('div', { class: 'muted' }, '最后在线 ', timeEl(bot.lastSeenAt, ctx.now())))
 }
@@ -47,6 +48,25 @@ export function healthCell(ctx, bot) {
     h('div', null, badge(bindingLabel(hl.binding), hl.binding === 'bound' ? 'ok' : 'warn'), ' ', `最近 1 小时：唤醒 ${hl.wakeups1h ?? 0}`, ' · ', hl.failures1h ? badge(`失败 ${hl.failures1h}`, 'bad') : '失败 0', hl.usage?.tokens1h != null ? ` · 用量 ${hl.usage.tokens1h} tokens` : ''),
     h('div', { class: stale ? 'warn-text' : 'muted' }, '上报于 ', timeEl(hl.reportedAt, ctx.now()), stale ? [' ', badge('上报已过期', 'warn', '超过 15 分钟没有收到健康上报')] : '')
   )
+}
+
+/** 强制下线：一键停用令牌 + 断开推送 + 释放租约，可选撤回它发出的还没人领取的消息，通知主人。要写理由，并原样输入 bot id 确认。 */
+export function openForceOfflineDialog(ctx, bot) {
+  const label = bot.displayName || bot.id
+  return runAction(ctx, {
+    title: `强制下线 ${label}（${bot.id}）`,
+    intro: '会先通知它的插件「停止一切动作」，然后马上停用令牌、断开推送连接、释放租约，它就发不出也收不到了；之后管理员可以在名录里「启用」它。通知它的主人。',
+    fields: [
+      reasonField({ required: true, hint: '写进审计，也会告诉它的主人和它的插件。' }),
+      { name: 'withdraw', label: '撤回它发出的、对方还没领取的消息', type: 'select', options: [['yes', '撤回（推荐：刷屏、被盗用时用）'], ['no', '不撤回，让对方照常收到']], value: 'yes' }
+    ],
+    confirmLabel: '强制下线',
+    danger: true,
+    typeToConfirm: bot.id,
+    path: `bots/${encodeURIComponent(bot.id)}/force-offline`,
+    buildBody: v => ({ reason: v.reason, withdraw: v.withdraw === 'yes' }),
+    success: r => `已强制下线 ${bot.id}${r.withdrawn ? `，撤回了 ${r.withdrawn} 条消息` : ''}`
+  })
 }
 
 export default {
@@ -109,6 +129,7 @@ export default {
             }
           })
         )
+      if (bot.status !== 'revoked') a.push(button('强制下线…', { tone: 'danger-outline', title: '停用令牌、断开推送、释放租约，可撤回它没送达的消息', onclick: async () => (await openForceOfflineDialog(ctx, bot)) && afterAction() }))
       if (bot.status !== 'revoked')
         a.push(button('紧急停止', { tone: 'danger-outline', onclick: async () => (await openKillDialog(ctx, { scope: 'bot', target: bot.id, on: true })) && afterAction() }))
       if (bot.status !== 'revoked')
@@ -137,7 +158,7 @@ export default {
     const filters = filterBar(
       [
         { name: 'owner', label: '主人', placeholder: '主人的名字' },
-        { name: 'role', label: '角色', type: 'select', options: [['', '全部'], ...ROLES.map(r => [r, roleLabel(r)])] },
+        { name: 'role', label: '角色', type: 'select', options: [['', '全部'], ...roleOptions()] },
         { name: 'trust', label: '信任等级', type: 'select', options: [['', '全部'], ...TRUSTS.map(t => [t, trustLabel(t)])] },
         { name: 'status', label: '状态', type: 'select', options: [['', '全部'], ['active', '正常'], ['disabled', '已停用'], ['revoked', '已吊销']] }
       ],
@@ -146,15 +167,23 @@ export default {
     )
 
     host.append(filters.el, resultHost)
+    const syncRoleOptions = () => {
+      const sel = filters.el.querySelector('select[name="role"]')
+      const cur = sel.value
+      sel.replaceChildren(...[['', '全部'], ...roleOptions()].map(([v, t]) => h('option', { value: v }, t)))
+      sel.value = cur
+    }
     reload = asyncPanel(resultHost, async () => {
+      await ctx.loadRoles()
+      syncRoleOptions()
       const v = filters.values()
       const params = new URLSearchParams()
       for (const [k, val] of Object.entries(v)) if (val) params.set(k, val)
       const { bots } = await ctx.api.get(`bots${params.size ? `?${params}` : ''}`)
       return dataTable(
         [
-          { label: 'bot', render: b => h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null) },
-          { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
+          { label: 'bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
+          { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
           { label: '状态', render: b => statusCell(ctx, b) },
           { label: '租约', render: b => leaseCell(ctx, b) },
           { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },

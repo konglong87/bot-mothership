@@ -245,7 +245,7 @@ describe('待批准：设备码登录', () => {
     dialogOk().click()
     await closed()
 
-    expect(bot('wang-dev')).toMatchObject({ owner: 'wangwu', role: 'dev', trust: 'local', status: 'active', displayName: '王五的开发 bot' })
+    expect(bot('wang-dev')).toMatchObject({ owner: 'wangwu', role: 'frontend', trust: 'local', status: 'active', displayName: '王五的开发 bot' }) // 角色默认取申请里带来的
     expect(toast()).toContain('wang-dev 已注册')
     await waitFor(() => !card('KQ7M-2XPD'))
     expect(lastAudit(env.fake, 'admin.device.approve')).toMatchObject({ admin: 'demo-admin', userCode: 'KQ7M-2XPD', botId: 'wang-dev', owner: 'wangwu', replaced: false })
@@ -258,7 +258,7 @@ describe('待批准：设备码登录', () => {
     expect(dialog().textContent).toContain('批准 = 给它换发新令牌，旧令牌立即作废')
     expect(field('botId').value).toBe('li-dev')
     expect(field('owner').value).toBe('lilei')
-    expect(field('role').value).toBe('dev')
+    expect(field('role').value).toBe('backend')
     expect(field('trust').value).toBe('local')
     expect(byText('button', '批准并换发令牌', dialog())).toBeTruthy()
     dialogOk().click()
@@ -273,7 +273,7 @@ describe('待批准：设备码登录', () => {
     type(field('owner'), 'wangwu')
     type(field('role'), 'review')
     dialogOk().click()
-    await waitFor(() => $('.form-error', dialog()).textContent.includes('评审'))
+    await waitFor(() => $('.form-error', dialog()).textContent.includes('审核'))
     expect(dialog()).toBeTruthy()
     expect(bot('wang-dev')).toBeUndefined()
     type(field('trust'), 'hosted')

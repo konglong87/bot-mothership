@@ -2,10 +2,19 @@
 
 const table = map => value => map[value] ?? String(value ?? '—')
 
-export const roleLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '评审', assistant: '个人助手' })
+/** 角色清单（管理员在「角色」页维护）：外壳登录后和刷新名录时从 /roles 读进来；没读到时用旧版写死的名字兜底。 */
+let roleCatalog = []
+export const setRoleCatalog = roles => {
+  roleCatalog = Array.isArray(roles) ? roles : []
+}
+const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发', review: '评审', assistant: '个人助手' }
+export const roleLabel = key => roleCatalog.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? String(key ?? '—')
+/** 下拉框用的选项：清单里的所有角色（没读到清单时用旧版的）。 */
+export const roleOptions = () => (roleCatalog.length ? roleCatalog.map(r => [r.key, r.label]) : Object.entries(LEGACY_ROLES))
+export const stepLabel = table({ requirement: '需求环节', design: '设计环节', dev: '开发环节', review: '审核环节' })
 export const trustLabel = table({ hosted: '托管', local: '本地', external: '外部' })
-export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知', broadcast: '周知' })
-export const messageStatusLabel = table({ pending: '待投递', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期' })
+export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知', broadcast: '周知', contact_request: '联系请求' })
+export const messageStatusLabel = table({ pending: '待投递', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期', withdrawn: '已撤回' })
 export const handoffStateLabel = table({
   new: '新建', routed: '已路由', in_progress: '进行中', needs_review: '待评审', in_review: '评审中', done: '完成', blocked: '受阻', failed: '失败', cancelled: '已取消'
 })
@@ -17,6 +26,12 @@ export const priorityLabel = table({ normal: '普通', important: '重要' })
 /** 周知里每个 bot 的状态。 */
 export const recipientStatusLabel = table({ queued: '排队中', delivered: '已送达', read: '已读', expired: '已过期', dead: '死信', skipped: '因紧急停止跳过' })
 export const scopeLabel = table({ global: '全局', owner: '按人', bot: '按 bot' })
+/** 收发设置（18.2）。 */
+export const directoryModeLabel = table({ team: '团队可见', role: '仅同角色可见', hidden: '隐藏（只有主人和管理员看得到）' })
+export const presenceLabel = table({ show: '显示在线状态', invisible: '隐身（名录里显示离线）' })
+export const acceptLabel = table({ all: '接收所有人的消息', allowlist: '只收白名单', dnd: '勿扰（只收公告和系统消息）', none: '不接收' })
+export const contactRequestsLabel = table({ on: '允许', off: '关闭' })
+export const roleRequestStatusLabel = table({ pending: '待批准', approved: '已批准', rejected: '已拒绝' })
 
 /** 周知的对象一句话：全部 / 角色：开发、设计 / 主人：lilei / 指定 3 个 bot。 */
 export function targetLabel(t) {
@@ -28,10 +43,9 @@ export function targetLabel(t) {
   return '—'
 }
 
-export const ROLES = ['requirement', 'design', 'dev', 'review', 'assistant']
 export const TRUSTS = ['hosted', 'local', 'external']
-export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast']
-export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired']
+export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast', 'contact_request']
+export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired', 'withdrawn']
 export const HANDOFF_STATES = ['new', 'routed', 'in_progress', 'needs_review', 'in_review', 'done', 'blocked', 'failed', 'cancelled']
 
 /** actor：{kind, id} → 「bot li-dev」/「人 lilei」。 */

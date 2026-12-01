@@ -1006,3 +1006,32 @@ table.daily meter {
 .composer .field.inline select {
   width: auto;
 }
+
+/* ---------- 第 18 轮：头像、角色、收发设置、链接产物 ---------- */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  flex: none;
+  object-fit: cover;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: inherit;
+}
+.bot-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+}
+h2.bot-cell {
+  align-items: center;
+}
+.artifact-summary {
+  margin-top: 0.2rem;
+  max-width: 40ch;
+}

@@ -1,6 +1,6 @@
 import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { ROLES, priorityLabel, roleLabel, targetLabel } from '../labels.js'
+import { priorityLabel, roleOptions, targetLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
 import { botTag } from './shared.js'
 
@@ -78,7 +78,7 @@ function composer(ctx, { presetBot, onSent }) {
 
   function paintPicker() {
     pickHost.replaceChildren()
-    if (mode.value === 'roles') picker = checkGroup('role', ROLES.map(r => [r, roleLabel(r)]), new Set(), refreshPreview)
+    if (mode.value === 'roles') picker = checkGroup('role', roleOptions(), new Set(), refreshPreview)
     else if (mode.value === 'owners') {
       const owners = [...new Set(botsCache.map(b => b.owner))].sort()
       picker = checkGroup('owner', owners.map(o => [o, o, `${botsCache.filter(b => b.owner === o).length} 个 bot`]), new Set(), refreshPreview)

@@ -8,7 +8,7 @@
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -87,6 +87,7 @@ export function describeAdminContract(vt, name, factory) {
         expect(Number.isInteger(o.breakers)).toBe(true)
         expect(Number.isInteger(o.pending.devices)).toBe(true)
         expect(Number.isInteger(o.pending.proposals)).toBe(true)
+        expect(Number.isInteger(o.pending.roleRequests)).toBe(true)
         expect(Number.isInteger(o.inbox.unread)).toBe(true)
         expect(o.kill).toMatchObject({ owners: expect.any(Array), bots: expect.any(Array) })
         expect(isNullOr(o.kill.global, g => typeof g.reason === 'string' && typeof g.by === 'string' && isIso(g.at))).toBe(true)
@@ -96,7 +97,9 @@ export function describeAdminContract(vt, name, factory) {
         const { bots } = await ok('GET', 'bots')
         expect(bots.length).toBeGreaterThan(0)
         for (const b of bots) {
-          for (const k of ['id', 'owner', 'role', 'trust', 'status']) expect(typeof b[k], `${b.id}.${k}`).toBe('string')
+          for (const k of ['id', 'owner', 'role', 'roleLabel', 'trust', 'status']) expect(typeof b[k], `${b.id}.${k}`).toBe('string')
+          expect(isNullOr(b.avatar, v => typeof v === 'string'), `${b.id}.avatar`).toBe(true)
+          expect(isNullOr(b.paused, p => typeof p.by === 'string' && typeof p.reason === 'string')).toBe(true)
           expect(['active', 'disabled', 'revoked']).toContain(b.status)
           expect(['hosted', 'local', 'external']).toContain(b.trust)
           expect(typeof b.online).toBe('boolean')
@@ -122,6 +125,8 @@ export function describeAdminContract(vt, name, factory) {
           expect(typeof d.userCode).toBe('string')
           expect(['pending', 'approved', 'denied', 'expired']).toContain(d.status)
           expect(typeof d.wantBotExists).toBe('boolean')
+          expect(isNullOr(d.avatar, v => typeof v === 'string')).toBe(true)
+          expect(isNullOr(d.role, v => typeof v === 'string')).toBe(true)
           expect(JSON.stringify(d)).not.toMatch(/deviceCode|tokenPending/) // 设备码和令牌不出现
         }
         const { proposals } = await ok('GET', 'memory/proposals?status=all')
@@ -213,6 +218,10 @@ export function describeAdminContract(vt, name, factory) {
         expect((await call('GET', 'artifacts/NOPE-1/design/1')).status).toBe(404)
         expect((await call('GET', 'artifacts/NOPE-1/nope/1')).status).toBe(400)
         if (artifacts.length === 0) return
+        for (const x of artifacts) {
+          expect(isNullOr(x.summary, v => typeof v === 'string' && [...v].length <= 500), `${x.ref}.summary`).toBe(true)
+          expect(isNullOr(x.link, l => typeof l.url === 'string' && l.url.startsWith('https://') && isIso(l.registeredAt)), `${x.ref}.link`).toBe(true)
+        }
         const a = artifacts[0]
         const path = `artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}`
         const d = await ok('GET', path)
@@ -419,6 +428,81 @@ export function describeAdminContract(vt, name, factory) {
         }
         const o = await ok('GET', 'overview')
         expect(o.kill).toMatchObject({ global: null, owners: [], bots: [] })
+      })
+    })
+
+    describe('第 18 轮：角色清单、改角色申请、收发设置、强制下线', () => {
+      it('roles：形状齐全；新增 → 改 → 删（key 不合规 400、重复 409、不存在 404）；有 bot 在用的删不掉', async () => {
+        const { roles } = await ok('GET', 'roles')
+        expect(roles.length).toBeGreaterThan(0)
+        for (const r of roles) {
+          expect(r).toMatchObject({ key: expect.stringMatching(/^[a-z][a-z0-9-]*$/), label: expect.any(String), description: expect.any(String), bots: expect.any(Number) })
+          expect(isNullOr(r.step, v => ['requirement', 'design', 'dev', 'review'].includes(v))).toBe(true)
+        }
+        const key = `contract-${Date.now().toString(36)}`
+        const made = await ok('POST', 'roles', { key, label: '契约检查角色', description: '临时' })
+        expect(made.role).toEqual({ key, label: '契约检查角色', description: '临时', step: null })
+        expectError(await call('POST', 'roles', { body: { key, label: 'x' } }), 409, 'conflict')
+        expectError(await call('POST', 'roles', { body: { key: 'Bad Key', label: 'x' } }), 400, 'bad_request')
+        expectError(await call('POST', 'roles', { body: { key: `${key}-2`, label: '' } }), 400, 'bad_request')
+        expectError(await call('POST', 'roles', { body: { key: `${key}-3`, label: 'x', step: 'boss' } }), 400, 'bad_request')
+        const patched = await ok('PATCH', `roles/${key}`, { label: '改过的名字', step: 'dev' })
+        expect(patched.role).toMatchObject({ key, label: '改过的名字', step: 'dev', description: '临时' })
+        expect((await ok('GET', 'roles')).roles.find(r => r.key === key)).toMatchObject({ label: '改过的名字', bots: 0 })
+        expectError(await call('PATCH', 'roles/no-such-role', { body: { label: 'x' } }), 404, 'not_found')
+        await ok('DELETE', `roles/${key}`)
+        expectError(await call('DELETE', `roles/${key}`), 404, 'not_found')
+        const used = roles.find(r => r.bots > 0)
+        if (used) expectError(await call('DELETE', `roles/${used.key}`), 409, 'conflict')
+      })
+
+      it('role-requests：形状齐全；status 不合规 400；批准 / 拒绝不存在的 404', async () => {
+        const { requests } = await ok('GET', 'role-requests?status=all')
+        for (const r of requests) {
+          expect(r).toMatchObject({ id: expect.any(String), botId: expect.any(String), toRole: expect.any(String), toRoleLabel: expect.any(String), status: expect.stringMatching(/^(pending|approved|rejected)$/) })
+          expect(isIso(r.createdAt)).toBe(true)
+          expect(isNullOr(r.reason, v => typeof v === 'string')).toBe(true)
+        }
+        expect((await ok('GET', 'role-requests')).requests.every(r => r.status === 'pending')).toBe(true)
+        expectError(await call('GET', 'role-requests?status=bad'), 400, 'bad_request')
+        expectError(await call('POST', 'role-requests/RR-no-such/approve', { body: {} }), 404, 'not_found')
+        expectError(await call('POST', 'role-requests/RR-no-such/reject', { body: { reason: '无' } }), 404, 'not_found')
+      })
+
+      it('bots/:id/settings：形状齐全；改 → 再读 → 复原；不合规 400；不存在 404；写审计', async () => {
+        const { bots } = await ok('GET', 'bots')
+        const id = bots.find(b => b.status === 'active').id
+        const path = `bots/${encodeURIComponent(id)}/settings`
+        const before = await ok('GET', path)
+        expect(['team', 'role', 'hidden']).toContain(before.directory)
+        expect(['show', 'invisible']).toContain(before.presence)
+        expect(['all', 'allowlist', 'dnd', 'none']).toContain(before.accept)
+        expect(['on', 'off']).toContain(before.contactRequests)
+        expect(Array.isArray(before.allowlist)).toBe(true)
+        expect(Array.isArray(before.blocked)).toBe(true)
+        try {
+          const reason = `契约检查 ${Date.now()}`
+          const r = await ok('PATCH', path, { accept: 'allowlist', allowlist: ['contract-peer'], reason })
+          expect(r.settings).toMatchObject({ accept: 'allowlist', allowlist: ['contract-peer'] })
+          expect(await ok('GET', path)).toMatchObject({ accept: 'allowlist', allowlist: ['contract-peer'] })
+          const { entries } = await ok('GET', 'audit?kind=admin.bot.settings&limit=20')
+          expect(entries.find(e => e.reason === reason)?.admin).toBe(h.adminName)
+          for (const bad of [{ accept: 'maybe' }, { directory: 'x' }, { allowlist: 'a' }, { dndUntil: 'tomorrow' }, { nope: 1 }, {}]) expectError(await call('PATCH', path, { body: bad }), 400, 'bad_request')
+        } finally {
+          await ok('PATCH', path, { accept: before.accept, allowlist: before.allowlist, ...(before.dndUntil ? { dndUntil: before.dndUntil } : {}) })
+        }
+        expectError(await call('GET', 'bots/no-such-bot/settings'), 404, 'not_found')
+        expectError(await call('PATCH', 'bots/no-such-bot/settings', { body: { accept: 'all' } }), 404, 'not_found')
+      })
+
+      it('force-offline：要理由；不存在的 bot 404；withdraw 要是布尔（这里不真的下线任何 bot）', async () => {
+        const { bots } = await ok('GET', 'bots')
+        const id = bots.find(b => b.status === 'active').id
+        expectError(await call('POST', `bots/${encodeURIComponent(id)}/force-offline`, { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', `bots/${encodeURIComponent(id)}/force-offline`, { body: { reason: '契约检查', withdraw: 'yes' } }), 400, 'bad_request')
+        expectError(await call('POST', 'bots/no-such-bot/force-offline', { body: { reason: '契约检查' } }), 404, 'not_found')
+        expectError(await call('POST', `bots/${encodeURIComponent(id)}/force-offline`, { token: null, body: { reason: '契约检查' } }), 401, 'unauthorized')
+        expect((await ok('GET', 'bots')).bots.find(b => b.id === id).status).toBe('active')
       })
     })
   })

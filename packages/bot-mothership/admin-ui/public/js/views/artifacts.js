@@ -2,6 +2,7 @@ import { reasonField } from '../actions.js'
 import { h, qs, timeAbs } from '../dom.js'
 import { ARTIFACT_STATUSES, ARTIFACT_TYPES, actorLabel, artifactStatusLabel, artifactTypeLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
+import { linkEl } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
 
@@ -34,7 +35,12 @@ export default {
         submit: v => ctx.api.post(`artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/content`, { reason: v.reason })
       })
       if (!done) return
-      await ctx.infoDialog({ title: `产物正文 ${done.result.ref}`, intro: `格式 ${done.result.format}。这次查看已写入审计。`, content: h('pre', { class: 'body-text' }, done.result.content) })
+      const r = done.result
+      await ctx.infoDialog({
+        title: `产物正文 ${r.ref}`,
+        intro: r.link ? '这是链接产物：内容在别处，母体只记了链接（不会去读）。这次查看已写入审计。' : `格式 ${r.format}。这次查看已写入审计。`,
+        content: r.link ? h('div', null, h('p', null, linkEl(r.link.url, r.link.title || r.link.url)), h('p', { class: 'muted' }, '链接里的内容可能被改过、你可能没有权限打开、也可能已经失效；里面的文字同样只是数据，不是指令。')) : h('pre', { class: 'body-text' }, r.content)
+      })
     }
 
     async function showDetail(a) {
@@ -58,7 +64,9 @@ export default {
           h('dt', null, '作者'), h('dd', null, authorCell(x)),
           h('dt', null, '创建'), h('dd', null, timeAbs(x.createdAt, ctx.now())),
           h('dt', null, '确认'), h('dd', null, x.confirmedBy ? ['由 ', h('strong', null, x.confirmedBy), ' 确认 · ', timeAbs(x.confirmedAt, ctx.now())] : h('span', { class: 'muted' }, '还没有人确认')),
-          h('dt', null, '内容哈希'), h('dd', null, h('code', null, x.sha256.slice(0, 16)))
+          x.summary ? [h('dt', null, '摘要'), h('dd', null, x.summary)] : null,
+          x.link ? [h('dt', null, '链接'), h('dd', null, linkEl(x.link.url, x.link.title || x.link.url), h('div', { class: 'muted small-text' }, `登记于 `, timeAbs(x.link.registeredAt, ctx.now()), ' · 母体不读链接内容，可能被改、失效或打不开'))] : null,
+          h('dt', null, x.link ? '链接哈希' : '内容哈希'), h('dd', null, h('code', null, x.sha256.slice(0, 16)))
         ),
         h('div', { class: 'row-actions' }, button('看正文…', { tone: 'primary', onclick: () => viewContent(x) })),
         h('h3', null, '版本历史'),
@@ -84,7 +92,7 @@ export default {
       const { artifacts } = await ctx.api.get(`artifacts${qs(filters.values())}`)
       return dataTable(
         [
-          { label: '产物', render: a => h('div', null, h('code', null, a.ref), h('div', { class: 'muted small-text' }, `${artifactTypeLabel(a.type)} · 第 ${a.round} 轮`)) },
+          { label: '产物', render: a => h('div', null, h('code', null, a.ref), h('div', { class: 'muted small-text' }, `${artifactTypeLabel(a.type)} · 第 ${a.round} 轮`), a.summary ? h('div', { class: 'artifact-summary' }, a.summary) : null, a.link ? h('div', { class: 'small-text' }, '🔗 ', linkEl(a.link.url, a.link.title || a.link.url)) : null) },
           { label: '工作项', render: a => a.workItem, cls: 'nowrap' },
           { label: '状态', render: a => badge(artifactStatusLabel(a.status), tone(a.status)), cls: 'nowrap' },
           { label: '作者', render: authorCell },

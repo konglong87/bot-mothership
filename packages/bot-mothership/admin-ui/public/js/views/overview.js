@@ -15,8 +15,9 @@ export default {
       const k = o.kill
       const killOn = Boolean(k.global || k.owners.length || k.bots.length)
       const todo = []
-      const pendingTotal = o.pending.devices + o.pending.proposals
-      if (pendingTotal > 0) todo.push(h('li', null, h('a', { href: '#/pending' }, `有 ${pendingTotal} 项待批准`), `（设备码登录 ${o.pending.devices}，团队记忆提议 ${o.pending.proposals}）`))
+      const roleReq = o.pending.roleRequests ?? 0
+      const pendingTotal = o.pending.devices + o.pending.proposals + roleReq
+      if (pendingTotal > 0) todo.push(h('li', null, h('a', { href: '#/pending' }, `有 ${pendingTotal} 项待批准`), `（设备码登录 ${o.pending.devices}，团队记忆提议 ${o.pending.proposals}，改角色申请 ${roleReq}）`))
       if (o.deadLetters > 0) todo.push(h('li', null, h('a', { href: '#/dead' }, `有 ${o.deadLetters} 条死信`), '，可以看原因后重新投递'))
       if (o.breakers > 0) todo.push(h('li', null, h('a', { href: '#/dead' }, `有 ${o.breakers} 个熔断中的来回消息`), '，确认没问题后可以重置'))
       if (o.inbox?.unread > 0) todo.push(h('li', null, h('a', { href: '#/inbox' }, `收件箱有 ${o.inbox.unread} 条未读`), '（熔断通知、记忆提议结果、bot 发给人的通知）'))
@@ -30,7 +31,7 @@ export default {
           stat({ href: '#/bots', value: `${o.bots.online} / ${o.bots.active}`, label: 'bot 在线 / 正常', sub: `共 ${o.bots.total} 个 · 停用 ${o.bots.disabled} · 吊销 ${o.bots.revoked}` }),
           stat({ href: '#/messages', value: String(o.today.messages), label: '今天的消息' }),
           stat({ href: '#/messages', value: String(o.today.wakeups), label: '今天的唤醒（投递）' }),
-          stat({ href: '#/pending', value: String(pendingTotal), label: '待批准', sub: `设备码 ${o.pending.devices} · 记忆提议 ${o.pending.proposals}`, tone: pendingTotal ? 'warn' : '' }),
+          stat({ href: '#/pending', value: String(pendingTotal), label: '待批准', sub: `设备码 ${o.pending.devices} · 记忆提议 ${o.pending.proposals} · 改角色 ${roleReq}`, tone: pendingTotal ? 'warn' : '' }),
           stat({ href: '#/dead', value: String(o.deadLetters), label: '死信', tone: o.deadLetters ? 'warn' : '' }),
           stat({ href: '#/dead', value: String(o.breakers), label: '熔断', tone: o.breakers ? 'warn' : '' }),
           stat({ href: '#/inbox', value: String(o.inbox?.unread ?? 0), label: '收件箱未读', tone: o.inbox?.unread ? 'warn' : '' }),

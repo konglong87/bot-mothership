@@ -109,7 +109,7 @@ describe('顶部全局状态条', () => {
     const chips = () => $$('.status-bar a.chip').map(a => [a.textContent, a.getAttribute('href')])
     expect(chips()).toEqual(
       expect.arrayContaining([
-        ['5 项待批准', '#/pending'],
+        ['6 项待批准', '#/pending'],
         ['2 条死信', '#/dead'],
         ['1 个熔断', '#/dead'],
         ['2 条收件箱未读', '#/inbox']
@@ -128,6 +128,7 @@ describe('顶部全局状态条', () => {
     env.fake.state.kill.global = null
     env.fake.state.devices.splice(0)
     env.fake.state.proposals.splice(0)
+    env.fake.state.roleRequests.splice(0)
     env.fake.state.messages.splice(0)
     env.fake.state.breakers.splice(0)
     env.fake.state.inbox.splice(0)
@@ -142,9 +143,9 @@ describe('自动刷新和「已更新于」', () => {
     env = await startEnv({ app: { pollMs: 40 } })
     await env.login()
     expect($('.updated').textContent).toMatch(/^已更新于 \d\d:\d\d:\d\d$/)
-    expect($('a[data-view="pending"] .nav-badge').textContent).toBe('5')
+    expect($('a[data-view="pending"] .nav-badge').textContent).toBe('6')
     env.fake.state.devices.push({ userCode: 'ZZZZ-0001', clientName: 'x', clientVersion: '1', localBotId: 'new-bot', displayName: '新来的', description: '', wantBotId: null, remote: '127.0.0.1', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3_600_000).toISOString(), status: 'pending', decidedBy: null, decidedAt: null, botId: null })
-    await waitFor(() => $('a[data-view="pending"] .nav-badge').textContent === '6')
+    await waitFor(() => $('a[data-view="pending"] .nav-badge').textContent === '7')
 
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
     await new Promise(r => setTimeout(r, 120)) // 让已经在飞的请求落地

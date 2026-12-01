@@ -14,7 +14,7 @@ export const reasonField = ({ required = false, value, label = '理由', hint } 
  * @returns Promise<{ result } | null>  取消是 null
  * path / buildBody 可以是函数（拿到表单的值）；success 可以是函数（拿到接口的返回）。
  */
-export async function runAction(ctx, { title, intro, content, fields, confirmLabel, danger, typeToConfirm, path, buildBody, success }) {
+export async function runAction(ctx, { title, intro, content, fields, confirmLabel, danger, typeToConfirm, path, method = 'post', buildBody, success }) {
   const done = await ctx.openDialog({
     title,
     intro,
@@ -23,7 +23,10 @@ export async function runAction(ctx, { title, intro, content, fields, confirmLab
     confirmLabel,
     danger,
     typeToConfirm,
-    submit: values => ctx.api.post(typeof path === 'function' ? path(values) : path, buildBody ? buildBody(values) : values)
+    submit: values => {
+      const p = typeof path === 'function' ? path(values) : path
+      return method === 'delete' ? ctx.api.delete(p) : ctx.api[method](p, buildBody ? buildBody(values) : values)
+    }
   })
   if (!done) return null
   ctx.toast(typeof success === 'function' ? success(done.result) : success)

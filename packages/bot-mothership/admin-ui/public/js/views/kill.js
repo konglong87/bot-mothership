@@ -63,7 +63,7 @@ export default {
                 h(
                   'li',
                   null,
-                  h('div', null, badge(scopeLabel(r.scope), 'bad'), ' ', h('strong', null, r.scope === 'global' ? '全部 bot 之间的消息' : r.target), ' ', h('span', { class: 'muted' }, `· ${r.by} 于 `), timeEl(r.at, ctx.now())),
+                  h('div', null, badge(scopeLabel(r.scope), 'bad'), ' ', r.by === 'system' ? badge('系统自动隔离', 'bad', '限速 / 刷屏 / 群发命中，系统按暂停处理') : null, ' ', h('strong', null, r.scope === 'global' ? '全部 bot 之间的消息' : r.target), ' ', h('span', { class: 'muted' }, r.by === 'system' ? '· 系统于 ' : `· ${r.by} 于 `), timeEl(r.at, ctx.now())),
                   h('div', { class: 'muted' }, `理由：${r.reason}`),
                   button('恢复', { tone: 'primary', onclick: async () => (await openKillDialog(ctx, { scope: r.scope, target: r.target, on: false })) && afterAction() })
                 )
@@ -96,7 +96,7 @@ export default {
           button('停止这个 bot…', { tone: 'danger-outline', small: false, disabled: live.length === 0, onclick: async () => botSelect.value && (await openKillDialog(ctx, { scope: 'bot', target: botSelect.value, on: true })) && afterAction() })
         )
       )
-      return h('div', null, statusPanel, section('停止', {}, controls), h('p', { class: 'muted foot' }, '被停的 bot 发不出也收不到（返回 PAUSED），它的插件会收到通知并停止唤醒；恢复后自动继续。停止和恢复都会写审计，记下是哪位管理员。'))
+      return h('div', null, statusPanel, section('停止', {}, controls), h('p', { class: 'muted foot' }, '「系统自动隔离」是母体发现某个 bot 刷屏或群发后自动按暂停处理的（会通知它的主人和管理员收件箱）；确认没问题后点「恢复」。被停的 bot 发不出也收不到（返回 PAUSED），它的插件会收到通知并停止唤醒；恢复后自动继续。停止和恢复都会写审计，记下是哪位管理员。'))
     })
     return { refresh: opts => reload(opts) }
   }

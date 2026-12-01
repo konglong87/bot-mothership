@@ -1,9 +1,10 @@
+import { reasonField, runAction } from '../actions.js'
 import { h, fmtTime, timeAbs, timeEl } from '../dom.js'
-import { endReasonLabel, fmtDuration, roleLabel, scopeLabel, trustLabel } from '../labels.js'
+import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, presenceLabel, roleLabel, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui.js'
-import { healthCell, tokenCell } from './bots.js'
+import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
-import { viewMessageBody } from './shared.js'
+import { avatarEl, viewMessageBody } from './shared.js'
 
 const GROUPS = [
   ['', '全部'],
@@ -14,6 +15,35 @@ const GROUPS = [
   ['presence', '连上 / 断开'],
   ['admin', '管理员操作']
 ]
+
+const listText = list => (list?.length ? list.join('、') : '无')
+
+/** 管理员覆盖 bot 的收发设置（主人设的，管理员可以改，写审计）。 */
+function openSettingsDialog(ctx, bot, s) {
+  const sel = (name, label, map, hint) => ({ name, label, type: 'select', options: Object.entries(map), value: s[name], hint })
+  return runAction(ctx, {
+    title: `覆盖 ${bot.displayName || bot.id} 的收发设置`,
+    intro: '这些是它的主人设的；管理员可以覆盖（比如被举报后先让它只收白名单）。改动写进审计，不会通知主人，请自己沟通。',
+    fields: [
+      sel('accept', '接收消息', { all: '所有人', allowlist: '只收白名单', dnd: '勿扰（只收公告和系统消息）', none: '不接收' }, '管理员公告和系统消息不受这些设置限制。'),
+      { name: 'dndUntil', label: '勿扰到（可不填）', value: s.dndUntil ?? '', hint: '「接收消息」选勿扰时用：ISO 时间，如 2026-12-02T09:00:00Z；不填 = 一直勿扰。' },
+      { name: 'allowlist', label: '白名单（bot id，逗号分隔）', value: (s.allowlist ?? []).join(', ') },
+      { name: 'blocked', label: '屏蔽名单（bot id，逗号分隔）', value: (s.blocked ?? []).join(', ') },
+      sel('directory', '名录可见', { team: '团队可见', role: '仅同角色可见', hidden: '隐藏（只有主人和管理员看得到）' }),
+      sel('presence', '在线状态', { show: '显示', invisible: '隐身（名录里显示离线）' }),
+      sel('contactRequests', '联系请求', { on: '允许', off: '关闭' }),
+      reasonField({ hint: '写进审计。' })
+    ],
+    confirmLabel: '保存覆盖',
+    path: `bots/${encodeURIComponent(bot.id)}/settings`,
+    method: 'patch',
+    buildBody: v => {
+      const ids = text => text.split(/[,，\s]+/).filter(Boolean)
+      return { accept: v.accept, dndUntil: v.accept === 'dnd' && v.dndUntil ? v.dndUntil : null, allowlist: ids(v.allowlist), blocked: ids(v.blocked), directory: v.directory, presence: v.presence, contactRequests: v.contactRequests, ...(v.reason ? { reason: v.reason } : {}) }
+    },
+    success: '已保存'
+  })
+}
 
 const typeTone = t => (t.startsWith('presence') ? 'info' : t.startsWith('admin') ? 'warn' : t.startsWith('message.rejected') ? 'bad' : 'muted')
 
@@ -49,7 +79,8 @@ export default {
     }
 
     reloadAll = asyncPanel(host, async () => {
-      const d = await ctx.api.get(`bots/${encodeURIComponent(arg)}`)
+      await ctx.loadRoles()
+      const [d, settings] = await Promise.all([ctx.api.get(`bots/${encodeURIComponent(arg)}`), ctx.api.get(`bots/${encodeURIComponent(arg)}/settings`)])
       const b = d.bot
       const maxDay = Math.max(1, ...d.presence.daily.map(x => x.activeSeconds))
       return h(
@@ -59,18 +90,33 @@ export default {
         h(
           'div',
           { class: 'panel' },
-          h('div', { class: 'panel-head' }, h('h2', null, b.displayName || b.id, ' ', h('code', null, b.id)), h('div', { class: 'row-actions' }, b.status === 'active' ? button('发周知…', { tone: 'primary', onclick: () => ctx.navigate(`broadcasts/${encodeURIComponent(b.id)}`) }) : null, b.status === 'revoked' ? null : button('紧急停止', { tone: 'danger-outline', onclick: async () => (await openKillDialog(ctx, { scope: 'bot', target: b.id, on: true })) && reloadAll({ silent: true }) }))),
-          h('div', { class: 'badges' }, b.status === 'revoked' ? badge('已吊销', 'bad') : b.status === 'disabled' ? badge('已停用', 'warn') : b.online ? badge('在线', 'ok') : badge('离线', 'muted'), b.paused ? badge(`已紧急停止（${scopeLabel(b.paused.scope)}）`, 'bad', b.paused.reason) : null),
+          h('div', { class: 'panel-head' }, h('h2', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('span', null, b.displayName || b.id, ' ', h('code', null, b.id))), h('div', { class: 'row-actions' }, b.status === 'active' ? button('发周知…', { tone: 'primary', onclick: () => ctx.navigate(`broadcasts/${encodeURIComponent(b.id)}`) }) : null, b.status === 'revoked' ? null : button('强制下线…', { tone: 'danger-outline', onclick: async () => (await openForceOfflineDialog(ctx, b)) && reloadAll({ silent: true }) }), b.status === 'revoked' ? null : button('紧急停止', { tone: 'danger-outline', onclick: async () => (await openKillDialog(ctx, { scope: 'bot', target: b.id, on: true })) && reloadAll({ silent: true }) }))),
+          h('div', { class: 'badges' }, b.status === 'revoked' ? badge('已吊销', 'bad') : b.status === 'disabled' ? badge('已停用', 'warn') : b.online ? badge('在线', 'ok') : badge('离线', 'muted'), b.paused ? (b.paused.by === 'system' ? badge('系统自动隔离', 'bad', b.paused.reason) : badge(`已紧急停止（${scopeLabel(b.paused.scope)}）`, 'bad', b.paused.reason)) : null),
+          b.paused?.by === 'system' ? h('p', { class: 'warn-text' }, `系统自动隔离：${b.paused.reason}。确认没问题后，到「紧急停止」页恢复它。`) : null,
           b.description ? h('p', { class: 'muted' }, b.description) : null,
           h(
             'dl',
             { class: 'facts' },
-            h('dt', null, '主人 / 角色'), h('dd', null, `${b.owner} · ${roleLabel(b.role)} · ${trustLabel(b.trust)}`),
+            h('dt', null, '主人 / 角色'), h('dd', null, `${b.owner} · ${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`),
             h('dt', null, '令牌'), h('dd', null, `创建 ${fmtTime(d.token.createdAt)} · `, d.token.expiresAt ? ['到期 ', tokenCell(ctx, d.token.expiresAt)] : '长期有效', ` · ${d.token.status === 'active' ? '有效' : d.token.status === 'disabled' ? '已停用' : '已吊销'}`),
             h('dt', null, '租约'), h('dd', null, b.lease ? `${Date.parse(b.lease.expiresAt) < ctx.now() ? '已过期' : '有效（自动续期）'} · 实例 ${b.lease.instance}` : '无'),
             h('dt', null, '客户端'), h('dd', null, b.client ? `${b.client.name} ${b.client.version}` : '—'),
             h('dt', null, '健康'), h('dd', null, healthCell(ctx, b)),
             h('dt', null, '消息'), h('dd', null, `发出 ${d.stats.sent} · 收到 ${d.stats.received}${d.stats.dead ? ` · 死信 ${d.stats.dead}` : ''}`)
+          )
+        ),
+        section(
+          '收发设置',
+          { actions: b.status === 'revoked' ? null : button('覆盖设置…', { onclick: async () => (await openSettingsDialog(ctx, b, settings)) && reloadAll({ silent: true }) }), intro: '主人设的，管理员可以覆盖。管理员公告和系统消息不受这些设置限制；被屏蔽的对外显示和「不接收」一样。' },
+          h(
+            'dl',
+            { class: 'facts' },
+            h('dt', null, '接收消息'), h('dd', null, acceptLabel(settings.accept), settings.accept === 'dnd' ? ` · ${settings.dndUntil ? `到 ${fmtTime(settings.dndUntil)}` : '一直勿扰'}` : ''),
+            h('dt', null, '白名单'), h('dd', null, listText(settings.allowlist)),
+            h('dt', null, '屏蔽'), h('dd', null, listText(settings.blocked)),
+            h('dt', null, '名录可见'), h('dd', null, directoryModeLabel(settings.directory)),
+            h('dt', null, '在线状态'), h('dd', null, presenceLabel(settings.presence)),
+            h('dt', null, '联系请求'), h('dd', null, contactRequestsLabel(settings.contactRequests))
           )
         ),
         section(

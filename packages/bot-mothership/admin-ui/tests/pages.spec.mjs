@@ -24,10 +24,10 @@ describe('九个页面都能加载并显示示例数据', () => {
     expect($('h1.view-title').textContent).toBe('总览')
     expect(stat('bot 在线').textContent).toContain('3 / 5')
     expect(stat('死信').textContent).toContain('2')
-    expect(stat('待批准').textContent).toContain('5')
+    expect(stat('待批准').textContent).toContain('6')
     expect(stat('紧急停止').textContent).toContain('正常')
-    expect(pageText()).toContain('有 5 项待批准')
-    expect($('a[data-view="pending"] .nav-badge').textContent).toBe('5')
+    expect(pageText()).toContain('有 6 项待批准')
+    expect($('a[data-view="pending"] .nav-badge').textContent).toBe('6')
     expect($('a[data-view="dead"] .nav-badge').textContent).toBe('3')
     expect($('a[data-view="kill"] .nav-badge').hidden).toBe(true)
     expect($('a[data-view="overview"]').getAttribute('aria-current')).toBe('page')
@@ -86,7 +86,7 @@ describe('九个页面都能加载并显示示例数据', () => {
 
   it('待批准：切到「包括已处理的」能看到已批准 / 已拒绝 / 已生效的', async () => {
     await env.view('pending')
-    const [devSel, propSel] = $$('.panel-actions select')
+    const [devSel, , propSel] = $$('.panel-actions select')
     devSel.value = 'all'
     devSel.dispatchEvent(new Event('change'))
     propSel.value = 'all'
@@ -106,7 +106,7 @@ describe('九个页面都能加载并显示示例数据', () => {
     expect(pageText()).not.toContain('onerror')
     expect(rows()[0].textContent).toContain('wang-req')
     expect(rows()[0].textContent).toContain('待投递')
-    expect($$('tbody img')).toHaveLength(0)
+    expect($$('tbody img:not(.avatar)')).toHaveLength(0)
     const dead = rows().find(tr => tr.textContent.includes('收件人 5 次领取都没有确认'))
     expect(dead.textContent).toContain('死信')
   })
@@ -236,7 +236,7 @@ describe('数据里的标签只当文字', () => {
     env.fake.state.bots[0].displayName = '<b id="pwn">加粗</b><img src=x onerror=alert(1)>'
     await env.view('bots')
     expect($('#pwn')).toBeNull()
-    expect($$('tbody img')).toHaveLength(0)
+    expect($$('tbody img:not(.avatar)')).toHaveLength(0)
     expect(rowOf('li-dev').textContent).toContain('<b id="pwn">加粗</b>')
   })
 })

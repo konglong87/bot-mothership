@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { buildSampleState } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
-const ROLES = ['requirement', 'design', 'dev', 'review', 'assistant']
+const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
 const TRUSTS = ['hosted', 'local', 'external']
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8' }
 
@@ -59,8 +59,11 @@ export async function startFakeAdmin(options = {}) {
   const view = bot => {
     const online = bot.status === 'active' && bot.lease !== null
     const open = (state.presence[bot.id] ?? []).find(x => x.to === null)
-    return { ...bot, online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot) }
+    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot) }
   }
+  const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
+  const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
+  const isCritical = key => key === 'review' || state.roles.find(r => r.key === key)?.step === 'review'
   const effectiveDevice = d => (d.status === 'pending' && Date.parse(d.expiresAt) < now().getTime() ? { ...d, status: 'expired' } : d)
   const deviceView = d => {
     const e = effectiveDevice(d)
@@ -109,7 +112,8 @@ export async function startFakeAdmin(options = {}) {
       inbox: { unread: state.inbox.filter(m => !m.read).length },
       pending: {
         devices: state.devices.filter(d => effectiveDevice(d).status === 'pending').length,
-        proposals: state.proposals.filter(p => p.status === 'pending').length
+        proposals: state.proposals.filter(p => p.status === 'pending').length,
+        roleRequests: state.roleRequests.filter(r => r.status === 'pending').length
       },
       kill: killView()
     }
@@ -167,7 +171,7 @@ export async function startFakeAdmin(options = {}) {
     const list = t[keys[0]]
     if (!Array.isArray(list) || list.length === 0 || list.some(x => typeof x !== 'string' || !x.trim())) throw bad(`target.${keys[0]} 要是非空的文字数组`)
     const items = [...new Set(list.map(x => x.trim()))]
-    if (keys[0] === 'roles') for (const r of items) if (!ROLES.includes(r)) throw bad(`没有这个角色：${r}`)
+    if (keys[0] === 'roles') for (const r of items) if (!roleKnown(r)) throw bad(`没有这个角色：${r}`)
     return { [keys[0]]: items }
   }
   const resolveTarget = t => {
@@ -262,6 +266,124 @@ export async function startFakeAdmin(options = {}) {
     return { ok: true, marked }
   })
 
+  // ---------- 角色清单、改角色申请 ----------
+  route('GET', '/roles', () => ({ roles: state.roles.map(r => ({ ...r, bots: state.bots.filter(b => b.status !== 'revoked' && b.role === r.key).length })) }))
+  const STEPS = ['requirement', 'design', 'dev', 'review']
+  const roleFields = (body, create) => {
+    const out = {}
+    if (create) {
+      if (typeof body?.key !== 'string' || !/^[a-z][a-z0-9-]{0,31}$/.test(body.key)) throw bad('key 要是小写字母开头、只含小写字母 / 数字 / 连字符、最长 32 的英文标识')
+      out.key = body.key
+    }
+    if (create || body?.label !== undefined) {
+      const label = String(body?.label ?? '').trim()
+      if (!label || [...label].length > 30) throw bad('label（显示名）要是 1～30 个字')
+      out.label = label
+    }
+    if (body?.description !== undefined) out.description = String(body.description).trim()
+    if (body?.step !== undefined) {
+      if (body.step !== null && !STEPS.includes(body.step)) throw bad(`step 要是 ${STEPS.join(' | ')} 或 null`)
+      out.step = body.step
+    }
+    return out
+  }
+  route('POST', '/roles', ({ body }) => {
+    const f = roleFields(body, true)
+    if (f.key in LEGACY_ROLES) throw conflict(`${f.key} 是旧版保留的角色名，请换一个 key`)
+    if (state.roles.some(r => r.key === f.key)) throw conflict(`角色 ${f.key} 已经在清单里了`)
+    const role = { key: f.key, label: f.label, description: f.description ?? '', step: f.step ?? null }
+    state.roles.push(role)
+    writeAudit('admin.role.create', { key: role.key, label: role.label, step: role.step })
+    return { ok: true, role }
+  })
+  route('PATCH', '/roles/:key', ({ params, body }) => {
+    const role = state.roles.find(r => r.key === params.key) ?? (() => { throw notFound(`清单里没有角色：${params.key}`) })()
+    Object.assign(role, roleFields(body, false))
+    writeAudit('admin.role.update', { key: role.key, label: role.label, step: role.step })
+    return { ok: true, role }
+  })
+  route('DELETE', '/roles/:key', ({ params }) => {
+    const i = state.roles.findIndex(r => r.key === params.key)
+    if (i < 0) throw notFound(`清单里没有角色：${params.key}`)
+    const users = state.bots.filter(b => b.status !== 'revoked' && b.role === params.key)
+    if (users.length) throw conflict(`还有 ${users.length} 个 bot 是「${params.key}」：先把它们改到别的角色再删`)
+    state.roles.splice(i, 1)
+    writeAudit('admin.role.delete', { key: params.key })
+    return { ok: true }
+  })
+  const requestView = r => {
+    const bot = state.bots.find(b => b.id === r.botId)
+    return { id: r.id, botId: r.botId, displayName: bot?.displayName ?? '', owner: bot?.owner ?? '', trust: bot?.trust ?? null, fromRole: bot?.role ?? '', toRole: r.toRole, toRoleLabel: roleLabelOf(r.toRole), reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }
+  }
+  route('GET', '/role-requests', ({ query }) => {
+    const status = query.get('status') || 'pending'
+    if (!['pending', 'approved', 'rejected', 'all'].includes(status)) throw bad('status 应为 pending / approved / rejected / all')
+    return { requests: state.roleRequests.filter(r => status === 'all' || r.status === status).map(requestView).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
+  })
+  const decideRole = (id, accept, body) => {
+    const r = state.roleRequests.find(x => x.id === id) ?? (() => { throw notFound(`没有这条改角色申请：${id}`) })()
+    if (r.status !== 'pending') throw conflict(`${id} 已经处理过了（${r.status}）`)
+    const bot = botOrThrow(r.botId)
+    const reason = String(body?.reason ?? body?.note ?? '').trim()
+    if (!accept && !reason) throw bad('拒绝要写理由')
+    if (accept) {
+      if (isCritical(r.toRole) && bot.trust !== 'hosted') throw bad(`${r.toRole} 是关键链路角色，只能由 hosted（托管）bot 担任`)
+      writeAudit('admin.role.approve', { request: r.id, bot: bot.id, from: bot.role, to: r.toRole })
+      bot.role = r.toRole
+    } else writeAudit('admin.role.reject', { request: r.id, bot: bot.id, reason })
+    Object.assign(r, { status: accept ? 'approved' : 'rejected', decidedBy: adminName, decidedAt: iso(), decisionReason: reason || null })
+    return { ok: true, botId: bot.id, ...(accept ? { role: r.toRole } : {}) }
+  }
+  route('POST', '/role-requests/:id/approve', ({ params, body }) => decideRole(params.id, true, body))
+  route('POST', '/role-requests/:id/reject', ({ params, body }) => decideRole(params.id, false, body))
+
+  // ---------- 收发设置（管理员覆盖）和强制下线 ----------
+  const DEFAULTS = { directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] }
+  const settingsOf = id => ({ ...DEFAULTS, ...(state.settings[id] ?? {}) })
+  route('GET', '/bots/:id/settings', ({ params }) => settingsOf(botOrThrow(params.id).id))
+  route('PATCH', '/bots/:id/settings', ({ params, body }) => {
+    const bot = botOrThrow(params.id)
+    const { reason, ...patch } = body ?? {}
+    const enums = { directory: ['team', 'role', 'hidden'], presence: ['show', 'invisible'], accept: ['all', 'allowlist', 'dnd', 'none'], contactRequests: ['on', 'off'] }
+    const next = settingsOf(bot.id)
+    if (Object.keys(patch).length === 0) throw bad('至少要改一项')
+    for (const [k, v] of Object.entries(patch)) {
+      if (k in enums) {
+        if (!enums[k].includes(v)) throw bad(`${k} 应为 ${enums[k].join(' | ')}`)
+        next[k] = v
+      } else if (k === 'allowlist' || k === 'blocked') {
+        if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x))) throw bad(`${k} 要是 bot id 的数组`)
+        next[k] = [...new Set(v)]
+      } else if (k === 'dndUntil') {
+        if (v === null) delete next.dndUntil
+        else if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) throw bad('dndUntil 要是 ISO 时间，或 null')
+        else next.dndUntil = new Date(v).toISOString()
+      } else throw bad(`不认识的设置项：${k}`)
+    }
+    if (next.accept !== 'dnd') delete next.dndUntil
+    state.settings[bot.id] = next
+    writeAudit('admin.bot.settings', { botId: bot.id, fields: Object.keys(patch), ...reasonOf({ reason }) })
+    return { ok: true, settings: next }
+  })
+  route('POST', '/bots/:id/force-offline', ({ params, body }) => {
+    const bot = botOrThrow(params.id)
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length < 2) throw bad('强制下线要写理由（至少 2 个字）')
+    if (body?.withdraw !== undefined && typeof body.withdraw !== 'boolean') throw bad('withdraw 要是 true 或 false')
+    if (bot.status === 'revoked') throw conflict(`${bot.id} 的令牌已经吊销了`)
+    bot.status = 'disabled'
+    bot.lease = null
+    let withdrawn = 0
+    if (body?.withdraw === true) {
+      for (const m of state.messages) if (m.sender === bot.id && m.status === 'pending') {
+        m.status = 'withdrawn'
+        withdrawn += 1
+      }
+    }
+    writeAudit('admin.bot.force-offline', { botId: bot.id, reason, withdraw: body?.withdraw === true, withdrawn })
+    return { ok: true, withdrawn, bot: view(bot) }
+  })
+
   route('GET', '/devices', ({ query }) => {
     const status = query.get('status') || 'pending'
     const list = state.devices.map(deviceView).filter(d => status === 'all' || d.status === status)
@@ -274,20 +396,22 @@ export async function startFakeAdmin(options = {}) {
     if (status !== 'pending') throw conflict(`这个申请已经是「${status}」，不能再批准`)
     const botId = String(body?.botId ?? '').trim()
     const owner = String(body?.owner ?? '').trim()
-    const role = String(body?.role ?? '')
+    const existingBot = state.bots.find(b => b.id === String(body?.botId ?? '').trim())
+    const role = String(body?.role ?? '') || (existingBot ? existingBot.role : (device.role ?? ''))
     const trust = String(body?.trust ?? 'local')
     if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(botId)) throw bad('bot id 只能用小写字母、数字和短横线，2～32 位')
     if (!owner) throw bad('必须填主人')
-    if (!ROLES.includes(role)) throw bad(`角色必须是：${ROLES.join(' / ')}`)
+    if (!role) throw bad('要选一个角色（申请里没带角色，批准时必须指定）')
+    if (!roleKnown(role)) throw bad(`角色必须是清单里的：${state.roles.map(r => r.key).join(' / ')}`)
     if (!TRUSTS.includes(trust)) throw bad(`信任等级必须是：${TRUSTS.join(' / ')}`)
-    if (role === 'review' && trust !== 'hosted') throw bad('评审（review）角色只能由托管（hosted）bot 担任')
+    if (isCritical(role) && trust !== 'hosted') throw bad('审核（review）角色只能由托管（hosted）bot 担任')
     const existing = state.bots.find(b => b.id === botId)
     if (existing?.status === 'revoked') throw bad(`${botId} 吊销过，id 不能复用`)
     if (existing && (existing.owner !== owner || existing.role !== role || existing.trust !== trust))
       throw bad(`${botId} 已经存在：设备码只换令牌，主人、角色、信任等级必须和现有的一致（${existing.owner} / ${existing.role} / ${existing.trust}）`)
     if (!existing) {
       state.bots.push({
-        id: botId, displayName: device.displayName, description: device.description ?? '', owner, role, trust, status: 'active',
+        id: botId, displayName: device.displayName, description: device.description ?? '', avatar: device.avatar ?? null, owner, role, trust, status: 'active',
         lastSeenAt: null, createdAt: iso(), expiresAt: null, lease: null, client: { name: device.clientName, version: device.clientVersion }, health: null
       })
     }
@@ -295,7 +419,7 @@ export async function startFakeAdmin(options = {}) {
     device.decidedBy = adminName
     device.decidedAt = iso()
     device.botId = botId
-    writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, role, trust, replaced: Boolean(existing) })
+    writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, role, ...(device.role && device.role !== role ? { requestedRole: device.role } : {}), trust, replaced: Boolean(existing) })
     return { ok: true, botId, replaced: Boolean(existing) }
   })
   route('POST', '/devices/:code/deny', ({ params, body }) => {
@@ -414,7 +538,7 @@ export async function startFakeAdmin(options = {}) {
   })
 
   // ---------- 产物、bot 详情、对话（方案 16.5） ----------
-  const artifactView = ({ content: _c, ...a }) => ({ ...a, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const artifactView = ({ content: _c, ...a }) => ({ ...a, summary: a.summary ?? null, link: a.link ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
@@ -440,7 +564,7 @@ export async function startFakeAdmin(options = {}) {
     if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
     const a = findArtifact(params.workItem, params.type, params.version)
     writeAudit('admin.artifact.viewed', { ref: a.ref, reason })
-    return { ref: a.ref, format: a.format, content: a.content }
+    return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null }
   })
 
   const DAYMS = 86_400_000
@@ -633,7 +757,7 @@ export async function startFakeAdmin(options = {}) {
         if (r.method !== req.method) continue
         const match = r.re.exec(path)
         if (!match) continue
-        const body = req.method === 'POST' ? await readBody(req) : undefined
+        const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE' ? await readBody(req) : undefined
         return sendJson(res, 200, r.handler({ params: match.groups ?? {}, query: url.searchParams, body }))
       }
       const methods = routes.filter(r => r.re.test(path)).map(r => r.method)

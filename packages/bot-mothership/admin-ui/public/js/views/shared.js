@@ -29,3 +29,19 @@ export function botTag(ctx, id) {
   if (!ctx.hasBotName(id)) return h('code', { class: 'bot-id' }, id)
   return h('span', { class: 'bot-tag' }, ctx.botName(id), ' ', h('small', { class: 'bot-id muted' }, id))
 }
+
+/**
+ * bot 头像：data:image 的直接显示（页面的内容安全策略只放行自己和 data:）；https 链接不去加载（免得管理员的浏览器被拿去访问别人的服务器），
+ * 只给一个「头像链接」，点开在新窗口里看。没设就是名字的首字。
+ */
+export function avatarEl(avatar, name = '') {
+  if (avatar && avatar.startsWith('data:image/')) return h('img', { class: 'avatar', src: avatar, alt: `${name} 的头像`, width: 32, height: 32 })
+  if (avatar) return h('a', { class: 'avatar avatar-link', href: avatar, target: '_blank', rel: 'noopener noreferrer', title: '头像是一个链接，点开在新窗口看' }, [...(name || '?')][0])
+  return h('span', { class: 'avatar avatar-text', 'aria-hidden': 'true' }, [...(name || '?')][0])
+}
+
+/** 链接（新窗口打开，不带来源、不带 opener）。只接受 https。 */
+export function linkEl(url, text) {
+  if (!/^https:\/\//i.test(url ?? '')) return h('span', null, text ?? url ?? '—')
+  return h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text || url)
+}
