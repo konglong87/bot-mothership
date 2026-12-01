@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -262,6 +262,32 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       CREATE INDEX idx_messages_ask ON messages (kind, deadline);
       CREATE INDEX idx_messages_pair ON messages (pair_key, wi_key);
     `
+  },
+  {
+    // 周知（管理员广播）
+    version: 7,
+    sql: `
+      ALTER TABLE messages ADD COLUMN broadcast_id TEXT;
+      CREATE INDEX idx_messages_broadcast ON messages (broadcast_id);
+      CREATE TABLE broadcasts (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        title TEXT,
+        body TEXT NOT NULL,
+        priority TEXT NOT NULL CHECK (priority IN ('normal','important')),
+        require_ack INTEGER NOT NULL,
+        target_json TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE broadcast_recipients (
+        broadcast_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        message_id TEXT,
+        skipped TEXT,
+        PRIMARY KEY (broadcast_id, bot_id)
+      );
+    `
   }
 ]
 
@@ -339,7 +365,8 @@ const MESSAGE_COLUMNS: Record<keyof Omit<MessageRecord, 'seq' | 'id'>, string> =
   answeredAt: 'answered_at',
   pairKey: 'pair_key',
   wiKey: 'wi_key',
-  idempotencyKey: 'idempotency_key'
+  idempotencyKey: 'idempotency_key',
+  broadcastId: 'broadcast_id'
 }
 
 type RawMessage = Record<string, string | number | null>
@@ -374,7 +401,8 @@ const toMessage = (r: RawMessage): MessageRecord =>
     answeredAt: r.answered_at,
     pairKey: r.pair_key,
     wiKey: r.wi_key,
-    idempotencyKey: r.idempotency_key
+    idempotencyKey: r.idempotency_key,
+    broadcastId: r.broadcast_id ?? null
   }) as MessageRecord
 
 const isUnique = (error: unknown): boolean => /UNIQUE constraint failed/i.test((error as Error).message)
@@ -477,6 +505,62 @@ class SqliteLeases implements LeaseRepo {
   }
 }
 
+interface RawBroadcast {
+  id: string
+  title: string | null
+  body: string
+  priority: string
+  require_ack: number
+  target_json: string
+  created_by: string
+  created_at: string
+}
+const toBroadcast = (r: RawBroadcast): BroadcastRow => ({ id: r.id, title: r.title, body: r.body, priority: r.priority as BroadcastRow['priority'], requireAck: Number(r.require_ack) === 1, target: JSON.parse(r.target_json) as BroadcastTarget, createdBy: r.created_by, createdAt: r.created_at })
+
+class SqliteBroadcasts implements BroadcastRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(b: BroadcastRow, recipients: BroadcastRecipientRow[]): Promise<void> {
+    return this.wrap(() => {
+      this.db.prepare('INSERT INTO broadcasts (id, title, body, priority, require_ack, target_json, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(b.id, b.title, b.body, b.priority, b.requireAck ? 1 : 0, JSON.stringify(b.target), b.createdBy, b.createdAt)
+      const stmt = this.db.prepare('INSERT INTO broadcast_recipients (broadcast_id, bot_id, message_id, skipped) VALUES (?, ?, ?, ?)')
+      for (const r of recipients) stmt.run(r.broadcastId, r.botId, r.messageId, r.skipped)
+    })
+  }
+  get(id: string): Promise<BroadcastRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM broadcasts WHERE id = ?').get(id) as RawBroadcast | undefined
+      return r ? toBroadcast(r) : undefined
+    })
+  }
+  getMany(ids: readonly string[]): Promise<BroadcastRow[]> {
+    return this.wrap(() => (ids.length === 0 ? [] : (this.db.prepare(`SELECT * FROM broadcasts WHERE id IN (${ids.map(() => '?').join(',')})`).all(...ids) as unknown as RawBroadcast[]).map(toBroadcast)))
+  }
+  list(limit: number): Promise<BroadcastRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM broadcasts ORDER BY seq DESC LIMIT ?').all(limit) as unknown as RawBroadcast[]).map(toBroadcast))
+  }
+  recipients(broadcastId: string): Promise<BroadcastRecipientRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare('SELECT * FROM broadcast_recipients WHERE broadcast_id = ? ORDER BY bot_id').all(broadcastId) as unknown as Array<{ broadcast_id: string; bot_id: string; message_id: string | null; skipped: string | null }>).map(r => ({
+        broadcastId: r.broadcast_id,
+        botId: r.bot_id,
+        messageId: r.message_id,
+        skipped: r.skipped === 'paused' ? 'paused' : null
+      }))
+    )
+  }
+  updateRecipient(broadcastId: string, botId: string, patch: Partial<Pick<BroadcastRecipientRow, 'messageId' | 'skipped'>>): Promise<void> {
+    return this.wrap(() => {
+      if ('messageId' in patch) this.db.prepare('UPDATE broadcast_recipients SET message_id = ? WHERE broadcast_id = ? AND bot_id = ?').run(patch.messageId ?? null, broadcastId, botId)
+      if ('skipped' in patch) this.db.prepare('UPDATE broadcast_recipients SET skipped = ? WHERE broadcast_id = ? AND bot_id = ?').run(patch.skipped ?? null, broadcastId, botId)
+    })
+  }
+}
+
 class SqliteMessages implements MessageRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -496,10 +580,10 @@ class SqliteMessages implements MessageRepo {
         const r = this.db
           .prepare(
             `INSERT INTO messages (id, sender, recipient, to_spec, kind, work_item, refs, body, hop, deadline, reply_to, caused_by, created_at, status, attempts, available_at, claimed_until,
-               last_error, ring_count, next_ring_at, expires_at, delivered_at, acked_at, dead_at, answered_at, pair_key, wi_key, idempotency_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+               last_error, ring_count, next_ring_at, expires_at, delivered_at, acked_at, dead_at, answered_at, pair_key, wi_key, idempotency_key, broadcast_id)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(m.id, m.sender, m.recipient, m.toSpec, m.kind, m.workItem, JSON.stringify(m.refs), m.body, m.hop, m.deadline, m.replyTo, m.causedBy, m.createdAt, m.status, m.attempts, m.availableAt, m.claimedUntil, m.lastError, m.ringCount, m.nextRingAt, m.expiresAt, m.deliveredAt, m.ackedAt, m.deadAt, m.answeredAt, m.pairKey, m.wiKey, m.idempotencyKey)
+          .run(m.id, m.sender, m.recipient, m.toSpec, m.kind, m.workItem, JSON.stringify(m.refs), m.body, m.hop, m.deadline, m.replyTo, m.causedBy, m.createdAt, m.status, m.attempts, m.availableAt, m.claimedUntil, m.lastError, m.ringCount, m.nextRingAt, m.expiresAt, m.deliveredAt, m.ackedAt, m.deadAt, m.answeredAt, m.pairKey, m.wiKey, m.idempotencyKey, m.broadcastId)
         seq = Number(r.lastInsertRowid)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('messages')
@@ -545,6 +629,10 @@ class SqliteMessages implements MessageRepo {
     return this.wrap(() => this.many(`SELECT * FROM messages WHERE recipient = ? AND status IN (${statuses.map(() => '?').join(',')}) ORDER BY seq LIMIT ?`, recipient, ...statuses, limit))
   }
 
+  listByBroadcast(broadcastId: string): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE broadcast_id = ? ORDER BY seq', broadcastId))
+  }
+
   listByStatus(status: MessageStatus, limit: number): Promise<MessageRecord[]> {
     return this.wrap(() => this.many('SELECT * FROM messages WHERE status = ? ORDER BY seq LIMIT ?', status, limit))
   }
@@ -573,6 +661,9 @@ class SqliteMessages implements MessageRepo {
         where.push('(sender = ? OR recipient = ?)')
         params.push(`bot:${f.bot}`, `bot:${f.bot}`)
       }
+      if (f.toPerson === true) where.push("recipient LIKE 'person:%'")
+      else if (f.toPerson) (where.push('recipient = ?'), params.push(`person:${f.toPerson}`))
+      if (f.unread) where.push("status != 'acked'")
       if (f.workItem) (where.push('work_item = ?'), params.push(f.workItem))
       if (f.kind) (where.push('kind = ?'), params.push(f.kind))
       if (f.status) (where.push('status = ?'), params.push(f.status))
@@ -1001,6 +1092,7 @@ export class SqliteStore implements MothershipStore {
   readonly bots: BotRepo
   readonly leases: LeaseRepo
   readonly messages: MessageRepo
+  readonly broadcasts: BroadcastRepo
   readonly journal: JournalRepo
   readonly devices: DeviceRepo
   readonly limits: LimitRepo
@@ -1024,6 +1116,7 @@ export class SqliteStore implements MothershipStore {
     this.bots = new SqliteBots(this.db, queued)
     this.leases = new SqliteLeases(this.db, queued)
     this.messages = new SqliteMessages(this.db, queued)
+    this.broadcasts = new SqliteBroadcasts(this.db, queued)
     this.journal = new SqliteJournal(this.db, queued)
     this.devices = new SqliteDevices(this.db, queued)
     this.limits = new SqliteLimits(this.db, queued)
@@ -1033,6 +1126,7 @@ export class SqliteStore implements MothershipStore {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
       messages: new SqliteMessages(this.db, direct),
+      broadcasts: new SqliteBroadcasts(this.db, direct),
       journal: new SqliteJournal(this.db, direct),
       devices: new SqliteDevices(this.db, direct),
       limits: new SqliteLimits(this.db, direct),

@@ -28,6 +28,9 @@ export interface KillChange {
   scope: KillScope
   target: string
   on: boolean
+  /** 管理员写的理由和管理员名字（推给 bot 的 admin 事件用）。 */
+  reason: string
+  by: string
   /** 这次操作可能影响到的 bot；是否真的变了要看每个 bot 现在的状态（可能还被别的档停着）。 */
   affected: string[]
 }
@@ -77,6 +80,6 @@ export class KillSwitch {
     void this.audit.append('admin.kill', { actor: { kind: 'person', id: admin } }, { admin, scope, ...(target ? { target } : {}), on, reason })
     const live = bots.filter(b => b.status === 'active')
     const affected = (scope === 'global' ? live : scope === 'owner' ? live.filter(b => b.owner === target) : live.filter(b => b.id === target)).map(b => b.id)
-    this.events.emit('change', { scope, target, on, affected } satisfies KillChange)
+    this.events.emit('change', { scope, target, on, reason, by: admin, affected } satisfies KillChange)
   }
 }

@@ -42,8 +42,11 @@ export interface LeaseRow {
   expiresAt: number
 }
 
-/** 业务消息：交接（由调度器根据交接状态机生成）、问询、回答、通知。确认请求（bot → 人）第一版没做。 */
-export const KINDS = ['handoff', 'ask', 'answer', 'notify'] as const
+/**
+ * 业务消息：交接（由调度器根据交接状态机生成）、问询、回答、通知、周知（管理员发给 bot 的广播：发件人 admin:<名字>，不计跳数、不进来回熔断）。
+ * 确认请求（bot → 人）第一版没做。
+ */
+export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast'] as const
 export type Kind = (typeof KINDS)[number]
 
 /**
@@ -94,10 +97,37 @@ export interface MessageRecord {
   wiKey: string | null
   /** 发送方给的幂等键：同一个 (sender, toSpec, idempotencyKey) 只会存一条 */
   idempotencyKey: string | null
+  /** 周知（kind = broadcast）属于哪一次广播；其余消息是 null */
+  broadcastId: string | null
 }
 
 /** 新消息：存储分配 seq，其余由服务层填好。 */
 export type NewMessage = Omit<MessageRecord, 'seq'>
+
+/** 周知的对象：全部 / 按角色 / 按主人 / 指定 bot（只有一个 bot 就是「给某个 bot 发一条」）。 */
+export type BroadcastTarget = { all: true } | { roles: string[] } | { owners: string[] } | { bots: string[] }
+export const BROADCAST_PRIORITIES = ['normal', 'important'] as const
+export type BroadcastPriority = (typeof BROADCAST_PRIORITIES)[number]
+
+export interface BroadcastRow {
+  id: string
+  title: string | null
+  body: string
+  priority: BroadcastPriority
+  /** true = 要插件确认（inbox_ack）才算已读；false = 领取了就算送达，不再追问 */
+  requireAck: boolean
+  target: BroadcastTarget
+  createdBy: string
+  createdAt: string
+}
+
+/** 一次广播的一个收件 bot：发出了就带 messageId；被紧急停止跳过的没有消息，skipped 写原因。 */
+export interface BroadcastRecipientRow {
+  broadcastId: string
+  botId: string
+  messageId: string | null
+  skipped: 'paused' | null
+}
 
 /** 记忆日志（DS Bot 的 memory/journal.jsonl）的一行：每次记忆改动一行，带改动前后的整行文本。 */
 export interface JournalRow {
@@ -240,6 +270,10 @@ export interface MessageSearch {
   since?: string
   /** 只要 seq 比它小的（翻页） */
   before?: number
+  /** 只要发给「人」的消息（person:*）；给了 person 就只要发给这个人的 */
+  toPerson?: string | true
+  /** 只要还没确认（未读）的 */
+  unread?: boolean
   /** 和 bot 对话的另一方（bot id）：bot 和 peer 之间的消息（两个方向）。 */
   peer?: string
   /** 默认从新到旧；asc = 从旧到新（对话视图按时间顺序看）。 */

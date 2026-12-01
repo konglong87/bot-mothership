@@ -60,6 +60,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     pairKey: null,
     wiKey: null,
     idempotencyKey: null,
+    broadcastId: null,
     ...over
   })
 
@@ -155,6 +156,36 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         await s.leases.put({ botId: 'a', instance: 'i3', acquiredAt: at(2), expiresAt: T0 + 1 })
         expect(await s.leases.delete('a')).toBe(true)
         expect(await s.leases.delete('a')).toBe(false)
+      })
+    )
+
+    it(
+      'broadcasts：广播 + 收件行往返、按时间从新到旧、更新收件行；messages 能按广播和「发给人」「未读」查',
+      withStore(async s => {
+        const b = (id: string, over: Record<string, unknown> = {}) => ({ id, title: null, body: '周知', priority: 'normal' as const, requireAck: false, target: { all: true } as const, createdBy: 'boss', createdAt: at(0), ...over })
+        await s.broadcasts.insert(b('BC-1'), [{ broadcastId: 'BC-1', botId: 'a', messageId: null, skipped: 'paused' }, { broadcastId: 'BC-1', botId: 'b', messageId: 'MSG-x', skipped: null }])
+        await s.broadcasts.insert(b('BC-2', { title: '标题', priority: 'important', requireAck: true, target: { roles: ['dev'] } }), [])
+        expect(await s.broadcasts.get('BC-2')).toMatchObject({ title: '标题', priority: 'important', requireAck: true, target: { roles: ['dev'] } })
+        expect(await s.broadcasts.get('BC-1')).toMatchObject({ title: null, requireAck: false, target: { all: true } })
+        expect(await s.broadcasts.get('nope')).toBeUndefined()
+        expect((await s.broadcasts.list(10)).map(x => x.id)).toEqual(['BC-2', 'BC-1'])
+        expect((await s.broadcasts.getMany(['BC-1', 'nope'])).map(x => x.id)).toEqual(['BC-1'])
+        expect(await s.broadcasts.getMany([])).toEqual([])
+        expect(await s.broadcasts.recipients('BC-1')).toEqual([
+          { broadcastId: 'BC-1', botId: 'a', messageId: null, skipped: 'paused' },
+          { broadcastId: 'BC-1', botId: 'b', messageId: 'MSG-x', skipped: null }
+        ])
+        await s.broadcasts.updateRecipient('BC-1', 'a', { messageId: 'MSG-y', skipped: null })
+        expect((await s.broadcasts.recipients('BC-1'))[0]).toMatchObject({ botId: 'a', messageId: 'MSG-y', skipped: null })
+
+        const m1 = await s.messages.insert(msg({ kind: 'broadcast', sender: 'admin:boss', broadcastId: 'BC-1' }))
+        await s.messages.insert(msg({ kind: 'broadcast', sender: 'admin:boss', broadcastId: 'BC-2' }))
+        expect((await s.messages.listByBroadcast('BC-1')).map(m => m.id)).toEqual([m1.id])
+        const p1 = await s.messages.insert(msg({ recipient: 'person:lilei', toSpec: 'person:lilei' }))
+        const p2 = await s.messages.insert(msg({ recipient: 'person:wang', toSpec: 'person:wang', status: 'acked' }))
+        expect((await s.messages.search({ toPerson: true, limit: 10 })).map(m => m.id)).toEqual([p2.id, p1.id])
+        expect((await s.messages.search({ toPerson: 'lilei', limit: 10 })).map(m => m.id)).toEqual([p1.id])
+        expect((await s.messages.search({ toPerson: true, unread: true, limit: 10 })).map(m => m.id)).toEqual([p1.id])
       })
     )
 

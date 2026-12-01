@@ -4,7 +4,7 @@ import { CollabError, SAFE_ID, parseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
 import { BOT_ROLES } from './model.ts'
-import type { BotRole, Kind, MessageRecord, NewMessage } from './model.ts'
+import type { BotRole, BroadcastPriority, BroadcastRow, Kind, MessageRecord, NewMessage } from './model.ts'
 import { pausedIn, pausedMessage } from './kill.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
@@ -81,6 +81,10 @@ export interface Envelope {
   lastError?: string
   /** 同一个幂等键的重复发送，返回的是第一次存下的那条。 */
   duplicate?: boolean
+  /** 周知（kind = broadcast，from = admin:<管理员>）才有：标题、重要程度、是否要确认（inbox_ack = 已读）。 */
+  title?: string
+  priority?: BroadcastPriority
+  requireAck?: boolean
 }
 
 export interface SendInput {
@@ -181,10 +185,11 @@ export class Mailbox {
     return { kind: 'bot', id: bot.id }
   }
 
-  private fresh(p: Pick<NewMessage, 'sender' | 'recipient' | 'toSpec' | 'kind' | 'workItem' | 'refs' | 'body' | 'hop' | 'deadline' | 'replyTo' | 'causedBy' | 'pairKey' | 'wiKey' | 'idempotencyKey'>): NewMessage {
+  private fresh(p: Pick<NewMessage, 'sender' | 'recipient' | 'toSpec' | 'kind' | 'workItem' | 'refs' | 'body' | 'hop' | 'deadline' | 'replyTo' | 'causedBy' | 'pairKey' | 'wiKey' | 'idempotencyKey'> & { broadcastId?: string | null }): NewMessage {
     const at = this.now().getTime()
     return {
       ...p,
+      broadcastId: p.broadcastId ?? null,
       id: `MSG-${randomUUID().slice(0, 8)}`,
       createdAt: iso(at),
       status: 'pending',
@@ -202,7 +207,8 @@ export class Mailbox {
     }
   }
 
-  private ring(m: MessageRecord): void {
+  /** 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。 */
+  ring(m: MessageRecord): void {
     if (m.recipient.startsWith('bot:')) this.events.emit(`to:${m.recipient.slice(4)}`, toEnvelope(m))
   }
 
@@ -379,22 +385,29 @@ export class Mailbox {
     const { claimed, dead } = await this.store.transaction(async tx => {
       const claimed: MessageRecord[] = []
       const dead: MessageRecord[] = []
-      for (const m of await tx.messages.listClaimable(`bot:${botId}`, nowIso, Math.min(Math.max(limit, 1), 50))) {
+      const list = await tx.messages.listClaimable(`bot:${botId}`, nowIso, Math.min(Math.max(limit, 1), 50))
+      const casts = new Map((await tx.broadcasts.getMany([...new Set(list.map(m => m.broadcastId).filter((x): x is string => !!x))])).map(b => [b.id, b]))
+      for (const m of list) {
         if (m.attempts >= this.limits.maxAttempts) {
           const lastError = m.lastError ?? '领取后一直没有确认（处理超时）'
           await tx.messages.update(m.id, { status: 'dead', deadAt: nowIso, lastError, claimedUntil: null })
           dead.push({ ...m, status: 'dead', deadAt: nowIso, lastError })
           continue
         }
-        const patch = { status: 'claimed' as const, attempts: m.attempts + 1, claimedUntil: until, deliveredAt: m.deliveredAt ?? nowIso }
+        // 不要求确认的周知：领取了就算送达，不再占着「处理中」等确认、也不会超时重投；已读要插件主动 ack
+        const noAck = m.broadcastId && casts.get(m.broadcastId)?.requireAck === false
+        const patch = noAck ? { status: 'acked' as const, attempts: m.attempts + 1, claimedUntil: null, deliveredAt: m.deliveredAt ?? nowIso } : { status: 'claimed' as const, attempts: m.attempts + 1, claimedUntil: until, deliveredAt: m.deliveredAt ?? nowIso }
         await tx.messages.update(m.id, patch)
         claimed.push({ ...m, ...patch })
       }
       return { claimed, dead }
     })
-    for (const m of claimed) void this.audit.append('message.deliver', ctx, { id: m.id, from: m.sender, msgKind: m.kind, attempt: m.attempts })
+    for (const m of claimed) {
+      void this.audit.append('message.deliver', ctx, { id: m.id, from: m.sender, msgKind: m.kind, attempt: m.attempts })
+      if (m.broadcastId) void this.audit.append('admin.broadcast.deliver', ctx, { admin: m.sender.replace(/^admin:/, ''), broadcastId: m.broadcastId, id: m.id, botId, attempt: m.attempts })
+    }
     for (const m of dead) await this.onDead(m, ctx)
-    return claimed.map(toEnvelope)
+    return this.envelopes(claimed)
   }
 
   /** 现在有没有可领取的（不改状态）：推送通道连上时补推门铃、长轮询判断用。 */
@@ -405,20 +418,29 @@ export class Mailbox {
   /** 确认处理完。幂等：重复确认返回 alreadyAcked；只能确认发给自己的，别人的 id 一律当不存在。 */
   async ack(botId: string, ids: string[], ctx: Ctx): Promise<{ acked: string[]; alreadyAcked: string[]; ignored: string[] }> {
     const at = this.now().toISOString()
+    const reads: MessageRecord[] = []
     const result = await this.store.transaction(async tx => {
       const out = { acked: [] as string[], alreadyAcked: [] as string[], ignored: [] as string[] }
       for (const id of ids) {
         const m = await tx.messages.get(id)
         if (!m || m.recipient !== `bot:${botId}`) out.ignored.push(id)
-        else if (m.status === 'acked') out.alreadyAcked.push(id)
-        else if (m.status === 'pending' || m.status === 'claimed') {
+        else if (m.status === 'acked') {
+          // 不要求确认的周知领取时已经算送达（status acked、没有 ackedAt）：第一次主动确认补上已读时间
+          if (m.broadcastId && !m.ackedAt) {
+            await tx.messages.update(id, { ackedAt: at })
+            reads.push(m)
+            out.acked.push(id)
+          } else out.alreadyAcked.push(id)
+        } else if (m.status === 'pending' || m.status === 'claimed') {
           await tx.messages.update(id, { status: 'acked', ackedAt: at, claimedUntil: null, deliveredAt: m.deliveredAt ?? at })
+          if (m.broadcastId) reads.push(m)
           out.acked.push(id)
         } else out.ignored.push(id) // dead / expired 不能再确认（人重新投递以后才能再处理）
       }
       return out
     })
     if (result.acked.length) void this.audit.append('message.ack', ctx, { ids: result.acked })
+    for (const m of reads) void this.audit.append('admin.broadcast.read', ctx, { admin: m.sender.replace(/^admin:/, ''), broadcastId: m.broadcastId, id: m.id, botId })
     return result
   }
 
@@ -550,7 +572,7 @@ export class Mailbox {
       n += 1
       void this.audit.append('message.expired', ctx, { id: m.id, from: m.sender, to: m.recipient, why: 'retention' })
       const sender = parseAddr(m.sender)
-      if (sender.kind !== 'system') await this.systemNotify(sender, `你发给 ${m.recipient} 的消息 ${m.id} 超过 ${Math.round(this.limits.retentionMs / 86_400_000)} 天没人领取，已过期。`, m.workItem ?? undefined, ctx)
+      if (sender.kind !== 'system' && !m.sender.startsWith('admin:')) await this.systemNotify(sender, `你发给 ${m.recipient} 的消息 ${m.id} 超过 ${Math.round(this.limits.retentionMs / 86_400_000)} 天没人领取，已过期。`, m.workItem ?? undefined, ctx)
     }
     return n
   }
@@ -619,6 +641,21 @@ export class Mailbox {
     })
   }
 
+  /** 管理员在后台把发给「人」的消息标成已读：按 id，或把某个人的全部未读都标上。返回标了几条。 */
+  async markPersonRead(sel: { ids: string[] } | { person: string }): Promise<number> {
+    const at = this.now().toISOString()
+    return this.store.transaction(async tx => {
+      const targets = 'ids' in sel ? (await Promise.all(sel.ids.map(id => tx.messages.get(id)))).filter((m): m is MessageRecord => !!m) : await tx.messages.search({ toPerson: sel.person, unread: true, limit: 5000 })
+      let n = 0
+      for (const m of targets) {
+        if (!m.recipient.startsWith('person:') || m.status === 'acked') continue
+        await tx.messages.update(m.id, { status: 'acked', ackedAt: at })
+        n += 1
+      }
+      return n
+    })
+  }
+
   openBreakers(): Promise<Array<{ pairKey: string; workItem: string; openedAt: string }>> {
     return this.store.messages.listBreakers()
   }
@@ -636,6 +673,33 @@ export class Mailbox {
 
   async get(id: string): Promise<Envelope | undefined> {
     const m = await this.store.messages.get(id)
-    return m ? toEnvelope(m) : undefined
+    return m ? (await this.envelopes([m]))[0] : undefined
+  }
+
+  /** 转成给 bot 看的视图；周知带上标题、重要程度和是否要确认（从广播记录里取）。 */
+  private async envelopes(records: MessageRecord[]): Promise<Envelope[]> {
+    const ids = [...new Set(records.map(m => m.broadcastId).filter((x): x is string => !!x))]
+    const found = new Map((await this.store.broadcasts.getMany(ids)).map(b => [b.id, b]))
+    return records.map(m => {
+      const e = toEnvelope(m)
+      const b = m.broadcastId ? found.get(m.broadcastId) : undefined
+      return b ? { ...e, ...(b.title ? { title: b.title } : {}), priority: b.priority, requireAck: b.requireAck } : e
+    })
+  }
+
+  // ---------- 周知（管理员广播）----------
+
+  /** 事务里给一个 bot 写一条周知：发件人 admin:<管理员>，不计跳数（hop 0）、不进来回熔断（没有 pairKey）。门铃由调用方提交后响。 */
+  async enqueueBroadcastTx(tx: Tx, b: BroadcastRow, botId: string): Promise<MessageRecord> {
+    const to = `bot:${botId}`
+    return tx.messages.insert(this.fresh({ sender: `admin:${b.createdBy}`, recipient: to, toSpec: to, kind: 'broadcast', workItem: null, refs: [], body: b.body, hop: 0, deadline: null, replyTo: null, causedBy: null, pairKey: null, wiKey: null, idempotencyKey: null, broadcastId: b.id }))
+  }
+
+  /** 把过期的、死信的周知放回队列（次数清零，马上可以领取）；调用方在事务里调，提交后再 ring。 */
+  async requeueTx(tx: Tx, m: MessageRecord): Promise<MessageRecord> {
+    const at = this.now().getTime()
+    const patch = { status: 'pending' as const, attempts: 0, availableAt: iso(at), claimedUntil: null, lastError: null, deadAt: null, ringCount: 0, nextRingAt: m.recipient.startsWith('bot:') ? iso(at + this.limits.ringBaseMs) : null, expiresAt: iso(at + this.limits.retentionMs) }
+    await tx.messages.update(m.id, patch)
+    return { ...m, ...patch }
   }
 }

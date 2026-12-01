@@ -1,4 +1,4 @@
-import type { PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母体的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -79,6 +79,9 @@ export interface MessageRepo {
   /** 管理后台查消息：按 seq 从新到旧，筛选条件都可选；bot 匹配发件人或收件人（bot:<id>）。 */
   search(filter: MessageSearch): Promise<MessageRecord[]>
 
+  /** 一次广播发出去的所有周知消息。 */
+  listByBroadcast(broadcastId: string): Promise<MessageRecord[]>
+
   /** 这一对 bot 在这个工作项键下已有几条消息（熔断用）。 */
   countPair(pairKey: string, wiKey: string): Promise<number>
   /** 重置熔断：把这一对在该工作项键下的旧消息改到新键，之后重新计数（旧消息保留）。 */
@@ -87,6 +90,18 @@ export interface MessageRepo {
   openBreaker(row: BreakerRow): Promise<void>
   listBreakers(): Promise<BreakerRow[]>
   deleteBreaker(pairKey: string, wiKey: string): Promise<boolean>
+}
+
+/** 周知（管理员广播）：一条广播 + 每个收件 bot 一行；每个收件 bot 的投递状态看它那条 broadcast 消息。 */
+export interface BroadcastRepo {
+  insert(row: BroadcastRow, recipients: BroadcastRecipientRow[]): Promise<void>
+  get(id: string): Promise<BroadcastRow | undefined>
+  getMany(ids: readonly string[]): Promise<BroadcastRow[]>
+  /** 从新到旧。 */
+  list(limit: number): Promise<BroadcastRow[]>
+  recipients(broadcastId: string): Promise<BroadcastRecipientRow[]>
+  /** 重发时改：补上消息、或清掉跳过标记。 */
+  updateRecipient(broadcastId: string, botId: string, patch: Partial<Pick<BroadcastRecipientRow, 'messageId' | 'skipped'>>): Promise<void>
 }
 
 export interface JournalRepo {
@@ -187,6 +202,7 @@ export interface Tx {
   bots: BotRepo
   leases: LeaseRepo
   messages: MessageRepo
+  broadcasts: BroadcastRepo
   journal: JournalRepo
   devices: DeviceRepo
   limits: LimitRepo

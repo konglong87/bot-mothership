@@ -6,6 +6,7 @@ import type { ArtifactType, Manifest } from './collab/types.ts'
 import type { Collab } from './collab/collab.ts'
 import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
+import type { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
@@ -23,6 +24,7 @@ export interface AdminDeps {
   store: MothershipStore
   registry: Registry
   mailbox: Mailbox
+  broadcasts: Broadcasts
   deviceLogin: DeviceLogin
   teamMemory: TeamMemory
   kill: KillSwitch
@@ -267,6 +269,10 @@ export function createAdminHandler(d: AdminDeps) {
         return e.via === id || mine ? { type: e.kind, summary: '团队记忆提议生效', data: { proposalId: e.proposalId ?? null } } : undefined
       case 'memory.reject':
         return mine ? { type: e.kind, summary: '团队记忆提议被拒绝', data: { proposalId: e.proposalId ?? null } } : undefined
+      case 'admin.broadcast.deliver':
+        return e.botId === id ? { type: e.kind, summary: `收到管理员 ${String(e.admin ?? '?')} 的周知（第 ${String(e.attempt ?? 1)} 次投递）`, data: { broadcastId: e.broadcastId ?? null } } : undefined
+      case 'admin.broadcast.read':
+        return e.botId === id ? { type: e.kind, summary: `确认已读管理员 ${String(e.admin ?? '?')} 的周知`, data: { broadcastId: e.broadcastId ?? null } } : undefined
       case 'token.refresh':
         return mine ? { type: e.kind, summary: '续期令牌', data: {} } : undefined
       default:
@@ -326,7 +332,7 @@ export function createAdminHandler(d: AdminDeps) {
   const convMeta = ({ messages: _m, ...c }: Conv & { messages: MessageRecord[] }): Conv => c
 
   async function overview(admin: string) {
-    const [all, kills, devices, pending, breakers, dead] = await Promise.all([bots(), d.kill.state(), d.deviceLogin.list(false), d.teamMemory.list('pending'), d.mailbox.openBreakers(), d.store.messages.listByStatus('dead', 1000)])
+    const [all, kills, devices, pending, breakers, dead, unreadPersonMail] = await Promise.all([bots(), d.kill.state(), d.deviceLogin.list(false), d.teamMemory.list('pending'), d.mailbox.openBreakers(), d.store.messages.listByStatus('dead', 1000), d.store.messages.search({ toPerson: true, unread: true, limit: 5000 })])
     const since = startOfToday(d.now())
     const today = await d.store.messages.search({ since, limit: 10000 })
     const views = await botViews()
@@ -337,6 +343,7 @@ export function createAdminHandler(d: AdminDeps) {
       today: { since, messages: today.length, wakeups: today.reduce((n, m) => n + m.attempts, 0) },
       deadLetters: dead.length,
       breakers: breakers.length,
+      inbox: { unread: unreadPersonMail.length },
       pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length },
       kill: kills
     }
@@ -431,6 +438,52 @@ export function createAdminHandler(d: AdminDeps) {
       return { conversation: convMeta(hit), messages: hit.messages.map(messageMeta) }
     }
 
+    // ---------- 周知（广播） ----------
+    if (is('GET', 'broadcasts')) return { broadcasts: await d.broadcasts.list(Math.min(Math.max(Number(q.get('limit') ?? 100) || 100, 1), 500)) }
+    if (is('POST', 'broadcasts', 'preview')) return d.broadcasts.preview((await body()).target)
+    if (is('POST', 'broadcasts')) return d.broadcasts.send(admin, await body(), ctx)
+    if (is('GET', 'broadcasts', '*')) return d.broadcasts.get(seg[1]!)
+    if (is('POST', 'broadcasts', '*', 'resend')) {
+      const r = await d.broadcasts.resend(admin, seg[1]!, ctx)
+      return { ok: true, ...r, ...(await d.broadcasts.get(seg[1]!)) }
+    }
+
+    // ---------- 人的收件箱（熔断通知、提议结果、问询到期、bot 发给人的通知） ----------
+    if (is('GET', 'inbox')) {
+      const person = q.get('person') || undefined
+      const unread = q.get('unread') === '1' || q.get('unread') === 'true'
+      const limit = Math.min(Math.max(Number(q.get('limit') ?? 200) || 200, 1), 500)
+      const rows = await d.store.messages.search({ toPerson: person ?? true, ...(unread ? { unread: true } : {}), limit })
+      const everyone = await d.store.messages.search({ toPerson: true, limit: 10000 })
+      const tally = new Map<string, { person: string; unread: number; total: number }>()
+      for (const m of everyone) {
+        const p = m.recipient.slice('person:'.length)
+        const t = tally.get(p) ?? { person: p, unread: 0, total: 0 }
+        t.total += 1
+        if (m.status !== 'acked') t.unread += 1
+        tally.set(p, t)
+      }
+      audit(admin, 'inbox.viewed', { ...(person ? { person } : {}), ...(unread ? { unreadOnly: true } : {}), count: rows.length })
+      return {
+        messages: rows.map(m => ({ id: m.id, person: m.recipient.slice('person:'.length), from: m.sender.replace(/^bot:/, ''), kind: m.kind, workItem: m.workItem, body: m.body, createdAt: m.createdAt, read: m.status === 'acked', readAt: m.ackedAt })),
+        unread: [...tally.values()].reduce((n, t) => n + t.unread, 0),
+        people: [...tally.values()].sort((a, b) => b.unread - a.unread || a.person.localeCompare(b.person))
+      }
+    }
+    if (is('POST', 'inbox', 'read')) {
+      const b = await body()
+      let marked: number
+      if (Array.isArray(b.ids)) {
+        if (b.ids.length === 0 || b.ids.length > 500 || b.ids.some(x => typeof x !== 'string')) throw bad('ids 要是 1～500 个消息编号')
+        marked = await d.mailbox.markPersonRead({ ids: b.ids as string[] })
+        audit(admin, 'inbox.read', { ids: b.ids, marked })
+      } else if (str(b.person)) {
+        marked = await d.mailbox.markPersonRead({ person: str(b.person) })
+        audit(admin, 'inbox.read', { person: str(b.person), all: true, marked })
+      } else throw bad('要给 ids（消息编号数组），或 person（把这个人的未读全部标成已读）')
+      return { ok: true, marked }
+    }
+
     if (method === 'POST' && seg[0] === 'bots' && seg.length >= 3) {
       const id = seg[1]!
       const action = seg.slice(2).join('/')
@@ -440,11 +493,13 @@ export function createAdminHandler(d: AdminDeps) {
       if (action === 'disable') {
         await d.registry.setDisabled(id, true)
         audit(admin, 'bot.disable', { botId: id, ...note })
+        d.mailbox.events.emit(`admin:${id}`, { action: 'disable', ...note, by: admin }) // 推给这个 bot 的插件（连着才收得到）
       } else if (action === 'enable') {
         const cur = await d.registry.mustGet(id)
         if (!cur.disabledAt) throw new ApiFail(409, 'conflict', `${id} 现在不是停用状态`)
         await d.registry.setDisabled(id, false)
         audit(admin, 'bot.enable', { botId: id, ...note })
+        d.mailbox.events.emit(`admin:${id}`, { action: 'enable', ...note, by: admin })
       } else if (action === 'revoke') {
         const cur = await d.registry.mustGet(id)
         if (cur.status === 'revoked') throw new ApiFail(409, 'conflict', `${id} 已经吊销过了`)

@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { AdminTokens } from './admin-auth.ts'
 import { createAdminHandler } from './admin-api.ts'
+import { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS, MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
 import type { DeviceLimits } from './device-login.ts'
@@ -73,6 +74,7 @@ export interface Mothership {
   store: MothershipStore
   registry: Registry
   mailbox: Mailbox
+  broadcasts: Broadcasts
   journal: JournalStore
   audit: MothershipAudit
   dispatcher: HandoffDispatcher
@@ -153,6 +155,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const collab = createCollab(opts.collab, now)
   const audit = new MothershipAudit(collab.audit)
   const mailbox = new Mailbox(store, registry, audit, now, opts.limits)
+  const broadcasts = new Broadcasts(store, registry, mailbox, audit, now)
   const journal = new JournalStore(store, audit, now)
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
@@ -163,7 +166,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   await teamMemory.initAnnounce()
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
   const heartbeatMs = opts.heartbeatMs ?? 15_000
@@ -269,13 +272,19 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     // 团队记忆有新条目生效：只推「门铃」（space + 最新 seq），插件收到后自己拉 GET /v1/memory/team。external 不看团队记忆，也不推。
     const sendMemory = (e: { space: string; seq: number }) => res.write(`event: memory\ndata: ${JSON.stringify({ space: e.space, seq: e.seq })}\n\n`)
     if (bot.trust !== 'external') teamMemory.events.on('memory', sendMemory)
+    // 管理员对这个 bot 做的操作（暂停 / 恢复 / 停用 / 启用）：推一条 admin 事件，插件据此在成员对话里说一句
+    const sendAdmin = (e: { action: string; reason?: string; by: string; scope?: string }) => res.write(`event: admin\ndata: ${JSON.stringify({ action: e.action, ...(e.reason ? { reason: e.reason } : {}), by: e.by, ...(e.scope ? { scope: e.scope } : {}) })}\n\n`)
+    mailbox.events.on(`admin:${bot.id}`, sendAdmin)
     const onKill = (c: KillChange) => {
       if (!c.affected.includes(bot.id)) return
       void (async () => {
         const now2 = await pausedOf(store.admin, bot)
-        if (now2 && !paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: now2.scope, reason: now2.reason })}\n\n`)
-        else if (!now2 && paused) {
+        if (now2 && !paused) {
+          res.write(`event: paused\ndata: ${JSON.stringify({ scope: now2.scope, reason: now2.reason })}\n\n`)
+          sendAdmin({ action: 'pause', reason: c.reason, by: c.by, scope: c.scope })
+        } else if (!now2 && paused) {
           res.write('event: resumed\ndata: {}\n\n')
+          sendAdmin({ action: 'resume', reason: c.reason, by: c.by, scope: c.scope })
           paused = null
           for (const e of await mailbox.claimable(bot.id)) send(e) // 恢复后把停止期间攒下的消息重新响铃
         }
@@ -301,6 +310,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     req.on('close', () => {
       clearInterval(timer)
       mailbox.events.off(`to:${bot.id}`, send)
+      mailbox.events.off(`admin:${bot.id}`, sendAdmin)
       teamMemory.events.off('memory', sendMemory)
       kill.events.off('change', onKill)
       if (pushConns.get(bot.id)?.res === res) {
@@ -595,6 +605,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     store,
     registry,
     mailbox,
+    broadcasts,
     journal,
     audit,
     dispatcher,
