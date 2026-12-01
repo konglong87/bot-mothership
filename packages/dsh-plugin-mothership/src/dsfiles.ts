@@ -118,6 +118,10 @@ export interface CapabilityInput {
 
 export type CapabilityResult = { ok: true; changed: boolean; botId: string; botName: string } | { ok: false; reason: string }
 
+/** 给模型看的能力说明（挂在 DS Bot 的 MCP 能力上）；改了文字，重新运行 setup 会更新已有的。 */
+const CAPABILITY_DESCRIPTION =
+  '母体：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；分享文档用 artifact_share：如果你能读到正文（主人发来的文件、你有权限的连接器），就转成 Markdown 作为快照一起分享，读不到就不要假装读过，告诉主人需要导出成 Markdown / PDF 发给你、或给你能读的权限；收到只有链接没有快照、又打不开的文档，回复时说明原因并请对方附快照；发消息被拒绝或排队时，把工具返回的说明原样转述给主人。'
+
 /** 在 DSH 停着时给 bot 加一个 streamable-http 的远程 MCP 能力，令牌用 ${DSH_SECRET_名字} 引用（state.json 里没有明文）。 */
 export function addMcpCapability(home: string, input: CapabilityInput, now: () => number = Date.now): CapabilityResult {
   if (dsHostRunning(home)) return { ok: false, reason: 'DSH 还在运行（state.lock 有效）：DS Bot 把整份 state.json 放在内存里，现在改会被它覆盖。请先停掉 DSH 再运行 setup' }
@@ -133,14 +137,14 @@ export function addMcpCapability(home: string, input: CapabilityInput, now: () =
   const header = `Bearer \${DSH_SECRET_${input.secretName}}`
   state.capabilities ??= { items: {} }
   state.capabilities.items ??= {}
-  const previous = state.capabilities.items[input.name] as { createdAt?: number; url?: string; headers?: { Authorization?: string }; approved?: boolean } | undefined
+  const previous = state.capabilities.items[input.name] as { createdAt?: number; url?: string; headers?: { Authorization?: string }; approved?: boolean; description?: string } | undefined
   const owned = (state.bots?.[bot.id] ?? bot) as { capabilities?: string[] }
-  const alreadyThere = previous?.url === input.url && previous.headers?.Authorization === header && previous.approved === true && (owned.capabilities ?? []).includes(input.name)
+  const alreadyThere = previous?.url === input.url && previous.headers?.Authorization === header && previous.approved === true && previous.description === CAPABILITY_DESCRIPTION && (owned.capabilities ?? []).includes(input.name)
   if (alreadyThere) return { ok: true, changed: false, botId: bot.id, botName: bot.name ?? bot.id }
   state.capabilities.items[input.name] = {
     name: input.name,
     kind: 'mcp',
-    description: '母体：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；发消息被拒绝或排队时，把工具返回的说明原样转述给主人。',
+    description: CAPABILITY_DESCRIPTION,
     createdBy: null,
     createdAt: previous?.createdAt ?? now(),
     updatedAt: now(),

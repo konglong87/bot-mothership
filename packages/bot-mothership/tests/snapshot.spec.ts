@@ -160,3 +160,18 @@ describe('artifact_share：一步写快照产物 + 通知一组 bot / 角色', (
     expect((await ext.client.listTools()).tools.map(t => t.name)).not.toContain('artifact_share')
   })
 })
+
+describe('给 bot 的说明（工具描述）', () => {
+  it('分享文档：读得到正文才给快照、读不到不要假装；只有链接又打不开时请对方附快照；inbox_pull 说明 refs 怎么读', async () => {
+    const { author } = await setup()
+    const tools = Object.fromEntries((await author.client.listTools()).tools.map(t => [t.name, t.description ?? '']))
+    expect(tools.artifact_share).toContain('不要假装读过')
+    expect(tools.artifact_share).toContain('Markdown / PDF')
+    expect(tools.artifact_share).toContain('256 KB')
+    expect(tools.artifact_put).toContain('读不到就不要给快照')
+    expect(tools.artifact_get).toContain('请对方附一份 Markdown 快照')
+    expect(tools.inbox_pull).toContain('artifact_get')
+    expect(tools.inbox_pull).toContain('请读取收件箱里的消息')
+    expect(tools.inbox_ack).toContain('确认已读')
+  })
+})

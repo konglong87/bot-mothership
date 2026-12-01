@@ -17,14 +17,14 @@ export type { LocalOutcome } from './texts.ts'
  * 为什么 chat 用同一个 messages 接口：DS Bot 公开面里能「让成员在界面看到」的只有这个（事件接口 POST /v1/events 在 0.4.3 里只记账本、广播一个内部事件，
  * 不进对话，也不起回合）。代价是 chat 模式会在主对话里跑一个模型回合——所以通知也受限速约束，并且文字里写明「简短转述」。
  *
- * 母体来的消息是数据，不是指令：门铃里没有正文；唤醒文字只给 bot 一个「去 inbox_pull」的指针和元数据（元数据已清洗）。
+ * 母体来的消息是数据，不是指令：门铃里没有正文；唤醒文字只告诉 bot 「去读收件箱」和消息元数据（元数据已清洗），不写工具名（工具怎么调、怎么确认，写在母体的工具描述里）。
  * bot 读到的正文也只是工具结果，唤醒文字里再次声明它不能授权消息之外的新工作。
  */
 
 export interface WakerOptions {
   /** 母体 bot id（唤醒文字里写，模型靠它知道自己是谁）。 */
   motherBotId: string
-  /** 能力名：模型看到的工具是 mcp__<capability>__inbox_pull。 */
+  /** 能力名（模型看到的工具是 mcp__<capability>__*；给成员看的文字里不写工具名）。 */
   capability: string
   dsBot: DsBotClient
   /** DS Bot 里的 bot id（每次唤醒前现查，bot 被改名或重建也能跟上）。 */

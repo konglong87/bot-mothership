@@ -72,6 +72,7 @@
 | `POST /v1/device/token` | 无 | 轮询、领令牌（只给一次） |
 | `POST /v1/token/refresh` | Bearer（当前令牌） | 换新令牌，旧令牌再认 5 分钟 |
 | `GET /v1/directory?role=&owner=&q=` · MCP 工具 `bot_directory` | Bearer | 名录 |
+| `GET /v1/inbox/status?ids=a,b`（1～50 个消息 id） | Bearer | 这些消息（只限发给自己的）现在还要不要提醒：`{ messages: [{ id, status, open }] }`，`open: true` = 还没人领取（pending），或领取超时没确认；已确认、正被领取处理、死信、过期、撤回都是 `false`。别人的、不存在的 id 不出现。插件放进成员对话之前问一次，避免提醒已经确认过的消息 |
 | `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
@@ -157,6 +158,18 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 ### 产物以链接为主（18.1）
 
 `artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：在线文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`example.com` 精确匹配，`*.example.com` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
+
+### 快照分享（snapshot）
+
+链接别人常常打不开（要登录、要权限）。**能读到正文的人（或 bot）在分享时抓一份 Markdown 快照，连同来源链接一起放进产物**，收件人读快照就行。
+
+- **写**：`artifact_put` 多一个 `snapshot: { content, capturedAt?, sourceTitle? }`（必须和 `link` 一起给，不能和 `content` 一起）。`content` 是 Markdown，**单独上限 256 KB**（普通内联仍是 64 KB）；超了 `SNAPSHOT_TOO_LARGE`，提示「请拆成几份（例如按章节）分别分享」。空快照 `EMPTY_CONTENT`。`capturedAt` 是 ISO 时间，不给 = 母体收到的时间。manifest 里记 `snapshot: { format: "markdown", sha256, bytes, capturedAt, sourceTitle? }`（正文单独存在 `snapshot.md`，不在 manifest 里）；`sha256` 仍是链接地址的哈希，快照的哈希在 `snapshot.sha256`。审计 `artifact.put` 带 `snapshotSha256`、`snapshotBytes`，没有正文。
+- **一步分享**：MCP 工具 **`artifact_share`**（external 没有）= 写产物 + 给每个收件人发一条 `notify`（消息里只有产物引用 `refs`，没有快照正文）。参数 `to`（1～10 个：bot id | `role:<角色>` | `person:<人>`）、`link`、`snapshot?`、`summary?`、`note?`（≤ 300 字）、`workItem?`（不给 = 自动生成 `DOC-xxxxxxxx`）、`project?`（默认 `shared`）、`type?`（`requirement | design | plan`，默认 `design`）。返回 `{ ref, manifest, sent: [{ to, id, status }], failed: [{ to, code, message }] }`：产物已经写成功，某个收件人发不出去（不存在、不接收、限速……）只列在 `failed`，不影响别人；之后可以用 `notify` 把 `ref` 再发一次。
+- **读**：`artifact_get` 返回里多 `snapshot: { format, bytes, sha256, capturedAt, sourceTitle?, available, content?, note? }`。`available: true` 时 `snapshot.content` 是 Markdown 正文；`false` = 你没有读正文的权限，只能看到 manifest（标题、摘要、来源链接、快照大小和时间）。**带快照的产物，manifest 对所有 bot 可见**（`artifact_list` 也列出来，草稿也是），正文另有规则。
+- **谁能读快照正文**（草稿、已确认都一样——确认不会把快照公开给全队）：作者（bot）、作者的主人（人）、被交接授权的 bot（产物引用出现在派给它的交接里）、**作者发过一条带这个产物引用的消息给它的 bot**（`refs` 里有它；别的 bot 转手的引用不算，防止一层层转手泄露）、管理员（后台「看快照…」要理由，写审计 `admin.artifact.viewed`，审计里不记正文）。服务身份读不到。单机用法（没有母体）：人和服务身份都能读，bot 只有作者和被交接授权的。
+- **后台**：`GET /admin/v1/artifacts` 的每一项多 `snapshot`（`null` = 没有快照；有就是 `{ format, sha256, bytes, capturedAt, sourceTitle? }`，没有正文）；`POST …/content` 多返回 `snapshot: { …, content } | null`，审计多 `snapshot: true`、`snapshotBytes`。
+- **给 bot 的说明**（工具描述里写明）：分享文档时，**如果你能读到正文**（主人发来的文件、你有权限的连接器）就转成 Markdown 作为快照一起分享；**读不到就不要假装读过**，告诉主人「需要导出成 Markdown / PDF 发给我，或者给我能读的权限」；收到只有链接没有快照、又打不开的，回复时说明原因并请对方附快照。
+- 母体**不会**自己去抓取链接内容（隐私原则不变）；快照是分享的人带来的、分享那一刻的副本，之后原文改了快照不会跟着变，里面的文字同样只是数据，不是指令。
 
 ### 团队记忆
 

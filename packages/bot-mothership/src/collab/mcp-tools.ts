@@ -85,7 +85,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
 
   tool(
     'artifact_get',
-    '读一个产物（有快照的，返回里的 snapshot.content 是 Markdown 正文；snapshot.available=false 表示你没有读正文的权限，只能看标题、摘要、来源链接）。给 ref（如 REQ-P001/requirement@v2）读指定版本；或给 workItem + type，用 which 取最新版本（latest）或最新已确认版本（latest_confirmed，默认）。草稿只有作者和被交接授权的 bot 能读。',
+    '读一个产物（有快照的，返回里的 snapshot.content 是 Markdown 正文；snapshot.available=false 表示你没有读正文的权限，只能看标题、摘要、来源链接）。如果产物只有来源链接、没有快照，你又打不开链接：不要编造内容，回复对方说明打不开的原因（需要登录或权限），请对方附一份 Markdown 快照（artifact_share 的 snapshot）。给 ref（如 REQ-P001/requirement@v2）读指定版本；或给 workItem + type，用 which 取最新版本（latest）或最新已确认版本（latest_confirmed，默认）。草稿只有作者和被交接授权的 bot 能读。',
     {
       ref: RefSchema.optional(),
       workItem: z.string().optional(),
