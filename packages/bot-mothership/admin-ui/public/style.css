@@ -472,6 +472,7 @@ input[type='password'],
 select,
 textarea {
   font: inherit;
+  font-size: 14px;
   width: 100%;
   padding: 7px 10px;
   border: 1px solid var(--border);
@@ -1034,4 +1035,32 @@ h2.bot-cell {
 .artifact-summary {
   margin-top: 0.2rem;
   max-width: 40ch;
+}
+
+/* 筛选条里的控件：字号统一、垂直对齐（复选框、按钮、下拉一样高） */
+.filter-bar .check {
+  min-height: 34px;
+  font-size: 14px;
+}
+.filter-bar .btn.small {
+  min-height: 34px;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.filter-bar .small-text {
+  align-self: flex-end;
+  line-height: 34px;
+}
+.filter input[type='text'],
+.filter select {
+  box-sizing: border-box;
+  height: 36px;
+}
+.filter-bar .check,
+.filter-bar .btn.small {
+  box-sizing: border-box;
+  height: 36px;
+}
+.check {
+  font-size: 14px;
 }

@@ -171,3 +171,17 @@ describe('自动刷新和「已更新于」', () => {
     await waitFor(() => pageText().includes('改过名的 bot'))
   })
 })
+
+describe('空列表不会冒出多余的文字', () => {
+  it('消息页筛不到任何消息时只有空状态和引导，没有「null」', async () => {
+    env = await startEnv()
+    await env.login()
+    await env.view('messages')
+    const input = $('input[name="bot"]')
+    input.value = 'nobody-at-all'
+    $('.filter-bar button[type="submit"]').click()
+    await waitFor(() => $('.empty'))
+    expect($('.empty').textContent).toContain('没有符合条件的消息')
+    expect($('.view-body').textContent).not.toContain('null')
+  })
+})

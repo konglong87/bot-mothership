@@ -71,7 +71,8 @@ export default {
       next = first.next
       const wrap = h('div')
       const paint = () => {
-        wrap.replaceChildren(rowsTable(all), next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null)
+        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null
+        wrap.replaceChildren(...[rowsTable(all), tail].filter(Boolean)) // replaceChildren(null) 会把 null 当文字显示出来
       }
       async function loadMore(e) {
         e.currentTarget.disabled = true
