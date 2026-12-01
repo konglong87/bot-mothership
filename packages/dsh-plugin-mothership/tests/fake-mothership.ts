@@ -42,6 +42,8 @@ export interface FakeMothership {
   memoryBell: (botId: string, bell: MemoryBell) => boolean
   /** 任意门铃事件（paused / resumed 之类）。 */
   emit: (botId: string, event: string, data: unknown) => boolean
+  /** 名录（GET /v1/directory 返回的 bots）：测试里直接改。 */
+  directory: Array<{ id: string; displayName: string }>
   /** 收到的健康上报（POST /v1/health），最新的在最后。 */
   healthReports: (botId: string) => Array<Record<string, unknown>>
   dropPush: (botId: string) => void
@@ -176,6 +178,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           return json(res, 200, { ok: true })
         }
 
+        if (path === '/v1/directory' && req.method === 'GET') return json(res, 200, { bots: api.directory })
+
         if (path === '/v1/token/refresh' && req.method === 'POST') {
           if (superseded.has(auth.token)) return json(res, 409, { error: 'conflict', message: '这个令牌已经续过期了，旧令牌只在宽限期内能用，不能再续' })
           refreshes += 1
@@ -277,7 +281,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = (server.address() as AddressInfo).port
 
-  return {
+  const api: FakeMothership = {
     url: `http://127.0.0.1:${port}`,
     requests,
     issue,
@@ -303,6 +307,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     ring: (botId, bell) => push(botId, 'message', { hop: 1, from: 'someone', createdAt: new Date().toISOString(), ...bell }, bell.id),
     memoryBell: (botId, bell) => push(botId, 'memory', bell),
     emit: (botId, event, data) => push(botId, event, data),
+    directory: [],
     healthReports: botId => healths.get(botId) ?? [],
     dropPush: botId => {
       for (const c of pushes.get(botId) ?? []) c.res.destroy()
@@ -335,4 +340,5 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       await new Promise<void>(resolve => server.close(() => resolve()))
     }
   }
+  return api
 }
