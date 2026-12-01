@@ -36,16 +36,36 @@ export function startBinding(deps) {
         }, ms);
         signal.addEventListener('abort', onAbort, { once: true });
     });
-    /** DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。 */
+    /**
+     * DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。先按记下的 id 找（成员改名后配置里的名字就找不到了，id 不变），
+     * 再按配置里的名字找；按名字找到的和记录不同就更新记录。两样都找不到：写进 status 的 lastError（带原因），不再静默重试。
+     */
+    const LOCAL_ERR = '本机 bot 找不到：';
     let local;
-    /** 最近一次解析出的 DS Bot id：成员在 DS Bot 里改了名字之后，配置里写的名字就找不到了，名录资料同步要靠 id 才认得出这个 bot。 */
-    let knownLocalId;
     const resolveLocal = async () => {
         if (local && now() - local.at < 60_000)
             return local.id;
-        const hit = await dsBot.resolveBot(binding.localBotId);
+        const saved = store.loadLocalId(binding.localBotId);
+        let hit;
+        if (saved)
+            hit = await dsBot.resolveBot(saved).catch(() => undefined);
+        if (!hit) {
+            try {
+                hit = await dsBot.resolveBot(binding.localBotId);
+            }
+            catch (error) {
+                lastError = `${LOCAL_ERR}${error.message}`;
+                throw error;
+            }
+        }
+        if (lastError?.startsWith(LOCAL_ERR))
+            lastError = undefined;
+        if (hit.id !== saved) {
+            store.saveLocalId(binding.localBotId, hit.id);
+            if (saved)
+                log({ ev: 'local-bot.relinked', from: saved, to: hit.id, name: hit.name });
+        }
         local = { id: hit.id, at: now() };
-        knownLocalId = hit.id;
         return hit.id;
     };
     /** 自己写凭据后更新「戳」，免得把自己的写入当成 login 换了凭据。 */
@@ -292,8 +312,8 @@ export function startBinding(deps) {
         const profileJob = () => guarded('profile', async () => {
             if (!online || profileUnsupported)
                 return;
-            await resolveLocal().catch(() => undefined); // 记下 DS Bot 里的 id（查不到就按配置里的名字找）
-            const cur = await currentProfile({ dsHome: deps.dsHome, bot: knownLocalId ?? binding.localBotId, ds: dsBot });
+            const localId = await resolveLocal().catch(() => undefined); // 按 id 找（改过名字也认得）；查不到就按配置里的名字再试
+            const cur = await currentProfile({ dsHome: deps.dsHome, bot: localId ?? binding.localBotId, ds: dsBot });
             if (!cur)
                 return;
             const now1 = { name: cur.name, description: cur.description, avatar: avatarHash(cur.avatar) };

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { defaultDirs, tokenReader } from "./config.js";
 import { DsBotClient } from "./dsbot.js";
-import { addMcpCapability, defaultSecretName, dsHostRunning, findBotInState, hasCapability, readSecretValue, writeSecret } from "./dsfiles.js";
+import { addMcpCapability, defaultSecretName, dsHostRunning, findBotInState, hasCapability, listBotsInState, readSecretValue, writeSecret } from "./dsfiles.js";
 import { LoginError, deviceLogin } from "./login.js";
 import { MothershipClient } from "./mothership.js";
 import { avatarHash, loginProfile, readLocalProfile } from "./profile.js";
@@ -104,10 +104,11 @@ export async function runCli(argv, io = {}) {
         return url;
     };
     /** 把令牌放进 DS Bot Secrets、给 bot 挂母体能力。能做多少做多少，没做的写明原因和下一步。 */
-    async function applyToDsBot(c) {
+    async function applyToDsBot(c, store) {
         const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId);
         const capability = str('capability') ?? 'mothership';
-        let bot = findBotInState(dirs.dsHome, c.localBotId);
+        const saved = store.loadLocalId(c.localBotId);
+        let bot = (saved ? findBotInState(dirs.dsHome, saved) : undefined) ?? findBotInState(dirs.dsHome, c.localBotId);
         if (!bot) {
             try {
                 bot = await makeDs().resolveBot(c.localBotId);
@@ -120,6 +121,7 @@ export async function runCli(argv, io = {}) {
             err(`找不到本机 bot「${c.localBotId}」：${dirs.dsHome}/state.json 里没有，DS Bot 本机 API 也问不到。令牌已经存好，建好 bot（或启动 DSH）后再运行 setup`);
             return false;
         }
+        store.saveLocalId(c.localBotId, bot.id); // 记下 DS Bot 里的 id：以后成员改了名字，插件还认得
         let ok = true;
         const w = writeSecret(dirs.dsHome, { name: secretName, value: c.token, botId: bot.id, purpose: `母体 bot ${c.motherBotId} 的访问令牌（由母体插件管理，请勿手动改）` }, rest.now);
         if (w.ok)
@@ -173,7 +175,7 @@ export async function runCli(argv, io = {}) {
                     // 记下此刻 DS Bot 里的资料：之后只有 DS Bot 里的名字 / 头像 / 说明变了，插件才会同步（--name 覆盖过的名字不会被改回去）
                     store.saveProfile(bot, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) });
                 }
-                const done = await applyToDsBot(c);
+                const done = await applyToDsBot(c, store);
                 out(done ? '全部就绪：启动（或重启）DSH 后，插件会自动连上母体。' : '登录已完成，但上面有一步没做完，按提示处理后再启动 DSH。');
                 return done ? 0 : 1;
             }
@@ -231,7 +233,7 @@ export async function runCli(argv, io = {}) {
             let all = true;
             for (const c of list) {
                 out(`— ${c.localBotId} → ${c.motherBotId}`);
-                all = (await applyToDsBot(c)) && all;
+                all = (await applyToDsBot(c, store)) && all;
             }
             return all ? 0 : 1;
         }
@@ -240,21 +242,30 @@ export async function runCli(argv, io = {}) {
             out(`状态目录 ${dirs.stateDir}；DS Bot 数据目录 ${dirs.dsHome}；DSH ${dsHostRunning(dirs.dsHome, rest.now) ? '在运行' : '没在运行'}`);
             if (list.length === 0)
                 out('（还没有登录的绑定）');
+            const dsBots = listBotsInState(dirs.dsHome);
             for (const c of list) {
                 const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId);
                 const capability = str('capability') ?? 'mothership';
                 const secret = readSecretValue(dirs.dsHome, secretName);
-                const cap = hasCapability(dirs.dsHome, c.localBotId, capability);
+                // 本机 bot：先按记下的 id 找，再按名字找（成员在 DS Bot 里改了名字，配置里的名字就找不到了，id 不变）
+                const saved = store.loadLocalId(c.localBotId);
+                const found = dsBots?.find(b => b.id === saved) ?? dsBots?.find(b => b.id === c.localBotId || b.name === c.localBotId);
+                const missing = dsBots && !found ? `本机 bot 找不到：DS Bot 里没有「${c.localBotId}」${saved ? `（记下的 id ${saved} 也没有）` : ''}（有：${dsBots.map(b => b.name).join('、') || '无'}）。改过名字就把配置里的 localBotId 改成新名字或 bot id，再重启 DSH` : undefined;
+                const cap = hasCapability(dirs.dsHome, found?.id ?? c.localBotId, capability);
                 const left = c.expiresAt ? Math.round((Date.parse(c.expiresAt) - (rest.now?.() ?? Date.now())) / 86_400_000) : undefined;
                 out([
                     `${c.localBotId} → ${c.motherBotId}`,
                     `主人=${c.owner}`,
                     `角色=${c.role}`,
                     `令牌到期=${c.expiresAt ?? '不过期'}${left !== undefined ? `（还剩 ${left} 天）` : ''}`,
-                    c.revokedAt ? `已停止（${c.revokedAt} 令牌被拒：${c.revokedReason ?? ''}，要重新 login）` : '正常',
+                    c.revokedAt ? `已停止（${c.revokedAt} 令牌被拒：${c.revokedReason ?? ''}，要重新 login）` : missing ? '异常' : '正常',
                     `Secrets=${secret === undefined ? '没有' : secret === c.token ? '一致' : '和凭据不一致'}`,
                     `能力=${cap === undefined ? '未知' : cap ? '已挂' : '没挂（运行 setup）'}`
                 ].join('  '));
+                if (missing)
+                    out(`    ${missing}`);
+                else if (found && found.name !== c.localBotId && found.id !== c.localBotId)
+                    out(`    本机 bot 已改名为「${found.name}」（按 id ${found.id} 找到，绑定照常工作）`);
                 const st = store.loadState(c.localBotId);
                 out(`    团队记忆序号=${st.teamSeq}  对照条目=${Object.keys(st.teamMap).length}  自己起的任务=${st.ownRuns.length}${st.rejected.length ? `  被母体拒绝的提议=${st.rejected.length}（最近：${st.rejected.at(-1).reason}）` : ''}`);
             }

@@ -26,10 +26,8 @@ export const headline = (e, b) => {
             return `📨 ${who} 回答了你的问题${ref(b.workItem)}`;
         case 'notify':
             return `📨 ${who} 发来一条通知${ref(b.workItem)}`;
-        case 'contact_request': {
-            const said = oneLine(b.text ?? b.title, 100);
-            return `👋 ${who} 想联系你${said ? `：${said}` : ''}（同意 / 拒绝）`;
-        }
+        case 'contact_request':
+            return `👋 ${who} 想联系你（同意 / 拒绝）`; // 门铃没有正文：对方那句话（≤100 字）由 bot 读邮箱后原样转述
         default:
             return `📨 ${who} 发来一条消息${ref(b.workItem)}`;
     }
@@ -83,7 +81,7 @@ export const adminText = (o) => {
     const reason = oneLine(o.reason, 80);
     const why = reason ? `（${reason}）` : '';
     const by = oneLine(o.by, 30);
-    const admin = by ? `管理员 ${by}` : '管理员';
+    const admin = by ? `管理员 ${by} ` : '管理员';
     switch (o.action) {
         case 'paused':
             return [`⏸ ${admin}暂停了本 bot 和团队的通信${why}`, '暂停期间不会收到新消息，恢复后会自动补收。', TELL].join('\n');

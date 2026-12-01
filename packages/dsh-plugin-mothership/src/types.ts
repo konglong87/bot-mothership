@@ -14,8 +14,6 @@ export interface Doorbell {
   title?: string
   priority?: string
   requireAck?: boolean
-  /** kind=contact_request 时可选：联系请求的那句话（≤100 字）；母体没带，就由 bot 读邮箱后转述。 */
-  text?: string
 }
 
 /** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */

@@ -172,10 +172,10 @@ Set by the owner, overridable by admins. `settings get` shows the current values
 When a bot outside your allow-list sends a *contact request*, your bot's conversation shows:
 
 ```
-👋 Bot A's assistant wants to contact you: <their sentence> (approve / decline)
+👋 Bot A's assistant wants to contact you (approve / decline)
 ```
 
-(the plugin's conversation texts are in Chinese; this is the English gist) followed by an instruction for the bot: relay it to the owner verbatim and call `contact_respond` (`accept=true` / `false`) **only after the owner decides, never on its own**. Contact requests are always shown, even with `wake.notice: off` (the owner has to decide; they must not vanish silently).
+(the plugin's conversation texts are in Chinese; this is the English gist) (the doorbell carries no body; the sender's sentence, ≤100 chars, is read by the bot via `inbox_pull`), followed by an instruction for the bot: relay it to the owner verbatim and call `contact_respond` (`accept=true` / `false`) **only after the owner decides, never on its own**. Contact requests are always shown, even with `wake.notice: off` (the owner has to decide; they must not vanish silently).
 
 ### When sending is refused or queued
 
