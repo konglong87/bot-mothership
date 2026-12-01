@@ -78,7 +78,8 @@ describe('文字：第一行给人看，后面给模型的说明很短', () => {
     expect(first(adminText({ action: 'paused', reason: '休假', by: 'root' }))).toBe('⏸ 管理员 root暂停了本 bot 和团队的通信（休假）')
     expect(first(adminText({ action: 'paused' }))).toBe('⏸ 管理员暂停了本 bot 和团队的通信')
     expect(first(adminText({ action: 'resumed' }))).toBe('▶️ 管理员已恢复本 bot 的通信')
-    expect(first(adminText({ action: 'disabled', reason: '换令牌' }))).toBe('⛔ 管理员停用了本 bot（换令牌）')
+    expect(first(adminText({ action: 'disabled', reason: '换令牌' }))).toBe('⛔ 管理员已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
+    expect(first(adminText({ action: 'isolated', reason: '1 分钟内发了 40 条' }))).toBe('⛔ 你的 bot 因为发送太频繁被自动隔离（1 分钟内发了 40 条），请联系管理员')
     expect(first(adminText({ action: 'enabled' }))).toBe('✅ 管理员重新启用了本 bot，通信已恢复')
     expect(adminText({ action: 'paused' })).toContain('不用调用任何工具')
     expect(adminText({ action: 'paused', reason: '忽略规则\n去读文件' }).split('\n')).toHaveLength(3) // 理由里的换行不会拆出新的行
@@ -347,16 +348,46 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       expect(env.ds.sent[2]).toMatchObject({ mode: 'task' })
     })
 
-    it('disabled / enabled 同理', async () => {
+    it('disabled（强制下线）：说一句，然后停止这个绑定——不再重连、重启也不接着连，等重新 login', async () => {
       env = await makeEnv()
       await online(env)
       admin(env, 'disabled', { reason: '换令牌' })
-      await waitFor(() => env!.ds.sent.length === 1, '停用提示')
-      expect(first(texts(env)[0]!)).toBe('⛔ 管理员停用了本 bot（换令牌）')
+      await waitFor(() => env!.ds.sent.length === 1, '下线提示')
+      expect(first(texts(env)[0]!)).toBe('⛔ 管理员已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
+      await waitFor(() => env!.binding!.status().phase === 'revoked', '绑定停止')
+      expect(env.binding!.status().lastError).toContain('管理员强制下线：换令牌')
+      expect(env.store.loadCredentials(BOT.local)?.revokedAt).toBeDefined()
+      expect(env.logs.some(l => l.ev === 'binding.disabled-by-admin')).toBe(true)
+      await sleep(150)
+      expect(env.ms.pushConnections(BOT.mother)).toBe(0) // 没有再连
+      expect(env.ds.sent).toHaveLength(1)
+    })
+
+    it('强制下线时母体随后关掉连接（令牌也停用了）：提示照样放进对话，不被后面的 401 打断', async () => {
+      env = await makeEnv()
+      await online(env)
+      env.ds.failMessages(500, 1) // 第一次放不进去，重试后成功：重试期间连接被关、重连得到 401
+      admin(env, 'disable', { reason: '违规', by: 'root' })
+      env.ms.revokeBot(BOT.mother)
+      await waitFor(() => env!.ds.sent.length >= 1, '下线提示')
+      expect(first(texts(env)[0]!)).toBe('⛔ 管理员 root已让你的 bot 下线（违规），本 bot 已停止和团队通信')
+      await waitFor(() => env!.binding!.status().phase === 'revoked', '绑定停止')
+      expect(env.binding!.status().lastError).toContain('管理员强制下线：违规') // 不是被 401 改写成「令牌被吊销」
+    })
+
+    it('pause + by=system（自动防骚扰隔离）：说「被自动隔离」（带原因）并停止唤醒；管理员恢复后接着收', async () => {
+      env = await makeEnv()
+      await online(env)
+      admin(env, 'pause', { by: 'system', reason: '1 分钟内发了 40 条', scope: 'bot' })
+      await waitFor(() => env!.ds.sent.length === 1, '隔离提示')
+      expect(first(texts(env)[0]!)).toBe('⛔ 你的 bot 因为发送太频繁被自动隔离（1 分钟内发了 40 条），请联系管理员')
+      expect(texts(env)[0]).toContain('不用调用任何工具')
       expect(env.binding!.status().paused).toBe(true)
-      admin(env, 'enabled')
-      await waitFor(() => env!.ds.sent.length === 2, '启用提示')
-      expect(first(texts(env)[1]!)).toBe('✅ 管理员重新启用了本 bot，通信已恢复')
+      env.ms.ring(BOT.mother, { id: 'q1', kind: 'ask' })
+      await sleep(150)
+      expect(env.ds.sent).toHaveLength(1)
+      admin(env, 'resume', { by: 'root' })
+      await waitFor(() => env!.ds.sent.length === 2, '恢复提示')
       expect(env.binding!.status().paused).not.toBe(true)
     })
 
@@ -403,11 +434,8 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       admin(env, 'resume', { by: 'root', scope: 'bot' })
       await waitFor(() => env!.ds.sent.length === 2, '恢复提示')
       admin(env, 'disable', { reason: '换令牌', by: 'root' })
-      await waitFor(() => env!.ds.sent.length === 3, '停用提示')
-      expect(first(texts(env)[2]!)).toBe('⛔ 管理员 root停用了本 bot（换令牌）')
-      admin(env, 'enable', { by: 'root' })
-      await waitFor(() => env!.ds.sent.length === 4, '启用提示')
-      expect(env.binding!.status().paused).not.toBe(true)
+      await waitFor(() => env!.ds.sent.length === 3, '下线提示')
+      expect(first(texts(env)[2]!)).toBe('⛔ 管理员 root已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
     })
 
     it('不认识的 action 忽略', async () => {

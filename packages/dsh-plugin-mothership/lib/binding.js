@@ -7,6 +7,7 @@ import { TeamMemorySync } from "./team-memory.js";
 import { PLUGIN_VERSION } from "./version.js";
 import { detectVersions } from "./versions.js";
 import { HttpFailure, RevokedError } from "./types.js";
+import { oneLine } from "./texts.js";
 import { adminText, proposalApprovedText, proposalRejectedText, startWaker } from "./waker.js";
 export function startBinding(deps) {
     const { binding, store, mothership, dsBot, settings } = deps;
@@ -124,7 +125,11 @@ export function startBinding(deps) {
         await ensureMirror();
     }
     // ---------------------------------------------------------------- 吊销
+    /** 管理员强制下线正在收尾（等「已下线」的提示放进对话）：期间母体断开连接、令牌被停用引起的 401 不再当成普通吊销处理。 */
+    let forcedFlush;
     function revoke(reason) {
+        if (forcedFlush)
+            return;
         store.markRevoked(binding.localBotId, reason);
         seenStamp = store.credentialsStamp(binding.localBotId);
         phase = 'revoked';
@@ -368,14 +373,32 @@ export function startBinding(deps) {
          * 同时在成员对话里说一句。按「状态变化」去重：母体两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
          */
         const onAdmin = (raw) => {
-            const a = { ...raw, action: ADMIN_ACTIONS[raw.action] };
-            paused = a.action === 'paused' || a.action === 'disabled';
+            // pause + by=system = 母体的自动防骚扰隔离（不是管理员手动暂停）
+            const a = { ...raw, action: raw.by === 'system' && ADMIN_ACTIONS[raw.action] === 'paused' ? 'isolated' : ADMIN_ACTIONS[raw.action] };
+            if (forcedFlush)
+                return;
+            paused = a.action === 'paused' || a.action === 'disabled' || a.action === 'isolated';
             waker.setPaused(paused);
             log({ ev: `bell.${a.action}`, ...(a.reason ? { reason: a.reason } : {}), ...(a.by ? { by: a.by } : {}) });
             if (a.action === adminSaid || (adminSaid === undefined && !paused))
                 return;
             adminSaid = a.action;
             waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText(a));
+            // 强制下线：母体已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
+            if (a.action === 'disabled') {
+                forcedFlush = waker
+                    .idle()
+                    .catch(() => { })
+                    .then(() => {
+                    const reason = `管理员强制下线${a.reason ? `：${oneLine(a.reason, 80)}` : ''}`;
+                    store.markRevoked(binding.localBotId, reason);
+                    seenStamp = store.credentialsStamp(binding.localBotId);
+                    phase = 'revoked';
+                    lastError = reason;
+                    log({ ev: 'binding.disabled-by-admin', reason: a.reason, by: a.by, hint: `管理员让这个 bot 下线了，绑定已停止（不再收消息、不再同步）。要重新接入，请管理员重新批准后运行：mothership-plugin login --bot ${binding.localBotId}` });
+                    session?.abort.abort();
+                });
+            }
         };
         const onMemoryBell = (bell) => {
             log({ ev: 'bell.memory', space: bell.space, seq: bell.seq });
@@ -458,6 +481,8 @@ export function startBinding(deps) {
                 sessionAbort.signal.removeEventListener('abort', onAbort);
                 conn.abort();
             }
+            if (forcedFlush)
+                break; // 强制下线：不再重连
             if (sessionAbort.signal.aborted)
                 break;
             if (phase !== 'lease-held')
@@ -465,6 +490,7 @@ export function startBinding(deps) {
             await sleep(backoff, sessionAbort.signal);
             backoff = Math.min(backoff * 2, settings.push.backoffMaxMs);
         }
+        await forcedFlush; // 强制下线：「已下线」的提示放完（或放不进去）再收尾
         for (const t of timers)
             clearInterval(t);
         clearTimeout(pendingPull);

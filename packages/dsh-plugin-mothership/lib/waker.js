@@ -264,7 +264,7 @@ export function startWaker(opts) {
         if (pending.has(bell.id) || inflight.has(bell.id))
             return; // 重连补推、门铃重发都可能重复
         const isTask = TASK_KINDS.has(bell.kind);
-        if (!isTask && opts.notice === 'off') {
+        if (!isTask && opts.notice === 'off' && bell.kind !== 'contact_request') { // 联系请求要主人拍板，不受「不放通知」影响
             log({ ev: 'bell.ignored', id: bell.id, kind: bell.kind, why: 'notice=off' });
             return;
         }
