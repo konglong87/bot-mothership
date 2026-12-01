@@ -61,6 +61,7 @@ export class PluginStore {
     }
     bindingPath = (localBotId) => join(this.dir, 'bindings', `${keyOf(localBotId)}.json`);
     statePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.json`);
+    localIdPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.local.json`);
     profilePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`);
     echoPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`);
     // ---- 凭据 ----
@@ -125,6 +126,18 @@ export class PluginStore {
     }
     saveState(localBotId, state) {
         writeAtomic(this.statePath(localBotId), `${JSON.stringify(state)}\n`);
+    }
+    // ---- DS Bot 里的 bot id ----
+    /**
+     * 配置里的 localBotId 常常写的是名字，成员在 DS Bot 里改名后按名字就找不到了；DS Bot 内部的 bot id 不会变。
+     * login / setup / 绑定第一次解析成功时记下来，之后先按 id 找、再按名字找（按名字找到的和记录不同就更新）。
+     */
+    loadLocalId(localBotId) {
+        const id = readJson(this.localIdPath(localBotId))?.id;
+        return typeof id === 'string' && id ? id : undefined;
+    }
+    saveLocalId(localBotId, id) {
+        writeAtomic(this.localIdPath(localBotId), `${JSON.stringify({ id })}\n`);
     }
     // ---- 名录资料快照 ----
     /**

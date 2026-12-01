@@ -75,7 +75,7 @@ describe('文字：第一行给人看，后面给模型的说明很短', () => {
   })
 
   it('管理员操作：四种各一句人话（带理由和管理员名），要求只转述、不调用工具', () => {
-    expect(first(adminText({ action: 'paused', reason: '休假', by: 'root' }))).toBe('⏸ 管理员 root暂停了本 bot 和团队的通信（休假）')
+    expect(first(adminText({ action: 'paused', reason: '休假', by: 'root' }))).toBe('⏸ 管理员 root 暂停了本 bot 和团队的通信（休假）')
     expect(first(adminText({ action: 'paused' }))).toBe('⏸ 管理员暂停了本 bot 和团队的通信')
     expect(first(adminText({ action: 'resumed' }))).toBe('▶️ 管理员已恢复本 bot 的通信')
     expect(first(adminText({ action: 'disabled', reason: '换令牌' }))).toBe('⛔ 管理员已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
@@ -332,7 +332,7 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       await online(env)
       admin(env, 'paused', { reason: '休假', by: 'root' })
       await waitFor(() => env!.ds.sent.length === 1, '暂停提示')
-      expect(first(texts(env)[0]!)).toBe('⏸ 管理员 root暂停了本 bot 和团队的通信（休假）')
+      expect(first(texts(env)[0]!)).toBe('⏸ 管理员 root 暂停了本 bot 和团队的通信（休假）')
       expect(env.ds.sent[0]).toMatchObject({ mode: 'chat' })
       expect(env.binding!.status().paused).toBe(true)
       env.ms.ring(BOT.mother, { id: 'q1', kind: 'ask' })
@@ -341,7 +341,7 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
 
       admin(env, 'resumed', { by: 'root' })
       await waitFor(() => env!.ds.sent.length === 2, '恢复提示')
-      expect(first(texts(env)[1]!)).toBe('▶️ 管理员 root已恢复本 bot 的通信')
+      expect(first(texts(env)[1]!)).toBe('▶️ 管理员 root 已恢复本 bot 的通信')
       expect(env.binding!.status().paused).not.toBe(true)
       env.ms.ring(BOT.mother, { id: 'q1', kind: 'ask' }) // 母体恢复后重新响铃
       await waitFor(() => env!.ds.sent.length === 3, '补收')
@@ -370,7 +370,7 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       admin(env, 'disable', { reason: '违规', by: 'root' })
       env.ms.revokeBot(BOT.mother)
       await waitFor(() => env!.ds.sent.length >= 1, '下线提示')
-      expect(first(texts(env)[0]!)).toBe('⛔ 管理员 root已让你的 bot 下线（违规），本 bot 已停止和团队通信')
+      expect(first(texts(env)[0]!)).toBe('⛔ 管理员 root 已让你的 bot 下线（违规），本 bot 已停止和团队通信')
       await waitFor(() => env!.binding!.status().phase === 'revoked', '绑定停止')
       expect(env.binding!.status().lastError).toContain('管理员强制下线：违规') // 不是被 401 改写成「令牌被吊销」
     })
@@ -429,13 +429,13 @@ describe('绑定：名录、公告、管理员操作、批准提示、健康上�
       await online(env)
       admin(env, 'pause', { reason: '休假', by: 'root', scope: 'bot' })
       await waitFor(() => env!.ds.sent.length === 1, '暂停提示')
-      expect(first(texts(env)[0]!)).toBe('⏸ 管理员 root暂停了本 bot 和团队的通信（休假）')
+      expect(first(texts(env)[0]!)).toBe('⏸ 管理员 root 暂停了本 bot 和团队的通信（休假）')
       expect(env.binding!.status().paused).toBe(true)
       admin(env, 'resume', { by: 'root', scope: 'bot' })
       await waitFor(() => env!.ds.sent.length === 2, '恢复提示')
       admin(env, 'disable', { reason: '换令牌', by: 'root' })
       await waitFor(() => env!.ds.sent.length === 3, '下线提示')
-      expect(first(texts(env)[2]!)).toBe('⛔ 管理员 root已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
+      expect(first(texts(env)[2]!)).toBe('⛔ 管理员 root 已让你的 bot 下线（换令牌），本 bot 已停止和团队通信')
     })
 
     it('不认识的 action 忽略', async () => {

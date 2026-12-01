@@ -158,3 +158,13 @@ export function findBotInState(home, bot) {
         return undefined;
     }
 }
+/** 只读：state.json 里所有 bot 的 id 和名字；文件读不出来返回 undefined（和「没有这个 bot」区分开）。 */
+export function listBotsInState(home) {
+    try {
+        const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
+        return Object.entries(state.bots ?? {}).map(([k, v]) => ({ id: v.id ?? k, name: v.name ?? v.id ?? k }));
+    }
+    catch {
+        return undefined;
+    }
+}
