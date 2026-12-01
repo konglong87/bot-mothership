@@ -48,6 +48,13 @@ export class MothershipClient {
     patchProfile(token, patch) {
         return this.call('me/profile', '/v1/me/profile', { method: 'PATCH', token, body: JSON.stringify(patch) });
     }
+    settingsGet(token) {
+        return this.call('me/settings', '/v1/me/settings', { token });
+    }
+    /** 只发要改的项；返回改完后的全部设置。 */
+    settingsPatch(token, patch) {
+        return this.call('me/settings', '/v1/me/settings', { method: 'PATCH', token, body: JSON.stringify(patch) });
+    }
     /** 申请换角色：要管理员批准（角色影响路由）。 */
     roleRequest(token, input) {
         return this.call('me/role-request', '/v1/me/role-request', { method: 'POST', token, body: JSON.stringify(input) });

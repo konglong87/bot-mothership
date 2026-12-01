@@ -37,6 +37,17 @@ export interface MemberProfile {
   role?: string
 }
 
+/** GET / PATCH /v1/me/settings：成员自己设的可见性和收消息规则。 */
+export interface MemberSettings {
+  directory: 'team' | 'role' | 'hidden'
+  presence: 'show' | 'invisible'
+  accept: 'all' | 'allowlist' | 'dnd' | 'none'
+  allowlist: string[]
+  contactRequests: 'on' | 'off'
+  dndUntil?: string | null
+  blocked: string[]
+}
+
 /** GET /v1/roles 返回的一项。 */
 export interface RoleInfo {
   key: string

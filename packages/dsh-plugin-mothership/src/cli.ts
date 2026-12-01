@@ -9,6 +9,7 @@ import { LoginError, deviceLogin } from './login.ts'
 import { MothershipClient } from './mothership.ts'
 import { avatarHash, loginProfile, readLocalProfile } from './profile.ts'
 import { fetchAll, replayRows } from './personal-memory.ts'
+import { SettingsInputError, describeSettings, parseAssignments } from './settings.ts'
 import { PluginStore } from './store.ts'
 import { HttpFailure } from './types.ts'
 import type { Credentials } from './types.ts'
@@ -18,6 +19,8 @@ export const USAGE = `用法：mothership-plugin <命令> [参数]
 命令：
   login   --bot <本机 bot> [--as <母体 bot id>] [--name <名字>] [--role <角色>] [--description <说明>]   设备码登录：打印登录码，等管理员在母体上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示。
           名字、头像、说明默认取 DS Bot 里这个 bot 的（头像是上传过的图且 ≤64 KB 才带），--name / --description 可覆盖；--role 必须是母体角色清单里的（填错会列出可选项）
+  settings get [--bot <本机 bot>]                                       看收发设置（谁能在名录里看到、在线状态、谁能给你的 bot 发消息、联系请求），每项说明对方会看到什么
+  settings set [--bot <本机 bot>] 项=值 …                                改收发设置，例：settings set accept=dnd dndUntil=18:00 ；项：directory presence accept allowlist contactRequests dndUntil（值见 README）
   role-request <角色> --bot <本机 bot> [--reason <理由>]               申请换角色（要管理员批准，因为角色影响「按角色交接给谁」）
   setup   [--bot <本机 bot>]                                          给 bot 挂上母体的远程 MCP 能力、把令牌放进 Secrets。要在 DSH 停着时运行（DS Bot 的本机 API 不能写能力）
   status  [--bot <本机 bot>]                                          看各绑定的状态（令牌有效期、Secret、能力、DSH 是否在跑）；不显示令牌
@@ -203,6 +206,27 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
       return 0
     }
 
+    if (cmd === 'settings') {
+      const sub = positionals[1]
+      if (sub !== 'get' && sub !== 'set') throw new UsageError('用法：settings get | settings set 项=值 …')
+      const only = store.listCredentials()
+      const c = str('bot') ? store.loadCredentials(str('bot')!) : only.length === 1 ? only[0] : undefined
+      if (!c?.token) throw new UsageError(str('bot') ? `${str('bot')} 还没有登录：先运行 login --bot ${str('bot')}` : only.length === 0 ? '还没有登录：先运行 login' : '有多个绑定：用 --bot 指定是哪个')
+      const mothership = new MothershipClient({ url: motherUrl(c), ...(rest.fetch ? { fetch: rest.fetch } : {}) })
+      const clock = () => new Date(rest.now?.() ?? Date.now())
+      let current
+      if (sub === 'set') {
+        current = await mothership.settingsPatch(c.token, parseAssignments(positionals.slice(2), clock()))
+        out(`已更新 ${c.localBotId} → ${c.motherBotId} 的收发设置：`)
+      } else {
+        current = await mothership.settingsGet(c.token)
+        out(`${c.localBotId} → ${c.motherBotId} 的收发设置：`)
+      }
+      for (const line of describeSettings(current, clock())) out(line)
+      if (current.accept === 'dnd' && !current.dndUntil) out('提示：勿扰没有结束时间，会一直勿扰；用 dndUntil=18:00（或 +2h）设个结束时间，accept=all 恢复。')
+      return 0
+    }
+
     if (cmd === 'setup') {
       const list = store.listCredentials().filter(c => !str('bot') || c.localBotId === str('bot'))
       if (list.length === 0) throw new UsageError(str('bot') ? `${str('bot')} 还没有登录：先运行 login --bot ${str('bot')}` : '还没有任何登录的绑定：先运行 login')
@@ -269,6 +293,10 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
   } catch (error) {
     if (error instanceof UsageError) {
       err(`${error.message}\n\n${USAGE}`)
+      return 2
+    }
+    if (error instanceof SettingsInputError) {
+      err(error.message)
       return 2
     }
     if (error instanceof LoginError) {

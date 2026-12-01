@@ -1,5 +1,5 @@
 import { HttpFailure, RevokedError } from './types.ts'
-import type { HealthReport, MemberProfile, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
+import type { HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母体的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
 
@@ -57,6 +57,15 @@ export class MothershipClient {
   /** 改自己的名录资料（名字 / 头像 / 简介）：不需要审批。 */
   patchProfile(token: string, patch: { displayName?: string; avatar?: string; description?: string }): Promise<unknown> {
     return this.call('me/profile', '/v1/me/profile', { method: 'PATCH', token, body: JSON.stringify(patch) })
+  }
+
+  settingsGet(token: string): Promise<MemberSettings> {
+    return this.call('me/settings', '/v1/me/settings', { token })
+  }
+
+  /** 只发要改的项；返回改完后的全部设置。 */
+  settingsPatch(token: string, patch: Record<string, unknown>): Promise<MemberSettings> {
+    return this.call('me/settings', '/v1/me/settings', { method: 'PATCH', token, body: JSON.stringify(patch) })
   }
 
   /** 申请换角色：要管理员批准（角色影响路由）。 */
