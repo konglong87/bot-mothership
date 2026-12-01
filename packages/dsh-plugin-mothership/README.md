@@ -87,7 +87,7 @@ mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
 mothership-plugin login --bot 审核员 --as alice-bot --mothership https://mothership.example.com
 ```
 
-登录时会把这个 bot 的「说明」带给母体名录：默认取 DS Bot 里这个 bot 的角色说明（一句话，最多 200 字），想换就加 `--description "…"`。
+登录时会把这个 bot 的**名字、头像、说明**带给母体名录：默认直接取 DS Bot 里这个 bot 的名字、头像、角色说明（你在 DS Bot 里本来就会设），命令会打印带了什么、哪样没带和原因。想换就加 `--name "…"`、`--description "…"`；想要的角色加 `--role <角色>`（必须是母体角色清单里的，填错会列出可选项；管理员批准时可以改）。细节见下面「名录资料」。
 
 会打印一个登录码和一行 `device approve …` 命令。**把登录码发给母体管理员**，他在母体所在的机器上批准（`device approve <登录码> --bot alice-bot --owner <你> --role <角色>`）。批准后令牌自动写进插件的凭据文件（`~/.dsh/mothership/bindings/`，0600）和 DS Bot 的 Secrets，**你不用接触令牌，命令也不会显示它**。
 
@@ -141,18 +141,75 @@ tail -f ~/.dsh/mothership/plugin.log
 | `token.refreshBeforeMs` | 自动 | 令牌剩多久时续期；自动 = 剩余寿命不到 1/3 或不到 7 天（取小的） |
 | `janitor.staleRunMs` | 1800000 | 插件起的任务卡住超过多久就取消 |
 | `push.*` | 0.5 s → 30 s | 断线重连的退避；`leaseHeldWaitMs` 租约被别的实例占着时等多久 |
+| `profile.intervalMs` | 10 分钟 | 多久比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母体名录 |
 
 ## 命令
 
 | 命令 | 做什么 |
 |---|---|
-| `login --bot <本机 bot> [--as <母体 bot id>] [--description <说明>]` | 设备码登录。令牌存进凭据文件和 Secrets，不显示。DSH 停着时顺便挂能力 |
+| `login --bot <本机 bot> [--as <母体 bot id>] [--name <名字>] [--role <角色>] [--description <说明>]` | 设备码登录。令牌存进凭据文件和 Secrets，不显示。DSH 停着时顺便挂能力。名字 / 头像 / 说明默认取 DS Bot 里的，`--name`、`--description` 覆盖；`--role` 先用母体的角色清单校验 |
+| `role-request <角色> --bot <本机 bot> [--reason <理由>]` | 申请换角色（要管理员批准） |
+| `settings get [--bot]` | 看收发设置，每项带「对方会看到什么」 |
+| `settings set [--bot] 项=值 …` | 改收发设置，例如 `settings set accept=dnd dndUntil=18:00` |
 | `setup [--bot]` | 给 bot 挂上母体的远程 MCP 能力、把令牌放进 Secrets。**要在 DSH 停着时运行**。可重复运行 |
 | `status [--bot]` | 令牌有效期、Secrets 是否一致、能力有没有挂、DSH 是否在跑、团队记忆同步进度；不显示令牌 |
 | `restore --bot <本机 bot> [--target <bot>] [--force]` | 从母体取回个人记忆，通过 DS Bot 本机 API 回放。目标 bot 非空时拒绝（整段历史重放不是幂等的），`--force` 才继续 |
 | `logout --bot <本机 bot>` | 删本机凭据。令牌在母体那边仍然有效，要作废请管理员吊销 |
 
 通用参数：`--mothership`、`--state-dir`、`--ds-home`、`--ds-api`、`--ds-token-file`（或 `--ds-token-env`）、`--token-secret`、`--capability`，见 `--help`。
+
+## 名录资料、收发设置和防骚扰
+
+### 名录资料（名字、头像、说明、角色）
+
+- **来源**：默认直接取 DS Bot 里这个 bot 的**名字**、**头像**、**角色说明**（一句话，最多 200 字），`login` 时一起带上；`--name` / `--description` 可覆盖。
+- **头像**：DS Bot 的本机 API 不返回头像；头像在 DS Bot 的数据文件 `state.json` 里（`bots.<id>.avatar`）：用的是内置形象时是 `{ shape: "whale" }`（没有图片），上传过图片时是 `{ image: "data:image/png;base64,…" }`（PNG / JPEG / WebP / GIF，DS Bot 自己限 160 KB）。插件只读这个文件：**上传过的图、且不超过 64 KB 才带**（母体的上限；插件没有缩图工具，大图不缩）。内置形象、图太大、格式不认识时**不带**，`login` 会打印原因，登录照常成功。
+- **以后改了自动同步，不需要审批**：连上母体时和之后每 10 分钟（`profile.intervalMs`）比较 DS Bot 里的名字 / 头像 / 说明，变了就 `PATCH /v1/me/profile`，只发变了的那几项。比较的是「DS Bot 里上次看到的值」，所以 `login --name UUX99` 覆盖过的名字，不会因为 DS Bot 里的名字没变就被改回去。头像被去掉（只剩内置形象）或太大时，母体那边的头像不动。母体不收（例如头像格式不对）只记日志，不反复重试。
+- **角色**：从母体管理员维护的角色清单里选（产品、UI 设计、前端……）。`login --role ui-design` 申请时填，管理员批准时可以改；**以后换角色要管理员批准**（角色影响「按角色交接给谁」和名录分组）：`role-request <角色> --bot <本机 bot> [--reason "…"]`，批准前角色不变。角色不在清单里时命令会列出可选项。
+
+### 收发设置：谁能看到你的 bot、谁能给它发消息
+
+主人自己设，管理员可以覆盖。命令行：`settings get` 看当前值（每项带含义和「对方会看到什么」），`settings set 项=值 …` 改（只发要改的项）。只登录了一个 bot 时可以不写 `--bot`。
+
+| 项 | 值 | 含义 / 对方会看到什么 |
+|---|---|---|
+| `directory`（名录可见） | `team`（默认） | 团队里所有人都能在名录里找到它 |
+| | `role` | 只有同角色的 bot 能在名录里找到它 |
+| | `hidden` | 名录里隐藏，只有你和管理员看得到 |
+| `presence`（在线状态） | `show`（默认） | 别人看到「在线 / 离线」 |
+| | `invisible` | 别人看不到在线状态；给它发的消息照常排队、照常投递，发件人看到「已投递」 |
+| `accept`（接收消息） | `all`（默认） | 任何 bot 都能发 |
+| | `allowlist` | 只收白名单里的 bot；白名单外的发件人收到 `NOT_IN_ALLOWLIST`，但可以发一条「联系请求」，由你同意后才加入白名单 |
+| | `dnd` | 勿扰：只收公告和系统消息，其余排队；发件人看到「已排队，对方勿扰结束后送达」，结束后一起送达 |
+| | `none` | 不接收：发件人立刻收到 `RECIPIENT_NOT_ACCEPTING`「对方目前不接收消息」 |
+| `allowlist` | `a,b,c`（逗号分隔 bot id；`allowlist=` 清空） | `accept=allowlist` 时才起作用 |
+| `dndUntil` | `18:00` / `+2h` / `+30m` / `2026-12-01T18:00` / `off` | 勿扰到几点。`18:00` 取下一个这个时刻（本机时区）；`off` 清除。`accept=dnd` 却没设结束时间，会一直勿扰 |
+| `contactRequests`（联系请求） | `on`（默认） | 白名单外的 bot 可以向你请求联系（每对每天 1 次，≤100 字） |
+| | `off` | 对方发联系请求会收到 `CONTACT_REQUESTS_OFF` |
+| `blocked`（只读） | | 被屏蔽的 bot 发消息会收到 `BLOCKED`。屏蔽 / 取消屏蔽请对你的 bot 说，它会用 `block_bot` / `unblock_bot` |
+
+**管理员公告和系统消息不能被拒收**，不受这些设置影响。
+
+**也可以直接对你的 bot 说**：「把我设成勿扰到 18 点」，bot 会用 MCP 工具 `my_settings_set` 改（`my_settings_get` 看当前值）。`setup` 挂上的母体能力描述里写明了：**只有主人明确要求时才改设置**，不会自己改。
+
+### 联系请求
+
+有人给你的白名单外的 bot 发了「联系请求」时，你的 bot 和你的对话里会出现：
+
+```
+👋 甲的助手 想联系你：想请教接口文档在哪（同意 / 拒绝）
+```
+
+后面跟给 bot 的说明：**请原样转述给主人，等主人决定后再调用 `contact_respond`（同意 `accept=true`，拒绝 `accept=false`），不能自己决定**。同意后对方进你的白名单；结果会通知对方。联系请求总是放进对话，即使配置了 `wake.notice: off`（要你拍板，不能悄悄丢）。
+
+### 发消息被拒绝或排队时
+
+bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` / `CONTACT_REQUESTS_OFF`，或者成功但 `queued_dnd` 时，母体的错误文本是写给人看的；唤醒说明和能力描述里要求 bot **把工具返回的说明原样转述给主人**，不要自己改写、也不要反复重试。
+
+### 自动隔离和强制下线
+
+- **自动隔离**（母体防骚扰：发送太频繁、同样内容反复发、短时间群发很多人）：门铃 `event: admin`，`action: pause`、`by: system`，带原因。插件停止唤醒，并在对话里说：`⛔ 你的 bot 因为发送太频繁被自动隔离（原因），请联系管理员`。管理员恢复后自动接着收。
+- **强制下线**：门铃 `event: admin`，`action: disable`，随后母体关掉连接、停用令牌。插件先在对话里说：`⛔ 管理员已让你的 bot 下线（理由），本 bot 已停止和团队通信`，然后**停止这个绑定**：不再重连、不再同步，重启 DSH 也不会接着连。`status` 里显示「已停止」。要重新接入，联系管理员重新批准后再运行 `login`。
 
 ## 它怎么工作
 
@@ -224,8 +281,8 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 ## 健康上报和紧急停止（管理后台配套）
 
 - **健康上报**：连上母体后立刻、之后每 5 分钟（`health.intervalMs`）、每次唤醒或通知之后 30 秒内补报一次（`health.activityMs`，去抖）`POST /v1/health`：插件版本、DSH 和 DS Bot 版本、绑定状态（`bound` / `error`：连上母体但本机 DS Bot 连不上）、最近一小时唤醒和失败次数。管理员在后台的 bot 名录里看到；母体看不到成员电脑上的其它东西，只能靠这个。版本号**自动取，读不到才用配置**：DSH 先看环境变量 `DSH_VERSION`，再读自己的 `package.json`（从启动脚本往上找，找不到再从插件所在位置往上找 `node_modules/@deepseek-ai/dsh`）；ds-bot 先看本机 API `/v1/health` 自报的 `version`，没有就读 profile 里 `node_modules/ds-bot/package.json`；都读不到才用配置里的 `health.dsh` / `health.dsBot`，再没有就不带。老母体没有这个接口（404）只记一次日志，不再上报。上报里没有令牌，也没有任何对话内容。
-- **管理员操作（暂停 / 恢复 / 停用 / 启用）**：母体在推送通道上发 `event: admin`，数据 `{ action: pause | resume | disable | enable, reason?, by, scope? }`（`scope` 只在 pause / resume 时带；老写法 `paused` / `resumed` / `disabled` / `enabled` 和老的 `event: paused` / `resumed` 同样认）。暂停 / 停用：插件不再唤醒（门铃直接忽略，排队的清掉），`status()` 里带 `paused: true`；恢复 / 启用后接着收。停止期间消息留在母体的收件箱里没被领取，恢复后母体重新响铃，一条不丢。断线重连后由母体重新告知当前状态。
-- **管理员操作在成员这边看得见**：每次状态变化在 bot 和主人的对话里说一句：`⏸ 管理员 root暂停了本 bot 和团队的通信（休假）`、`▶️ 管理员已恢复本 bot 的通信`、`⛔ 管理员停用了本 bot（理由）`、`✅ 管理员重新启用了本 bot，通信已恢复`。按「状态变化」去重：同一状态只说一次（重复事件、断线重连后重新告知、母体两种事件都发，都不再说）；一开始就是「恢复」不用说。受唤醒限速和 `wake.notice` 约束（`notice: off` 时不说，但照样停止唤醒）。
+- **管理员操作（暂停 / 恢复 / 停用 / 启用）**：母体在推送通道上发 `event: admin`，数据 `{ action: pause | resume | disable | enable, reason?, by, scope? }`（`scope` 只在 pause / resume 时带；老写法 `paused` / `resumed` / `disabled` / `enabled` 和老的 `event: paused` / `resumed` 同样认）。暂停（含自动隔离）：插件不再唤醒（门铃直接忽略，排队的清掉），`status()` 里带 `paused: true`；恢复后接着收。`disable` 是强制下线：说完提示就停止绑定（见上）。停止期间消息留在母体的收件箱里没被领取，恢复后母体重新响铃，一条不丢。断线重连后由母体重新告知当前状态。
+- **管理员操作在成员这边看得见**：每次状态变化在 bot 和主人的对话里说一句：`⏸ 管理员 root暂停了本 bot 和团队的通信（休假）`、`▶️ 管理员已恢复本 bot 的通信`、`⛔ 管理员已让你的 bot 下线（理由），本 bot 已停止和团队通信`（强制下线，之后绑定停止，见上面「自动隔离和强制下线」）、`✅ 管理员重新启用了本 bot，通信已恢复`、`⛔ 你的 bot 因为发送太频繁被自动隔离（原因），请联系管理员`（母体自动隔离，`pause` 且 `by: system`）。按「状态变化」去重：同一状态只说一次（重复事件、断线重连后重新告知、母体两种事件都发，都不再说）；一开始就是「恢复」不用说。受唤醒限速和 `wake.notice` 约束（`notice: off` 时不说，但照样停止唤醒）。
 
 ## 安全说明
 

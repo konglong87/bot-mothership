@@ -1,5 +1,5 @@
 import { HttpFailure, RevokedError } from './types.ts'
-import type { HealthReport, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
+import type { HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母体的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
 
@@ -44,8 +44,33 @@ export class MothershipClient {
   }
 
   // ---- 设备码登录（无令牌）----
-  deviceStart(input: { client: { name: string; version: string }; localBotId: string; displayName: string; wantBotId?: string; description?: string }): Promise<DeviceStartResult> {
+  deviceStart(input: { client: { name: string; version: string }; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: MemberProfile }): Promise<DeviceStartResult> {
     return this.call('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify(input) })
+  }
+
+  /** 团队的角色清单（login --role 用它校验、列出可选项）。接口可以不要令牌；带了令牌也无妨。 */
+  async roles(token?: string): Promise<RoleInfo[]> {
+    const r = await this.call<RoleInfo[] | { roles: RoleInfo[] }>('roles', '/v1/roles', token ? { token } : {})
+    return Array.isArray(r) ? r : (r?.roles ?? [])
+  }
+
+  /** 改自己的名录资料（名字 / 头像 / 简介）：不需要审批。 */
+  patchProfile(token: string, patch: { displayName?: string; avatar?: string; description?: string }): Promise<unknown> {
+    return this.call('me/profile', '/v1/me/profile', { method: 'PATCH', token, body: JSON.stringify(patch) })
+  }
+
+  settingsGet(token: string): Promise<MemberSettings> {
+    return this.call('me/settings', '/v1/me/settings', { token })
+  }
+
+  /** 只发要改的项；返回改完后的全部设置。 */
+  settingsPatch(token: string, patch: Record<string, unknown>): Promise<MemberSettings> {
+    return this.call('me/settings', '/v1/me/settings', { method: 'PATCH', token, body: JSON.stringify(patch) })
+  }
+
+  /** 申请换角色：要管理员批准（角色影响路由）。 */
+  roleRequest(token: string, input: { role: string; reason?: string }): Promise<unknown> {
+    return this.call('me/role-request', '/v1/me/role-request', { method: 'POST', token, body: JSON.stringify(input) })
   }
 
   /** 428 未批准、403 拒绝、410 过期或已领过、429 限速都是正常的轮询结果，不抛错。 */

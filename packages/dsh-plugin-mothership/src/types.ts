@@ -14,6 +14,8 @@ export interface Doorbell {
   title?: string
   priority?: string
   requireAck?: boolean
+  /** kind=contact_request 时可选：联系请求的那句话（≤100 字）；母体没带，就由 bot 读邮箱后转述。 */
+  text?: string
 }
 
 /** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */
@@ -24,6 +26,33 @@ export interface AdminEvent {
   by?: string
   /** 只在 pause / resume 时带：global / owner / bot。 */
   scope?: string
+}
+
+/** 成员自己的名录资料（login 时带上，之后插件自动同步）。头像：https 链接或 data:image/…;base64，≤64 KB。 */
+export interface MemberProfile {
+  displayName: string
+  avatar?: string
+  description?: string
+  /** 只在 device/start 里带：想要的角色 key（管理员批准时可以改）。 */
+  role?: string
+}
+
+/** GET / PATCH /v1/me/settings：成员自己设的可见性和收消息规则。 */
+export interface MemberSettings {
+  directory: 'team' | 'role' | 'hidden'
+  presence: 'show' | 'invisible'
+  accept: 'all' | 'allowlist' | 'dnd' | 'none'
+  allowlist: string[]
+  contactRequests: 'on' | 'off'
+  dndUntil?: string | null
+  blocked: string[]
+}
+
+/** GET /v1/roles 返回的一项。 */
+export interface RoleInfo {
+  key: string
+  label: string
+  description?: string
 }
 
 /** 门铃 `event: memory` 的数据。 */

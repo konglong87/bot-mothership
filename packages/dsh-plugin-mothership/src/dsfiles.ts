@@ -140,7 +140,7 @@ export function addMcpCapability(home: string, input: CapabilityInput, now: () =
   state.capabilities.items[input.name] = {
     name: input.name,
     kind: 'mcp',
-    description: '母体：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。',
+    description: '母体：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；发消息被拒绝或排队时，把工具返回的说明原样转述给主人。',
     createdBy: null,
     createdAt: previous?.createdAt ?? now(),
     updatedAt: now(),

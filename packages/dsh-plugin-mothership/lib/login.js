@@ -14,7 +14,7 @@ export class LoginError extends Error {
 export async function deviceLogin(o) {
     const now = o.now ?? Date.now;
     const sleep = o.sleep ?? ((ms) => new Promise(resolve => setTimeout(resolve, ms)));
-    const start = await o.mothership.deviceStart({ client: o.client, localBotId: o.remoteLocalId ?? o.localBotId, displayName: o.displayName, ...(o.wantBotId ? { wantBotId: o.wantBotId } : {}), ...(o.description ? { description: o.description } : {}) });
+    const start = await o.mothership.deviceStart({ client: o.client, localBotId: o.remoteLocalId ?? o.localBotId, displayName: o.displayName, ...(o.wantBotId ? { wantBotId: o.wantBotId } : {}), ...(o.description ? { description: o.description } : {}), ...(o.profile ? { profile: o.profile } : {}) });
     o.print(`登录码：${start.userCode}（${Math.round(start.expiresIn / 60)} 分钟内有效）`);
     o.print('请让母体管理员在母体所在的机器上批准：');
     o.print(`  device approve ${start.userCode} --bot ${o.wantBotId ?? '<母体 bot id>'} --owner <主人> --role <角色>`);

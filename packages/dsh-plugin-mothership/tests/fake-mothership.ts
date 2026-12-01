@@ -35,7 +35,14 @@ export interface FakeMothership {
   /** 设备码登录：批准 / 拒绝。 */
   approveDevice: (userCode: string, opts: { botId: string; owner: string; role?: string; trust?: string; ttlMs?: number | null }) => void
   denyDevice: (userCode: string) => void
-  pendingDevices: () => Array<{ userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string }>
+  pendingDevices: () => Array<{ userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }>
+  /** 角色清单（GET /v1/roles）：测试里直接改。 */
+  roles: Array<{ key: string; label: string; description?: string }>
+  /** 收到的 PATCH /v1/me/profile 和 POST /v1/me/role-request。 */
+  profilePatches: (botId: string) => Array<Record<string, unknown>>
+  roleRequests: (botId: string) => Array<Record<string, unknown>>
+  /** 收发设置（GET / PATCH /v1/me/settings）：默认值和真母体一样。 */
+  settings: (botId: string) => Record<string, unknown>
   revokeBot: (botId: string) => void
   /** 敲门铃。 */
   ring: (botId: string, bell: Partial<Doorbell> & { id: string; kind: string }) => boolean
@@ -72,7 +79,7 @@ export interface FakeMothership {
 export async function startFakeMothership(): Promise<FakeMothership> {
   const tokens = new Map<string, TokenInfo>()
   const botToken = new Map<string, string>()
-  const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string } }>()
+  const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown>; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string } }>()
   /** 续过期的旧令牌：宽限期内别的调用还能用，但再拿它 refresh 回 409。 */
   const superseded = new Set<string>()
   const liveKeys = new Set<string>()
@@ -82,6 +89,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   const pushes = new Map<string, Array<{ res: ServerResponse; instance: string }>>()
   const journals = new Map<string, Array<JournalRow & { seq: number }>>()
   const healths = new Map<string, Array<Record<string, unknown>>>()
+  const profilePatches = new Map<string, Array<Record<string, unknown>>>()
+  const roleRequests = new Map<string, Array<Record<string, unknown>>>()
+  const memberSettings = new Map<string, Record<string, unknown>>()
+  const defaultSettings = (): Record<string, unknown> => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] })
   const team: FakeMothership['team'] = { entries: [], proposals: [] }
   const idem = new Map<string, { fingerprint: string; result: TeamProposalResult }>()
   const failures: Array<{ prefix: string; status: number; left: number; retryAfterSec?: number }> = []
@@ -135,7 +146,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       try {
         const url = new URL(req.url ?? '/', 'http://fake')
         const path = url.pathname
-        const body = req.method === 'POST' ? await readBody(req) : undefined
+        const body = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req) : undefined
         const instance = typeof req.headers['x-bot-instance'] === 'string' ? req.headers['x-bot-instance'] : undefined
         const idemKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined
         requests.push({ method: req.method ?? 'GET', path: path + url.search, ...(bearer(req) ? { token: bearer(req)! } : {}), ...(instance ? { instance } : {}), ...(idemKey ? { idempotencyKey: idemKey } : {}), ...(body !== undefined ? { body } : {}) })
@@ -148,12 +159,12 @@ export async function startFakeMothership(): Promise<FakeMothership> {
 
         // ---- 设备码（无令牌）----
         if (path === '/v1/device/start' && req.method === 'POST') {
-          const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string }
+          const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
           if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
           if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母体一样
           const deviceCode = `dc_${++counter}`
           const userCode = `ABCD-${String(1000 + counter)}`
-          devices.set(deviceCode, { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}) })
+          devices.set(deviceCode, { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}), ...(b.profile ? { profile: b.profile } : {}) })
           return json(res, 200, { deviceCode, userCode, expiresIn: 600, interval: 1 })
         }
         if (path === '/v1/device/token' && req.method === 'POST') {
@@ -167,6 +178,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           return json(res, 200, { token: d.result.token, botId: info.botId, owner: info.owner, role: info.role, trust: info.trust, expiresAt: info.expiresAt })
         }
 
+        if (path === '/v1/roles' && req.method === 'GET') return json(res, 200, api.roles)
+
         // ---- 以下都要令牌；401 一律不说原因 ----
         const auth = live(bearer(req))
         if (!auth) return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
@@ -176,6 +189,36 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           list.push(body as Record<string, unknown>)
           healths.set(auth.botId, list)
           return json(res, 200, { ok: true })
+        }
+
+        if (path === '/v1/me/profile' && req.method === 'PATCH') {
+          const patch = body as Record<string, unknown>
+          if (typeof patch.avatar === 'string' && patch.avatar.length > 65536) return json(res, 400, { error: 'bad_request', message: '头像太大（≤64 KB）' })
+          const list = profilePatches.get(auth.botId) ?? []
+          list.push(patch)
+          profilePatches.set(auth.botId, list)
+          return json(res, 200, { ok: true })
+        }
+        if (path === '/v1/me/role-request' && req.method === 'POST') {
+          const b = body as { role?: string; reason?: string }
+          if (!api.roles.some(r => r.key === b?.role)) return json(res, 400, { error: 'bad_request', message: `没有这个角色：${b?.role}` })
+          const list = roleRequests.get(auth.botId) ?? []
+          list.push(b as Record<string, unknown>)
+          roleRequests.set(auth.botId, list)
+          return json(res, 200, { ok: true, status: 'pending' })
+        }
+        if (path === '/v1/me/settings' && (req.method === 'GET' || req.method === 'PATCH')) {
+          const cur = memberSettings.get(auth.botId) ?? defaultSettings()
+          if (req.method === 'PATCH') {
+            const patch = body as Record<string, unknown>
+            const enums: Record<string, string[]> = { directory: ['team', 'role', 'hidden'], presence: ['show', 'invisible'], accept: ['all', 'allowlist', 'dnd', 'none'], contactRequests: ['on', 'off'] }
+            for (const [k, v] of Object.entries(patch)) {
+              if (enums[k] ? !enums[k]!.includes(String(v)) : !['allowlist', 'dndUntil', 'blocked'].includes(k)) return json(res, 400, { error: 'bad_request', message: `设置 ${k} 的值不对` })
+            }
+            memberSettings.set(auth.botId, { ...cur, ...patch })
+            return json(res, 200, memberSettings.get(auth.botId))
+          }
+          return json(res, 200, cur)
         }
 
         if (path === '/v1/directory' && req.method === 'GET') return json(res, 200, { bots: api.directory })
@@ -299,7 +342,11 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       const d = [...devices.values()].find(x => x.userCode === userCode)
       if (d) d.result = { status: 'denied' }
     },
-    pendingDevices: () => [...devices.values()].filter(d => !d.result).map(({ userCode, localBotId, displayName, wantBotId, description }) => ({ userCode, localBotId, displayName, ...(wantBotId ? { wantBotId } : {}), ...(description ? { description } : {}) })),
+    pendingDevices: () => [...devices.values()].filter(d => !d.result).map(({ userCode, localBotId, displayName, wantBotId, description, profile }) => ({ userCode, localBotId, displayName, ...(wantBotId ? { wantBotId } : {}), ...(description ? { description } : {}), ...(profile ? { profile } : {}) })),
+    roles: [{ key: 'dev', label: '开发', description: '写代码' }, { key: 'ui-design', label: 'UI 设计' }],
+    profilePatches: botId => profilePatches.get(botId) ?? [],
+    roleRequests: botId => roleRequests.get(botId) ?? [],
+    settings: botId => memberSettings.get(botId) ?? defaultSettings(),
     revokeBot: botId => {
       for (const info of tokens.values()) if (info.botId === botId) info.revoked = true
       for (const c of pushes.get(botId) ?? []) c.res.end()

@@ -61,6 +61,7 @@ export class PluginStore {
     }
     bindingPath = (localBotId) => join(this.dir, 'bindings', `${keyOf(localBotId)}.json`);
     statePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.json`);
+    profilePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`);
     echoPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`);
     // ---- 凭据 ----
     loadCredentials(localBotId) {
@@ -124,6 +125,17 @@ export class PluginStore {
     }
     saveState(localBotId, state) {
         writeAtomic(this.statePath(localBotId), `${JSON.stringify(state)}\n`);
+    }
+    // ---- 名录资料快照 ----
+    /**
+     * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母体那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
+     * 单独一个文件：同步状态文件被好几个周期任务「读—改—写」，放在里面会被别的任务用旧内容盖掉。
+     */
+    loadProfile(localBotId) {
+        return readJson(this.profilePath(localBotId));
+    }
+    saveProfile(localBotId, snap) {
+        writeAtomic(this.profilePath(localBotId), `${JSON.stringify(snap)}\n`);
     }
     // ---- 防回环登记簿 ----
     /** 在「向本机 DS Bot 写一条记忆」之前登记：这条写入会在 journal 里留下一行，扫描时认出来就不当成新提议。 */

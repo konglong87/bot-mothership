@@ -7,13 +7,19 @@ import { DsBotClient } from "./dsbot.js";
 import { addMcpCapability, defaultSecretName, dsHostRunning, findBotInState, hasCapability, readSecretValue, writeSecret } from "./dsfiles.js";
 import { LoginError, deviceLogin } from "./login.js";
 import { MothershipClient } from "./mothership.js";
+import { avatarHash, loginProfile, readLocalProfile } from "./profile.js";
 import { fetchAll, replayRows } from "./personal-memory.js";
+import { SettingsInputError, describeSettings, parseAssignments } from "./settings.js";
 import { PluginStore } from "./store.js";
 import { HttpFailure } from "./types.js";
 export const USAGE = `用法：mothership-plugin <命令> [参数]
 
 命令：
-  login   --bot <本机 bot> [--as <母体 bot id>] [--display <显示名>] [--description <说明>]   设备码登录：打印登录码，等管理员在母体上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示
+  login   --bot <本机 bot> [--as <母体 bot id>] [--name <名字>] [--role <角色>] [--description <说明>]   设备码登录：打印登录码，等管理员在母体上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示。
+          名字、头像、说明默认取 DS Bot 里这个 bot 的（头像是上传过的图且 ≤64 KB 才带），--name / --description 可覆盖；--role 必须是母体角色清单里的（填错会列出可选项）
+  settings get [--bot <本机 bot>]                                       看收发设置（谁能在名录里看到、在线状态、谁能给你的 bot 发消息、联系请求），每项说明对方会看到什么
+  settings set [--bot <本机 bot>] 项=值 …                                改收发设置，例：settings set accept=dnd dndUntil=18:00 ；项：directory presence accept allowlist contactRequests dndUntil（值见 README）
+  role-request <角色> --bot <本机 bot> [--reason <理由>]               申请换角色（要管理员批准，因为角色影响「按角色交接给谁」）
   setup   [--bot <本机 bot>]                                          给 bot 挂上母体的远程 MCP 能力、把令牌放进 Secrets。要在 DSH 停着时运行（DS Bot 的本机 API 不能写能力）
   status  [--bot <本机 bot>]                                          看各绑定的状态（令牌有效期、Secret、能力、DSH 是否在跑）；不显示令牌
   restore --bot <本机 bot> [--target <DS Bot 里的 bot>] [--force]     新电脑上从母体取回这个 bot 的个人记忆，通过 DS Bot 本机 API 回放（要 DSH 在跑；目标 bot 非空要加 --force）
@@ -26,6 +32,9 @@ export const USAGE = `用法：mothership-plugin <命令> [参数]
   --ds-api <地址>               DS Bot 本机 API（默认 http://127.0.0.1:17830）
   --ds-token-file <文件>        DS Bot 本机 API 令牌文件（默认 <状态目录>/ds-bot-api.token）；或 --ds-token-env <环境变量名>
   --token-secret <名字>         令牌在 Secrets 里的名字（默认 MOTHERSHIP_TOKEN_<母体 bot id 大写>）
+  --name <名字>                 login 时带给母体名录的名字（默认取 DS Bot 里这个 bot 的名字；--display 是老写法，一样）
+  --role <角色>                 login 时想要的角色 key（管理员批准时可以改）
+  --reason <理由>               role-request 的理由
   --description <说明>          login 时带给母体名录的「说明」（默认取 DS Bot 里这个 bot 的角色说明）
   --capability <名字>           能力名 = 模型看到的工具前缀 mcp__<名字>__*（默认 mothership）
 `;
@@ -48,6 +57,9 @@ export async function runCli(argv, io = {}) {
                 bot: { type: 'string' },
                 as: { type: 'string' },
                 display: { type: 'string' },
+                name: { type: 'string' },
+                role: { type: 'string' },
+                reason: { type: 'string' },
                 description: { type: 'string' },
                 target: { type: 'string' },
                 mothership: { type: 'string' },
@@ -136,17 +148,31 @@ export async function runCli(argv, io = {}) {
         if (cmd === 'login') {
             const bot = need('bot');
             const mothership = new MothershipClient({ url: motherUrl(store.loadCredentials(bot)), ...(rest.fetch ? { fetch: rest.fetch } : {}) });
-            // 名录里的「说明」：--description，否则 DS Bot 里这个 bot 的角色说明（一句话；不带 instructions，那可能很长也可能是私有的）
-            const description = (str('description') ?? findBotInState(dirs.dsHome, bot)?.role ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+            // 名录资料：名字 / 头像 / 说明默认取 DS Bot 里这个 bot 的，--name / --description 覆盖；--role 先用母体的角色清单校验
+            const local = readLocalProfile(dirs.dsHome, bot);
+            const profile = loginProfile({ local, fallbackName: bot, name: str('name') ?? str('display'), description: str('description'), role: str('role') });
+            if (profile.role) {
+                const bad = await checkRole(mothership, profile.role);
+                if (bad) {
+                    err(bad);
+                    return 2;
+                }
+            }
+            const description = profile.description ?? '';
+            out(`带给母体的资料：名字「${profile.displayName}」；头像 ${profile.avatar ? `有（${Math.ceil(profile.avatar.length / 1024)} KB）` : `不带（${local?.avatarNote ?? '在 DS Bot 里没找到这个 bot'}）`}；说明 ${description ? `「${description}」` : '无'}${profile.role ? `；想要的角色 ${profile.role}` : ''}`);
             const controller = new AbortController();
             const onSigint = () => controller.abort();
             process.once('SIGINT', onSigint);
             try {
                 // 母体的 device/start 只收 ASCII 的 localBotId（它只是名录里的标签）：bot 叫中文名字时改发 DS Bot 里的 bot id（没有就用名字的短哈希）
                 const remoteLocalId = /^[A-Za-z0-9._-]{1,64}$/.test(bot) ? bot : (() => { const id = findBotInState(dirs.dsHome, bot)?.id; return id && /^[A-Za-z0-9._-]{1,64}$/.test(id) ? id : `bot-${createHash('sha256').update(bot).digest('hex').slice(0, 8)}`; })();
-                const c = await deviceLogin({ mothership, store, localBotId: bot, remoteLocalId, displayName: str('display') ?? bot, ...(str('as') ? { wantBotId: str('as') } : {}), ...(description ? { description } : {}), client: { name: 'bot-team-dsh-mothership', version: VERSION }, print: out, signal: controller.signal, ...(rest.sleep ? { sleep: rest.sleep } : {}), ...(rest.now ? { now: rest.now } : {}) });
+                const c = await deviceLogin({ mothership, store, localBotId: bot, remoteLocalId, displayName: profile.displayName, profile, ...(str('as') ? { wantBotId: str('as') } : {}), ...(description ? { description } : {}), client: { name: 'bot-team-dsh-mothership', version: VERSION }, print: out, signal: controller.signal, ...(rest.sleep ? { sleep: rest.sleep } : {}), ...(rest.now ? { now: rest.now } : {}) });
                 out(`登录成功：母体 bot「${c.motherBotId}」，主人 ${c.owner}，角色 ${c.role}，信任等级 ${c.trust}，令牌有效期到 ${c.expiresAt ?? '不过期'}`);
                 out(`令牌已保存到 ${join(dirs.stateDir, 'bindings')}（0600），没有显示。`);
+                if (local) {
+                    // 记下此刻 DS Bot 里的资料：之后只有 DS Bot 里的名字 / 头像 / 说明变了，插件才会同步（--name 覆盖过的名字不会被改回去）
+                    store.saveProfile(bot, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) });
+                }
                 const done = await applyToDsBot(c);
                 out(done ? '全部就绪：启动（或重启）DSH 后，插件会自动连上母体。' : '登录已完成，但上面有一步没做完，按提示处理后再启动 DSH。');
                 return done ? 0 : 1;
@@ -154,6 +180,49 @@ export async function runCli(argv, io = {}) {
             finally {
                 process.off('SIGINT', onSigint);
             }
+        }
+        if (cmd === 'role-request') {
+            const bot = need('bot');
+            const role = positionals[1];
+            if (!role)
+                throw new UsageError('缺少角色：role-request <角色> --bot <本机 bot> [--reason <理由>]');
+            const c = store.loadCredentials(bot);
+            if (!c?.token)
+                throw new UsageError(`${bot} 还没有登录：先运行 login --bot ${bot}`);
+            const mothership = new MothershipClient({ url: motherUrl(c), ...(rest.fetch ? { fetch: rest.fetch } : {}) });
+            const bad = await checkRole(mothership, role, c.token);
+            if (bad) {
+                err(bad);
+                return 2;
+            }
+            await mothership.roleRequest(c.token, { role, ...(str('reason') ? { reason: str('reason').slice(0, 200) } : {}) });
+            out(`已提交：把 ${c.motherBotId} 的角色从「${c.role}」换成「${role}」，等管理员批准（批准前角色不变；角色会影响「按角色交接给谁」）。`);
+            return 0;
+        }
+        if (cmd === 'settings') {
+            const sub = positionals[1];
+            if (sub !== 'get' && sub !== 'set')
+                throw new UsageError('用法：settings get | settings set 项=值 …');
+            const only = store.listCredentials();
+            const c = str('bot') ? store.loadCredentials(str('bot')) : only.length === 1 ? only[0] : undefined;
+            if (!c?.token)
+                throw new UsageError(str('bot') ? `${str('bot')} 还没有登录：先运行 login --bot ${str('bot')}` : only.length === 0 ? '还没有登录：先运行 login' : '有多个绑定：用 --bot 指定是哪个');
+            const mothership = new MothershipClient({ url: motherUrl(c), ...(rest.fetch ? { fetch: rest.fetch } : {}) });
+            const clock = () => new Date(rest.now?.() ?? Date.now());
+            let current;
+            if (sub === 'set') {
+                current = await mothership.settingsPatch(c.token, parseAssignments(positionals.slice(2), clock()));
+                out(`已更新 ${c.localBotId} → ${c.motherBotId} 的收发设置：`);
+            }
+            else {
+                current = await mothership.settingsGet(c.token);
+                out(`${c.localBotId} → ${c.motherBotId} 的收发设置：`);
+            }
+            for (const line of describeSettings(current, clock()))
+                out(line);
+            if (current.accept === 'dnd' && !current.dndUntil)
+                out('提示：勿扰没有结束时间，会一直勿扰；用 dndUntil=18:00（或 +2h）设个结束时间，accept=all 恢复。');
+            return 0;
         }
         if (cmd === 'setup') {
             const list = store.listCredentials().filter(c => !str('bot') || c.localBotId === str('bot'));
@@ -224,6 +293,10 @@ export async function runCli(argv, io = {}) {
             err(`${error.message}\n\n${USAGE}`);
             return 2;
         }
+        if (error instanceof SettingsInputError) {
+            err(error.message);
+            return 2;
+        }
         if (error instanceof LoginError) {
             err(`登录没有完成：${error.message}`);
             return 1;
@@ -235,6 +308,19 @@ export async function runCli(argv, io = {}) {
         err(`错误：${error.message}`);
         return 1;
     }
+}
+/** 角色 key 在母体的角色清单里吗；不在（或清单取得到但没有）返回要打印的话，清单取不到就放行（让母体自己判断）。 */
+async function checkRole(mothership, role, token) {
+    let roles;
+    try {
+        roles = await mothership.roles(token);
+    }
+    catch {
+        return undefined;
+    }
+    if (roles.length === 0 || roles.some(r => r.key === role))
+        return undefined;
+    return `母体的角色清单里没有「${role}」。可选的角色：\n${roles.map(r => `  ${r.key}（${r.label}）${r.description ? `：${r.description}` : ''}`).join('\n')}`;
 }
 class UsageError extends Error {
 }

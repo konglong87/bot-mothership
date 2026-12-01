@@ -1,11 +1,13 @@
 import { writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
 import { pushPersonal } from "./personal-memory.js";
+import { avatarHash, currentProfile } from "./profile.js";
 import { sseEvents } from "./sse.js";
 import { TeamMemorySync } from "./team-memory.js";
 import { PLUGIN_VERSION } from "./version.js";
 import { detectVersions } from "./versions.js";
 import { HttpFailure, RevokedError } from "./types.js";
+import { oneLine } from "./texts.js";
 import { adminText, proposalApprovedText, proposalRejectedText, startWaker } from "./waker.js";
 export function startBinding(deps) {
     const { binding, store, mothership, dsBot, settings } = deps;
@@ -36,11 +38,14 @@ export function startBinding(deps) {
     });
     /** DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。 */
     let local;
+    /** 最近一次解析出的 DS Bot id：成员在 DS Bot 里改了名字之后，配置里写的名字就找不到了，名录资料同步要靠 id 才认得出这个 bot。 */
+    let knownLocalId;
     const resolveLocal = async () => {
         if (local && now() - local.at < 60_000)
             return local.id;
         const hit = await dsBot.resolveBot(binding.localBotId);
         local = { id: hit.id, at: now() };
+        knownLocalId = hit.id;
         return hit.id;
     };
     /** 自己写凭据后更新「戳」，免得把自己的写入当成 login 换了凭据。 */
@@ -120,7 +125,11 @@ export function startBinding(deps) {
         await ensureMirror();
     }
     // ---------------------------------------------------------------- 吊销
+    /** 管理员强制下线正在收尾（等「已下线」的提示放进对话）：期间母体断开连接、令牌被停用引起的 401 不再当成普通吊销处理。 */
+    let forcedFlush;
     function revoke(reason) {
+        if (forcedFlush)
+            return;
         store.markRevoked(binding.localBotId, reason);
         seenStamp = store.credentialsStamp(binding.localBotId);
         phase = 'revoked';
@@ -274,6 +283,54 @@ export function startBinding(deps) {
             }
         });
         reportHealth = () => void healthJob();
+        /**
+         * 名录资料同步：DS Bot 里这个 bot 的名字 / 简介 / 头像变了，就 PATCH /v1/me/profile（不需要审批）。
+         * 比较的是「DS Bot 里上次看到的值」（存在状态文件里），不是母体那边的值：login 时 --name 覆盖过的名字，DS Bot 里没改就不会被改回去。
+         * 第一次没有记录（老版本登录的）只记下当前值，不改母体。头像被去掉 / 太大 / 只剩内置形象时不动母体那边的头像。
+         */
+        let profileUnsupported = false;
+        const profileJob = () => guarded('profile', async () => {
+            if (!online || profileUnsupported)
+                return;
+            await resolveLocal().catch(() => undefined); // 记下 DS Bot 里的 id（查不到就按配置里的名字找）
+            const cur = await currentProfile({ dsHome: deps.dsHome, bot: knownLocalId ?? binding.localBotId, ds: dsBot });
+            if (!cur)
+                return;
+            const now1 = { name: cur.name, description: cur.description, avatar: avatarHash(cur.avatar) };
+            const last = store.loadProfile(binding.localBotId);
+            if (!last) {
+                store.saveProfile(binding.localBotId, now1);
+                return;
+            }
+            const patch = {};
+            if (now1.name && now1.name !== last.name)
+                patch.displayName = cur.name;
+            if (now1.description !== last.description)
+                patch.description = cur.description;
+            if (cur.avatar && now1.avatar !== last.avatar)
+                patch.avatar = cur.avatar;
+            if (Object.keys(patch).length === 0) {
+                if (now1.avatar !== last.avatar) {
+                    store.saveProfile(binding.localBotId, { ...last, avatar: now1.avatar }); // 头像被去掉或带不了：只更新记录，免得一直比较
+                }
+                return;
+            }
+            try {
+                await mothership.patchProfile(getToken(), patch);
+            }
+            catch (error) {
+                if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
+                    profileUnsupported = true;
+                    log({ ev: 'profile.unsupported', hint: '母体没有 /v1/me/profile 接口，不再同步名录资料（母体升级后重启插件即可）' });
+                    return;
+                }
+                if (!(error instanceof HttpFailure && error.permanent))
+                    throw error; // 网络问题、429 等：下次再试
+                log({ ev: 'profile.rejected', error: error.message, fields: Object.keys(patch) }); // 母体不收（例如头像格式不对）：记下，别每 10 分钟重试
+            }
+            store.saveProfile(binding.localBotId, now1);
+            log({ ev: 'profile.synced', fields: Object.keys(patch) });
+        });
         const tick = async () => {
             await guarded('token', maybeRefresh);
             await memoryJobs();
@@ -298,6 +355,7 @@ export function startBinding(deps) {
             every(settings.memory.proposalCheckMs, async () => (online ? teamJob('memory.team.proposals', () => team.checkProposalsBackedOff()) : undefined)); // 有待决提议才发请求：问母体被批准还是被拒绝
         every(settings.janitor.intervalMs, janitorJob);
         every(settings.health.intervalMs, healthJob);
+        every(settings.profile.intervalMs, profileJob);
         every(settings.mirrorCheckMs, () => ensureMirror());
         every(settings.credentialPollMs, async () => {
             // login 在别的进程里换了凭据：结束这个会话，外层循环会用新凭据重新开始
@@ -315,14 +373,32 @@ export function startBinding(deps) {
          * 同时在成员对话里说一句。按「状态变化」去重：母体两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
          */
         const onAdmin = (raw) => {
-            const a = { ...raw, action: ADMIN_ACTIONS[raw.action] };
-            paused = a.action === 'paused' || a.action === 'disabled';
+            // pause + by=system = 母体的自动防骚扰隔离（不是管理员手动暂停）
+            const a = { ...raw, action: raw.by === 'system' && ADMIN_ACTIONS[raw.action] === 'paused' ? 'isolated' : ADMIN_ACTIONS[raw.action] };
+            if (forcedFlush)
+                return;
+            paused = a.action === 'paused' || a.action === 'disabled' || a.action === 'isolated';
             waker.setPaused(paused);
             log({ ev: `bell.${a.action}`, ...(a.reason ? { reason: a.reason } : {}), ...(a.by ? { by: a.by } : {}) });
             if (a.action === adminSaid || (adminSaid === undefined && !paused))
                 return;
             adminSaid = a.action;
             waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText(a));
+            // 强制下线：母体已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
+            if (a.action === 'disabled') {
+                forcedFlush = waker
+                    .idle()
+                    .catch(() => { })
+                    .then(() => {
+                    const reason = `管理员强制下线${a.reason ? `：${oneLine(a.reason, 80)}` : ''}`;
+                    store.markRevoked(binding.localBotId, reason);
+                    seenStamp = store.credentialsStamp(binding.localBotId);
+                    phase = 'revoked';
+                    lastError = reason;
+                    log({ ev: 'binding.disabled-by-admin', reason: a.reason, by: a.by, hint: `管理员让这个 bot 下线了，绑定已停止（不再收消息、不再同步）。要重新接入，请管理员重新批准后运行：mothership-plugin login --bot ${binding.localBotId}` });
+                    session?.abort.abort();
+                });
+            }
         };
         const onMemoryBell = (bell) => {
             log({ ev: 'bell.memory', space: bell.space, seq: bell.seq });
@@ -361,6 +437,7 @@ export function startBinding(deps) {
                             log({ ev: 'ready', ...safeJson(e.data) });
                             void guarded('token', maybeRefresh).then(() => memoryJobs());
                             void healthJob();
+                            void profileJob();
                             // 插件常比 DS Bot 本机 API 先起来：第一次可能报 error，隔一会儿再报一次纠正
                             const settle = setTimeout(() => void healthJob(), settings.health.settleMs);
                             settle.unref();
@@ -404,6 +481,8 @@ export function startBinding(deps) {
                 sessionAbort.signal.removeEventListener('abort', onAbort);
                 conn.abort();
             }
+            if (forcedFlush)
+                break; // 强制下线：不再重连
             if (sessionAbort.signal.aborted)
                 break;
             if (phase !== 'lease-held')
@@ -411,6 +490,7 @@ export function startBinding(deps) {
             await sleep(backoff, sessionAbort.signal);
             backoff = Math.min(backoff * 2, settings.push.backoffMaxMs);
         }
+        await forcedFlush; // 强制下线：「已下线」的提示放完（或放不进去）再收尾
         for (const t of timers)
             clearInterval(t);
         clearTimeout(pendingPull);
