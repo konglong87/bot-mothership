@@ -39,8 +39,10 @@ const real = (p) => {
  */
 export function detectVersions(opts = {}) {
     const argv1 = opts.argv1 ?? process.argv[1];
-    const dsh = argv1 ? walkUp(dirname(real(argv1)), dir => readVersion(join(dir, 'package.json'), '@deepseek-ai/dsh')) : null;
     const pluginDir = opts.pluginDir ?? dirname(fileURLToPath(import.meta.url));
+    // 启动脚本往上找 DSH 自己的 package.json；找不到（比如宿主是打包好的）就从插件所在位置往上找 node_modules/@deepseek-ai/dsh
+    const dsh = (argv1 ? walkUp(dirname(real(argv1)), dir => readVersion(join(dir, 'package.json'), '@deepseek-ai/dsh')) : null) ??
+        walkUp(real(pluginDir), dir => readVersion(join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), '@deepseek-ai/dsh'));
     let dsBot = walkUp(real(pluginDir), dir => readVersion(join(dir, 'node_modules', 'ds-bot', 'package.json'), 'ds-bot') ?? readVersion(join(dir, 'ds-bot', 'package.json'), 'ds-bot'));
     if (!dsBot && opts.dsHome) {
         const profiles = join(dirname(opts.dsHome), 'profiles');

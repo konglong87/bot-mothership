@@ -31,13 +31,17 @@ export interface BindingConfig {
 }
 
 export interface Settings {
-  wake: { coalesceMs: number; maxPerMinute: number; waitSeconds: number; rewakeCooldownMs: number; maxWakesPerMessage: number; maxNoticeWakesPerMessage: number; notice: 'chat' | 'off' }
+  wake: { coalesceMs: number; maxPerMinute: number; waitSeconds: number; rewakeCooldownMs: number; maxWakesPerMessage: number; maxNoticeWakesPerMessage: number; notice: 'chat' | 'off'; broadcast: 'chat' | 'off' }
   memory: { personal: boolean; team: boolean; intervalMs: number; teamPullIntervalMs: number; proposalCheckMs: number; proposeExisting: boolean }
   /** refreshBeforeMs = null：自动（剩下的寿命不到 1/3 或不到 7 天，取小的那个）。 */
   token: { refreshBeforeMs: number | null; checkIntervalMs: number }
   janitor: { intervalMs: number; staleRunMs: number }
-  /** 健康上报：多久一次；dsh / dsBot 是版本号（不填就自动取：DSH 读它自己的 package.json（或 DSH_VERSION 环境变量），ds-bot 先问本机 API 的 /v1/health，再读 profile 里 node_modules/ds-bot 的 package.json；都取不到才上报空）。 */
-  health: { intervalMs: number; settleMs: number; dsh: string; dsBot: string }
+  /**
+   * 健康上报：intervalMs = 定时多久一次；activityMs = 每次唤醒 / 通知之后多久内补报一次（去抖，一段时间里的多次只报一次）。
+   * 版本号自动取：DSH 先看 DSH_VERSION 环境变量，再读它自己的 package.json；ds-bot 先问本机 API 的 /v1/health，再读 profile 里 node_modules/ds-bot 的 package.json；
+   * 读不到才用配置里的 dsh / dsBot（不填就上报空）。
+   */
+  health: { intervalMs: number; settleMs: number; activityMs: number; dsh: string; dsBot: string }
   push: { backoffInitialMs: number; backoffMaxMs: number; leaseHeldWaitMs: number }
   credentialPollMs: number
   mirrorCheckMs: number
@@ -46,11 +50,11 @@ export interface Settings {
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 2, notice: 'chat' },
+  wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 2, notice: 'chat', broadcast: 'chat' },
   memory: { personal: true, team: true, intervalMs: 30_000, teamPullIntervalMs: 300_000, proposalCheckMs: 10_000, proposeExisting: false },
   token: { refreshBeforeMs: null, checkIntervalMs: 60_000 },
   janitor: { intervalMs: 600_000, staleRunMs: 1_800_000 },
-  health: { intervalMs: 300_000, settleMs: 20_000, dsh: '', dsBot: '' },
+  health: { intervalMs: 300_000, settleMs: 20_000, activityMs: 30_000, dsh: '', dsBot: '' },
   push: { backoffInitialMs: 500, backoffMaxMs: 30_000, leaseHeldWaitMs: 15_000 },
   credentialPollMs: 5_000,
   mirrorCheckMs: 600_000,
@@ -149,6 +153,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs
   }
   if (settings.wake.notice !== 'chat' && settings.wake.notice !== 'off') throw new ConfigError('wake.notice 只能是 chat 或 off')
+  if (settings.wake.broadcast !== 'chat' && settings.wake.broadcast !== 'off') throw new ConfigError('wake.broadcast 只能是 chat 或 off')
   return {
     mothershipUrl,
     stateDir: dirs.stateDir,

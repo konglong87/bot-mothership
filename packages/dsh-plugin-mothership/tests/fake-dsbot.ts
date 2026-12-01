@@ -48,7 +48,7 @@ export interface FakeDsBot {
 
 const entryId = (scope: string, topic: string | null, text: string) => `mem_${createHash('sha256').update(`${scope}\0${topic ?? ''}\0${text}`).digest('hex').slice(0, 16)}`
 
-export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string }>; token?: string; runStatus?: string }): Promise<FakeDsBot> {
+export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string }>; token?: string; runStatus?: string; version?: string }): Promise<FakeDsBot> {
   const token = opts.token ?? 'fake-ds-bot-api-token'
   const bots = opts.bots ?? [{ id: 'bot-1', name: '审核员' }]
   const journalPath = join(opts.home, 'memory', 'journal.jsonl')
@@ -117,7 +117,7 @@ export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: st
         const url = new URL(req.url ?? '/', 'http://fake')
         const seg = url.pathname.split('/').filter(Boolean).map(decodeURIComponent)
         const method = req.method ?? 'GET'
-        if (seg[1] === 'health') return json(res, 200, { ok: true })
+        if (seg[1] === 'health') return json(res, 200, { ok: true, ...(opts.version ? { version: opts.version } : {}) })
         if (seg[1] === 'bots' && seg.length === 2 && method === 'GET') return json(res, 200, { bots: bots.map(b => ({ ...b, role: b.role ?? '' })) })
         if (seg[1] === 'bots' && seg[3] === 'messages' && method === 'POST') {
           const b = await body(req)

@@ -122,6 +122,8 @@ export class TeamMemorySync {
         const rec = e.proposalId ? state.teamProposals[e.proposalId] : undefined;
         if (e.proposalId)
             delete state.teamProposals[e.proposalId];
+        if (rec && rec.status !== 'applied')
+            this.d.onApproved?.({ proposalId: e.proposalId, op: rec.op, text: rec.text, by: e.approvedBy ?? null }); // 拉取比「查提议结果」先到：待批准的条目被下发 = 批准了
         if (e.op === 'add' || e.op === 'replace') {
             if (!text)
                 return false;
@@ -186,6 +188,8 @@ export class TeamMemorySync {
                     this.log({ ev: 'memory.team.proposal-unknown', proposalId: id });
                 }
                 else if (got.status === 'applied') {
+                    if (rec.status !== 'applied')
+                        this.d.onApproved?.({ proposalId: id, op: rec.op, text: rec.text, by: got.decidedBy });
                     rec.status = 'applied'; // 条目由门铃 + 拉取下发，拉到时按 proposalId 对上
                 }
                 else if (got.status === 'rejected') {

@@ -91,6 +91,12 @@ export class MothershipClient {
     return this.call('health', '/v1/health', { method: 'POST', token, body: JSON.stringify(report) })
   }
 
+  // ---- 名录 ----
+  /** 母体名录（显示名等）：用来把消息里的 bot id 换成成员认得的名字。 */
+  directory(token: string): Promise<{ bots: Array<{ id: string; displayName: string }> }> {
+    return this.call('directory', '/v1/directory', { token })
+  }
+
   // ---- 团队记忆 ----
   teamPull(token: string, after: number, limit = 200): Promise<{ entries: TeamEntry[]; next: number }> {
     return this.call('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`, { token })
