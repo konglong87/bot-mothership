@@ -3,6 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/konglong87/bot-mothership.git",
+    "directory": "packages/dsh-plugin-mothership"
+  },
+  "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/dsh-plugin-mothership#readme",
+  "bugs": {
+    "url": "https://github.com/konglong87/bot-mothership/issues"
+  },
+  "author": "konglong87",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "ds-bot",
+    "mothership",
+    "multi-agent"
+  ],
   "type": "module",
   "description": "DSH plugin that connects a member's own DS Bot to a bot-mothership: messages and wake-ups, team memory, personal memory backup, device-code login. DSH 母体插件：让成员自己的 DS Bot 接入母体。",
   "main": "./lib/index.js",
@@ -26,13 +44,15 @@
     "README.en.md"
   ],
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.1-rc.3"
   },
   "scripts": {
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "cli": "node src/cli.ts"
+    "cli": "node src/cli.ts",
+    "check:lib": "pnpm build && git diff --exit-code -- lib"
   },
   "dsh": {
     "bundle": {
@@ -43,11 +63,5 @@
     "@types/node": "22.20.0",
     "typescript": "6.0.3",
     "vitest": "4.1.8"
-  },
-  "keywords": [
-    "dsh",
-    "ds-bot",
-    "plugin",
-    "mothership"
-  ]
+  }
 }

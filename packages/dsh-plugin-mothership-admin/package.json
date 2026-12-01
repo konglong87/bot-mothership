@@ -3,6 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/konglong87/bot-mothership.git",
+    "directory": "packages/dsh-plugin-mothership-admin"
+  },
+  "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/dsh-plugin-mothership-admin#readme",
+  "bugs": {
+    "url": "https://github.com/konglong87/bot-mothership/issues"
+  },
+  "author": "konglong87",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "ds-bot",
+    "mothership",
+    "admin"
+  ],
   "type": "module",
   "description": "Optional DSH plugin: a sidebar entry that opens the configured bot-mothership admin page (new window, or embedded). 可选的 DSH 插件：在侧栏加一个入口，打开配置好的母体管理后台。",
   "exports": {
@@ -22,7 +40,8 @@
     "README.en.md"
   ],
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.1-rc.3"
   },
   "scripts": {
     "test": "vitest run",

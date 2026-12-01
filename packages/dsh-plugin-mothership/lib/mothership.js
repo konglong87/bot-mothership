@@ -1,0 +1,95 @@
+import { HttpFailure, RevokedError } from "./types.js";
+const retryAfter = (res) => {
+    const v = Number(res.headers.get('retry-after'));
+    return Number.isFinite(v) && v > 0 ? v * 1000 : undefined;
+};
+async function body(res) {
+    const text = await res.text().catch(() => '');
+    try {
+        return text ? JSON.parse(text) : undefined;
+    }
+    catch {
+        return text;
+    }
+}
+export class MothershipClient {
+    url;
+    doFetch;
+    constructor(opts) {
+        this.url = opts.url.replace(/\/+$/, '');
+        this.doFetch = opts.fetch ?? fetch;
+    }
+    async call(what, path, init = {}) {
+        const { token, instance, idempotencyKey, ...rest } = init;
+        const headers = { ...(rest.body ? { 'content-type': 'application/json' } : {}) };
+        if (token)
+            headers.authorization = `Bearer ${token}`;
+        if (instance)
+            headers['x-bot-instance'] = instance;
+        if (idempotencyKey)
+            headers['idempotency-key'] = idempotencyKey;
+        const res = await this.doFetch(`${this.url}${path}`, { ...rest, headers: { ...headers, ...rest.headers } });
+        if (res.status === 401 && token)
+            throw new RevokedError(`${what} → 401（令牌被吊销或已过期）`);
+        if (!res.ok)
+            throw new HttpFailure(what, res.status, await body(res), retryAfter(res));
+        return (await body(res));
+    }
+    // ---- 设备码登录（无令牌）----
+    deviceStart(input) {
+        return this.call('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify(input) });
+    }
+    /** 428 未批准、403 拒绝、410 过期或已领过、429 限速都是正常的轮询结果，不抛错。 */
+    async deviceToken(deviceCode) {
+        const res = await this.doFetch(`${this.url}/v1/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode }) });
+        if (res.status === 428)
+            return { kind: 'pending' };
+        if (res.status === 403)
+            return { kind: 'denied' };
+        if (res.status === 410)
+            return { kind: 'expired' };
+        if (res.status === 429)
+            return { kind: 'rate-limited', ...(retryAfter(res) ? { retryAfterMs: retryAfter(res) } : {}) };
+        if (!res.ok)
+            throw new HttpFailure('device/token', res.status, await body(res), retryAfter(res));
+        const b = (await body(res));
+        return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null };
+    }
+    refresh(token) {
+        return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' });
+    }
+    me(token) {
+        return this.call('me', '/v1/me', { token });
+    }
+    // ---- 推送 + 租约 ----
+    /** 打开门铃长连接（同时占租约）。返回原始 Response：调用方自己处理 409（租约被占）和 SSE 流。401 抛 RevokedError。 */
+    async openPush(token, instance, signal) {
+        const res = await this.doFetch(`${this.url}/v1/push`, { headers: { authorization: `Bearer ${token}`, 'x-bot-instance': instance, accept: 'text/event-stream' }, signal });
+        if (res.status === 401)
+            throw new RevokedError('push → 401（令牌被吊销或已过期）');
+        return res;
+    }
+    // ---- 个人记忆 journal ----
+    async syncPush(token, instance, rows) {
+        return this.call('sync/journal', '/v1/sync/journal', { method: 'POST', token, instance, body: JSON.stringify({ rows }) });
+    }
+    async syncFetch(token, since) {
+        return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token });
+    }
+    // ---- 健康上报 ----
+    /** 每 5 分钟一次：版本、绑定状态、最近一小时唤醒和失败次数；母体在管理后台的名录里显示。 */
+    health(token, report) {
+        return this.call('health', '/v1/health', { method: 'POST', token, body: JSON.stringify(report) });
+    }
+    // ---- 团队记忆 ----
+    teamPull(token, after, limit = 200) {
+        return this.call('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`, { token });
+    }
+    /** 查自己提议的结果（别人的、不存在的编号不出现在返回里）。一次最多 50 个。 */
+    teamProposalStatus(token, ids) {
+        return this.call('memory/team/proposals', `/v1/memory/team/proposals?ids=${ids.map(encodeURIComponent).join(',')}`, { token });
+    }
+    teamPropose(token, proposal, idempotencyKey) {
+        return this.call('memory/team/proposals', '/v1/memory/team/proposals', { method: 'POST', token, idempotencyKey, body: JSON.stringify(proposal) });
+    }
+}

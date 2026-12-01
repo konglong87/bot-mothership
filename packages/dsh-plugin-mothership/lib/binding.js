@@ -1,0 +1,428 @@
+import { writeSecret } from "./dsfiles.js";
+import { rememberRun, sweepRuns } from "./janitor.js";
+import { pushPersonal } from "./personal-memory.js";
+import { sseEvents } from "./sse.js";
+import { TeamMemorySync } from "./team-memory.js";
+import { PLUGIN_VERSION } from "./version.js";
+import { detectVersions } from "./versions.js";
+import { HttpFailure, RevokedError } from "./types.js";
+import { proposalRejectedText, startWaker } from "./waker.js";
+export function startBinding(deps) {
+    const { binding, store, mothership, dsBot, settings } = deps;
+    const now = deps.now ?? Date.now;
+    const log = entry => deps.log({ binding: binding.localBotId, ...entry });
+    const stopAll = new AbortController();
+    let phase = 'starting';
+    let lastError;
+    let cred;
+    let seenStamp = '';
+    let paused = false;
+    let session;
+    const sleep = (ms, signal = stopAll.signal) => new Promise(resolve => {
+        if (signal.aborted)
+            return resolve();
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+    /** DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。 */
+    let local;
+    const resolveLocal = async () => {
+        if (local && now() - local.at < 60_000)
+            return local.id;
+        const hit = await dsBot.resolveBot(binding.localBotId);
+        local = { id: hit.id, at: now() };
+        return hit.id;
+    };
+    /** 自己写凭据后更新「戳」，免得把自己的写入当成 login 换了凭据。 */
+    const saveCred = (c) => {
+        store.saveCredentials(c);
+        cred = c;
+        seenStamp = store.credentialsStamp(binding.localBotId);
+    };
+    // ---------------------------------------------------------------- Secret 镜像
+    /**
+     * 令牌的主存放处是插件的凭据文件；DS Bot Secrets 里放一份，只为了让 bot 的 MCP 能力用 ${DSH_SECRET_名字} 引用（模型看不到值）。
+     * DS Bot 本机 API 不能写 Secrets，所以直接写 secrets.json（原子替换）。宿主可能正好在用旧的内存副本覆盖它，所以写完隔几秒再核对，
+     * 之后每 mirrorCheckMs 核对一次，不一致就改回来。
+     */
+    let encryptedWarned = false;
+    let mirrorDeferred = 0;
+    async function ensureMirror(recheck = true) {
+        if (!cred)
+            return;
+        let botId;
+        try {
+            botId = await resolveLocal();
+        }
+        catch (error) {
+            // DS Bot 的本机 API 通常比插件晚起来几秒：mirrorRetryMs（默认 5 秒）后再试，最多试 24 次，之后等定时核对
+            log({ ev: 'mirror.deferred', why: error.message, attempt: mirrorDeferred + 1 });
+            if (mirrorDeferred++ < 24)
+                void sleep(settings.mirrorRetryMs).then(() => (stopAll.signal.aborted ? undefined : ensureMirror(recheck)));
+            return;
+        }
+        mirrorDeferred = 0;
+        const r = writeSecret(deps.dsHome, { name: binding.tokenSecret, value: cred.token, botId, purpose: `母体 bot ${binding.motherBotId} 的访问令牌（由母体插件管理，请勿手动改）` }, now);
+        if (!r.ok) {
+            if (r.reason === 'encrypted' && encryptedWarned)
+                return;
+            encryptedWarned = r.reason === 'encrypted';
+            log({ ev: 'mirror.failed', reason: r.reason, detail: r.detail });
+            return;
+        }
+        if (r.changed) {
+            log({ ev: 'mirror.written', secret: binding.tokenSecret });
+            if (recheck)
+                for (const ms of [10_000, 40_000])
+                    void sleep(ms).then(() => (stopAll.signal.aborted ? undefined : ensureMirror(false)));
+        }
+    }
+    // ---------------------------------------------------------------- 令牌续期
+    /** 单飞：启动和 ready 事件各触发一次，不能同时续两次。 */
+    let refreshing;
+    const maybeRefresh = () => (refreshing ??= doRefresh().finally(() => (refreshing = undefined)));
+    /** 续期被母体 409：我们手里是宽限期里的旧令牌（上一次续期的新令牌没保存下来）。再试也没用，等重新 login。 */
+    let refreshConflict = false;
+    async function doRefresh() {
+        const c = cred;
+        if (!c?.expiresAt || refreshConflict)
+            return;
+        const expires = Date.parse(c.expiresAt);
+        const lifetime = expires - Date.parse(c.issuedAt);
+        const threshold = settings.token.refreshBeforeMs ?? Math.min(7 * 24 * 3600_000, lifetime / 3);
+        if (expires - now() > threshold)
+            return;
+        let r;
+        try {
+            r = await mothership.refresh(c.token); // 401 → RevokedError
+        }
+        catch (error) {
+            if (error instanceof HttpFailure && error.status === 409) {
+                refreshConflict = true;
+                lastError = '令牌续期被拒（409）：手里是宽限期里的旧令牌';
+                log({ ev: 'token.refresh-conflict', hint: `母体说这个令牌已经续期过了（旧令牌只剩宽限期），但新令牌没有保存下来。旧令牌很快会失效，之后这个绑定会停止；请重新登录：mothership-plugin login --bot ${binding.localBotId}` });
+                return;
+            }
+            throw error;
+        }
+        saveCred({ ...c, token: r.token, expiresAt: r.expiresAt, issuedAt: new Date(now()).toISOString() });
+        log({ ev: 'token.refreshed', expiresAt: r.expiresAt });
+        await ensureMirror();
+    }
+    // ---------------------------------------------------------------- 吊销
+    function revoke(reason) {
+        store.markRevoked(binding.localBotId, reason);
+        seenStamp = store.credentialsStamp(binding.localBotId);
+        phase = 'revoked';
+        lastError = reason;
+        log({ ev: 'binding.revoked', reason, hint: `母体拒绝了这个令牌（被吊销或已过期）。这个绑定已停止（不再收消息、不再同步）。请管理员重新批准后运行：mothership-plugin login --bot ${binding.localBotId}` });
+        session?.abort.abort();
+    }
+    // ---------------------------------------------------------------- 一个会话
+    async function runSession(c) {
+        cred = c;
+        const sessionAbort = new AbortController();
+        const instance = store.claimInstance(binding.localBotId);
+        refreshConflict = false;
+        cred = store.loadCredentials(binding.localBotId) ?? c; // claimInstance 改了凭据文件（实例编号、进程号）：内存里的要跟上，否则续期会拿旧的覆盖回去
+        seenStamp = store.credentialsStamp(binding.localBotId);
+        const getToken = () => cred.token;
+        let online = false;
+        const timers = [];
+        let pendingPull;
+        const waker = startWaker({
+            motherBotId: binding.motherBotId,
+            capability: binding.capability,
+            dsBot,
+            resolveLocalBot: resolveLocal,
+            ...settings.wake,
+            onRun: (run, mode) => {
+                const st = store.loadState(binding.localBotId);
+                rememberRun(st, run, mode, now);
+                store.saveState(binding.localBotId, st);
+            },
+            log,
+            now
+        });
+        // external 令牌：团队记忆接口一律 403（15.3 补充），不用试了
+        if (deps.teamCarrier && settings.memory.team && c.trust === 'external')
+            log({ ev: 'memory.team.disabled', why: 'external 令牌没有团队记忆权限（母体对 external 一律 403），不同步团队记忆' });
+        const team = deps.teamCarrier && settings.memory.team && c.trust !== 'external'
+            ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText({ motherBotId: binding.motherBotId, ...info })) })
+            : undefined;
+        /** 一个周期任务出错只记日志；401 = 被吊销。 */
+        const guarded = async (name, fn) => {
+            try {
+                await fn();
+            }
+            catch (error) {
+                if (error instanceof RevokedError)
+                    return revoke(error.message);
+                lastError = `${name}：${error.message}`;
+                log({ ev: 'job.failed', job: name, error: error.message });
+            }
+        };
+        /** 母体拒绝团队记忆接口的几种情况：记一次日志、暂停一段时间再试，不要每个周期刷一条失败。 */
+        let teamPausedUntil = 0;
+        const teamJob = (name, fn) => guarded(name, async () => {
+            if (now() < teamPausedUntil)
+                return;
+            try {
+                await fn();
+            }
+            catch (error) {
+                if (error instanceof HttpFailure && error.status === 404) {
+                    teamPausedUntil = now() + 600_000;
+                    log({ ev: 'memory.team.unsupported', hint: '母体没有团队记忆接口（/v1/memory/team 返回 404），团队记忆同步暂停 10 分钟；母体升级后会自动恢复' });
+                    return;
+                }
+                if (error instanceof HttpFailure && error.status === 403) {
+                    teamPausedUntil = now() + 3_600_000;
+                    log({ ev: 'memory.team.forbidden', hint: '母体拒绝了团队记忆（403）：这个令牌没有团队记忆权限（external 令牌一律不行）。暂停 1 小时；需要的话请管理员换发 local / hosted 令牌' });
+                    return;
+                }
+                if (error instanceof HttpFailure && error.status === 429) {
+                    teamPausedUntil = now() + (error.retryAfterMs ?? 60_000);
+                    log({ ev: 'memory.team.rate-limited', waitMs: teamPausedUntil - now() });
+                    return;
+                }
+                throw error;
+            }
+        });
+        const memoryJobs = async () => {
+            if (!online)
+                return;
+            if (settings.memory.personal) {
+                await guarded('memory.personal', async () => pushPersonal({ store, stateKey: binding.localBotId, dsBotId: await resolveLocal(), dsHome: deps.dsHome, mothership, getToken, instance, log }));
+            }
+            if (team)
+                await teamJob('memory.team', () => team.sync());
+        };
+        const janitorJob = () => guarded('janitor', async () => {
+            const st = store.loadState(binding.localBotId);
+            await sweepRuns({ dsBot, botId: await resolveLocal(), state: st, staleRunMs: settings.janitor.staleRunMs, now, log });
+            store.saveState(binding.localBotId, st);
+        });
+        /** 健康上报：母体看不到成员电脑上的东西，靠这个。上报失败不影响工作（老母体没有这个接口就静默）。 */
+        let healthUnsupported = false;
+        let detected;
+        const healthJob = () => guarded('health', async () => {
+            if (!online || healthUnsupported)
+                return;
+            const ds = await dsBot.info();
+            const report = {
+                plugin: PLUGIN_VERSION,
+                dsh: settings.health.dsh || process.env.DSH_VERSION || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsh,
+                dsBot: settings.health.dsBot || ds.version || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsBot,
+                binding: ds.ok ? 'bound' : 'error',
+                ...waker.recent()
+            };
+            try {
+                await mothership.health(getToken(), report);
+                log({ ev: 'health.reported', binding: report.binding, wakeups1h: report.wakeups1h, failures1h: report.failures1h });
+            }
+            catch (error) {
+                if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
+                    healthUnsupported = true;
+                    log({ ev: 'health.unsupported', hint: '母体没有 /v1/health 接口，不再上报健康（母体升级后重启插件即可）' });
+                    return;
+                }
+                throw error;
+            }
+        });
+        const tick = async () => {
+            await guarded('token', maybeRefresh);
+            await memoryJobs();
+            await janitorJob();
+        };
+        const every = (ms, fn) => {
+            let busy = false;
+            const t = setInterval(() => {
+                if (busy || sessionAbort.signal.aborted)
+                    return;
+                busy = true;
+                void fn().finally(() => (busy = false));
+            }, ms);
+            t.unref?.();
+            timers.push(t);
+        };
+        every(settings.token.checkIntervalMs, () => guarded('token', maybeRefresh));
+        every(settings.memory.intervalMs, memoryJobs);
+        if (team)
+            every(settings.memory.teamPullIntervalMs, async () => (online ? teamJob('memory.team', () => team.pull()) : undefined)); // 门铃丢了的兜底
+        if (team)
+            every(settings.memory.proposalCheckMs, async () => (online ? teamJob('memory.team.proposals', () => team.checkProposalsBackedOff()) : undefined)); // 有待决提议才发请求：问母体被批准还是被拒绝
+        every(settings.janitor.intervalMs, janitorJob);
+        every(settings.health.intervalMs, healthJob);
+        every(settings.mirrorCheckMs, () => ensureMirror());
+        every(settings.credentialPollMs, async () => {
+            // login 在别的进程里换了凭据：结束这个会话，外层循环会用新凭据重新开始
+            if (store.credentialsStamp(binding.localBotId) !== seenStamp) {
+                log({ ev: 'credentials.changed' });
+                sessionAbort.abort();
+            }
+        });
+        stopAll.signal.addEventListener('abort', () => sessionAbort.abort(), { once: true });
+        session = { stop: async () => sessionAbort.abort(), waker, tick, abort: sessionAbort };
+        void ensureMirror();
+        void guarded('token', maybeRefresh);
+        const onMemoryBell = (bell) => {
+            log({ ev: 'bell.memory', space: bell.space, seq: bell.seq });
+            if (!team || bell.space !== 'team')
+                return;
+            clearTimeout(pendingPull);
+            pendingPull = setTimeout(() => void teamJob('memory.team', () => team.pull().then(() => team.checkProposals())), 100); // 合并连发的门铃
+        };
+        let backoff = settings.push.backoffInitialMs;
+        phase = 'connecting';
+        while (!sessionAbort.signal.aborted) {
+            const conn = new AbortController();
+            const onAbort = () => conn.abort();
+            sessionAbort.signal.addEventListener('abort', onAbort, { once: true });
+            try {
+                const res = await mothership.openPush(cred.token, instance, conn.signal);
+                if (res.status === 409) {
+                    const body = (await res.json().catch(() => ({})));
+                    phase = 'lease-held';
+                    log({ ev: 'lease.held', heldBy: body.heldBy });
+                    await sleep(settings.push.leaseHeldWaitMs, sessionAbort.signal); // 别的实例占着：别抢，等它的租约到期
+                    continue;
+                }
+                if (!res.ok || !res.body) {
+                    lastError = `push → HTTP ${res.status}`;
+                    log({ ev: 'connect.failed', http: res.status });
+                }
+                else {
+                    phase = 'online';
+                    log({ ev: 'connected', instance });
+                    for await (const e of sseEvents(res.body)) {
+                        if (e.event === 'ready') {
+                            backoff = settings.push.backoffInitialMs;
+                            online = true;
+                            lastError = undefined;
+                            log({ ev: 'ready', ...safeJson(e.data) });
+                            void guarded('token', maybeRefresh).then(() => memoryJobs());
+                            void healthJob();
+                            // 插件常比 DS Bot 本机 API 先起来：第一次可能报 error，隔一会儿再报一次纠正
+                            const settle = setTimeout(() => void healthJob(), settings.health.settleMs);
+                            settle.unref();
+                        }
+                        else if (e.event === 'message') {
+                            const bell = safeJson(e.data);
+                            if (bell?.id && bell.kind)
+                                waker.onBell(bell);
+                        }
+                        else if (e.event === 'paused' || e.event === 'resumed') {
+                            paused = e.event === 'paused';
+                            waker.setPaused(paused);
+                            log({ ev: `bell.${e.event}`, ...safeJson(e.data) });
+                        }
+                        else if (e.event === 'memory') {
+                            const bell = safeJson(e.data);
+                            if (bell)
+                                onMemoryBell(bell);
+                        }
+                    }
+                    log({ ev: 'disconnected' });
+                }
+            }
+            catch (error) {
+                if (error instanceof RevokedError) {
+                    revoke(error.message);
+                    break;
+                }
+                if (sessionAbort.signal.aborted)
+                    break;
+                lastError = `连接母体失败：${error.message}`;
+                log({ ev: 'connect.error', error: error.message });
+            }
+            finally {
+                online = false;
+                paused = false; // 断线重连后母体会先告诉当前状态
+                waker.setPaused(false);
+                sessionAbort.signal.removeEventListener('abort', onAbort);
+                conn.abort();
+            }
+            if (sessionAbort.signal.aborted)
+                break;
+            if (phase !== 'lease-held')
+                phase = 'connecting';
+            await sleep(backoff, sessionAbort.signal);
+            backoff = Math.min(backoff * 2, settings.push.backoffMaxMs);
+        }
+        for (const t of timers)
+            clearInterval(t);
+        clearTimeout(pendingPull);
+        await waker.stop();
+        session = undefined;
+    }
+    /** 凭据文件变了（或停止）就返回。 */
+    async function waitForCredentialChange() {
+        while (!stopAll.signal.aborted) {
+            await sleep(settings.credentialPollMs);
+            if (store.credentialsStamp(binding.localBotId) !== seenStamp)
+                return;
+        }
+    }
+    const main = (async () => {
+        while (!stopAll.signal.aborted) {
+            let c;
+            try {
+                c = store.loadCredentials(binding.localBotId);
+            }
+            catch (error) {
+                lastError = `凭据文件读不出来：${error.message}`;
+                log({ ev: 'credentials.unreadable', error: error.message });
+            }
+            seenStamp = store.credentialsStamp(binding.localBotId);
+            if (!c || !c.token) {
+                phase = 'no-credentials';
+                log({ ev: 'binding.no-credentials', hint: `还没有登录：运行 mothership-plugin login --bot ${binding.localBotId}` });
+                await waitForCredentialChange();
+                continue;
+            }
+            if (c.mothershipUrl !== deps.mothershipUrl) {
+                phase = 'no-credentials';
+                lastError = `凭据是为 ${c.mothershipUrl} 登录的，配置里的母体是 ${deps.mothershipUrl}`;
+                log({ ev: 'credentials.wrong-mothership', credentials: c.mothershipUrl, config: deps.mothershipUrl });
+                await waitForCredentialChange();
+                continue;
+            }
+            if (c.revokedAt) {
+                phase = 'revoked';
+                lastError = c.revokedReason;
+                log({ ev: 'binding.revoked', reason: c.revokedReason, since: c.revokedAt, hint: `这个绑定已停止（令牌被母体拒绝）。重新登录：mothership-plugin login --bot ${binding.localBotId}` });
+                await waitForCredentialChange();
+                continue;
+            }
+            await runSession(c);
+            if (phase === 'revoked')
+                await waitForCredentialChange(); // 吊销后等人重新 login，别空转
+        }
+        phase = 'stopped';
+    })();
+    return {
+        status: () => ({ localBotId: binding.localBotId, motherBotId: binding.motherBotId, phase, ...(cred ? { instance: cred.instance, expiresAt: cred.expiresAt } : {}), ...(lastError ? { lastError } : {}), ...(paused ? { paused: true } : {}) }),
+        stop: async () => {
+            stopAll.abort();
+            await main.catch(() => { });
+        },
+        idle: async () => session?.waker.idle(),
+        tick: async () => session?.tick()
+    };
+}
+function safeJson(text) {
+    try {
+        return JSON.parse(text);
+    }
+    catch {
+        return undefined;
+    }
+}
