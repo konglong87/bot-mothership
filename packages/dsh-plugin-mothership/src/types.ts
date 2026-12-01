@@ -10,6 +10,17 @@ export interface Doorbell {
   workItem?: string
   hop: number
   createdAt: string
+  /** kind=broadcast 时可选：公告标题、重要程度、是否要求确认（母体带了就用，没带就退化成「母体公告」）。 */
+  title?: string
+  priority?: string
+  requireAck?: boolean
+}
+
+/** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */
+export interface AdminEvent {
+  action: 'paused' | 'resumed' | 'disabled' | 'enabled'
+  reason?: string
+  by?: string
 }
 
 /** 门铃 `event: memory` 的数据。 */

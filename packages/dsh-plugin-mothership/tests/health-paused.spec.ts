@@ -82,15 +82,17 @@ describe('紧急停止：paused / resumed', () => {
     env.ms.ring(BOT.mother, { id: 'p1', kind: 'ask' })
     env.ms.ring(BOT.mother, { id: 'p2', kind: 'notify' })
     await sleep(200)
-    expect(env.ds.sent).toHaveLength(0)
+    expect(env.ds.sent.map(s => s.mode)).toEqual(['chat']) // 只有一句「管理员暂停了」的本机提示，没有因消息而起的唤醒
+    expect(env.ds.sent[0]!.text).toMatch(/^⏸ 管理员暂停了本 bot 和团队的通信（休假）/)
     expect(env.logs.filter(l => l.ev === 'bell.ignored' && l.why === 'paused')).toHaveLength(2)
+    env.ds.sent.length = 0
 
     env.ms.emit(BOT.mother, 'resumed', {})
     await waitFor(() => env!.binding!.status().paused !== true, '恢复')
     // 母体恢复后会把攒下的消息重新响铃：同一个消息 id 这次能唤醒（暂停期间没有被记成已唤醒）
     env.ms.ring(BOT.mother, { id: 'p1', kind: 'ask' })
-    await waitFor(() => env!.ds.sent.length === 1, '恢复后唤醒')
-    expect(env.ds.sent[0]).toMatchObject({ mode: 'task' })
+    await waitFor(() => env!.ds.sent.some(x => x.mode === 'task'), '恢复后唤醒')
+    expect(env.ds.sent.find(x => x.mode === 'task')).toBeDefined()
   })
 
   it('暂停时已经排队、还没唤醒的会被清掉（不会在暂停期间被唤醒）', async () => {
@@ -101,7 +103,7 @@ describe('紧急停止：paused / resumed', () => {
     await waitFor(() => env!.logs.some(l => l.ev === 'bell' && l.id === 'q1'), '已入队')
     env.ms.emit(BOT.mother, 'paused', { scope: 'global', reason: '全停' })
     await sleep(500)
-    expect(env.ds.sent).toHaveLength(0)
+    expect(env.ds.sent.filter(s => s.mode === 'task')).toHaveLength(0)
   })
 
   it('断线重连：暂停状态由母体连上后重新告知（先 paused 再说别的）；重连前的暂停标记不带过去', async () => {

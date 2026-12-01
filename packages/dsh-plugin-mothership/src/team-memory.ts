@@ -40,7 +40,17 @@ export interface TeamDeps {
   proposeExisting: boolean
   /** 提议被拒绝、本机已处理后的回调（binding 用它在 bot 和主人的对话里说一声）。 */
   onRejected?: (info: RejectedInfo) => void
+  /** 待批准的提议被批准后的回调（人写的、当场生效的不算）。 */
+  onApproved?: (info: ApprovedInfo) => void
   log?: Log
+}
+
+export interface ApprovedInfo {
+  proposalId: string
+  op: 'add' | 'replace' | 'remove'
+  text: string | undefined
+  /** 批准人（母体告知的）；不知道是 null。 */
+  by: string | null
 }
 
 export interface RejectedInfo {
@@ -176,6 +186,7 @@ export class TeamMemorySync {
     // 这条是不是我们自己提议的：proposalId 对得上就从「待下发」里划掉
     const rec = e.proposalId ? state.teamProposals[e.proposalId] : undefined
     if (e.proposalId) delete state.teamProposals[e.proposalId]
+    if (rec && rec.status !== 'applied') this.d.onApproved?.({ proposalId: e.proposalId!, op: rec.op as ApprovedInfo['op'], text: rec.text, by: e.approvedBy ?? null }) // 拉取比「查提议结果」先到：待批准的条目被下发 = 批准了
     if (e.op === 'add' || e.op === 'replace') {
       if (!text) return false
       const known = state.teamMap[e.key]
@@ -237,6 +248,7 @@ export class TeamMemorySync {
           delete state.teamProposals[id] // 母体不认识这条提议（库被重置之类）：不用再查
           this.log({ ev: 'memory.team.proposal-unknown', proposalId: id })
         } else if (got.status === 'applied') {
+          if (rec.status !== 'applied') this.d.onApproved?.({ proposalId: id, op: rec.op as ApprovedInfo['op'], text: rec.text, by: got.decidedBy })
           rec.status = 'applied' // 条目由门铃 + 拉取下发，拉到时按 proposalId 对上
         } else if (got.status === 'rejected') {
           const outcome = await this.undoRejected(state, rec)

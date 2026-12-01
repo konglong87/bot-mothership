@@ -10,8 +10,9 @@ import { TeamMemorySync } from './team-memory.ts'
 import { PLUGIN_VERSION } from './version.ts'
 import { detectVersions } from './versions.ts'
 import { HttpFailure, RevokedError } from './types.ts'
-import type { Credentials, Doorbell, HealthReport, Log, MemoryBell } from './types.ts'
-import { proposalRejectedText, startWaker } from './waker.ts'
+import type { AdminEvent, Credentials, Doorbell, HealthReport, Log, MemoryBell } from './types.ts'
+import { adminText, proposalApprovedText, proposalRejectedText, startWaker } from './waker.ts'
+import type { AdminAction } from './texts.ts'
 import type { Waker } from './waker.ts'
 
 /**
@@ -68,6 +69,9 @@ export function startBinding(deps: BindingDeps): Binding {
   let cred: Credentials | undefined
   let seenStamp = ''
   let paused = false
+  /** 最近一次对成员说过的管理员操作：同一状态只说一次（断线重连后母体会重新告知当前状态）。跨会话保留。 */
+  let adminSaid: AdminAction | undefined
+  let adminSeq = 0
   let session: { stop: () => Promise<void>; waker: Waker; tick: () => Promise<void>; abort: AbortController } | undefined
 
   const sleep = (ms: number, signal: AbortSignal = stopAll.signal) =>
@@ -191,11 +195,42 @@ export function startBinding(deps: BindingDeps): Binding {
     const timers: Array<ReturnType<typeof setInterval>> = []
     let pendingPull: ReturnType<typeof setTimeout> | undefined
 
+    /** 母体名录（显示名）：缓存 10 分钟，碰到没见过的 id 最多每分钟刷新一次。取不到就用 id，不影响投递。 */
+    let names: { at: number; byId: Map<string, string> } | undefined
+    const nameOf = async (id: string): Promise<string | undefined> => {
+      if (id.startsWith('admin:')) return undefined
+      const stale = !names || now() - names.at > 600_000 || (!names.byId.has(id) && now() - names.at > 60_000)
+      if (stale) {
+        const byId = new Map(names?.byId)
+        try {
+          for (const b of (await mothership.directory(cred!.token)).bots) byId.set(b.id, b.displayName)
+        } catch (error) {
+          log({ ev: 'directory.failed', error: (error as Error).message })
+        }
+        names = { at: now(), byId }
+      }
+      return names!.byId.get(id)
+    }
+
+    let healthTimer: ReturnType<typeof setTimeout> | undefined
+    let reportHealth: () => void = () => {}
+    /** 唤醒或通知之后补报一次健康（去抖：activityMs 内的多次只报一次），母体的名录里能很快看到最新的唤醒数。 */
+    const healthSoon = () => {
+      if (healthTimer || !online || sessionAbort.signal.aborted) return
+      healthTimer = setTimeout(() => {
+        healthTimer = undefined
+        reportHealth()
+      }, settings.health.activityMs)
+      healthTimer.unref?.()
+    }
+
     const waker = startWaker({
       motherBotId: binding.motherBotId,
       capability: binding.capability,
       dsBot,
       resolveLocalBot: resolveLocal,
+      nameOf,
+      onActivity: healthSoon,
       ...settings.wake,
       onRun: (run, mode) => {
         const st = store.loadState(binding.localBotId)
@@ -209,7 +244,7 @@ export function startBinding(deps: BindingDeps): Binding {
     // external 令牌：团队记忆接口一律 403（15.3 补充），不用试了
     if (deps.teamCarrier && settings.memory.team && c.trust === 'external') log({ ev: 'memory.team.disabled', why: 'external 令牌没有团队记忆权限（母体对 external 一律 403），不同步团队记忆' })
     const team = deps.teamCarrier && settings.memory.team && c.trust !== 'external'
-      ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText({ motherBotId: binding.motherBotId, ...info })) })
+      ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText(info)), onApproved: info => waker.notifyLocal(`approved-${info.proposalId}`, proposalApprovedText(info)) })
       : undefined
 
     /** 一个周期任务出错只记日志；401 = 被吊销。 */
@@ -269,10 +304,12 @@ export function startBinding(deps: BindingDeps): Binding {
       guarded('health', async () => {
         if (!online || healthUnsupported) return
         const ds = await dsBot.info()
+        // 版本自动取（运行环境里读得到的最准），读不到才用配置
+        const auto = () => (detected ??= detectVersions({ dsHome: deps.dsHome }))
         const report: HealthReport = {
           plugin: PLUGIN_VERSION,
-          dsh: settings.health.dsh || process.env.DSH_VERSION || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsh,
-          dsBot: settings.health.dsBot || ds.version || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsBot,
+          dsh: process.env.DSH_VERSION || auto().dsh || settings.health.dsh || null,
+          dsBot: ds.version || auto().dsBot || settings.health.dsBot || null,
           binding: ds.ok ? 'bound' : 'error',
           ...waker.recent()
         }
@@ -288,6 +325,7 @@ export function startBinding(deps: BindingDeps): Binding {
           throw error
         }
       })
+    reportHealth = () => void healthJob()
     const tick = async () => {
       await guarded('token', maybeRefresh)
       await memoryJobs()
@@ -322,6 +360,19 @@ export function startBinding(deps: BindingDeps): Binding {
 
     void ensureMirror()
     void guarded('token', maybeRefresh)
+
+    /**
+     * 管理员对这个 bot 的操作（母体推 event: admin，或老的 paused / resumed）：暂停 / 停用 = 不再唤醒；恢复 / 启用 = 接着收（母体会重新响铃补发）。
+     * 同时在成员对话里说一句。按「状态变化」去重：母体两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
+     */
+    const onAdmin = (a: AdminEvent) => {
+      paused = a.action === 'paused' || a.action === 'disabled'
+      waker.setPaused(paused)
+      log({ ev: `bell.${a.action}`, ...(a.reason ? { reason: a.reason } : {}), ...(a.by ? { by: a.by } : {}) })
+      if (a.action === adminSaid || (adminSaid === undefined && !paused)) return
+      adminSaid = a.action
+      waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText(a))
+    }
 
     const onMemoryBell = (bell: MemoryBell) => {
       log({ ev: 'bell.memory', space: bell.space, seq: bell.seq })
@@ -366,9 +417,10 @@ export function startBinding(deps: BindingDeps): Binding {
               const bell = safeJson(e.data) as Doorbell | undefined
               if (bell?.id && bell.kind) waker.onBell(bell)
             } else if (e.event === 'paused' || e.event === 'resumed') {
-              paused = e.event === 'paused'
-              waker.setPaused(paused)
-              log({ ev: `bell.${e.event}`, ...(safeJson(e.data) as object) })
+              onAdmin({ action: e.event, ...(safeJson(e.data) as object) } as AdminEvent)
+            } else if (e.event === 'admin') {
+              const a = safeJson(e.data) as AdminEvent | undefined
+              if (a && ADMIN_ACTIONS.has(a.action)) onAdmin(a)
             } else if (e.event === 'memory') {
               const bell = safeJson(e.data) as MemoryBell | undefined
               if (bell) onMemoryBell(bell)
@@ -398,6 +450,7 @@ export function startBinding(deps: BindingDeps): Binding {
     }
     for (const t of timers) clearInterval(t)
     clearTimeout(pendingPull)
+    clearTimeout(healthTimer)
     await waker.stop()
     session = undefined
   }
@@ -456,6 +509,8 @@ export function startBinding(deps: BindingDeps): Binding {
     tick: async () => session?.tick()
   }
 }
+
+const ADMIN_ACTIONS = new Set(['paused', 'resumed', 'disabled', 'enabled'])
 
 function safeJson(text: string): unknown {
   try {
