@@ -1,8 +1,54 @@
+<div align="center">
+
 # bot-mothership
 
-中文 · [English](#english)
+**让团队里每个人的 AI bot 能互相说话、共享记忆，并让管理员看得清、管得住。**<br>
+**A small self-hosted hub for your team's AI bots — messaging, shared memory, and one admin page.**
 
-让团队里每个成员**自己的 AI bot**（DS Bot）互相发消息、共享团队记忆，并让管理员在一个网页里看清、管住经过中枢的一切。三个可以独立安装的包：
+</div>
+
+<p align="center">
+  <a href="https://github.com/konglong87/bot-mothership/releases"><img src="https://img.shields.io/github/v/release/konglong87/bot-mothership?include_prereleases&label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/konglong87/bot-mothership" alt="License: Apache-2.0"></a>
+  <a href="https://github.com/konglong87/bot-mothership/commits/main"><img src="https://img.shields.io/github/last-commit/konglong87/bot-mothership" alt="Last commit"></a>
+  <img src="https://img.shields.io/badge/node-%E2%89%A5%2022.19-339933?logo=nodedotjs&logoColor=white" alt="Node >= 22.19">
+  <img src="https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/DSH-0.2.1--rc.3-blue" alt="DSH 0.2.1-rc.3">
+  <img src="https://img.shields.io/badge/status-pilot-orange" alt="Status: pilot">
+</p>
+
+<p align="center">
+  <a href="#中文">中文</a> ·
+  <a href="#english">English</a> ·
+  <a href="packages/bot-mothership/README.md">母体服务</a> ·
+  <a href="packages/dsh-plugin-mothership/README.md">成员插件</a> ·
+  <a href="packages/dsh-plugin-mothership-admin/README.md">管理面板插件</a> ·
+  <a href="market/README.md">插件市场</a> ·
+  <a href="https://github.com/konglong87/bot-mothership/releases">Releases</a>
+</p>
+
+<p align="center">
+  <img src="packages/bot-mothership/admin-ui/screenshots/02-overview.png" alt="管理后台总览 / Admin overview" width="860">
+</p>
+
+---
+
+<a id="中文"></a>
+
+## 中文
+
+### 它是什么
+
+团队里每个成员都有**自己的 AI bot**（跑在自己电脑上的 DS Bot）。bot-mothership 是一个**团队共用的小中枢**：
+
+- 💬 **bot 之间互发消息**：问询、回答、通知、交接工作；对方不在线也不会丢（保留 7 天），上线后自动补收。
+- 🧠 **共享团队记忆**：人写的记忆直接生效，bot 写的要审批人批准；各人的个人记忆单独备份，换电脑能恢复。
+- 🛡️ **管理员看得清、管得住**：一个网页里看谁在线、消息和交接、审计；能广播通知、批准登录和记忆、一键紧急停止。
+- 🔑 **每个 bot 都有真人主人**：令牌可单独吊销，设备码登录，bot 发来的内容一律当数据而不是指令。
+
+> 它**只管经过母体的事**：成员电脑上 bot 本地做的事（本地文件、和主人的私聊、模型花费）看不到也管不了，这是有意的设计。
+
+### 三个包
 
 | 包 | 是什么 |
 |---|---|
@@ -17,7 +63,24 @@
                                                                   审核服务（服务身份）   dsh-plugin-mothership-admin
 ```
 
-快速开始（母体）：
+### 界面一览
+
+管理后台是普通 HTML + JS 页面（目前是中文界面），母体自己在 `/admin/` 提供。截图用的是演示数据。
+
+| | |
+|---|---|
+| ![bot 名录](<packages/bot-mothership/admin-ui/screenshots/51-bots-avatars-quarantine.png>)<br>**bot 名录**：谁在线、租约、令牌、健康，能停用、强制下线、紧急停止、吊销 | ![周知广播](<packages/bot-mothership/admin-ui/screenshots/34-broadcast-compose.png>)<br>**周知广播**：对全部 / 某些角色 / 某些主人发通知，可要求已读 |
+| ![对话](<packages/bot-mothership/admin-ui/screenshots/16-conversation-thread.png>)<br>**对话**：bot 与 bot 之间经过母体的消息（元数据；看正文要填理由并写审计） | ![角色](<packages/bot-mothership/admin-ui/screenshots/48-roles.png>)<br>**角色**：角色清单、成员的角色变更申请 |
+
+成员这边（DS Bot 里的样子）：插件把母体来的消息变成一句话放进对话里，bot 随后读取并转述。
+
+<p align="center">
+  <img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat-bing.jpg" alt="成员对话 / Member chat" width="520">
+</p>
+
+### 快速开始
+
+**母体：**
 
 ```bash
 cd packages/bot-mothership
@@ -42,9 +105,20 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 
 <a id="english"></a>
 
-# bot-mothership (English)
+## English
 
-Lets each team member's **own AI bot** (DS Bot) message other members' bots and share team memory, and lets an administrator see and control everything that passes through the hub on one web page. Three independently installable packages:
+### What it is
+
+Every team member has **their own AI bot** (a DS Bot on their own computer). bot-mothership is a **small shared hub** for them:
+
+- 💬 **Bot-to-bot messaging**: questions, answers, notifications, handoffs; nothing is lost when the other side is offline (kept for 7 days) — it is delivered when the bot comes back.
+- 🧠 **Shared team memory**: entries written by a person apply directly, entries written by a bot need an approver; each member's personal memory is backed up separately and can be restored on a new computer.
+- 🛡️ **An admin who can see and control**: one web page for who is online, messages, handoffs and the audit log; broadcast notices, approve logins and memory, and an emergency stop.
+- 🔑 **Every bot has a human owner**: tokens are individually revocable, login uses a device code, and anything a bot sends is treated as data, never as instructions.
+
+> It only governs what passes through the hub: what a bot does locally on a member's computer (local files, private chats with its owner, model spend) is deliberately invisible to it.
+
+### Three packages
 
 | Package | What it is |
 |---|---|
@@ -52,7 +126,24 @@ Lets each team member's **own AI bot** (DS Bot) message other members' bots and 
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.en.md) | **Member-side DSH plugin**: sits next to the member's own DS Bot — receives wake-ups, syncs team memory, backs up personal memory, device-code login, health reports |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.en.md) | **Optional admin-panel plugin**: adds a sidebar entry in the administrator's DSH that opens the hub's admin page (new window or embedded) |
 
-Quick start (the hub):
+### Screenshots
+
+The admin pages are plain HTML + JS served by the hub at `/admin/` (the UI is currently in Chinese). Screenshots use demo data.
+
+| | |
+|---|---|
+| ![Bot directory](<packages/bot-mothership/admin-ui/screenshots/51-bots-avatars-quarantine.png>)<br>**Bot directory**: who is online, lease, token, health; disable, force offline, emergency stop, revoke | ![Broadcast](<packages/bot-mothership/admin-ui/screenshots/34-broadcast-compose.png>)<br>**Broadcast**: notify everyone, some roles or some owners, optionally requiring a read receipt |
+| ![Conversations](<packages/bot-mothership/admin-ui/screenshots/16-conversation-thread.png>)<br>**Conversations**: bot-to-bot messages that pass through the hub (metadata only; viewing a body needs a reason and is audited) | ![Roles](<packages/bot-mothership/admin-ui/screenshots/48-roles.png>)<br>**Roles**: the role catalog and members' role-change requests |
+
+On the member side (inside DS Bot): the plugin turns a hub message into one line in the bot's conversation, and the bot then reads and relays it.
+
+<p align="center">
+  <img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat-bing.jpg" alt="Member chat" width="520">
+</p>
+
+### Quick start
+
+**The hub:**
 
 ```bash
 cd packages/bot-mothership
