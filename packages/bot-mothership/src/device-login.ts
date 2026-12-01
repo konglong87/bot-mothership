@@ -5,7 +5,9 @@ import type { Ctx } from './collab/types.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { BotRole, BotRow, DeviceRequestRow, Trust } from './model.ts'
+import { AvatarSchema, noControl, text } from './profile.ts'
 import { Registry } from './registry.ts'
+import { ROLE_KEY } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
 import type { MothershipStore } from './store/types.ts'
 
@@ -60,17 +62,21 @@ export const normalizeUserCode = (raw: string): string => {
   return t.length === 8 ? `${t.slice(0, 4)}-${t.slice(4)}` : raw.toUpperCase()
 }
 
-/** 请求体里的文字会显示在管理员的终端和名录里：不许有控制字符（防终端转义序列）。 */
-const noControl = (s: string): boolean => !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(s)
-const text = (max: number) => z.string().trim().min(1).max(max).refine(noControl, '不能包含控制字符')
+/** 接入资料（18.4）：昵称、头像、简介、想要的角色（角色清单里的 key；管理员批准时可以改）。头像是 https 链接或 ≤64 KB 的 data:image。 */
+const ProfileSchema = z.object({ displayName: text(60), avatar: AvatarSchema.optional(), description: text(200).optional(), role: z.string().regex(ROLE_KEY, '角色要是清单里的 key').optional() })
 
-const StartSchema = z.object({
-  client: z.object({ name: text(60), version: text(40).optional() }),
-  localBotId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, '只能包含字母、数字、点、下划线、连字符'),
-  displayName: text(60),
-  wantBotId: z.string().max(64).regex(SAFE_ID).optional(),
-  description: text(200).optional()
-})
+/** 请求体里的文字会显示在管理员的终端和名录里：不许有控制字符（防终端转义序列，见 profile.ts 的 noControl）。 */
+const StartSchema = z
+  .object({
+    client: z.object({ name: text(60), version: text(40).optional() }),
+    localBotId: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, '只能包含字母、数字、点、下划线、连字符'),
+    /** 老写法：顶层的 displayName / description。新写法放进 profile；两种都给时 profile 优先。 */
+    displayName: text(60).optional(),
+    wantBotId: z.string().max(64).regex(SAFE_ID).optional(),
+    description: text(200).optional(),
+    profile: ProfileSchema.optional()
+  })
+  .refine(b => b.displayName || b.profile, { message: '要给 profile.displayName（或老写法的 displayName）', path: ['profile'] })
 
 export interface StartResult {
   deviceCode: string
@@ -117,6 +123,10 @@ export class DeviceLogin {
     const parsed = StartSchema.safeParse(input)
     if (!parsed.success) throw new CollabError('BAD_INPUT', parsed.error.issues.map(i => `${i.path.join('.') || '请求体'}：${i.message}`).join('；'))
     const body = parsed.data
+    const profile = { displayName: body.profile?.displayName ?? body.displayName!, avatar: body.profile?.avatar ?? null, description: body.profile?.description ?? body.description ?? null, role: body.profile?.role ?? null }
+    if (profile.role && !(await this.registry.roles.has(profile.role))) {
+      throw new CollabError('BAD_INPUT', `profile.role「${profile.role}」不在团队的角色清单里（现有：${(await this.registry.roles.list()).map(r => r.key).join(' | ')}）`)
+    }
     const nowMs = this.now().getTime()
     if ((await this.store.limits.hit(`device.start:${remote}`, 60_000, nowMs)) > this.limits.startsPerMinute) {
       throw new CollabError('RATE_LIMITED', '登录请求太频繁，请稍后再试')
@@ -134,9 +144,11 @@ export class DeviceLogin {
         clientName: body.client.name,
         clientVersion: body.client.version ?? null,
         localBotId: body.localBotId,
-        displayName: body.displayName,
-        description: body.description ?? null,
+        displayName: profile.displayName,
+        description: profile.description,
         wantBotId: body.wantBotId ?? null,
+        avatar: profile.avatar,
+        role: profile.role,
         remote,
         createdAt: new Date(nowMs).toISOString(),
         expiresAt: new Date(nowMs + this.limits.codeTtlMs).toISOString(),
@@ -153,7 +165,7 @@ export class DeviceLogin {
         if (error instanceof StoreConflictError) continue // 短码撞了：换一个
         throw error
       }
-      void this.audit.append('device.start', ANONYMOUS, { request: row.id, userCode, client: body.client, localBotId: body.localBotId, displayName: body.displayName, wantBotId: body.wantBotId, remote })
+      void this.audit.append('device.start', ANONYMOUS, { request: row.id, userCode, client: body.client, localBotId: body.localBotId, displayName: profile.displayName, ...(profile.role ? { role: profile.role } : {}), ...(profile.avatar ? { avatar: true } : {}), wantBotId: body.wantBotId, remote })
       return { deviceCode, userCode, expiresIn: Math.round(this.limits.codeTtlMs / 1000), interval: this.limits.intervalSec }
     }
     throw new Error('短码连续撞车，放弃')
@@ -233,7 +245,7 @@ export class DeviceLogin {
    * 已有的 active bot：主人、角色、信任等级必须和现有的一致（设备码只换令牌，不改身份），换发令牌、旧令牌（包括宽限期里的）立即作废。
    * 令牌不在这里显示——设备下一次轮询时领走。
    */
-  async approve(rawCode: string, input: { botId: string; owner: string; role: BotRole; trust: Trust; by: string }, ctx: Ctx): Promise<{ request: DeviceRequestRow; bot: BotRow; rotated: boolean }> {
+  async approve(rawCode: string, input: { botId: string; owner: string; role?: BotRole; trust: Trust; by: string }, ctx: Ctx): Promise<{ request: DeviceRequestRow; bot: BotRow; rotated: boolean }> {
     const code = await this.guard(input.by, rawCode, ctx)
     const nowMs = this.now().getTime()
     const result = await this.store.transaction(async tx => {
@@ -241,20 +253,23 @@ export class DeviceLogin {
       if (!row || row.status !== 'pending') return { fail: 'UNKNOWN_CODE' as const }
       if (Date.parse(row.expiresAt) <= nowMs) return { fail: 'CODE_EXPIRED' as const }
       const existing = await tx.bots.get(input.botId)
+      // 角色：管理员批准时填的优先；没填就用申请里带来的（已有 bot 就沿用它现在的）
+      const role = input.role ?? (existing ? existing.role : row.role)
+      if (!role) throw new CollabError('BAD_INPUT', '要选一个角色（申请里没带角色，批准时必须指定）')
       let bot: BotRow
       let token: string
       let rotated = false
       if (existing) {
         if (existing.status !== 'active') throw new CollabError('ALREADY_REGISTERED', `${input.botId} 已经吊销，id 不能复用；请用新的 --bot`)
-        if (existing.owner !== input.owner || existing.role !== input.role || existing.trust !== input.trust) {
-          throw new CollabError('BOT_MISMATCH', `${input.botId} 已经注册：主人 ${existing.owner}、角色 ${existing.role}、信任等级 ${existing.trust}。设备码只换令牌，不改身份；参数要和现有的一致`)
+        if (existing.owner !== input.owner || existing.role !== role || existing.trust !== input.trust) {
+          throw new CollabError('BOT_MISMATCH', `${input.botId} 已经注册：主人 ${existing.owner}、角色 ${existing.role}、信任等级 ${existing.trust}。设备码只换令牌，不改身份；参数要和现有的一致（改角色请让 bot 提交改角色申请）`)
         }
         const swapped = await this.registry.rotateToken(input.botId, { graceMs: 0 }, tx)
         if (!swapped) throw new CollabError('INTERNAL', '换发令牌失败')
         ;({ bot, token } = swapped)
         rotated = true
       } else {
-        ;({ bot, token } = await this.registry.register({ id: input.botId, owner: input.owner, role: input.role, trust: input.trust, displayName: row.displayName, ...(row.description ? { description: row.description } : {}) }, tx))
+        ;({ bot, token } = await this.registry.register({ id: input.botId, owner: input.owner, role, trust: input.trust, displayName: row.displayName, ...(row.description ? { description: row.description } : {}), ...(row.avatar ? { avatar: row.avatar } : {}) }, tx))
       }
       const at = new Date(nowMs).toISOString()
       const deadline = Math.max(Date.parse(row.expiresAt), nowMs + this.limits.deliveryGraceMs)

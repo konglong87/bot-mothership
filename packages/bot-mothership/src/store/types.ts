@@ -1,4 +1,4 @@
-import type { BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母体的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -39,6 +39,10 @@ export interface BotRepo {
   revoke(id: string, at: string): Promise<void>
   /** 管理员停用 / 启用（disabledAt 为 null = 启用）。 */
   setDisabled(id: string, at: string | null): Promise<void>
+  /** 改角色（管理员批准改角色申请时）。 */
+  setRole(id: string, role: string): Promise<void>
+  /** 改资料：给了哪个字段就改哪个；null = 清空（displayName 清空后名录里显示 id）。 */
+  setProfile(id: string, patch: { displayName?: string | null; description?: string | null; avatar?: string | null }): Promise<void>
   /** 记最后在线时间；给了 client 就同时记下客户端名、版本和协商出的协议版本。 */
   touch(id: string, at: string, client?: { name: string; version?: string; protocolVersion?: string }): Promise<void>
 }
@@ -64,7 +68,11 @@ export interface MessageRepo {
    * 现在可以领取的消息，按 seq：pending 且 availableAt ≤ now，或者 claimed 但 claimedUntil ≤ now（上一个领取者超时了）。
    * 在事务里调用；多写入方的数据库（MySQL）实现要在这里加行锁（FOR UPDATE SKIP LOCKED），这样两个领取者不会拿到同一条。
    */
-  listClaimable(recipient: string, nowIso: string, limit: number): Promise<MessageRecord[]>
+  listClaimable(recipient: string, nowIso: string, limit: number, onlyFromAdminOrSystem?: boolean): Promise<MessageRecord[]>
+  /** 某个发件人从 sinceIso（含）起发出的消息，从新到旧（限速、群发 / 重复检测用）。 */
+  recentBySender(sender: string, sinceIso: string, limit: number): Promise<MessageRecord[]>
+  /** 把某个发件人发出的、还没人领取（pending）的消息全部撤回（状态 withdrawn），返回撤回的消息。 */
+  withdrawPendingBySender(sender: string, reason: string): Promise<MessageRecord[]>
   listByRecipient(recipient: string, statuses: readonly MessageStatus[], limit: number): Promise<MessageRecord[]>
   listByStatus(status: MessageStatus, limit: number): Promise<MessageRecord[]>
   /** 没人领取、该重发门铃的：pending，availableAt ≤ now，nextRingAt ≤ now。 */
@@ -197,6 +205,35 @@ export interface AdminRepo {
   listHealth(): Promise<HealthRow[]>
 }
 
+/** 角色清单：管理员维护；key 创建后不能改。 */
+export interface RoleRepo {
+  /** 按添加顺序。 */
+  list(): Promise<RoleRow[]>
+  get(key: string): Promise<RoleRow | undefined>
+  /** key 重复 → StoreConflictError。 */
+  insert(row: RoleRow): Promise<void>
+  /** 返回有没有这个 key。 */
+  update(key: string, patch: Partial<Omit<RoleRow, 'key'>>): Promise<boolean>
+  delete(key: string): Promise<boolean>
+}
+
+export interface RoleRequestRepo {
+  insert(row: RoleRequestRow): Promise<void>
+  get(id: string): Promise<RoleRequestRow | undefined>
+  /** 这个 bot 现在挂着的（待批准的）改角色申请，最多一条。 */
+  findPendingByBot(botId: string): Promise<RoleRequestRow | undefined>
+  update(id: string, patch: Partial<Omit<RoleRequestRow, 'id' | 'botId'>>): Promise<void>
+  /** 按创建时间。 */
+  list(statuses: readonly RoleRequestStatus[], limit: number): Promise<RoleRequestRow[]>
+}
+
+/** 每个 bot 的收发设置（只存改过的字段；默认值在服务层补）。 */
+export interface SettingsRepo {
+  get(botId: string): Promise<Partial<BotSettings> | undefined>
+  put(botId: string, settings: Partial<BotSettings>, at: string): Promise<void>
+  all(): Promise<Array<{ botId: string; settings: Partial<BotSettings> }>>
+}
+
 export interface Tx {
   admin: AdminRepo,
   bots: BotRepo
@@ -207,6 +244,9 @@ export interface Tx {
   devices: DeviceRepo
   limits: LimitRepo
   teamMemory: TeamMemoryRepo
+  roles: RoleRepo
+  roleRequests: RoleRequestRepo
+  settings: SettingsRepo
 }
 
 export interface MothershipStore extends Tx {

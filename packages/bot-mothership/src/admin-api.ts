@@ -13,6 +13,7 @@ import type { DeviceLogin } from './device-login.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
+import type { Profiles } from './profile.ts'
 import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } from './model.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -25,6 +26,7 @@ export interface AdminDeps {
   registry: Registry
   mailbox: Mailbox
   broadcasts: Broadcasts
+  profiles: Profiles
   deviceLogin: DeviceLogin
   teamMemory: TeamMemory
   kill: KillSwitch
@@ -57,6 +59,9 @@ const CODE_STATUS: Record<string, [number, string]> = {
   UNKNOWN_OWNER: [404, 'not_found'],
   UNKNOWN_CODE: [404, 'not_found'],
   UNKNOWN_PROPOSAL: [404, 'not_found'],
+  UNKNOWN_REQUEST: [404, 'not_found'],
+  ROLE_EXISTS: [409, 'conflict'],
+  ROLE_IN_USE: [409, 'conflict'],
   NOT_FOUND: [404, 'not_found'],
   NOT_APPROVER: [403, 'not_approver'],
   NOT_PENDING: [409, 'conflict'],
@@ -103,7 +108,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export function createAdminHandler(d: AdminDeps) {
   const bots = async () => d.registry.list()
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -114,6 +119,8 @@ export function createAdminHandler(d: AdminDeps) {
       description: b.description ?? '',
       owner: b.owner,
       role: b.role,
+      roleLabel: ctx.roleLabels.get(b.role) ?? b.role,
+      avatar: b.avatar,
       trust: b.trust,
       status: b.status === 'revoked' ? 'revoked' : b.disabledAt ? 'disabled' : 'active',
       online,
@@ -136,7 +143,8 @@ export function createAdminHandler(d: AdminDeps) {
       const l = await d.registry.leaseOf(b.id)
       if (l) leases.set(b.id, l)
     }
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])) }
+    const roleLabels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))
@@ -334,7 +342,7 @@ export function createAdminHandler(d: AdminDeps) {
   const convMeta = ({ messages: _m, ...c }: Conv & { messages: MessageRecord[] }): Conv => c
 
   async function overview(admin: string) {
-    const [all, kills, devices, pending, breakers, dead, unreadPersonMail] = await Promise.all([bots(), d.kill.state(), d.deviceLogin.list(false), d.teamMemory.list('pending'), d.mailbox.openBreakers(), d.store.messages.listByStatus('dead', 1000), d.store.messages.search({ toPerson: true, unread: true, limit: 5000 })])
+    const [all, kills, devices, pending, breakers, dead, unreadPersonMail, roleRequests] = await Promise.all([bots(), d.kill.state(), d.deviceLogin.list(false), d.teamMemory.list('pending'), d.mailbox.openBreakers(), d.store.messages.listByStatus('dead', 1000), d.store.messages.search({ toPerson: true, unread: true, limit: 5000 }), d.profiles.listRequests('pending')])
     const since = startOfToday(d.now())
     const today = await d.store.messages.search({ since, limit: 10000 })
     const views = await botViews()
@@ -346,7 +354,7 @@ export function createAdminHandler(d: AdminDeps) {
       deadLetters: dead.length,
       breakers: breakers.length,
       inbox: { unread: unreadPersonMail.length },
-      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length },
+      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length },
       kill: kills
     }
   }
@@ -357,7 +365,7 @@ export function createAdminHandler(d: AdminDeps) {
   async function route(method: string, path: string, q: URLSearchParams, req: IncomingMessage, admin: string): Promise<unknown> {
     const ctx: Ctx = { actor: { kind: 'person', id: admin } }
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent)
-    const body = async () => (method === 'POST' ? await readJsonBody(req) : {})
+    const body = async () => (method === 'POST' || method === 'PATCH' || method === 'DELETE' ? await readJsonBody(req) : {})
     const is = (m: string, ...parts: string[]) => method === m && seg.length === parts.length && parts.every((p, i) => p === '*' || p === seg[i])
 
     if (is('GET', 'overview')) return overview(admin)
@@ -515,6 +523,52 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, bot: (await botViews()).find(v => v.id === id) }
     }
 
+    // ---------- 角色清单、改角色申请 ----------
+    if (is('GET', 'roles')) {
+      const all = await bots()
+      const counts = new Map<string, number>()
+      for (const b of all) if (b.status === 'active') counts.set(b.role, (counts.get(b.role) ?? 0) + 1)
+      return { roles: (await d.registry.roles.list()).map(r => ({ ...r, bots: counts.get(r.key) ?? 0 })) }
+    }
+    if (is('POST', 'roles')) {
+      const r = await d.registry.roles.add(await body())
+      audit(admin, 'role.create', { key: r.key, label: r.label, step: r.step })
+      return { ok: true, role: r }
+    }
+    if (is('PATCH', 'roles', '*')) {
+      const r = await d.registry.roles.update(seg[1]!, await body())
+      audit(admin, 'role.update', { key: r.key, label: r.label, step: r.step })
+      return { ok: true, role: r }
+    }
+    if (is('DELETE', 'roles', '*')) {
+      await d.registry.roles.remove(seg[1]!)
+      audit(admin, 'role.delete', { key: seg[1]! })
+      return { ok: true }
+    }
+    if (is('GET', 'role-requests')) {
+      const status = q.get('status') || 'pending'
+      if (!['pending', 'approved', 'rejected', 'all'].includes(status)) throw bad('status 应为 pending / approved / rejected / all')
+      const labels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
+      const byId = new Map((await bots()).map(b => [b.id, b]))
+      const list = await d.profiles.listRequests(status as 'pending' | 'approved' | 'rejected' | 'all')
+      return {
+        requests: list
+          .map(r => ({ id: r.id, botId: r.botId, displayName: byId.get(r.botId)?.displayName ?? '', owner: byId.get(r.botId)?.owner ?? '', trust: byId.get(r.botId)?.trust ?? null, fromRole: byId.get(r.botId)?.role ?? '', toRole: r.role, toRoleLabel: labels.get(r.role) ?? r.role, reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }))
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      }
+    }
+    if (method === 'POST' && seg[0] === 'role-requests' && seg.length === 3 && (seg[2] === 'approve' || seg[2] === 'reject')) {
+      const b = await body()
+      if (seg[2] === 'approve') {
+        const r = await d.profiles.approve(seg[1]!, admin, ctx, str(b.note))
+        return { ok: true, botId: r.bot.id, role: r.request.role }
+      }
+      const reason = str(b.reason)
+      if (!reason) throw bad('拒绝要写理由')
+      const r = await d.profiles.reject(seg[1]!, admin, ctx, reason)
+      return { ok: true, botId: r.bot.id }
+    }
+
     if (is('GET', 'devices')) {
       const status = q.get('status') || 'pending'
       const views = await d.deviceLogin.list(true)
@@ -527,6 +581,8 @@ export function createAdminHandler(d: AdminDeps) {
           localBotId: r.localBotId,
           displayName: r.displayName,
           description: r.description,
+          avatar: r.avatar,
+          role: r.role,
           wantBotId: r.wantBotId,
           wantBotExists: !!existingBot,
           remote: r.remote,
@@ -543,12 +599,12 @@ export function createAdminHandler(d: AdminDeps) {
       const b = await body()
       const botId = str(b.botId)
       const owner = str(b.owner)
-      const role = str(b.role) as BotRole
+      const role = str(b.role) as BotRole // 可以不填：用申请里带来的角色；填了 = 管理员改角色
       const trust = (str(b.trust) || 'local') as Trust
       if (!botId) throw bad('必须填 bot id')
       if (!owner) throw bad('必须填主人')
-      const r = await d.deviceLogin.approve(seg[1]!, { botId, owner, role, trust, by: admin }, ctx)
-      audit(admin, 'device.approve', { userCode: r.request.userCode, botId, owner, role, trust, replaced: r.rotated })
+      const r = await d.deviceLogin.approve(seg[1]!, { botId, owner, ...(role ? { role } : {}), trust, by: admin }, ctx)
+      audit(admin, 'device.approve', { userCode: r.request.userCode, botId, owner, role: r.bot.role, ...(r.request.role && r.request.role !== r.bot.role ? { requestedRole: r.request.role } : {}), trust, replaced: r.rotated })
       return { ok: true, botId, replaced: r.rotated }
     }
     if (method === 'POST' && seg[0] === 'devices' && seg.length === 3 && seg[2] === 'deny') {

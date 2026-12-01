@@ -5,7 +5,6 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Directory } from './directory.ts'
 import { DATA_NOTICE } from './mailbox.ts'
 import type { Envelope, Mailbox } from './mailbox.ts'
-import { BOT_ROLES } from './model.ts'
 import type { BotRow, Trust } from './model.ts'
 
 export interface McpDeps {
@@ -117,8 +116,8 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
 
   tool(
     'bot_directory',
-    '名录：列出母体里可用的 bot（id、显示名、主人、角色、信任等级、说明、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
-    { role: z.enum(BOT_ROLES).optional(), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
+    '名录：列出母体里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
+    { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
     async a => deps.directory.list(bot, a)
   )
 

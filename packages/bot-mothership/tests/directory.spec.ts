@@ -22,8 +22,8 @@ describe('名录', () => {
     const r = await list(rig, a)
     expect(r.status).toBe(200)
     expect(r.body.bots).toEqual([
-      { id: 'li-dev', displayName: '小李的开发助手', owner: 'lilei', role: 'dev', trust: 'local', description: '写代码、提 MR', online: false, lastSeenAt: null },
-      { id: 'zhang-asst', displayName: 'zhang-asst', owner: 'zhangsan', role: 'assistant', trust: 'local', description: '', online: false, lastSeenAt: null }
+      { id: 'li-dev', displayName: '小李的开发助手', avatar: null, owner: 'lilei', role: { key: 'dev', label: '开发' }, trust: 'local', description: '写代码、提 MR', online: false, lastSeenAt: null },
+      { id: 'zhang-asst', displayName: 'zhang-asst', avatar: null, owner: 'zhangsan', role: { key: 'assistant', label: '个人助手' }, trust: 'local', description: '', online: false, lastSeenAt: null }
     ])
   })
 

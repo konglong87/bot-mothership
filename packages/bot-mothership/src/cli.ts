@@ -13,7 +13,7 @@ import { ServiceTokens } from './service-auth.ts'
 import { MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
 import { Mailbox } from './mailbox.ts'
-import { BOT_ROLES, TRUST_LEVELS } from './model.ts'
+import { TRUST_LEVELS } from './model.ts'
 import type { BotRole, Trust } from './model.ts'
 import { loadMothershipSettings } from './mothership-settings.ts'
 import { Registry } from './registry.ts'
@@ -32,7 +32,7 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
   revoke <bot id>                                       吊销（立即生效，也释放租约）
   list                                                  列出所有 bot（不含令牌）
   device list [--all]                                   看设备码登录请求（默认只列待批准的；--all 连已批准 / 已拒绝 / 已过期的也列）
-  device approve <短码> --bot <id> --owner <人> --role <角色> [--trust local]
+  device approve <短码> --bot <id> --owner <人> [--role <角色清单里的 key>] [--trust local]
                                                         批准：新 bot 当场注册；已有 bot 换发令牌（旧令牌立即作废，主人 / 角色 / 信任等级要和现有的一致）。令牌不在这里显示，设备下一次轮询时领走
   device deny <短码>                                    拒绝
   memory proposals [--status pending|applied|rejected|all]
@@ -122,12 +122,15 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
     const store = new SqliteStore(dbPath)
     const registry = new Registry(store)
     const audit = new MothershipAudit(createCollab(config).audit)
+    const mustBeRole = async (role: string) => {
+      if (!(await registry.roles.has(role))) throw new CollabError('USAGE', `--role 应为角色清单里的 key：${(await registry.roles.list()).map(r => r.key).join(' | ')}`)
+    }
     try {
       if (cmd === 'register') {
         const role = need(values.role, '--role') as BotRole
         const trust = need(values.trust, '--trust') as Trust
-        if (!BOT_ROLES.includes(role)) throw new CollabError('USAGE', `--role 应为 ${BOT_ROLES.join(' | ')}`)
         if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
+        await mustBeRole(role)
         const { bot, token } = await registry.register({
           id: need(values.id, '--id'),
           owner: need(values.owner, '--owner'),
@@ -165,6 +168,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
                 `来源=${r.remote ?? '-'}`,
                 `发起=${r.createdAt}`,
                 `期限=${r.expiresAt}`,
+                `想要的角色=${r.role ?? '-'}`,
                 `说明=${r.description ?? '-'}`
               ].join('  ')
             )
@@ -173,11 +177,11 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           return 0
         }
         if (sub === 'approve') {
-          const role = need(values.role, '--role') as BotRole
+          const role = values.role as BotRole | undefined // 不给 = 用申请里带来的角色
           const trust = (values.trust ?? 'local') as Trust
-          if (!BOT_ROLES.includes(role)) throw new CollabError('USAGE', `--role 应为 ${BOT_ROLES.join(' | ')}`)
           if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
-          const { bot, rotated } = await devices.approve(need(rest[0], '<短码>'), { botId: need(values.bot, '--bot'), owner: need(values.owner, '--owner'), role, trust, by }, ctx)
+          if (role) await mustBeRole(role)
+          const { bot, rotated } = await devices.approve(need(rest[0], '<短码>'), { botId: need(values.bot, '--bot'), owner: need(values.owner, '--owner'), ...(role ? { role } : {}), trust, by }, ctx)
           out(rotated ? `已批准：${bot.id} 已经注册，令牌已换发，旧令牌已作废。设备下一次轮询时领走新令牌（不在这里显示）。` : `已批准：新注册 ${bot.id}（主人 ${bot.owner}，角色 ${bot.role}，信任等级 ${bot.trust}，有效期 ${bot.expiresAt ?? '不过期'}）。令牌在设备下一次轮询时交给它（不在这里显示）。`)
           return 0
         }

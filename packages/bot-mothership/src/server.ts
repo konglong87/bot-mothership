@@ -24,6 +24,7 @@ import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
 import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { Mailbox } from './mailbox.ts'
+import { Profiles } from './profile.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
 import type { BotRow, HealthReport } from './model.ts'
@@ -75,6 +76,7 @@ export interface Mothership {
   registry: Registry
   mailbox: Mailbox
   broadcasts: Broadcasts
+  profiles: Profiles
   journal: JournalStore
   audit: MothershipAudit
   dispatcher: HandoffDispatcher
@@ -95,6 +97,8 @@ const defaultAdminWebDir = (): string => resolvePath(dirname(fileURLToPath(impor
 const MAX_BODY_BYTES = 1_000_000
 /** 没登录就能调的接口（设备码）只收很小的请求体。 */
 const MAX_PUBLIC_BODY_BYTES = 16_384
+/** 登录请求带头像（data:image，解码后最大 64 KB，base64 后约 87 KB）：放宽到 128 KB。 */
+const MAX_DEVICE_START_BYTES = 131_072
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
 
 /** 业务错误码 → HTTP 状态和 error 字符串（给新增的 REST 接口用；其余错误还是 500）。 */
@@ -104,7 +108,9 @@ const API_ERRORS: Record<string, { status: number; error: string }> = {
   NOT_ALLOWED: { status: 403, error: 'forbidden' },
   RATE_LIMITED: { status: 429, error: 'rate_limited' },
   QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
-  IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' }
+  IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' },
+  BAD_ROLE: { status: 400, error: 'bad_request' },
+  TRUST_ROLE_MISMATCH: { status: 400, error: 'bad_request' }
 }
 const INSTANCE_RE = /^[A-Za-z0-9._-]{1,64}$/
 const SYSTEM: Ctx = { actor: { kind: 'bot', id: 'mothership' } }
@@ -156,6 +162,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const audit = new MothershipAudit(collab.audit)
   const mailbox = new Mailbox(store, registry, audit, now, opts.limits)
   const broadcasts = new Broadcasts(store, registry, mailbox, audit, now)
+  const profiles = new Profiles(store, registry, mailbox, audit, now)
   const journal = new JournalStore(store, audit, now)
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
@@ -166,13 +173,13 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   await teamMemory.initAnnounce()
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
   const heartbeatMs = opts.heartbeatMs ?? 15_000
 
   const refreshRoles = async () => {
-    for (const role of ROLES) collab.config.bots[role] = await registry.botsInRole(role)
+    for (const step of ROLES) collab.config.bots[step] = await registry.botsInStep(step)
   }
   await refreshRoles()
 
@@ -385,7 +392,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     const remote = req.socket.remoteAddress ?? 'unknown'
     const noStore = { 'cache-control': 'no-store' }
     if (url.pathname === '/v1/device/start') {
-      return json(res, 200, await deviceLogin.start(await readJson(req, MAX_PUBLIC_BODY_BYTES), remote), noStore)
+      return json(res, 200, await deviceLogin.start(await readJson(req, MAX_DEVICE_START_BYTES), remote), noStore)
     }
     const body = (await readJson(req, MAX_PUBLIC_BODY_BYTES)) as { deviceCode?: unknown } | null
     const r = await deviceLogin.poll(body?.deviceCode, remote)
@@ -419,6 +426,26 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
     const p = url.searchParams
     json(res, 200, await directory.list(bot, { role: p.get('role') ?? undefined, owner: p.get('owner') ?? undefined, q: p.get('q') ?? undefined }))
+  }
+
+  /** 角色清单（给 bot 看，登录后选角色、申请改角色用）。 */
+  async function handleRoles(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    json(res, 200, { roles: (await registry.roles.list()).map(({ key, label, description }) => ({ key, label, description })) })
+  }
+
+  /** 成员改自己的昵称、头像、简介：直接生效、写审计，不用批准。 */
+  async function handleProfile(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'PATCH') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'PATCH' })
+    const updated = await profiles.update(bot, await readJson(req, MAX_DEVICE_START_BYTES), { actor: { kind: 'bot', id: bot.id } })
+    json(res, 200, { ok: true, displayName: updated.displayName ?? updated.id, avatar: updated.avatar, description: updated.description ?? '' })
+  }
+
+  /** 申请改角色（影响路由，要管理员批准；批准后通知主人）。 */
+  async function handleRoleRequest(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const r = await profiles.requestRole(bot, await readJson(req, MAX_PUBLIC_BODY_BYTES), { actor: { kind: 'bot', id: bot.id } })
+    json(res, 200, { ok: true, requestId: r.id, status: r.status, role: r.role, message: '已提交，等管理员批准；批准后会通知你的主人' })
   }
 
   async function handleTeamMemory(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
@@ -565,9 +592,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/directory') return await handleDirectory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
+        if (url.pathname === '/v1/roles') return await handleRoles(req, res)
+        if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)
+        if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
           const lease = await registry.leaseOf(bot.id)
-          return json(res, 200, { id: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
+          return json(res, 200, { id: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
         }
         json(res, 404, { error: 'not found' })
       } catch (error) {
@@ -608,6 +638,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     registry,
     mailbox,
     broadcasts,
+    profiles,
     journal,
     audit,
     dispatcher,

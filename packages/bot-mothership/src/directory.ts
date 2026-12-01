@@ -1,14 +1,17 @@
 import { CollabError } from './collab/types.ts'
-import { BOT_ROLES } from './model.ts'
-import type { BotRole, BotRow } from './model.ts'
+import { LEGACY_ROLES } from './model.ts'
+import type { BotRow } from './model.ts'
 import type { Registry } from './registry.ts'
 
 export interface DirectoryEntry {
   id: string
   /** 没填显示名就用 id。 */
   displayName: string
+  /** 头像：https 链接或 data:image；没设 = null。 */
+  avatar: string | null
   owner: string
-  role: BotRole
+  /** 角色清单里的 key 和显示名。 */
+  role: { key: string; label: string }
   trust: BotRow['trust']
   description: string
   online: boolean
@@ -37,17 +40,18 @@ export class Directory {
   }
 
   async list(requester: BotRow, filter: DirectoryFilter = {}): Promise<{ bots: DirectoryEntry[] }> {
-    if (filter.role !== undefined && !BOT_ROLES.includes(filter.role as BotRole)) throw new CollabError('BAD_INPUT', `role 应为 ${BOT_ROLES.join(' | ')}`)
+    if (filter.role !== undefined && !(await this.registry.roles.has(filter.role))) throw new CollabError('BAD_INPUT', `role 应为角色清单里的 key：${(await this.registry.roles.list()).map(r => r.key).join(' | ')}`)
     if (filter.owner !== undefined && (filter.owner.length === 0 || filter.owner.length > 64)) throw new CollabError('BAD_INPUT', 'owner 要是 1～64 个字符')
     if (filter.q !== undefined && filter.q.length > 100) throw new CollabError('BAD_INPUT', 'q 最多 100 个字符')
     const q = filter.q?.trim().toLowerCase()
     const visible = (await this.registry.listUsable()).filter(b => requester.trust !== 'external' || b.id === requester.id || b.trust === 'hosted')
+    const labels = new Map((await this.registry.roles.list()).map(r => [r.key, r.label]))
     const bots: DirectoryEntry[] = []
     for (const b of visible) {
       if (filter.role && b.role !== filter.role) continue
       if (filter.owner && b.owner !== filter.owner) continue
       if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner].some(v => v.toLowerCase().includes(q))) continue
-      bots.push({ id: b.id, displayName: b.displayName ?? b.id, owner: b.owner, role: b.role, trust: b.trust, description: b.description ?? '', online: await this.registry.isOnline(b), lastSeenAt: b.lastSeenAt })
+      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: await this.registry.isOnline(b), lastSeenAt: b.lastSeenAt })
       if (bots.length >= MAX_RESULTS) break
     }
     return { bots }

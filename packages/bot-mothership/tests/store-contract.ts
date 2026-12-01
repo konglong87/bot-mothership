@@ -17,6 +17,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     role: 'dev',
     trust: 'local',
     status: 'active',
+    avatar: null,
     disabledAt: null,
     createdAt: at(0),
     expiresAt: null,
@@ -75,6 +76,8 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     displayName: '小李的助手',
     description: null,
     wantBotId: null,
+    avatar: null,
+    role: null,
     remote: '127.0.0.1',
     createdAt: at(0),
     expiresAt: at(600_000),
@@ -238,7 +241,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect((await s.messages.listByRecipient('person:lilei', ['pending', 'claimed'], 10)).length).toBe(1)
         expect((await s.messages.listByRecipient('person:lilei', ['pending', 'acked'], 10)).length).toBe(2)
         expect((await s.messages.listByStatus('dead', 10)).length).toBe(1)
-        expect(await s.messages.countByStatus()).toEqual({ pending: 1, claimed: 0, acked: 1, dead: 1, expired: 0 })
+        expect(await s.messages.countByStatus()).toEqual({ pending: 1, claimed: 0, acked: 1, dead: 1, expired: 0, withdrawn: 0 })
       })
     )
 

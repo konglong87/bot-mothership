@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { CollabError, SAFE_ID } from './collab/types.ts'
-import { BOT_ROLES, CRITICAL_ROLES, TRUST_LEVELS } from './model.ts'
-import type { BotRole, BotRow, Trust } from './model.ts'
+import { TRUST_LEVELS } from './model.ts'
+import type { BotRole, BotRow, RouteStep, Trust } from './model.ts'
+import { Roles } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
 
@@ -32,19 +33,22 @@ export const usable = (bot: BotRow, nowMs: number): boolean => bot.status === 'a
 export class Registry {
   private readonly store: MothershipStore
   private readonly now: () => Date
+  /** 角色清单（管理员维护）。 */
+  readonly roles: Roles
 
   constructor(store: MothershipStore, now: () => Date = () => new Date()) {
     this.store = store
     this.now = now
+    this.roles = new Roles(store)
   }
 
   /** 注册一个 bot，返回令牌明文（只此一次）。给了 tx 就在那个事务里写（设备码批准要和请求状态一起提交）。 */
-  async register(input: { id: string; owner: string; role: BotRole; trust: Trust; ttlDays?: number; displayName?: string; description?: string }, tx?: Tx): Promise<{ bot: BotRow; token: string }> {
+  async register(input: { id: string; owner: string; role: BotRole; trust: Trust; ttlDays?: number; displayName?: string; description?: string; avatar?: string }, tx?: Tx): Promise<{ bot: BotRow; token: string }> {
     if (!SAFE_ID.test(input.id)) throw new CollabError('BAD_ID', `bot id 不合法：${input.id}`)
     if (!SAFE_ID.test(input.owner)) throw new CollabError('BAD_ID', `主人不合法：${input.owner}（每个 bot 必须有一个真人主人）`)
-    if (!BOT_ROLES.includes(input.role)) throw new CollabError('BAD_ROLE', `角色应为 ${BOT_ROLES.join(' | ')}`)
+    await this.roles.mustGet(input.role, tx)
     if (!TRUST_LEVELS.includes(input.trust)) throw new CollabError('BAD_TRUST', `信任等级应为 ${TRUST_LEVELS.join(' | ')}`)
-    if (CRITICAL_ROLES.includes(input.role) && input.trust !== 'hosted') {
+    if ((await this.roles.isCritical(input.role, tx)) && input.trust !== 'hosted') {
       throw new CollabError('TRUST_ROLE_MISMATCH', `${input.role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${input.trust}`)
     }
     const token = newToken()
@@ -65,6 +69,7 @@ export class Registry {
       protocolVersion: null,
       displayName: input.displayName ?? null,
       description: input.description ?? null,
+      avatar: input.avatar ?? null,
       disabledAt: null
     }
     try {
@@ -193,9 +198,18 @@ export class Registry {
     return (await this.list()).filter(b => usable(b, nowMs))
   }
 
-  /** 某个角色里可用的 bot（启用、没过期），在线的排前面，再按注册顺序。路由层按这个顺序挑。 */
-  async botsInRole(role: BotRole): Promise<string[]> {
-    const bots = (await this.listUsable()).filter(b => b.role === role)
+  /** 某个角色（清单里的 key）里可用的 bot（启用、没过期），在线的排前面，再按注册顺序。 */
+  botsInRole(role: BotRole): Promise<string[]> {
+    return this.pickByRoles([role])
+  }
+
+  /** 担任协作层某个环节（requirement / design / dev / review）的可用 bot：清单里标了这个环节的角色，加上同名的旧版角色。路由层按这个顺序挑。 */
+  async botsInStep(step: RouteStep): Promise<string[]> {
+    return this.pickByRoles(await this.roles.keysForStep(step))
+  }
+
+  private async pickByRoles(keys: readonly string[]): Promise<string[]> {
+    const bots = (await this.listUsable()).filter(b => keys.includes(b.role))
     const online = new Set<string>()
     for (const b of bots) if (await this.isOnline(b)) online.add(b.id)
     return [...bots.filter(b => online.has(b.id)), ...bots.filter(b => !online.has(b.id))].map(b => b.id)

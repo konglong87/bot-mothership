@@ -4,7 +4,7 @@ import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
 import { pausedIn } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
-import { BOT_ROLES, BROADCAST_PRIORITIES } from './model.ts'
+import { BROADCAST_PRIORITIES } from './model.ts'
 import type { BotRow, BroadcastPriority, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, MessageRecord } from './model.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -79,7 +79,7 @@ export class Broadcasts {
   }
 
   /** 校验并规范化 target（恰好一种、列表非空、角色合法）。 */
-  parseTarget(raw: unknown): BroadcastTarget {
+  async parseTarget(raw: unknown): Promise<BroadcastTarget> {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new CollabError('BAD_INPUT', 'target 要是对象：{ all: true } | { roles: [] } | { owners: [] } | { bots: [] }')
     const t = raw as Record<string, unknown>
     const keys = ['all', 'roles', 'owners', 'bots'].filter(k => t[k] !== undefined)
@@ -93,8 +93,8 @@ export class Broadcasts {
     if (!Array.isArray(list) || list.length === 0 || list.length > 500 || list.some(x => typeof x !== 'string' || !x.trim())) throw new CollabError('BAD_INPUT', `target.${key} 要是非空的文字数组（最多 500 个）`)
     const items = [...new Set((list as string[]).map(x => x.trim()))]
     if (key === 'roles') {
-      const bad = items.find(r => !(BOT_ROLES as readonly string[]).includes(r))
-      if (bad) throw new CollabError('BAD_INPUT', `没有这个角色：${bad}（${BOT_ROLES.join(' / ')}）`)
+      const keys = (await this.registry.roles.list()).map(r => r.key)
+      for (const r of items) if (!(await this.registry.roles.has(r))) throw new CollabError('BAD_INPUT', `没有这个角色：${r}（${keys.join(' / ')}）`)
     }
     return { [key]: items } as BroadcastTarget
   }
@@ -121,7 +121,7 @@ export class Broadcasts {
 
   /** 发之前看一眼：会发给谁、其中几个现在被紧急停止（会被跳过）。 */
   async preview(rawTarget: unknown): Promise<{ count: number; willSkip: number; recipients: Array<{ id: string; displayName: string; owner: string; role: string; paused: boolean }> }> {
-    const bots = await this.resolve(this.parseTarget(rawTarget))
+    const bots = await this.resolve(await this.parseTarget(rawTarget))
     const kills = await this.store.admin.listKill()
     const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName ?? '', owner: b.owner, role: b.role, paused: !!pausedIn(kills, b) }))
     return { count: recipients.length, willSkip: recipients.filter(r => r.paused).length, recipients }
@@ -137,7 +137,7 @@ export class Broadcasts {
     const priority = (input.priority === undefined ? 'normal' : input.priority) as BroadcastPriority
     if (!BROADCAST_PRIORITIES.includes(priority)) throw new CollabError('BAD_INPUT', 'priority 要是 normal 或 important')
     if (input.requireAck !== undefined && typeof input.requireAck !== 'boolean') throw new CollabError('BAD_INPUT', 'requireAck 要是 true 或 false')
-    const target = this.parseTarget(input.target)
+    const target = await this.parseTarget(input.target)
     const bots = await this.resolve(target)
     if (bots.length === 0) throw new CollabError('BAD_INPUT', '没有符合条件的 bot，没有发出')
 

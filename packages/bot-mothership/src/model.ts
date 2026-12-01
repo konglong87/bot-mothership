@@ -7,12 +7,58 @@
 export const TRUST_LEVELS = ['hosted', 'local', 'external'] as const
 export type Trust = (typeof TRUST_LEVELS)[number]
 
-/** 协作层的四个角色 + 个人助手（assistant 不参与路由）。 */
-export const BOT_ROLES = ['requirement', 'design', 'dev', 'review', 'assistant'] as const
-export type BotRole = (typeof BOT_ROLES)[number]
+/**
+ * 角色是「角色清单」里的 key（管理员在后台维护，见 roles.ts）。清单默认：product / ui-design / frontend / backend / qa / review / assistant。
+ * 旧版本写死的 requirement / design / dev 仍然认（LEGACY_ROLES），已有数据和老插件不用改。
+ */
+export type BotRole = string
 
-/** 关键链路上的角色只能由托管 bot 担任（方案 2.5、5.2）。 */
+/** 协作层路由的四个环节：规则表按环节找 bot（见 collab/router.ts）；清单里的每个角色可以标明自己担任哪个环节。 */
+export const ROUTE_STEPS = ['requirement', 'design', 'dev', 'review'] as const
+export type RouteStep = (typeof ROUTE_STEPS)[number]
+
+/** 旧版写死的角色（现在不在默认清单里，但仍然合法；名字和环节同名）。 */
+export const LEGACY_ROLES: Readonly<Record<string, string>> = { requirement: '需求', design: '设计', dev: '开发' }
+
+/** 关键链路上的角色只能由托管 bot 担任（方案 2.5、5.2）。担任 review 环节的角色同理（见 Roles.isCritical）。 */
 export const CRITICAL_ROLES: readonly BotRole[] = ['review']
+
+/** 角色清单里的一项。key 创建后不能改；step 是它在协作层路由里担任的环节（可空：只用于名录分组和 role:<key> 寻址）。 */
+export interface RoleRow {
+  key: string
+  label: string
+  description: string
+  step: RouteStep | null
+}
+
+/** 改角色申请：bot 的主人想换角色（影响路由），要管理员批准。 */
+export type RoleRequestStatus = 'pending' | 'approved' | 'rejected'
+export interface RoleRequestRow {
+  id: string
+  botId: string
+  role: string
+  reason: string | null
+  status: RoleRequestStatus
+  createdAt: string
+  decidedBy: string | null
+  decidedAt: string | null
+  decisionReason: string | null
+}
+
+/** 收发设置（18.2）：主人设，管理员可以覆盖。默认值见 settings.ts。 */
+export const DIRECTORY_MODES = ['team', 'role', 'hidden'] as const
+export const PRESENCE_MODES = ['show', 'invisible'] as const
+export const ACCEPT_MODES = ['all', 'allowlist', 'dnd', 'none'] as const
+export interface BotSettings {
+  directory: (typeof DIRECTORY_MODES)[number]
+  presence: (typeof PRESENCE_MODES)[number]
+  accept: (typeof ACCEPT_MODES)[number]
+  allowlist: string[]
+  contactRequests: 'on' | 'off'
+  /** 勿扰到什么时候（ISO）；accept = dnd 且没给 = 一直勿扰到主人改回去。 */
+  dndUntil?: string
+  blocked: string[]
+}
 
 export interface BotRow {
   id: string
@@ -30,6 +76,8 @@ export interface BotRow {
   /** 名录里给人看的名字和一句话说明（设备码登录时由插件带来；托管 bot 可以用命令行补）。 */
   displayName: string | null
   description: string | null
+  /** 头像：https 链接或 data:image/(png|jpeg|webp);base64,…（解码后 ≤ 64 KB）。 */
+  avatar: string | null
   /** 管理员停用的时间（没停用是 null）：令牌暂时不认，可以再启用。和吊销不同，吊销不可恢复。 */
   disabledAt: string | null
 }
@@ -43,10 +91,11 @@ export interface LeaseRow {
 }
 
 /**
- * 业务消息：交接（由调度器根据交接状态机生成）、问询、回答、通知、周知（管理员发给 bot 的广播：发件人 admin:<名字>，不计跳数、不进来回熔断）。
+ * 业务消息：交接（由调度器根据交接状态机生成）、问询、回答、通知、周知（管理员发给 bot 的广播：发件人 admin:<名字>，不计跳数、不进来回熔断）、
+ * 联系请求（contact_request：对方只收白名单时，发件方请求加入白名单，≤100 字，由收件方 contact_respond 回应）。
  * 确认请求（bot → 人）第一版没做。
  */
-export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast'] as const
+export const KINDS = ['handoff', 'ask', 'answer', 'notify', 'broadcast', 'contact_request'] as const
 export type Kind = (typeof KINDS)[number]
 
 /**
@@ -56,8 +105,9 @@ export type Kind = (typeof KINDS)[number]
  *   acked    → 收件人确认处理完了
  *   dead     → 领取了 maxAttempts 次都没成功处理：放到一边（死信），等人看，不会丢
  *   expired  → 没人领取、超过保留期（或问询到期没回答）
+ *   withdrawn → 发件 bot 被强制下线时，撤回它发出的、对方还没领取的消息
  */
-export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired'] as const
+export const MESSAGE_STATUSES = ['pending', 'claimed', 'acked', 'dead', 'expired', 'withdrawn'] as const
 export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
 
 /** 一条消息在存储里的完整记录（时间都是 ISO 字符串，UTC，可以直接比较大小）。 */
@@ -163,6 +213,9 @@ export interface DeviceRequestRow {
   displayName: string
   description: string | null
   wantBotId: string | null
+  /** 申请时带来的头像和想要的角色（角色清单里的 key；管理员批准时可以改）。 */
+  avatar: string | null
+  role: string | null
   /** 发起请求的网络地址，只用于审计和限速。 */
   remote: string | null
   createdAt: string

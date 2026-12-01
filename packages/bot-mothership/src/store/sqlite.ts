@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -288,6 +288,103 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         PRIMARY KEY (broadcast_id, bot_id)
       );
     `
+  },
+  {
+    // 18.4 角色清单、头像、改角色申请
+    version: 8,
+    sql: `
+      CREATE TABLE roles (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        key TEXT NOT NULL UNIQUE,
+        label TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        step TEXT
+      );
+      INSERT INTO roles (key, label, description, step) VALUES
+        ('product', '产品', '写需求、定优先级', 'requirement'),
+        ('ui-design', 'UI 设计', '做界面和交互设计', 'design'),
+        ('frontend', '前端', '写页面和交互代码', 'dev'),
+        ('backend', '后端', '写服务端和接口', 'dev'),
+        ('qa', '测试', '写测试、验证功能', NULL),
+        ('review', '审核', '审代码和产物', 'review'),
+        ('assistant', '个人助手', '只服务自己的主人，不参与协作路由', NULL);
+      ALTER TABLE bots ADD COLUMN avatar TEXT;
+      ALTER TABLE device_requests ADD COLUMN avatar TEXT;
+      ALTER TABLE device_requests ADD COLUMN role TEXT;
+      CREATE TABLE role_requests (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        reason TEXT,
+        status TEXT NOT NULL CHECK (status IN ('pending','approved','rejected')),
+        created_at TEXT NOT NULL,
+        decided_by TEXT,
+        decided_at TEXT,
+        decision_reason TEXT
+      );
+      CREATE INDEX idx_role_requests_status ON role_requests (status, created_at);
+    `
+  },
+  {
+    // 18.2 收发设置
+    version: 9,
+    sql: `
+      CREATE TABLE bot_settings (
+        bot_id TEXT PRIMARY KEY,
+        settings_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `
+  },
+  {
+    // 18.3 强制下线要把没送达的消息撤回（新状态 withdrawn）；18.2 联系请求（新消息种类 contact_request，kind 本来就没有约束）。SQLite 改不了 CHECK，只能重建表。
+    version: 10,
+    sql: `
+      CREATE TABLE messages_v10 (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        id TEXT NOT NULL UNIQUE,
+        sender TEXT NOT NULL,
+        recipient TEXT NOT NULL,
+        to_spec TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        work_item TEXT,
+        refs TEXT NOT NULL,
+        body TEXT NOT NULL,
+        hop INTEGER NOT NULL,
+        deadline TEXT,
+        reply_to TEXT,
+        caused_by TEXT,
+        created_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('pending','claimed','acked','dead','expired','withdrawn')),
+        attempts INTEGER NOT NULL DEFAULT 0,
+        available_at TEXT NOT NULL,
+        claimed_until TEXT,
+        last_error TEXT,
+        ring_count INTEGER NOT NULL DEFAULT 0,
+        next_ring_at TEXT,
+        expires_at TEXT NOT NULL,
+        delivered_at TEXT,
+        acked_at TEXT,
+        dead_at TEXT,
+        answered_at TEXT,
+        pair_key TEXT,
+        wi_key TEXT,
+        idempotency_key TEXT,
+        broadcast_id TEXT,
+        UNIQUE (sender, to_spec, idempotency_key)
+      );
+      INSERT INTO messages_v10 SELECT seq, id, sender, recipient, to_spec, kind, work_item, refs, body, hop, deadline, reply_to, caused_by, created_at, status, attempts, available_at, claimed_until,
+        last_error, ring_count, next_ring_at, expires_at, delivered_at, acked_at, dead_at, answered_at, pair_key, wi_key, idempotency_key, broadcast_id FROM messages;
+      DROP TABLE messages;
+      ALTER TABLE messages_v10 RENAME TO messages;
+      CREATE INDEX idx_messages_inbox ON messages (recipient, status, available_at);
+      CREATE INDEX idx_messages_ring ON messages (status, next_ring_at);
+      CREATE INDEX idx_messages_retention ON messages (status, expires_at);
+      CREATE INDEX idx_messages_ask ON messages (kind, deadline);
+      CREATE INDEX idx_messages_pair ON messages (pair_key, wi_key);
+      CREATE INDEX idx_messages_broadcast ON messages (broadcast_id);
+      CREATE INDEX idx_messages_sender ON messages (sender, created_at);
+    `
   }
 ]
 
@@ -317,6 +414,7 @@ interface RawBot {
   display_name: string | null
   description: string | null
   disabled_at: string | null
+  avatar: string | null
 }
 
 const toBot = (r: RawBot): BotRow => ({
@@ -334,6 +432,7 @@ const toBot = (r: RawBot): BotRow => ({
   protocolVersion: r.protocol_version,
   displayName: r.display_name,
   description: r.description,
+  avatar: r.avatar ?? null,
   disabledAt: r.disabled_at ?? null
 })
 
@@ -418,8 +517,8 @@ class SqliteBots implements BotRepo {
     return this.wrap(() => {
       try {
         this.db
-          .prepare('INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at, expires_at, display_name, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(bot.id, bot.owner, bot.role, bot.trust, tokenHash, bot.status, bot.createdAt, bot.expiresAt, bot.displayName, bot.description)
+          .prepare('INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at, expires_at, display_name, description, avatar) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(bot.id, bot.owner, bot.role, bot.trust, tokenHash, bot.status, bot.createdAt, bot.expiresAt, bot.displayName, bot.description, bot.avatar)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('bots')
         throw error
@@ -467,6 +566,19 @@ class SqliteBots implements BotRepo {
   }
   setDisabled(id: string, at: string | null): Promise<void> {
     return this.wrap(() => void this.db.prepare('UPDATE bots SET disabled_at = ? WHERE id = ?').run(at, id))
+  }
+  setRole(id: string, role: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare('UPDATE bots SET role = ? WHERE id = ?').run(role, id))
+  }
+  setProfile(id: string, patch: { displayName?: string | null; description?: string | null; avatar?: string | null }): Promise<void> {
+    return this.wrap(() => {
+      const cols: Array<[string, string | null]> = []
+      if (patch.displayName !== undefined) cols.push(['display_name', patch.displayName])
+      if (patch.description !== undefined) cols.push(['description', patch.description])
+      if (patch.avatar !== undefined) cols.push(['avatar', patch.avatar])
+      if (cols.length === 0) return
+      this.db.prepare(`UPDATE bots SET ${cols.map(([c]) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map(([, v]) => v), id)
+    })
   }
   touch(id: string, at: string, client?: { name: string; version?: string; protocolVersion?: string }): Promise<void> {
     return this.wrap(() => {
@@ -613,10 +725,10 @@ class SqliteMessages implements MessageRepo {
   }
 
   // SQLite 一次只有一个写事务（BEGIN IMMEDIATE），所以这里不需要行锁；MySQL 实现要加 FOR UPDATE SKIP LOCKED。
-  listClaimable(recipient: string, nowIso: string, limit: number): Promise<MessageRecord[]> {
+  listClaimable(recipient: string, nowIso: string, limit: number, onlyFromAdminOrSystem = false): Promise<MessageRecord[]> {
     return this.wrap(() =>
       this.many(
-        "SELECT * FROM messages WHERE recipient = ? AND ((status = 'pending' AND available_at <= ?) OR (status = 'claimed' AND claimed_until <= ?)) ORDER BY seq LIMIT ?",
+        `SELECT * FROM messages WHERE recipient = ? AND ((status = 'pending' AND available_at <= ?) OR (status = 'claimed' AND claimed_until <= ?))${onlyFromAdminOrSystem ? " AND (sender = 'system' OR sender LIKE 'admin:%')" : ''} ORDER BY seq LIMIT ?`,
         recipient,
         nowIso,
         nowIso,
@@ -674,6 +786,18 @@ class SqliteMessages implements MessageRepo {
         params.push(`bot:${f.bot}`, `bot:${f.peer}`, `bot:${f.peer}`, `bot:${f.bot}`)
       }
       return this.many(`SELECT * FROM messages ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY seq ${f.order === 'asc' ? 'ASC' : 'DESC'} LIMIT ?`, ...params, f.limit)
+    })
+  }
+
+  recentBySender(sender: string, sinceIso: string, limit: number): Promise<MessageRecord[]> {
+    return this.wrap(() => this.many('SELECT * FROM messages WHERE sender = ? AND created_at >= ? ORDER BY seq DESC LIMIT ?', sender, sinceIso, limit))
+  }
+
+  withdrawPendingBySender(sender: string, reason: string): Promise<MessageRecord[]> {
+    return this.wrap(() => {
+      const rows = this.many("SELECT * FROM messages WHERE sender = ? AND status = 'pending'", sender)
+      if (rows.length) this.db.prepare("UPDATE messages SET status = 'withdrawn', last_error = ?, next_ring_at = NULL WHERE sender = ? AND status = 'pending'").run(reason, sender)
+      return rows.map(m => ({ ...m, status: 'withdrawn' as const, lastError: reason, nextRingAt: null }))
     })
   }
 
@@ -754,6 +878,8 @@ const DEVICE_COLUMNS: Record<keyof Omit<DeviceRequestRow, 'id'>, string> = {
   displayName: 'display_name',
   description: 'description',
   wantBotId: 'want_bot_id',
+  avatar: 'avatar',
+  role: 'role',
   remote: 'remote',
   createdAt: 'created_at',
   expiresAt: 'expires_at',
@@ -776,6 +902,8 @@ const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =
     displayName: r.display_name,
     description: r.description,
     wantBotId: r.want_bot_id,
+    avatar: r.avatar ?? null,
+    role: r.role ?? null,
     remote: r.remote,
     createdAt: r.created_at,
     expiresAt: r.expires_at,
@@ -799,10 +927,10 @@ class SqliteDevices implements DeviceRepo {
       try {
         this.db
           .prepare(
-            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, avatar, role, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt)
+          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.avatar, r.role, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('device_requests')
         throw error
@@ -925,6 +1053,119 @@ class SqliteAdmin implements AdminRepo {
   }
   listHealth(): Promise<HealthRow[]> {
     return this.wrap(() => (this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_health').all() as Array<{ bot_id: string; reported_at: string; report_json: string }>).map(r => ({ botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<HealthRow, 'botId' | 'reportedAt'>) })))
+  }
+}
+
+class SqliteRoles implements RoleRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  private of(r: Record<string, string | number | null>): RoleRow {
+    return { key: String(r.key), label: String(r.label), description: String(r.description), step: (r.step as RoleRow['step']) ?? null }
+  }
+  list(): Promise<RoleRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM roles ORDER BY seq').all() as unknown as Array<Record<string, string | number | null>>).map(r => this.of(r)))
+  }
+  get(key: string): Promise<RoleRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM roles WHERE key = ?').get(key) as Record<string, string | number | null> | undefined
+      return r ? this.of(r) : undefined
+    })
+  }
+  insert(row: RoleRow): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO roles (key, label, description, step) VALUES (?, ?, ?, ?)').run(row.key, row.label, row.description, row.step)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('roles')
+        throw error
+      }
+    })
+  }
+  update(key: string, patch: Partial<Omit<RoleRow, 'key'>>): Promise<boolean> {
+    return this.wrap(() => {
+      const cols: Array<[string, string | null]> = []
+      if (patch.label !== undefined) cols.push(['label', patch.label])
+      if (patch.description !== undefined) cols.push(['description', patch.description])
+      if (patch.step !== undefined) cols.push(['step', patch.step])
+      if (cols.length === 0) return !!this.db.prepare('SELECT 1 FROM roles WHERE key = ?').get(key)
+      return Number(this.db.prepare(`UPDATE roles SET ${cols.map(([c]) => `${c} = ?`).join(', ')} WHERE key = ?`).run(...cols.map(([, v]) => v), key).changes) > 0
+    })
+  }
+  delete(key: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM roles WHERE key = ?').run(key).changes) > 0)
+  }
+}
+
+const toRoleRequest = (r: Record<string, string | number | null>): RoleRequestRow => ({
+  id: String(r.id),
+  botId: String(r.bot_id),
+  role: String(r.role),
+  reason: (r.reason as string | null) ?? null,
+  status: r.status as RoleRequestStatus,
+  createdAt: String(r.created_at),
+  decidedBy: (r.decided_by as string | null) ?? null,
+  decidedAt: (r.decided_at as string | null) ?? null,
+  decisionReason: (r.decision_reason as string | null) ?? null
+})
+
+class SqliteRoleRequests implements RoleRequestRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(r: RoleRequestRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO role_requests (id, bot_id, role, reason, status, created_at, decided_by, decided_at, decision_reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(r.id, r.botId, r.role, r.reason, r.status, r.createdAt, r.decidedBy, r.decidedAt, r.decisionReason))
+  }
+  get(id: string): Promise<RoleRequestRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM role_requests WHERE id = ?').get(id) as Record<string, string | number | null> | undefined
+      return r ? toRoleRequest(r) : undefined
+    })
+  }
+  findPendingByBot(botId: string): Promise<RoleRequestRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare("SELECT * FROM role_requests WHERE bot_id = ? AND status = 'pending'").get(botId) as Record<string, string | number | null> | undefined
+      return r ? toRoleRequest(r) : undefined
+    })
+  }
+  update(id: string, patch: Partial<Omit<RoleRequestRow, 'id' | 'botId'>>): Promise<void> {
+    return this.wrap(() => {
+      const map: Record<string, string> = { role: 'role', reason: 'reason', status: 'status', createdAt: 'created_at', decidedBy: 'decided_by', decidedAt: 'decided_at', decisionReason: 'decision_reason' }
+      const entries = Object.entries(patch)
+      if (entries.length === 0) return
+      for (const [k] of entries) if (!(k in map)) throw new Error(`不能更新的字段：${k}`)
+      this.db.prepare(`UPDATE role_requests SET ${entries.map(([k]) => `${map[k]} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([, v]) => v as string | null), id)
+    })
+  }
+  list(statuses: readonly RoleRequestStatus[], limit: number): Promise<RoleRequestRow[]> {
+    return this.wrap(() => (this.db.prepare(`SELECT * FROM role_requests WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY created_at, id LIMIT ?`).all(...statuses, limit) as unknown as Array<Record<string, string | number | null>>).map(toRoleRequest))
+  }
+}
+
+class SqliteSettings implements SettingsRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  get(botId: string): Promise<Partial<BotSettings> | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT settings_json FROM bot_settings WHERE bot_id = ?').get(botId) as { settings_json: string } | undefined
+      return r ? (JSON.parse(r.settings_json) as Partial<BotSettings>) : undefined
+    })
+  }
+  put(botId: string, settings: Partial<BotSettings>, at: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO bot_settings (bot_id, settings_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET settings_json = excluded.settings_json, updated_at = excluded.updated_at').run(botId, JSON.stringify(settings), at))
+  }
+  all(): Promise<Array<{ botId: string; settings: Partial<BotSettings> }>> {
+    return this.wrap(() => (this.db.prepare('SELECT bot_id, settings_json FROM bot_settings').all() as unknown as Array<{ bot_id: string; settings_json: string }>).map(r => ({ botId: r.bot_id, settings: JSON.parse(r.settings_json) as Partial<BotSettings> })))
   }
 }
 
@@ -1098,6 +1339,9 @@ export class SqliteStore implements MothershipStore {
   readonly limits: LimitRepo
   readonly teamMemory: TeamMemoryRepo
   readonly admin: AdminRepo
+  readonly roles: RoleRepo
+  readonly roleRequests: RoleRequestRepo
+  readonly settings: SettingsRepo
   private readonly txRepos: Tx
 
   constructor(path: string) {
@@ -1122,6 +1366,9 @@ export class SqliteStore implements MothershipStore {
     this.limits = new SqliteLimits(this.db, queued)
     this.teamMemory = new SqliteTeamMemory(this.db, queued)
     this.admin = new SqliteAdmin(this.db, queued)
+    this.roles = new SqliteRoles(this.db, queued)
+    this.roleRequests = new SqliteRoleRequests(this.db, queued)
+    this.settings = new SqliteSettings(this.db, queued)
     this.txRepos = {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
@@ -1131,7 +1378,10 @@ export class SqliteStore implements MothershipStore {
       devices: new SqliteDevices(this.db, direct),
       limits: new SqliteLimits(this.db, direct),
       teamMemory: new SqliteTeamMemory(this.db, direct),
-      admin: new SqliteAdmin(this.db, direct)
+      admin: new SqliteAdmin(this.db, direct),
+      roles: new SqliteRoles(this.db, direct),
+      roleRequests: new SqliteRoleRequests(this.db, direct),
+      settings: new SqliteSettings(this.db, direct)
     }
   }
 

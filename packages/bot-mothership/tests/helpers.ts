@@ -131,7 +131,7 @@ export interface ApiResult {
 }
 
 /** 直接打 REST 接口（不经过 MCP）。token 不给就不带 Authorization。 */
-export async function api(rig: Rig, method: 'GET' | 'POST' | 'PUT', path: string, opts: { token?: string; body?: unknown; rawBody?: string; headers?: Record<string, string> } = {}): Promise<ApiResult> {
+export async function api(rig: Rig, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, opts: { token?: string; body?: unknown; rawBody?: string; headers?: Record<string, string> } = {}): Promise<ApiResult> {
   const res = await fetch(`${rig.url}${path}`, {
     method,
     headers: { ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}), ...(opts.body !== undefined || opts.rawBody !== undefined ? { 'content-type': 'application/json' } : {}), ...opts.headers },

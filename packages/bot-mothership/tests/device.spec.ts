@@ -178,7 +178,7 @@ describe('设备码登录：发起、批准、领令牌', () => {
     expect((await start(rig, { wantBotId: '../etc' })).status).toBe(400)
     expect((await start(rig, { client: undefined })).status).toBe(400)
     expect((await api(rig, 'POST', '/v1/device/start', { rawBody: '{不是json' })).status).toBe(400)
-    expect((await api(rig, 'POST', '/v1/device/start', { rawBody: JSON.stringify({ pad: 'x'.repeat(20_000) }) })).status).toBe(413)
+    expect((await api(rig, 'POST', '/v1/device/start', { rawBody: JSON.stringify({ pad: 'x'.repeat(200_000) }) })).status).toBe(413)
     expect((await api(rig, 'POST', '/v1/device/token', { body: {} })).status).toBe(400)
     expect((await api(rig, 'POST', '/v1/device/token', { body: { deviceCode: 123 } })).status).toBe(400)
     expect((await api(rig, 'GET', '/v1/device/start')).status).toBe(405)

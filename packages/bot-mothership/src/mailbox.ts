@@ -3,8 +3,8 @@ import { EventEmitter } from 'node:events'
 import { CollabError, SAFE_ID, parseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
-import { BOT_ROLES } from './model.ts'
-import type { BotRole, BroadcastPriority, BroadcastRow, Kind, MessageRecord, NewMessage } from './model.ts'
+import { ROUTE_STEPS } from './model.ts'
+import type { BroadcastPriority, BroadcastRow, Kind, MessageRecord, NewMessage } from './model.ts'
 import { pausedIn, pausedMessage } from './kill.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
@@ -171,9 +171,13 @@ export class Mailbox {
       return { kind: 'person', id }
     }
     if (spec.startsWith('role:')) {
-      const role = spec.slice('role:'.length) as BotRole
-      if (!BOT_ROLES.includes(role) || role === 'assistant') throw new CollabError('BAD_ADDRESS', `role: 后面应是 requirement | design | dev | review，收到：${spec}`)
-      const pick = (await this.registry.botsInRole(role)).find(id => !(from.kind === 'bot' && from.id === id))
+      const role = spec.slice('role:'.length)
+      // role:<key>：key 是角色清单里的（assistant 是只服务主人的个人助手，不能按角色寻址）；旧写法 role:dev / role:design / role:requirement 当作「担任这个环节的角色」
+      if (role === 'assistant' || !(await this.registry.roles.has(role))) {
+        throw new CollabError('BAD_ADDRESS', `role: 后面应是角色清单里的 key（${(await this.registry.roles.list()).filter(r => r.key !== 'assistant').map(r => r.key).join(' | ')}），收到：${spec}`)
+      }
+      const candidates = [...new Set([...(await this.registry.botsInRole(role)), ...((ROUTE_STEPS as readonly string[]).includes(role) ? await this.registry.botsInStep(role as (typeof ROUTE_STEPS)[number]) : [])])]
+      const pick = candidates.find(id => !(from.kind === 'bot' && from.id === id))
       if (!pick) throw new CollabError('NO_RECIPIENT', `角色 ${role} 现在没有可用的 bot`)
       return { kind: 'bot', id: pick }
     }
