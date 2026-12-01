@@ -6,7 +6,7 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (0.1.0, `private`); no license yet, not published to any registry.
+> Status: pilot version (0.1.1), published on npm as `dsh-plugin-mothership`.
 
 ## Version requirements
 
@@ -33,7 +33,7 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 
 ## Install (one member's steps)
 
-**Fastest** (once the repository is on GitHub): add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'`. The steps below build and install from source.
+**Fastest**: in DSH, Plugins → Add plugin, enter `dsh-plugin-mothership`, or run `dsh plugin --profile <profile> add dsh-plugin-mothership`; or add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'`. The steps below build and install from source.
 
 
 Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothership. The admin gives you the **mothership URL** and a **mothership bot id** (e.g. `alice-bot`).
@@ -48,8 +48,8 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.1.0.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.1.0.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.1.1.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.1.1.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 

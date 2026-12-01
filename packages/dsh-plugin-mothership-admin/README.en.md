@@ -4,7 +4,7 @@
 
 An **optional** DSH plugin: adds a "Mothership admin" entry to the administrator's own DSH sidebar that opens your configured [bot-mothership](../bot-mothership/README.en.md) admin page (`/admin/`) — in a new window by default, or embedded in the panel. Only administrators need it; ordinary members just need `dsh-plugin-mothership`.
 
-> Status: pilot version (0.1.0, `private`), a minimal first version. No license, not published to any registry.
+> Status: pilot version (0.1.1), published on npm as `dsh-plugin-mothership-admin`.
 
 ## Version requirements
 
@@ -12,13 +12,13 @@ DSH 0.2.1-rc.3 (the verified version); `bot-mothership` 0.1.x; Node ≥ 22.19.
 
 ## Install
 
-**Fastest** (once the repository is on GitHub): add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'`. The steps below build and install from source.
+**Fastest**: in DSH, Plugins → Add plugin, enter `dsh-plugin-mothership-admin`, or run `dsh plugin --profile <profile> add dsh-plugin-mothership-admin`; or add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'`. The steps below build and install from source.
 
 
 ```bash
 cd packages/dsh-plugin-mothership-admin
-pnpm install && pnpm pack                       # produces dsh-plugin-mothership-admin-0.1.0.tgz (no build step, plain JavaScript)
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.1.0.tgz
+pnpm install && pnpm pack                       # produces dsh-plugin-mothership-admin-0.1.1.tgz (no build step, plain JavaScript)
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.1.1.tgz
 ```
 
 This adds a `mothership-admin` row to the profile (disabled by default). Enable it and set the address in `~/.dsh/profiles/<profile>/cordis.patch.yml` (this overrides the row the bundle inserted, so it is not an `insert`):

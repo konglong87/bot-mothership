@@ -29,7 +29,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 4. 提交索引，打 tag（`git tag v0.1.1`），推送。
 5. `node market/generate.mjs --check`：随时检查索引合法、每个固定的提交里确实有对应的包（含 `lib/`）。
 
-npm 发布是另一条独立的渠道（要去掉 `private`、确认包名可注册、登录 npm），现在没做。
+npm 是另一条独立的渠道：两个插件已去掉 `private`，用 `npm publish`（`publishConfig.access` 已是 public）发布，成员就能按名字在 DSH 的 Plugins → Add plugin 里装。每次发版：改版本号 → 提交 → `node market/generate.mjs` → 提交索引 → 打 tag → `npm publish`（两个插件各一次）。npm 版本不能覆盖，发错只能发新版本。
 
 <a id="english"></a>
 
@@ -60,4 +60,4 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 4. Commit the index, tag (`git tag v0.1.1`), push.
 5. `node market/generate.mjs --check` verifies at any time that the index is valid and every pinned commit really contains the package (including `lib/`).
 
-Publishing to npm is a separate channel (remove `private`, make sure the name is free, log in to npm); it has not been done.
+npm is a separate channel: both plugins have no `private` flag any more and are published with `npm publish` (`publishConfig.access` is public), so members can install by name from DSH's Plugins → Add plugin. Each release: bump version → commit → `node market/generate.mjs` → commit the index → tag → `npm publish` (once per plugin). npm versions cannot be overwritten; a bad release can only be followed by a new version.

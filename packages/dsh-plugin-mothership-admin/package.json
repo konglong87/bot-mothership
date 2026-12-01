@@ -1,7 +1,6 @@
 {
   "name": "dsh-plugin-mothership-admin",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -66,5 +65,8 @@
     "react": "19.2.0",
     "react-dom": "19.2.0",
     "vitest": "4.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

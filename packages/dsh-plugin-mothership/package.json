@@ -1,7 +1,6 @@
 {
   "name": "dsh-plugin-mothership",
-  "version": "0.1.0",
-  "private": true,
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -63,5 +62,8 @@
     "@types/node": "22.20.0",
     "typescript": "6.0.3",
     "vitest": "4.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }
