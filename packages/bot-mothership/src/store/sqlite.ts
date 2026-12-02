@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, InviteRepo, InviteRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -410,6 +410,30 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         updated_at TEXT NOT NULL
       );
       INSERT INTO people (id, display_name, created_at, updated_at) SELECT owner, owner, MIN(created_at), MIN(created_at) FROM bots GROUP BY owner;
+    `
+  },
+  {
+    // 邀请码（一次性）：库里只存 code 的 sha256；状态由 used_at / revoked_at / expires_at 推出来
+    version: 13,
+    sql: `
+      CREATE TABLE invites (
+        id TEXT PRIMARY KEY,
+        code_hash TEXT NOT NULL UNIQUE,
+        owner TEXT NOT NULL,
+        owner_name TEXT,
+        bot_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        trust TEXT NOT NULL,
+        note TEXT,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        used_at TEXT,
+        used_bot_id TEXT,
+        revoked_at TEXT,
+        revoked_by TEXT
+      );
+      CREATE INDEX idx_invites_created ON invites (created_at);
     `
   }
 ]
@@ -1261,6 +1285,65 @@ class SqlitePeople implements PeopleRepo {
   }
 }
 
+interface RawInvite {
+  id: string
+  code_hash: string
+  owner: string
+  owner_name: string | null
+  bot_id: string
+  role: string
+  trust: string
+  note: string | null
+  created_by: string
+  created_at: string
+  expires_at: string
+  used_at: string | null
+  used_bot_id: string | null
+  revoked_at: string | null
+  revoked_by: string | null
+}
+const inviteOf = (r: RawInvite): InviteRow => ({ id: r.id, codeHash: r.code_hash, owner: r.owner, ownerName: r.owner_name, botId: r.bot_id, role: r.role, trust: r.trust as InviteRow['trust'], note: r.note, createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at, usedAt: r.used_at, usedBotId: r.used_bot_id, revokedAt: r.revoked_at, revokedBy: r.revoked_by })
+
+class SqliteInvites implements InviteRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(row: InviteRow): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO invites (id, code_hash, owner, owner_name, bot_id, role, trust, note, created_by, created_at, expires_at, used_at, used_bot_id, revoked_at, revoked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(row.id, row.codeHash, row.owner, row.ownerName, row.botId, row.role, row.trust, row.note, row.createdBy, row.createdAt, row.expiresAt, row.usedAt, row.usedBotId, row.revokedAt, row.revokedBy)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('invites')
+        throw error
+      }
+    })
+  }
+  get(id: string): Promise<InviteRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM invites WHERE id = ?').get(id) as RawInvite | undefined
+      return r ? inviteOf(r) : undefined
+    })
+  }
+  getByCodeHash(hash: string): Promise<InviteRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM invites WHERE code_hash = ?').get(hash) as RawInvite | undefined
+      return r ? inviteOf(r) : undefined
+    })
+  }
+  list(limit: number): Promise<InviteRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM invites ORDER BY created_at DESC, id DESC LIMIT ?').all(limit) as unknown as RawInvite[]).map(inviteOf))
+  }
+  markUsed(id: string, botId: string, at: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET used_at = ?, used_bot_id = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(at, botId, id).changes) > 0)
+  }
+  revoke(id: string, by: string, at: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(at, by, id).changes) > 0)
+  }
+}
+
 class SqliteLimits implements LimitRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1436,6 +1519,7 @@ export class SqliteStore implements MothershipStore {
   readonly settings: SettingsRepo
   readonly systemSettings: SystemSettingsRepo
   readonly people: PeopleRepo
+  readonly invites: InviteRepo
   private readonly txRepos: Tx
 
   constructor(path: string) {
@@ -1465,6 +1549,7 @@ export class SqliteStore implements MothershipStore {
     this.settings = new SqliteSettings(this.db, queued)
     this.systemSettings = new SqliteSystemSettings(this.db, queued)
     this.people = new SqlitePeople(this.db, queued)
+    this.invites = new SqliteInvites(this.db, queued)
     this.txRepos = {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
@@ -1479,7 +1564,8 @@ export class SqliteStore implements MothershipStore {
       roleRequests: new SqliteRoleRequests(this.db, direct),
       settings: new SqliteSettings(this.db, direct),
       systemSettings: new SqliteSystemSettings(this.db, direct),
-      people: new SqlitePeople(this.db, direct)
+      people: new SqlitePeople(this.db, direct),
+      invites: new SqliteInvites(this.db, direct)
     }
   }
 

@@ -26,6 +26,8 @@ import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
+import { Invites } from './invites.ts'
+import type { InviteLimits } from './invites.ts'
 import { People } from './people.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
@@ -64,6 +66,10 @@ export interface MothershipOptions {
   adminInbox?: string
   /** 设备码登录的期限和限速（测试里改小）。 */
   deviceLimits?: Partial<DeviceLimits>
+  /** 邀请码兑换的限速（测试里改小）。 */
+  inviteLimits?: Partial<InviteLimits>
+  /** 对外的母舰地址（邀请链接 `<地址>/join/<code>` 用）；不填就按请求的 Host 推出来。放在反向代理后面、用域名访问时填，例如 https://mothership.example.com */
+  publicUrl?: string
   /** 团队记忆审批人（配置文件 mothership.memoryApprovers）：只有他们能在命令行批准 / 拒绝 bot 写的提议。命令行批准那一边自己读配置，服务这边只在这里用来展示和校验。 */
   memoryApprovers?: string[]
   teamMemory?: Partial<TeamMemoryLimits>
@@ -119,6 +125,11 @@ const API_ERRORS: Record<string, { status: number; error: string }> = {
   UNSUPPORTED_SPACE: { status: 400, error: 'unsupported_space' },
   NOT_ALLOWED: { status: 403, error: 'forbidden' },
   RATE_LIMITED: { status: 429, error: 'rate_limited' },
+  INVITE_INVALID: { status: 404, error: 'invalid_invite' },
+  INVITE_USED: { status: 410, error: 'invite_used' },
+  INVITE_EXPIRED: { status: 410, error: 'invite_expired' },
+  INVITE_REVOKED: { status: 410, error: 'invite_revoked' },
+  BOT_ID_TAKEN: { status: 409, error: 'bot_id_taken' },
   QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
   IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' },
   BAD_ROLE: { status: 400, error: 'bad_request' },
@@ -184,6 +195,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const journal = new JournalStore(store, audit, now)
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
+  const invites = new Invites(store, registry, audit, now, opts.inviteLimits)
   const directory = new Directory(registry, mailbox.settings)
   const social = new Social(store, registry, mailbox, audit, now)
   const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
@@ -196,7 +208,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -462,6 +474,39 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     return json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: (await registry.ownerNames()).get(r.bot.owner) ?? r.bot.owner, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, noStore)
   }
 
+  /**
+   * 兑换邀请码（插件调，不用令牌）：成功的返回体和设备码领令牌成功时完全一样。
+   * 错误：404 invalid_invite、410 invite_used / invite_expired / invite_revoked、409 bot_id_taken、429 rate_limited、400 bad_request。
+   */
+  async function handleRedeem(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const remote = req.socket.remoteAddress ?? 'unknown'
+    const r = await invites.redeem(await readJson(req, MAX_DEVICE_START_BYTES), remote, { actor: { kind: 'bot', id: 'mothership' } })
+    json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: r.ownerName, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, { 'cache-control': 'no-store' })
+  }
+
+  /** 给人看的邀请页：只告诉他怎么用，不管 code 对不对都是同一页（不透露邀请是否有效、属于谁）。 */
+  function joinPage(req: IncomingMessage, res: ServerResponse): void {
+    if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, HEAD' })
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>母舰邀请</title>
+<style>body{font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:32em;margin:12vh auto;padding:0 20px;color:#1b2230}h1{font-size:22px}.box{background:#f0f4ff;border-radius:10px;padding:14px 16px}@media(prefers-color-scheme:dark){body{background:#12161f;color:#e6e9f0}.box{background:#1b212d}}</style>
+</head>
+<body>
+<h1>这是母舰邀请</h1>
+<p class="box">请打开 DS Bot →「接入母舰」页面，粘贴这个链接。</p>
+</body>
+</html>
+`
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" })
+    res.end(req.method === 'HEAD' ? undefined : html)
+  }
+
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
   async function handleRefresh(req: IncomingMessage, res: ServerResponse, bot: BotRow, viaGrace: boolean): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
@@ -655,6 +700,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         }
         if (await adminHandler(req, res, url)) return
         if (url.pathname === '/v1/device/start' || url.pathname === '/v1/device/token') return await handleDevice(req, res, url)
+        if (url.pathname === '/v1/invites/redeem') return await handleRedeem(req, res)
+        if (url.pathname.startsWith('/join/') || url.pathname === '/join') return joinPage(req, res)
         if (url.pathname.startsWith('/v1/service/')) return await handleService(req, res, url)
         const auth = await registry.authenticate(bearer(req))
         if (!auth.ok) {

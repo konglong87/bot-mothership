@@ -16,6 +16,7 @@ import type { LimitSettings } from './limit-settings.ts'
 import type { NewBotDefaults } from './new-bot-defaults.ts'
 import { parsePersonName } from './people.ts'
 import type { People } from './people.ts'
+import { Invites } from './invites.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
@@ -44,6 +45,9 @@ export interface AdminDeps {
   limitSettings: LimitSettings
   newBotDefaults: NewBotDefaults
   people: People
+  invites: Invites
+  /** 对外的母舰地址（邀请链接用）；不填就按请求的 Host 推出来。 */
+  publicUrl?: string
   memoryApprovers: string[]
   now: () => Date
   /** 管理页面所在目录（admin-ui/public）；不存在就不提供 /admin/ 页面。 */
@@ -52,6 +56,14 @@ export interface AdminDeps {
   frameAncestors?: string[]
   /** 品牌（名字、logo、主色调）：管理页面启动时从 /admin/branding.json 读（不用登录，只有这几项公开信息）。 */
   branding?: Branding
+}
+
+/** 路由返回它 = 用 201 回复（创建成功）。 */
+class Created {
+  readonly body: unknown
+  constructor(body: unknown) {
+    this.body = body
+  }
 }
 
 class ApiFail extends Error {
@@ -71,6 +83,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   UNKNOWN_BOT: [404, 'not_found'],
   UNKNOWN_OWNER: [404, 'not_found'],
   UNKNOWN_PERSON: [404, 'not_found'],
+  BOT_ID_TAKEN: [409, 'conflict'],
   UNKNOWN_CODE: [404, 'not_found'],
   UNKNOWN_PROPOSAL: [404, 'not_found'],
   UNKNOWN_REQUEST: [404, 'not_found'],
@@ -503,6 +516,42 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, changed: r.changed, person: { id: r.person.id, displayName: r.person.displayName, createdAt: r.person.createdAt, updatedAt: r.person.updatedAt, bots: active } }
     }
 
+    // ---------- 邀请码：给同事一个一次性链接，他的 DS Bot 自己接入，不用逐个批准 ----------
+    const inviteView = async (list: Awaited<ReturnType<Invites['list']>>) => {
+      const names = await d.people.names()
+      const labels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
+      return list.map(i => ({
+        id: i.id,
+        status: i.status,
+        owner: i.owner,
+        ownerName: names.get(i.owner) ?? i.ownerName ?? i.owner,
+        botId: i.botId,
+        role: i.role,
+        roleLabel: labels.get(i.role) ?? i.role,
+        trust: i.trust,
+        note: i.note,
+        createdBy: i.createdBy,
+        createdAt: i.createdAt,
+        expiresAt: i.expiresAt,
+        usedAt: i.usedAt,
+        usedBotId: i.usedBotId,
+        revokedAt: i.revokedAt,
+        revokedBy: i.revokedBy
+      }))
+    }
+    if (is('GET', 'invites')) return { invites: await inviteView(await d.invites.list()) }
+    if (is('POST', 'invites')) {
+      const b = await body()
+      const { invite, code } = await d.invites.create(admin, { owner: b.owner, ownerName: b.ownerName, botId: b.botId, role: b.role, ...(b.trust !== undefined ? { trust: b.trust } : {}), ttlHours: b.ttlHours, note: b.note }, ctx)
+      const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() || 'http'
+      const base = (d.publicUrl ?? `${proto}://${req.headers.host ?? 'localhost'}`).replace(/\/+$/, '')
+      return new Created({ id: invite.id, link: `${base}/join/${code}`, code, expiresAt: invite.expiresAt })
+    }
+    if (is('DELETE', 'invites', '*')) {
+      await d.invites.revoke(seg[1]!, admin, ctx)
+      return { ok: true }
+    }
+
     if (is('GET', 'artifacts')) {
       const filter = { ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}), ...(q.get('type') ? { type: q.get('type') as ArtifactType } : {}), ...(q.get('status') ? { status: q.get('status') as never } : {}) }
       const owners = await ownersMap()
@@ -921,7 +970,9 @@ export function createAdminHandler(d: AdminDeps) {
         send(res, 401, { error: 'unauthorized', message: '管理员令牌不对，或者已经被吊销' })
         return true
       }
-      send(res, 200, await route(req.method ?? 'GET', p.slice('/admin/v1'.length), url.searchParams, req, admin.name))
+      const out = await route(req.method ?? 'GET', p.slice('/admin/v1'.length), url.searchParams, req, admin.name)
+      if (out instanceof Created) send(res, 201, out.body)
+      else send(res, 200, out)
     } catch (error) {
       if (error instanceof ApiFail) send(res, error.status, { error: error.code, message: error.message })
       else if (error instanceof CollabError) {

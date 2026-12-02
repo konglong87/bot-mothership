@@ -1,4 +1,4 @@
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -265,6 +265,37 @@ export interface PeopleRepo {
   rename(id: string, displayName: string, at: string): Promise<void>
 }
 
+/** 邀请码（一次性）：库里只有 code 的 sha256，明文只在创建时给管理员一次。 */
+export interface InviteRow {
+  id: string
+  codeHash: string
+  owner: string
+  /** 创建时填的主人显示名（可不填）；兑换时建人 / 改名用。 */
+  ownerName: string | null
+  botId: string
+  role: string
+  trust: Trust
+  note: string | null
+  createdBy: string
+  createdAt: string
+  expiresAt: string
+  usedAt: string | null
+  usedBotId: string | null
+  revokedAt: string | null
+  revokedBy: string | null
+}
+export interface InviteRepo {
+  insert(row: InviteRow): Promise<void>
+  get(id: string): Promise<InviteRow | undefined>
+  getByCodeHash(hash: string): Promise<InviteRow | undefined>
+  /** 从新到旧。 */
+  list(limit: number): Promise<InviteRow[]>
+  /** 还没用、没作废才标成已使用；返回是不是这一次标上的（并发兑换靠它再保一道）。 */
+  markUsed(id: string, botId: string, at: string): Promise<boolean>
+  /** 还没用、没作废才作废；返回是不是这一次作废的。 */
+  revoke(id: string, by: string, at: string): Promise<boolean>
+}
+
 export interface Tx {
   admin: AdminRepo,
   bots: BotRepo
@@ -280,6 +311,7 @@ export interface Tx {
   settings: SettingsRepo
   systemSettings: SystemSettingsRepo
   people: PeopleRepo
+  invites: InviteRepo
 }
 
 export interface MothershipStore extends Tx {

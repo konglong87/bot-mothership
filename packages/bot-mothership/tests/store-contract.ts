@@ -284,6 +284,29 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
+      '邀请码（invites）：插入、按 id / 哈希查、从新到旧列出；markUsed 和 revoke 只有第一次成功；哈希重复报冲突',
+      withStore(async s => {
+        const inv = (over: Record<string, unknown> = {}) => ({ id: 'INV-1', codeHash: 'h1', owner: 'lilei', ownerName: null, botId: 'li-bot', role: 'dev', trust: 'local' as const, note: null, createdBy: 'boss', createdAt: at(0), expiresAt: at(3_600_000), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null, ...over })
+        await s.invites.insert(inv())
+        await s.invites.insert(inv({ id: 'INV-2', codeHash: 'h2', createdAt: at(10), ownerName: '李雷', note: '备注' }))
+        await expect(s.invites.insert(inv({ id: 'INV-3', codeHash: 'h1' }))).rejects.toBeInstanceOf(StoreConflictError)
+        expect(await s.invites.get('INV-2')).toMatchObject({ ownerName: '李雷', note: '备注', usedAt: null })
+        expect((await s.invites.getByCodeHash('h1'))?.id).toBe('INV-1')
+        expect(await s.invites.getByCodeHash('nope')).toBeUndefined()
+        expect((await s.invites.list(10)).map(i => i.id)).toEqual(['INV-2', 'INV-1'])
+        expect((await s.invites.list(1)).map(i => i.id)).toEqual(['INV-2'])
+        expect(await s.invites.markUsed('INV-1', 'li-bot', at(20))).toBe(true)
+        expect(await s.invites.markUsed('INV-1', 'other', at(21))).toBe(false)
+        expect(await s.invites.get('INV-1')).toMatchObject({ usedAt: at(20), usedBotId: 'li-bot' })
+        expect(await s.invites.revoke('INV-1', 'boss', at(22))).toBe(false) // 已经用了
+        expect(await s.invites.revoke('INV-2', 'boss', at(22))).toBe(true)
+        expect(await s.invites.revoke('INV-2', 'boss', at(23))).toBe(false)
+        expect(await s.invites.markUsed('INV-2', 'x', at(24))).toBe(false) // 已经作废
+        expect(await s.invites.get('INV-2')).toMatchObject({ revokedAt: at(22), revokedBy: 'boss', usedAt: null })
+      })
+    )
+
+    it(
       '人（people）：插入、读取、列出、改显示名；编号重复报冲突',
       withStore(async s => {
         expect(await s.people.get('lilei')).toBeUndefined()

@@ -12,10 +12,12 @@ import { AdminTokens } from './admin-auth.ts'
 import { ServiceTokens } from './service-auth.ts'
 import { MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
+import { Invites } from './invites.ts'
 import { Mailbox } from './mailbox.ts'
 import { TRUST_LEVELS } from './model.ts'
 import type { BotRole, Trust } from './model.ts'
 import { loadMothershipSettings } from './mothership-settings.ts'
+import { People, personLabel } from './people.ts'
 import { Registry } from './registry.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import { startMothership } from './server.ts'
@@ -35,6 +37,10 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
   device approve <短码> --bot <id> --owner <人> [--owner-name <主人的显示名>] [--role <角色清单里的 key>] [--trust local]
                                                         批准：新 bot 当场注册；已有 bot 换发令牌（旧令牌立即作废，主人 / 角色 / 信任等级要和现有的一致）。令牌不在这里显示，设备下一次轮询时领走
   device deny <短码>                                    拒绝
+  invite create --owner <主人编号> --role <角色> [--owner-name <显示名>] [--bot <bot 编号，默认 <主人>-bot>] [--trust local] [--ttl-hours 72] [--note <备注>] [--url <母舰地址>]
+                                                        给同事生成一个一次性邀请链接 <母舰地址>/join/<code>（默认 72 小时有效，最长 720）；链接只打印这一次，库里只存哈希
+  invite list                                           看邀请（待使用 / 已使用 / 已过期 / 已作废）
+  invite revoke <邀请 id>                               作废一个还没用的邀请
   memory proposals [--status pending|applied|rejected|all]
                                                         看团队记忆提议（默认待审批的）
   memory approve <提议 id> | memory reject <提议 id> [--reason <理由>]
@@ -73,6 +79,9 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
       id: { type: 'string' },
       owner: { type: 'string' },
       'owner-name': { type: 'string' },
+      note: { type: 'string' },
+      url: { type: 'string' },
+      'ttl-hours': { type: 'string' },
       role: { type: 'string' },
       trust: { type: 'string' },
       'ttl-days': { type: 'string' },
@@ -109,7 +118,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
 
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
-      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, ...(settings.publicUrl ? { publicUrl: settings.publicUrl } : {}), limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
       out(`母舰已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()
@@ -153,6 +162,36 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           out(token)
         }
         return 0
+      }
+      if (cmd === 'invite') {
+        const people = new People(store, audit, () => new Date())
+        const invites = new Invites(store, registry, audit, () => new Date())
+        const label = async (owner: string, fallback: string | null) => personLabel(owner, (await people.names()).get(owner) ?? fallback ?? undefined)
+        if (sub === 'create') {
+          const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
+          const { invite, code } = await invites.create(
+            by,
+            { owner: need(values.owner, '--owner'), ...(values['owner-name'] !== undefined ? { ownerName: values['owner-name'] } : {}), ...(values.bot !== undefined ? { botId: values.bot } : {}), role: need(values.role, '--role'), ...(values.trust !== undefined ? { trust: values.trust } : {}), ...(values['ttl-hours'] !== undefined ? { ttlHours: Number(values['ttl-hours']) } : {}), ...(values.note !== undefined ? { note: values.note } : {}) },
+            ctx
+          )
+          const base = (values.url ?? settings.publicUrl ?? 'http://127.0.0.1:18700').replace(/\/+$/, '')
+          out(`已生成邀请 ${invite.id}（给 ${invite.owner}，bot ${invite.botId}，角色 ${invite.role}，${invite.trust}），${invite.expiresAt} 前有效，只能用一次`)
+          out(`链接（只显示这一次，关掉就看不到了）：${base}/join/${code}`)
+          return 0
+        }
+        if (sub === 'list') {
+          const list = await invites.list()
+          const names = { pending: '待使用', used: '已使用', expired: '已过期', revoked: '已作废' } as const
+          for (const i of list) out([i.id, names[i.status], await label(i.owner, i.ownerName), `bot=${i.botId}`, `角色=${i.role}`, `创建=${i.createdAt}`, `到期=${i.expiresAt}`, ...(i.usedAt ? [`使用=${i.usedAt}（${i.usedBotId}）`] : []), ...(i.revokedAt ? [`作废=${i.revokedAt}（${i.revokedBy}）`] : [])].join('  '))
+          if (list.length === 0) out('（没有邀请）')
+          return 0
+        }
+        if (sub === 'revoke') {
+          await invites.revoke(need(rest[0], '<邀请 id>'), by, ctx)
+          out(`已作废 ${rest[0]}`)
+          return 0
+        }
+        throw new CollabError('USAGE', 'invite create|list|revoke')
       }
       if (cmd === 'device') {
         registry.baseNewBotDirectory = loadMothershipSettings(values.config ? { configPath: values.config } : {}).newBotDirectory // 批准设备码也是注册新 bot
