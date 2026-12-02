@@ -110,7 +110,10 @@ export function provisionApiToken(o) {
 function apiEnabled(dsHome) {
     return readJson(join(dsHome, 'api-config.json'))?.enabled === true;
 }
-/** 断开：只删我们自己建的那个令牌（按记下的 keyId）。返回删没删。 */
+/**
+ * 断开：只删我们自己建的那个令牌（按记下的 keyId）；本机 API 是我们打开的（建令牌时记下「原来是关的」）就关回去，
+ * 原来就开着的不动（也不动端口等别的设置）。返回有没有删到令牌。
+ */
 export function removeProvisionedToken(o) {
     const p = o.store.loadProvisioned();
     if (!p)
@@ -123,6 +126,14 @@ export function removeProvisionedToken(o) {
     if (rest.length !== list.length) {
         writeAtomic(path, `${JSON.stringify(rest, null, 2)}\n`);
         o.log({ ev: 'apitoken.removed' });
+    }
+    if (p.apiWasEnabled === false) {
+        const cfgPath = join(o.dsHome, 'api-config.json');
+        const cfg = readJson(cfgPath);
+        if (cfg && cfg.enabled === true) {
+            writeAtomic(cfgPath, `${JSON.stringify({ ...cfg, enabled: false }, null, 2)}\n`);
+            o.log({ ev: 'apitoken.api-disabled', why: '本机 API 是插件打开的，断开时关回原样' });
+        }
     }
     o.store.clearProvisioned();
     return rest.length !== list.length;
