@@ -17,8 +17,8 @@
         "zh": "母舰连接器"
       },
       "description": {
-        "en": "Connects your own DS Bot to the team's mothership: wake-ups for questions and handoffs, notices in the chat, shared team memory and a backup of the bot's own memory.",
-        "zh": "让你自己的 DS Bot 接入团队的母舰：问询和交接唤醒 bot、通知放进对话、共享团队记忆、备份 bot 自己的记忆。"
+        "en": "Connects your own DS Bot to the team's mothership: paste an invite link into \"Connect to Mothership\" in the sidebar. Then questions and handoffs wake the bot, notices appear in the chat, team memory is shared and the bot's own memory is backed up.",
+        "zh": "让你自己的 DS Bot 接入团队的母舰：在侧栏「接入母舰」里粘贴邀请链接就能接入。接入后问询和交接唤醒 bot、通知放进对话、共享团队记忆、备份 bot 自己的记忆。"
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9Ik1vdGhlcnNoaXAgY29ubmVjdG9yIj4KICA8Y2lyY2xlIGN4PSIzMiIgY3k9IjMyIiByPSIzMCIgZmlsbD0iIzFmMjkzNyIvPgogIDxlbGxpcHNlIGN4PSIzMiIgY3k9IjMwIiByeD0iMjAiIHJ5PSI3IiBmaWxsPSIjZTVlN2ViIi8+CiAgPHBhdGggZD0iTTIyIDMwYzAtNyA0LTEyIDEwLTEyczEwIDUgMTAgMTJ6IiBmaWxsPSIjNjBhNWZhIi8+CiAgPGcgc3Ryb2tlPSIjZTVlN2ViIiBzdHJva2Utd2lkdGg9IjIuNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48cGF0aCBkPSJNMTggNDRsLTUgOE0zMiA0NnY4TTQ2IDQ0bDUgOCIvPjwvZz4KICA8ZyBmaWxsPSIjZmJiZjI0Ij48Y2lyY2xlIGN4PSIxMyIgY3k9IjUzIiByPSIyLjQiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjU1IiByPSIyLjQiLz48Y2lyY2xlIGN4PSI1MSIgY3k9IjUzIiByPSIyLjQiLz48L2c+Cjwvc3ZnPgo=",
       "author": "konglong87",
@@ -38,6 +38,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1796202201,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "08d7e5ecf91bad4ffec910cbed57ed2f670cc9b4",
+            "path": "packages/dsh-plugin-mothership"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
         {
           "version": "0.2.5",
           "publishTimestamp": 1796194186,
@@ -159,6 +172,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.3.0",
+          "publishTimestamp": 1796202201,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "08d7e5ecf91bad4ffec910cbed57ed2f670cc9b4",
+            "path": "packages/dsh-plugin-mothership-admin"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
         {
           "version": "0.2.5",
           "publishTimestamp": 1796194186,
