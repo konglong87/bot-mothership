@@ -28,6 +28,14 @@ def invite_link(page):
     invite_form(page)
     page.get_by_role('button', name='生成邀请').click()
     page.wait_for_selector('text=邀请已生成', timeout=8000)
+def group_form(page):
+    page.get_by_role('button', name='邀请同事…').click()
+    page.wait_for_selector('.overlay .dialog')
+    page.select_option('.overlay .dialog select[name=kind]', 'group')
+    page.select_option('.overlay .dialog select[name=role]', index=3)
+    page.select_option('.overlay .dialog select[name=requireApproval]', 'yes')
+def pending_apply(page): page.evaluate("document.querySelector('.apply-card').scrollIntoView({block: 'start'}); window.scrollBy(0, -90)")  # 拉到第一张加入申请卡片
+def invites_list(page): page.evaluate("document.querySelector('.invites-panel').scrollIntoView({block: 'center'})")
 SEAT_SHOTS = [
     ('admin-seats-flat',    'bots',                seats_flat),
     ('admin-seats-grouped', 'bots',                seats_group),
@@ -41,9 +49,12 @@ SHOTS = [
     ('admin-bot-detail',    'bot/li-dev',          None),
     ('admin-invite-form',   'bots',                invite_form),
     ('admin-invite-link',   'bots',                invite_link),
+    ('admin-pending-apply', 'pending',             pending_apply),
+    ('admin-invite-group',  'bots',                group_form),
+    ('admin-invites-list',  'bots',                invites_list),
 ]
 
-server = subprocess.Popen(['node', str(ROOT / 'packages/bot-mothership/admin-ui/dev/fake-admin.mjs'), '--seats', '--port', str(PORT), '--token', TOKEN],
+server = subprocess.Popen(['node', str(ROOT / 'packages/bot-mothership/admin-ui/dev/fake-admin.mjs'), '--seats', '--applications', '--port', str(PORT), '--token', TOKEN],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 try:
     for _ in range(40):
@@ -73,7 +84,7 @@ try:
                         prep(page); page.wait_for_timeout(500)
                     page.screenshot(path=str(OUT / f'{name}{suffix}.png'))
                     print('✓', f'{name}{suffix}.png')
-                    page.evaluate("document.querySelectorAll('.overlay').forEach(e => e.remove())")  # 关掉拍下来的弹窗，免得挡住下一张
+                    page.evaluate("document.querySelectorAll('.overlay').forEach(e => e.remove()); document.querySelectorAll('.toasts').forEach(e => e.replaceChildren())")  # 关掉拍下来的弹窗，免得挡住下一张
                 ctx.close()
 
         for pid, name in (('lilei', '李雷'), ('zhangsan', '张三'), ('wangwu', '王五'), ('acme', 'ACME 合作方')):  # 演示用的主人显示名：页面上显示「显示名（编号）」

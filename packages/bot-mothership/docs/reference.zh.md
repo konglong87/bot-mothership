@@ -70,7 +70,7 @@
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|
-| `POST /v1/device/start` | 无 | 发起设备码登录 |
+| `POST /v1/device/start` | 无 | 发起设备码登录；带 `mode: "apply"` 和 `applicant` = 申请加入（管理员在后台审核，24 小时期限） |
 | `POST /v1/device/token` | 无 | 轮询、领令牌（只给一次） |
 | `POST /v1/token/refresh` | Bearer（当前令牌） | 换新令牌，旧令牌再认 5 分钟 |
 | `GET /v1/directory?role=&owner=&q=` · MCP 工具 `bot_directory` | Bearer | 名录 |
@@ -79,6 +79,8 @@
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
 | 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带文件引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是内容副本的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的文件不出现），不含正文。重连补推的门铃一样带。周知不带 |
+| `GET /v1/public/info` | 无 | 公开信息：`{ name, roles: [{ key, label }], applyEnabled, version }`，只有这四项，没有 bot 和人 |
+| `POST /v1/invites/redeem` | 无 | 兑换邀请：200 令牌；多人邀请带 `personName`；要审核的返回 202 `{ deviceCode, interval, expiresIn }`，插件按设备码轮询 |
 | `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
 | 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
 
@@ -93,10 +95,10 @@
 管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei [--owner-name 李雷] [--role frontend] [--trust local]
 插件  POST /v1/device/token { deviceCode }（每 interval 秒一次）
       ← 428 { error: "authorization_pending" }   还没批准
-      ← 403 { error: "access_denied" }           被拒绝
+      ← 403 { error: "access_denied", reason? }  被拒绝（管理员写了理由就带 reason）
       ← 410 { error: "expired_token" }           过期 / 不存在（对设备来说是一回事：重新发起）
       ← 410 { error: "already_delivered" }       令牌已经领走过，不会给第二次
-      ← 200 { token, botId, owner, role, trust, expiresAt }   令牌只在这一次响应里出现
+      ← 200 { token, botId, owner, ownerName, role, trust, expiresAt }   令牌只在这一次响应里出现
 ```
 
 - **批准时 bot 当场注册**，规则和命令行 `register` 一样：必须有主人、`review` 只能 `hosted`、id 不能复用（吊销过的也不能）。已有的 active bot 再登录 = **换发令牌**：旧令牌（包括宽限期里的）立即作废；`--owner / --role / --trust` 必须和现有的一致，设备码只换令牌、不改身份。`trust` 由管理员定，不是设备声明的。
@@ -214,3 +216,15 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 ### 邀请码（一次性链接）
 
 除了「设备码登录 + 管理员逐个批准」，管理员还可以给同事发一个一次性邀请链接 `<母舰地址>/join/<code>`（`code` = `msi_` + 32 个 base64url 字符，库里只存 sha256，默认 72 小时有效、最长 720 小时，用一次就作废）。同事把链接粘进自己的 DS Bot，插件调 `POST /v1/invites/redeem { code, name?, description?, avatar? }`（不用令牌）直接拿到令牌，返回体和设备码领令牌成功时完全一样。兑换、注册、标记已使用在同一个事务里；注册走和设备码批准同一条路（人自动建、新 bot 默认名录可见范围、审计）；bot 编号已存在且主人相同 = 换电脑，换发令牌、旧令牌作废。错误：404 无效、410 已使用 / 过期 / 作废、409 bot 编号被占用、429 太频繁（按来源 IP 限速）。`GET /join/<code>` 只给人看一句说明，不透露邀请是否有效。管理员在后台名录页「邀请同事…」生成（链接只显示一次），或命令行 `invite create|list|revoke`；接口细节见 `admin-ui/API.md`。邀请链接里的地址按请求的 Host 推出来，放在反向代理后面时配置 `mothership.publicUrl`。
+
+
+### 申请加入和多人邀请（第 26 轮）
+
+团队都是技术小白，加入母舰越简单越好。除了命令行设备码登录和一个人用的邀请链接，还有两条路：
+
+- **申请加入**：同事在插件里填名字，插件调 `POST /v1/device/start { mode: "apply", applicant: { personName, machine? }, … }`（期限 24 小时，`mothership.applyTtlHours`），然后和设备码登录一样轮询 `POST /v1/device/token`（428 等待 / 403 拒绝，带理由 / 410 过期 / 200 令牌）。管理员在后台「待批准」看到申请人、电脑名、想要的角色、来源和时间，点「批准」：主人编号自动取（英文名转小写连字符，中文名给短编号 `m-3f9k`），显示名 = 申请人的名字，bot 编号 = `<编号>-bot`，角色用申请里带的（没带用默认角色），都能改；拒绝可以写理由，插件能看到。新申请会通知管理员收件箱。保护：同时等着审核的最多 50 个（`mothership.applyMaxPending`，超过 429 `apply_full`）、按来源地址限速、`mothership.applyEnabled: false` 可以关掉（403 `apply_disabled`）。
+- **多人邀请**：邀请加 `maxUses`（2～100）和 `requireApproval`；兑换时要带 `personName`，编号自动生成；不用审核返回 200 令牌，要审核返回 202 + 设备码，管理员在「待批准」里批准（标明来自哪个邀请）。名额占满为止，并发兑换也不会超；拒绝会还名额。
+- **公开信息**：`GET /v1/public/info`（不用令牌）只返回 `{ name, roles, applyEnabled, version }`。
+- **/join 页**是三步图文（装 DeepSeek Harness → 在 App 的插件页面装母舰插件 → 打开「接入母舰」粘贴链接并重启 App），仍然不透露邀请是否有效；配置 `mothership.pluginPackagePath` 才有「下载插件」按钮；`mothership.publicUrl` 固定邀请链接和页面里的地址。
+
+每种状态的 HTTP 码和响应体、后台接口的新字段、配置项见 `admin-ui/API.md` 最后一节。

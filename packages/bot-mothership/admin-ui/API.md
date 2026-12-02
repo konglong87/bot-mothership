@@ -246,10 +246,11 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `avatar`（https 链接或 ≤64 KB 的 `data:image/…`）和 `role`（成员想要的角色，清单里的 key，可能是 `null`）是插件在 `POST /v1/device/start` 的 `profile` 里带来的。
 - `wantBotExists`：想要的 id 已经有 active bot —— 批准 = 换发令牌，旧令牌立即作废（页面要提醒）。
 - 过期的 `pending` 显示为 `expired`。
+- 第 26 轮多了 `mode`（`cli` / `apply`）、`applicantName`、`machine`、`inviteId`、`inviteNote`、`denyReason`、`suggested`、`defaultRole`（加入申请用，见本文最后的「申请加入、多人邀请、公开信息」）；老字段都在。
 
 `POST /admin/v1/devices/:userCode/approve`，请求 `{ "botId", "owner", "ownerName"?, "role"?, "trust" }`（`ownerName` = 主人的显示名，**可不填**：1～32 个字、去掉首尾空格；这个人还不存在就用它建人（不填 = 和编号一样），已经存在又给了不同的名字 = 改名，写审计 `admin.person.renamed`（`via: "device-approve"`），空白当作没给；太长 400；`trust` 默认 `local`；**`role` 可以不填**：用申请里带来的角色，管理员填了 = 改角色；两边都没有 → 400；已有 bot 换令牌时沿用它现在的角色）→ `{ "ok": true, "botId": "wang-dev", "replaced": false }`。规则和命令行 `device approve` 一样（必须有主人、`review` 只能 `hosted`、id 不能复用等），违反 → 400 `bad_request` + 说明。
 
-`POST /admin/v1/devices/:userCode/deny`，请求可带 `{ "reason" }` → `{ "ok": true }`。
+`POST /admin/v1/devices/:userCode/deny`，请求可带 `{ "reason" }`（可不填，≤200 字）→ `{ "ok": true }`。理由存进申请，插件轮询时在 403 的 `reason` 里能看到。
 
 ## 待批准：团队记忆提议
 
@@ -575,3 +576,110 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 名录页右上「邀请同事…」：填主人编号、显示名、角色、有效期（1 / 3 / 7 / 30 天）、bot 编号（可不填）、信任等级、备注；生成后弹窗显示链接（**只这一次**，关掉就看不到了），带「复制链接」和一段能直接贴进聊天工具的话：「邀请你的 DS Bot 接入母舰：<链接>（<N> 小时内有效，只能用一次）」（带「复制这段话」）。名录页下面是邀请列表（状态、使用的 bot 和时间，还没用的可以「作废…」）。
 
 (English) An admin creates a one-time join link (`<address>/join/<code>`, code = `msi_` + 32 base64url characters, only its sha256 is stored, 72 h default / 720 h max); the member pastes it into their DS Bot, which redeems it itself — no per-bot approval. Admin API: `POST /admin/v1/invites` (201 with the code shown once), `GET /admin/v1/invites`, `DELETE /admin/v1/invites/:id`; CLI `invite create|list|revoke`. Plugin API (no token): `POST /v1/invites/redeem { code, name?, description?, avatar? }` returns exactly what a successful device-code token poll returns; errors 404 invalid, 410 used / expired / revoked, 409 bot id taken, 429 rate limited (per source IP). Redeem + register + mark-used happen in one transaction, so concurrent redeems succeed only once; an existing bot id with the same owner counts as "new computer" (token rotated). `GET /join/<code>` is a static human-facing page that never reveals whether a code is valid.
+
+
+## 申请加入、多人邀请、公开信息（第 26 轮）
+
+团队都是技术小白，所以加入母舰有三条路，越简单越好：**① 同事自己在插件里「申请加入」，管理员在后台点一下「批准」**；**② 管理员发一个邀请链接（一个人用，或一群人用），同事粘贴就接入**；**③ 老的命令行设备码登录**（照旧）。①和②里「要管理员批准」的那种，插件都用同一套轮询。迁移 v14（设备请求加了 `mode` / 申请人 / 电脑名 / 来自哪个群邀请 / 拒绝理由；邀请加了 `max_uses` / `use_count` / `require_approval`；新表 `invite_uses`）。所有改动都是加字段、加接口，没有改动或删除已有的字段。
+
+### 公开信息（不用令牌）
+
+`GET /v1/public/info` → 200
+
+```json
+{ "name": "母舰", "roles": [{ "key": "frontend", "label": "前端" }], "applyEnabled": true, "version": "0.4.0" }
+```
+
+插件在「接入母舰」页先问这个：这个母舰叫什么（`mothership.branding.name`，没配就是「母舰」）、有哪些角色（`key` 和 `label`，申请时 `profile.role` 填 `key`）、开不开放申请（`mothership.applyEnabled`，默认 `true`）、母舰的版本。**只有这四项**：没有 bot、没有人、没有主人、没有邀请。`Cache-Control: no-store`；非 GET → 405。
+
+### 申请加入（不用邀请）
+
+```
+插件  POST /v1/device/start
+      { "mode": "apply",
+        "applicant": { "personName": "张三", "machine": "张三的 MacBook" },      // personName 必填，1～32 个字；machine 可不填，≤60 字
+        "client": { "name": "dsh-mothership-plugin", "version": "0.4.0" }, "localBotId": "local-1",
+        "wantBotId"?: "…",                                                       // 一般不填：编号由管理员批准时定
+        "profile": { "displayName"?: "张三的助手", "avatar"?, "description"?, "role"?: "frontend" } }
+      ← 200 { "deviceCode", "userCode", "expiresIn": 86400, "interval": 3 }
+管理员 在后台「待批准」点「批准」（或命令行 device approve <短码> …）；
+插件  POST /v1/device/token { "deviceCode" }（每 interval 秒一次，和设备码登录完全一样）
+```
+
+- **期限**：`expiresIn` 默认 **86400（24 小时）**，管理员不一定马上看到（配置 `mothership.applyTtlHours`，1～720）；命令行设备码还是 600 秒。批准晚了至少留 2 分钟让插件来领令牌。
+- 没给 `profile.displayName` 就用「<名字> 的 DS Bot」。`mode` 不给 = `cli`（老的设备码登录，什么都没变）。
+- **新申请通知管理员收件箱**（`mothership.adminInbox`，默认 `admin`；后台「收件箱」里能看到）：「新的加入申请：<名字>（电脑：…），想当「<角色>」。请到后台「待批准」页批准或拒绝（短码 …）」。审计 `device.start`（`mode: "apply"`、`applicant`、`machine`）。
+
+**轮询的每种状态（`POST /v1/device/token`，设备码登录和申请加入完全一样）：**
+
+| 状态 | HTTP | 响应体 | 插件该做什么 |
+|---|---|---|---|
+| 还在等 | **428** | `{ "error": "authorization_pending", "message": "…" }` | 按 `interval` 继续轮询 |
+| 管理员拒绝了 | **403** | `{ "error": "access_denied", "message": "管理员拒绝了这次申请：<理由>", "reason": "<理由>" }`（管理员没写理由就**没有 `reason` 字段**，`message` 是「管理员拒绝了这次登录」） | 停止轮询，把理由显示给申请人；可以重新申请 |
+| 过期（或不存在） | **410** | `{ "error": "expired_token", "message": "…" }` | 停止轮询，提示重新申请 |
+| 令牌已经领走过 | **410** | `{ "error": "already_delivered", "message": "…" }` | 不会再给第二次；要重新接入就重新申请 |
+| 批准了（只此一次） | **200** | `{ "token": "mst_…", "botId", "owner", "ownerName", "role", "trust", "expiresAt": null }` | 存下令牌，接入完成。**和设备码登录、邀请兑换成功时的响应体完全一样** |
+
+另有：429 `rate_limited`（轮询太快，或同一来源猜了太多错误的设备码）。响应都带 `Cache-Control: no-store`。
+
+**发起申请的错误：**
+
+| HTTP | `error` | 什么时候 |
+|---|---|---|
+| 400 | `bad_request` | 缺 `applicant.personName`、名字空 / 超过 32 字 / 有控制字符、电脑名超过 60 字、`profile.role` 不在角色清单里 |
+| 403 | `apply_disabled` | 配置 `mothership.applyEnabled: false`（只能靠邀请链接加入） |
+| 429 | `apply_full` | 同时等着审核的申请已经有 `mothership.applyMaxPending` 个（默认 **50**）；处理掉几个就又能申请 |
+| 429 | `rate_limited` | 同一个来源地址：每分钟最多 10 次发起（和设备码登录共用）、每小时最多 **10** 次申请；同时挂着的请求总数上限 100 |
+
+### 后台审核（管理接口）
+
+`GET /admin/v1/devices` 的每一项多了这些字段（老字段都在，命令行设备码登录的请求 `mode` 是 `"cli"`、其余都是 `null`）：
+
+```json
+{ "mode": "apply", "applicantName": "赵六", "machine": "赵六的 MacBook", "inviteId": null, "inviteNote": null, "denyReason": null,
+  "suggested": { "owner": "m-3f9k", "ownerName": "赵六", "botId": "m-3f9k-bot", "role": "frontend", "sameNameOwners": [] },
+  "defaultRole": "frontend" }
+```
+
+- `suggested`：**批准时的预填**，只有「待批准的加入申请」才有（其他是 `null`）。`owner`：名字全是英文 → 小写加连字符（`Zhang San` → `zhang-san`，撞了加 `-2`、`-3`）；有汉字 → 短编号 `m-xxxx`（4 位 0-9a-z，由请求编号算出，同一个请求每次看到的一样，不撞已有的人）；`ownerName` = 申请人的名字；`botId` = `<owner>-bot`（撞了加 `-2`；来自一次性邀请的用邀请里定的编号）；`role` = 申请里带的角色（没带是 `null`）；`sameNameOwners` = 已经有的、显示名相同的人的编号（可能是同一位同事换电脑，页面会提醒管理员）。
+- `defaultRole`：没选角色时的默认角色（清单里第一个不是审核的）。
+- `inviteId` / `inviteNote`：这条申请来自哪个多人邀请（要审核的邀请兑换）；直接申请的是 `null`。
+- `denyReason`：管理员拒绝时写的理由。
+- 批准 = `POST /admin/v1/devices/:userCode/approve`（和上面一样）；页面上的「批准」就是把 `suggested` 原样填进去。
+- 拒绝 = `POST /admin/v1/devices/:userCode/deny`，请求 `{ "reason"? }`（可不填，≤200 字、不能有控制字符，否则 400）。理由存下来，插件轮询时能看到；来自多人邀请的拒绝，**名额还回去**（`useCount` 减一）。审计 `device.deny`（带 `invite`）。命令行：`device deny <短码> --reason <理由>`；`device list` 也显示申请人。
+
+### 多人邀请
+
+在原来的邀请（上面「邀请码」一节）上多两个字段：
+
+- `POST /admin/v1/invites` 请求多 `"maxUses"?`（1～100 的整数，默认 **1** = 原来的一次性邀请）和 `"requireApproval"?`（布尔，默认 `false`）。**`maxUses` > 1 就是多人邀请**：不用填 `owner` / `ownerName` / `botId`（填了 400：每个人兑换时自己填名字，编号自动生成）；`role`、`trust`、`ttlHours`、`note` 照旧。`maxUses` 不合法（0、101、小数、字符串）、`requireApproval` 不是布尔 → 400。返回 201 `{ id, link, code, expiresAt }`，和原来一样。
+- `GET /admin/v1/invites` 每一项多了：`maxUses`、`useCount`（已经占用的名额）、`requireApproval`、`uses`（每次使用：`{ "personName", "botId", "usedAt", "pending" }`，`pending: true` = 要审核的，还没批准，`botId` 是 `null`）。**多人邀请的 `owner` / `ownerName` / `botId` 是 `null`**（一次性邀请照旧）。`status`：名额用满 = `used`（`usedAt` 是最近一次使用的时间）；没用满之前一直是 `pending`（过期、作废照旧）。作废（`DELETE`）只对没用满的有效：已经用掉的名额不受影响，接入的 bot 还在（可以照常吊销）。审计 `admin.invite.created` 多带 `maxUses` / `requireApproval`。
+- 命令行：`invite create --max-uses <2～100> --role <角色> [--require-approval] …`（不用 `--owner`）；一次性邀请也可以加 `--require-approval`。
+
+**插件兑换 `POST /v1/invites/redeem`** 请求多两个可选字段 `personName`（1～32 个字）和 `machine`（≤60 字）：
+
+- **多人邀请必须带 `personName`**，没带 → **400** `person_name_required`（失败不占名额）。主人编号、bot 编号按名字自动生成（规则同上面的 `suggested`，不撞已有的）；同一个名字用两次 = 两个人（编号加 `-2`），管理员可以吊销多的那个。一次性邀请不要求 `personName`（主人是邀请里定的）。
+- **不用审核**（`requireApproval: false`）→ **200**，响应体和原来完全一样：`{ token, botId, owner, ownerName, role, trust, expiresAt }`。
+- **要审核**（`requireApproval: true`）→ **202** `{ "deviceCode", "interval", "expiresIn": 86400 }`（没有令牌）：占一个名额，同时建一条加入申请（带「来自哪个邀请」，通知管理员收件箱，管理员在「待批准」里批准）；插件拿 `deviceCode` 按上面的表轮询。拒绝会还名额。
+- 名额用满 → **410** `invite_used`（和并发无关：占名额、注册在同一个事务里，同时兑换最多只有名额数个成功）；其余错误码同原来：404 `invalid_invite`、410 `invite_expired` / `invite_revoked`、409 `bot_id_taken`（一次性邀请）、429 `rate_limited`（按来源 IP，每分钟 10 次，失败的也算）、429 `apply_full`（要审核的邀请，等审核的申请太多；名额不占）。
+- 审计 `invite.used`（群邀请带 `group: true`；要审核的带 `pending: true`、`request`）。
+
+### /join 页：三步图文说明
+
+`GET /join/<code>`（不用令牌）还是**不透露邀请是否有效、属于谁**：不管 code 对不对、用没用过、是不是多人邀请，页面内容一样；页面上多出来的只有「这个链接」（访问者自己打开的路径，只有路径格式对 —— `msi_` + 32 个字符 —— 才显示，已转义）。内容是三步图文：**① 先装好 DeepSeek Harness → ② 在 App 的「插件」页面安装「母舰」插件 → ③ 打开「接入母舰」页面，粘贴链接，重启 App**；有「复制这个链接」按钮。`Cache-Control: no-store`、不让搜索引擎收录、不带来源；内容安全策略只放行自己的图和脚本（`img-src 'self'; script-src 'self'`）。
+
+- 图片和脚本随包发布（`admin-ui/public/join/`：`step1.svg`、`step2.svg`、`step3.svg`、`join.js`），由 `GET /join/assets/<文件名>` 提供，**只认这四个文件名**（其他、路径穿越都是 404）。
+- **下载插件**：配置 `mothership.pluginPackagePath`（本地插件包 `.tgz` 的路径）并且文件存在，页面就多一个「下载插件」按钮，`GET /join/plugin.tgz`（不用令牌）下载（`Content-Type: application/gzip`、`attachment`、带 `Content-Length`，支持 HEAD）；没配置或文件不在了 → 没有按钮，`/join/plugin.tgz` 是 404。
+- **固定地址**：配置了 `mothership.publicUrl`，后台生成的邀请链接和 `/join` 页里的「这个链接」都用它；没配就按请求的 `Host` 和 `X-Forwarded-Proto` 推出来。放在反向代理后面、用域名访问时要配（同时把域名加进 `mothership.extraHosts`）。
+
+### 配置（`mothership` 键下）
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `applyEnabled` | `true` | 开放申请加入；`false` → 新申请 403 `apply_disabled` |
+| `applyTtlHours` | `24` | 申请的期限（1～720 小时） |
+| `applyMaxPending` | `50` | 同时等着审核的申请上限（超过 429 `apply_full`） |
+| `pluginPackagePath` | 不填 | /join 页「下载插件」要给的本地 `.tgz` 路径 |
+| `publicUrl` | 不填 | 对外的母舰地址 |
+
+(English) Round 26 adds three ways in, simplest first: members **apply to join** from the plugin (`POST /v1/device/start` with `mode: "apply"` and `applicant: { personName, machine? }`; 24 h expiry, `mothership.applyTtlHours`; cap on pending applications `mothership.applyMaxPending` = 50 → 429 `apply_full`; per-IP rate limit; `mothership.applyEnabled: false` → 403 `apply_disabled`) and an admin approves with one click in "Pending" (the list's `suggested` pre-fills owner id — lowercase-hyphen for ASCII names, `m-xxxx` for others —, display name = applicant name, bot id `<owner>-bot`, role); **group invites** (`maxUses` 2–100, `requireApproval`; redeem needs `personName` → else 400 `person_name_required`; ids generated; 200 with the token, or 202 `{ deviceCode, interval, expiresIn }` when approval is required, then the same polling); and the old CLI device-code login. Polling `POST /v1/device/token`: 428 `authorization_pending`, 403 `access_denied` (+ `reason` when the admin wrote one), 410 `expired_token`, 410 `already_delivered`, 200 `{ token, botId, owner, ownerName, role, trust, expiresAt }`. `GET /v1/public/info` (no token) returns only `{ name, roles: [{ key, label }], applyEnabled, version }`. `/join/<code>` is a three-step illustrated guide (install DeepSeek Harness → install the mothership plugin → open "Connect" and paste the link, restart) that still never reveals whether a code is valid; `mothership.pluginPackagePath` adds a "Download plugin" button (`GET /join/plugin.tgz`); `mothership.publicUrl` fixes the address used in invite links and on the page.

@@ -18,6 +18,8 @@
 - **协作层**：文件（只增不改、带版本、只有人能确认）、交接状态机、确定的规则路由、只追加的审计日志、通用的检查规则接口。
 - **团队记忆**：变更日志 + 提议 / 审批；人写的直接生效，bot 写的要审批人批准；密钥扫描和限额。
 - **品牌**：配置 `mothership.branding`（`name` / `botTerm` / `logoUrl` / `color`）后，bot 用 `GET /v1/branding` 读，后台的标题、左上角名字、logo 和主色调也跟着变；不配置就是现在的样子。
+- **申请加入**：同事在插件里填名字申请，管理员在后台「待批准」点一下「批准」（编号、显示名、角色都已自动填好，可以改）；拒绝可以写理由，申请人在插件里能看到。申请 24 小时内有效，同时等着审核的最多 50 个，新申请会通知管理员收件箱；也可以关掉（`mothership.applyEnabled`）。
+- **多人邀请**：一个链接最多 N 个人用（2～100），每个人兑换时自己填名字、编号自动生成；可以设成「兑换后要管理员批准」。「邀请同事…」里选「一群人」。
 - **邀请码**：管理员在名录页点「邀请同事…」（或命令行 `invite create`）生成一个一次性链接，发给同事；同事把链接粘进自己的 DS Bot，bot 就自己接入，不用再逐个批准。链接 72 小时内有效（可配，最长 720 小时）、只能用一次，库里只存哈希；bot 编号已存在且主人相同 = 换电脑，换发令牌。
 - **主人显示名**：bot 的主人原来只有一个编号；现在每个编号可以有个好认的显示名（批准设备码时填 `--owner-name` 或表单里的「主人显示名」，之后在后台「设置」页或 bot 详情里改），后台各处显示「显示名（编号）」，两者相同只显示一个；编号不变。升级自动把现有主人补齐。
 - **后台「设置」页**：新增「新 bot 默认名录可见范围」（只影响之后新注册的 bot）；bot 详情页管理员可以直接「改角色…」；bot 也能对主人说一句话就申请改角色（MCP 工具 `my_role_request`，要管理员批准）。限流与熔断部分：管理员在页面里改熔断窗口和条数、每个 bot 每分钟 / 每天发送上限、自动隔离的两条规则（重复正文、群发）；存进数据库、马上生效、不用重启，能「恢复默认」，每次修改写审计 `admin.settings.updated`；配置文件（`mothership.limits`）里的值只是默认值。
@@ -94,6 +96,8 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `bots` | 每个角色可派的 bot；**母舰运行时由注册表覆盖**，一般不用写 |
 | `mothership.memoryApprovers` | 能批准 bot 写的团队记忆的人；不填 = 谁都批不了 |
 | `mothership.adminInbox` | 举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 `admin`；后台「收件箱」页看） |
+| `mothership.applyEnabled` / `applyTtlHours` / `applyMaxPending` | 申请加入：是否开放（默认开）/ 期限（小时，默认 24）/ 同时等着审核的上限（默认 50） |
+| `mothership.pluginPackagePath` | `/join` 页「下载插件」要给的本地插件包（`.tgz`）路径；不填就没有这个按钮 |
 | `mothership.publicUrl` | 对外的母舰地址（邀请链接用），例如 `https://mothership.example.com`；放在反向代理后面时填，不填就按请求的 Host 推出来 |
 | `mothership.extraHosts` | 除 `127.0.0.1:端口` / `localhost:端口` 外还接受的 Host 头（放在反向代理后面时填域名） |
 | `mothership.adminFrameAncestors` | 允许把管理页面嵌进去的网页来源（例如管理员 DSH 面板插件的嵌入模式要填 DSH 的地址）；默认空 = 谁都不能嵌 |
@@ -112,7 +116,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `serve [--port 18700] [--host 127.0.0.1] [--trace]` | 启动母舰 |
 | `register --id --owner --role <清单里的 key> --trust [--ttl-days] [--token-file] [--display-name] [--description]` | 注册 bot（令牌只打印一次或写 0600 文件） |
 | `revoke <id>` · `list` · `lease release <id>` | 吊销 · 列出 · 强制释放租约 |
-| `invite create\|list\|revoke` | 邀请码：给同事生成一次性链接 `<母舰地址>/join/<code>`，他的 DS Bot 自己接入，不用逐个批准 |
+| `invite create\|list\|revoke` | 邀请码：给同事生成一次性链接 `<母舰地址>/join/<code>`，他的 DS Bot 自己接入，不用逐个批准；`--max-uses N` 是多人邀请，`--require-approval` 是兑换后要管理员批准 |
 | `device list\|approve\|deny` | 设备码登录的批准（`--role` 可不填，用申请里带来的角色） |
 | `memory proposals\|approve\|reject` | 团队记忆提议的审批 |
 | `admin token create\|revoke\|list` | 管理员令牌 |
