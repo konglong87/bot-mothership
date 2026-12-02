@@ -37,6 +37,7 @@
   "files": [
     "lib",
     "client.js",
+    "preset.json",
     "bin",
     "cordis.patch.yml",
     "locale",

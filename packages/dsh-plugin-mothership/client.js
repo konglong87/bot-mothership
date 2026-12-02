@@ -1,11 +1,14 @@
 // Browser half: a sidebar entry and a main panel "接入母舰 / Connect to the mothership".
 // Plain JavaScript (no build step). React comes from the host's module table.
 //
-// The panel talks to the Host half (src/web.ts) through four small same-origin routes:
-//   GET  plugins-config/mothership-connect/status     page state (never any token)
-//   POST plugins-config/mothership-connect/check      { apiToken? }                list the local DS Bot bots
-//   POST plugins-config/mothership-connect/connect    { invite, apiToken?, botId } connect
-//   POST plugins-config/mothership-connect/finish     {}                           retry the last step
+// The panel talks to the Host half (src/web.ts) through small same-origin routes (never any token in a reply):
+//   GET  plugins-config/mothership-connect/status       page state
+//   POST plugins-config/mothership-connect/info         { mothershipUrl? }    public info (roles) for "apply to join"
+//   POST plugins-config/mothership-connect/connect      { invite, botId?, personName?, apiToken? }
+//   POST plugins-config/mothership-connect/apply        { mothershipUrl?, personName, role?, botId?, apiToken? }
+//   POST plugins-config/mothership-connect/cancel       {}                    give up waiting / apply again
+//   POST plugins-config/mothership-connect/disconnect   {}
+//   POST plugins-config/mothership-connect/finish       {}                    retry the last step
 // Relative URLs on purpose: the desktop app serves the page from its own scheme and forwards these paths to its Host.
 //
 // Texts are for non-technical members: short sentences, no YAML, no command line, no jargon.
@@ -21,23 +24,50 @@ const TEXT = {
     loading: '正在读取状态……',
     loadFailed: '暂时读不到状态。请稍后刷新页面。',
     refresh: '刷新',
-    inviteLabel: '1. 母舰邀请链接',
-    inviteHelp: '向你们的管理员要一个邀请链接，整条粘贴到这里（形如 https://…/join/msi_…）。',
-    tokenLabel: '2. DS Bot 的令牌',
-    tokenHelp: '在 DS Bot 里：设置 → Connect → API，打开 API，新建令牌，名字填「母舰」，权限勾 read、message、memory:write；把新建出来的令牌粘贴到这里。令牌只保存在这台电脑上，以后不会再显示。',
-    tokenSaved: '已保存（不显示），不用重填',
+    back: '返回',
+    haveInvite: '我有邀请链接',
+    haveInviteHelp: '管理员发给你一个链接：粘贴进来就行。',
+    applyJoin: '申请加入',
+    applyJoinHelp: '没有邀请链接：填你的名字提交申请，等管理员审核。',
+    inviteLabel: '母舰邀请链接',
+    inviteHelp: '整条粘贴到这里（形如 https://…/join/msi_…）。',
+    personLabel: '你的名字',
+    personHelp: '同事们看到的就是它。',
+    personNeeded: '这是一个群邀请，请填你的名字。',
+    mothershipLabel: '母舰地址',
+    mothershipHelp: '向管理员要。',
+    advanced: '高级',
+    roleLabel: '你的角色',
+    roleHelp: '可以不选，管理员审核时也能改。',
+    roleNone: '（不选）',
+    botLabel: '要接入的 bot',
+    tokenLabel: 'DS Bot 的令牌',
+    tokenHelp: '这个版本的 DS Bot 需要你自己建一个令牌：在 DS Bot 里：设置 → Connect → API，打开 API，新建令牌，名字填「母舰」，权限勾 read、message、memory:write，把令牌粘贴到这里。令牌只保存在这台电脑上，以后不会再显示。',
     tokenPlaceholder: '粘贴令牌',
-    botLabel: '3. 选择要接入的 bot',
-    botHelp: '默认是你的主 bot。先填好上面的令牌，再点「检查令牌」。',
-    check: '检查令牌',
-    checking: '正在检查……',
-    botNone: '（先检查令牌）',
-    mainTag: '（主 bot）',
+    autoNote: '插件会在 DS Bot 里开启本机 API、建一个叫「母舰」的令牌，在设置里能看到和删除。',
     connect: '接入',
     connecting: '正在接入，请稍等……',
+    apply: '申请',
+    applying: '正在提交……',
     cancel: '取消',
     retry: '再试一次',
     reconnect: '重新接入',
+    disconnect: '断开母舰',
+    disconnectAsk: '确定要断开吗？断开后这个 bot 就不再和母舰联系了。重开一次 App 后，插件会清掉它在 DS Bot 里加的东西。',
+    disconnectYes: '确定断开',
+    disconnected: '已断开。重开一次 App 后，插件会清理干净。',
+    awaitTitle: '已提交，等管理员审核',
+    awaitNote: '管理员批准后会自动完成，你可以关掉这个页面，甚至退出 App，下次打开还会接着等。',
+    awaitWho: (name) => `申请人：${name}`,
+    deniedTitle: '管理员没有批准这次申请',
+    deniedReason: (why) => `理由：${why}`,
+    expiredTitle: '这次申请已过期',
+    expiredNote: '没有等到审核结果。请重新申请，或联系管理员。',
+    deliveredTitle: '这次申请已经办完了',
+    deliveredNote: '令牌已经领走过，不会再给第二次。如果还没接入成功，请重新申请。',
+    applyOff: '这个母舰不开放申请加入。请向管理员要一个邀请链接。',
+    applyAgain: '重新申请',
+    cancelApply: '取消申请',
     connectedTitle: '已接入母舰',
     managedTitle: '已接入母舰（由配置文件管理）',
     managedNote: '这台电脑的接入写在配置文件里，需要改动请联系管理员。',
@@ -64,7 +94,6 @@ const TEXT = {
     capError: (why) => `你的 bot 的母舰工具有问题${why ? `：${why}` : ''}。点「再试一次」，然后重开一次 App；还不行请联系管理员。`,
     capUnknown: '暂时无法确认你的 bot 的母舰工具是否就绪。',
     reconnectNote: '重新接入需要一个新的邀请链接。',
-    done: '接入成功！',
   },
   en: {
     label: 'Connect to Mothership',
@@ -73,23 +102,50 @@ const TEXT = {
     loading: 'Loading…',
     loadFailed: 'Cannot read the status right now. Please reload the page later.',
     refresh: 'Refresh',
-    inviteLabel: '1. Mothership invite link',
-    inviteHelp: 'Ask your admin for an invite link and paste it here (looks like https://…/join/msi_…).',
-    tokenLabel: '2. DS Bot token',
-    tokenHelp: 'In DS Bot: Settings → Connect → API, turn the API on, create a token named "Mothership" with permissions read, message and memory:write, then paste it here. It is stored on this computer only and is never shown again.',
-    tokenSaved: 'Saved (hidden); no need to enter it again',
+    back: 'Back',
+    haveInvite: 'I have an invite link',
+    haveInviteHelp: 'Your admin sent you a link: just paste it.',
+    applyJoin: 'Apply to join',
+    applyJoinHelp: 'No invite link: enter your name and apply; an admin will review it.',
+    inviteLabel: 'Mothership invite link',
+    inviteHelp: 'Paste the whole link (looks like https://…/join/msi_…).',
+    personLabel: 'Your name',
+    personHelp: 'This is what your colleagues will see.',
+    personNeeded: 'This is a group invite — please enter your name.',
+    mothershipLabel: 'Mothership address',
+    mothershipHelp: 'Ask your admin.',
+    advanced: 'Advanced',
+    roleLabel: 'Your role',
+    roleHelp: 'Optional; the admin can change it when reviewing.',
+    roleNone: '(none)',
+    botLabel: 'Bot to connect',
+    tokenLabel: 'DS Bot token',
+    tokenHelp: 'This version of DS Bot needs you to create a token yourself: in DS Bot go to Settings → Connect → API, turn the API on, create a token named "Mothership" with permissions read, message and memory:write, and paste it here. It is stored on this computer only and never shown again.',
     tokenPlaceholder: 'Paste the token',
-    botLabel: '3. Pick the bot to connect',
-    botHelp: 'Your main bot is the default. Enter the token above first, then press "Check token".',
-    check: 'Check token',
-    checking: 'Checking…',
-    botNone: '(check the token first)',
-    mainTag: ' (main bot)',
+    autoNote: 'The plugin turns on the local API in DS Bot and creates a token named "Mothership"; you can see and delete it in the settings.',
     connect: 'Connect',
     connecting: 'Connecting, please wait…',
+    apply: 'Apply',
+    applying: 'Submitting…',
     cancel: 'Cancel',
     retry: 'Try again',
     reconnect: 'Connect again',
+    disconnect: 'Disconnect',
+    disconnectAsk: 'Disconnect? This bot will stop talking to the mothership. After you reopen the app once, the plugin removes what it added in DS Bot.',
+    disconnectYes: 'Yes, disconnect',
+    disconnected: 'Disconnected. The plugin cleans up after you reopen the app once.',
+    awaitTitle: 'Submitted — waiting for an admin',
+    awaitNote: 'It finishes by itself once approved. You can close this page or even quit the app; it keeps waiting next time.',
+    awaitWho: (name) => `Applicant: ${name}`,
+    deniedTitle: 'The admin did not approve this request',
+    deniedReason: (why) => `Reason: ${why}`,
+    expiredTitle: 'This request has expired',
+    expiredNote: 'No answer came in time. Apply again, or contact your admin.',
+    deliveredTitle: 'This request is already done',
+    deliveredNote: 'The token was already handed out and will not be given twice. If you are not connected, apply again.',
+    applyOff: 'This mothership does not accept applications. Please ask your admin for an invite link.',
+    applyAgain: 'Apply again',
+    cancelApply: 'Cancel request',
     connectedTitle: 'Connected to the mothership',
     managedTitle: 'Connected (managed by the configuration file)',
     managedNote: 'This computer\'s connection is set in the configuration file; ask your admin to change it.',
@@ -116,7 +172,6 @@ const TEXT = {
     capError: (why) => `Your bot's mothership tools have a problem${why ? `: ${why}` : ''}. Press "Try again", then reopen the app once; if it persists, ask your admin.`,
     capUnknown: 'Cannot tell right now whether your bot\'s mothership tools are ready.',
     reconnectNote: 'Connecting again needs a new invite link.',
-    done: 'Connected!',
   },
 };
 
@@ -166,6 +221,12 @@ const css = `
 .msc-kv { display: grid; grid-template-columns: 9em 1fr; gap: 4px 12px; font-size: 14px; }
 .msc-kv dt { opacity: .7; margin: 0; }
 .msc-kv dd { margin: 0; word-break: break-all; }
+.msc-big { display: flex; gap: 12px; flex-wrap: wrap; }
+.msc-bigbtn { flex: 1 1 220px; text-align: left; font: inherit; padding: 18px 20px; border-radius: 12px; border: 1px solid var(--dsw-alias-color-border, rgba(127,127,127,.4)); background: transparent; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.msc-bigbtn:hover { background: var(--dsw-alias-color-hover, rgba(127,127,127,.12)); }
+.msc-bigbtn strong { font-size: 16px; }
+.msc-bigbtn span { font-size: 13px; opacity: .75; line-height: 1.5; }
+.msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
 `;
 
 window.__ModuleLoader__.load({
@@ -193,7 +254,7 @@ window.__ModuleLoader__.load({
       if (phase === 'lease-held') return { title: t.connectedTitle, badge: t.waiting, cls: 'msc-badge', note: '' };
       const online = phase === 'online';
       switch (b.capability) {
-        case 'pending-restart': return { title: t.pendingTitle, badge: online ? t.pendingBadge : t.offline, cls: 'msc-badge', note: t.pendingNote };
+        case 'pending-restart': return { title: t.pendingTitle, badge: t.pendingBadge, cls: 'msc-badge', note: t.pendingNote };
         case 'missing': return { title: t.connectedTitle, badge: t.toolsBadge, cls: 'msc-badge msc-badge-bad', note: t.capMissing, retry: true };
         case 'error': return { title: t.connectedTitle, badge: t.toolsBadge, cls: 'msc-badge msc-badge-bad', note: t.capError(b.capabilityNote), retry: true };
         case 'ready': return { title: t.connectedTitle, badge: online ? t.online : t.offline, cls: online ? 'msc-badge msc-badge-ok' : 'msc-badge', note: '' };
@@ -201,68 +262,170 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function ConnectForm({ t, status, onDone, onCancel }) {
-      const [invite, setInvite] = React.useState('');
-      const [token, setToken] = React.useState('');
-      const [bots, setBots] = React.useState([]);
+    /** 选 bot（只有一个时不显示）。 */
+    function BotPick({ t, status, botId, setBotId }) {
+      const bots = status.bots || [];
+      if (bots.length <= 1) return null;
+      return h('div', { className: 'msc-field' },
+        h('label', { className: 'msc-label', htmlFor: 'msc-bot' }, t.botLabel),
+        h('select', { id: 'msc-bot', className: 'msc-input', style: { width: 'auto', minWidth: 200 }, value: botId, onChange: (e) => setBotId(e.target.value) },
+          bots.map((b) => h('option', { key: b.id, value: b.id }, b.name))));
+    }
+
+    /** DS Bot 令牌：不能自动建时才让成员填；能自动建就只写一句说明。 */
+    function TokenPart({ t, status, token, setToken }) {
+      if (!status.needsApiToken) return h('p', { className: 'msc-note' }, t.autoNote);
+      return h('div', { className: 'msc-field' },
+        h('label', { className: 'msc-label', htmlFor: 'msc-token' }, t.tokenLabel),
+        h('input', { id: 'msc-token', className: 'msc-input', type: 'password', value: token, autoComplete: 'off', spellCheck: false, placeholder: t.tokenPlaceholder, onChange: (e) => setToken(e.target.value) }),
+        h('p', { className: 'msc-note' }, t.tokenHelp));
+    }
+
+    function useBot(status) {
       const [botId, setBotId] = React.useState('');
-      const [busy, setBusy] = React.useState('');
+      const effective = botId && (status.bots || []).some((b) => b.id === botId) ? botId : status.defaultBotId || '';
+      return [effective, setBotId];
+    }
+
+    function FormShell({ onSubmit, error, children, submitLabel, busyLabel, busy, disabled, onBack, t }) {
+      return h('form', { onSubmit, style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+        children,
+        error ? h('p', { className: 'msc-error', role: 'alert' }, error) : null,
+        h('div', { className: 'msc-row' },
+          h('button', { type: 'submit', className: 'msc-btn msc-primary', disabled: !!busy || disabled }, busy ? busyLabel : submitLabel),
+          h('button', { type: 'button', className: 'msc-btn', onClick: onBack }, t.back)));
+    }
+
+    function InviteForm({ t, status, onDone, onBack }) {
+      const [invite, setInvite] = React.useState('');
+      const [person, setPerson] = React.useState('');
+      const [needName, setNeedName] = React.useState(false);
+      const [token, setToken] = React.useState('');
+      const [botId, setBotId] = useBot(status);
+      const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
-      const [info, setInfo] = React.useState('');
-      const hasSavedToken = !!(status && status.hasApiToken);
-      const canCheck = !busy && (token.trim() || hasSavedToken);
-
-      const check = async () => {
-        setBusy('check'); setError(''); setInfo('');
-        const r = await call('check', { apiToken: token.trim() || undefined }, t.loadFailed);
-        setBusy('');
-        if (!r.ok) { setBots([]); setBotId(''); return setError(r.message || t.loadFailed); }
-        setBots(r.bots || []);
-        const main = (r.bots || []).find((b) => b.isMain) || (r.bots || [])[0];
-        setBotId(main ? main.id : '');
+      const submit = async (event) => {
+        event.preventDefault();
+        setBusy(true); setError('');
+        const r = await call('connect', { invite: invite.trim(), botId: botId || undefined, personName: person.trim() || undefined, apiToken: token.trim() || undefined }, t.loadFailed);
+        setBusy(false);
+        if (!r.ok) {
+          if (r.code === 'person_name_required') { setNeedName(true); return setError(t.personNeeded); }
+          return setError(r.message || t.loadFailed);
+        }
+        setToken(''); setInvite('');
+        onDone(r);
       };
+      return h(FormShell, { t, onSubmit: submit, error, busy, busyLabel: t.connecting, submitLabel: t.connect, onBack, disabled: !invite.trim() || (needName && !person.trim()) || (status.needsApiToken && !token.trim() && !status.hasApiToken) },
+        h('div', { className: 'msc-field' },
+          h('label', { className: 'msc-label', htmlFor: 'msc-invite' }, t.inviteLabel),
+          h('input', { id: 'msc-invite', className: 'msc-input', type: 'text', value: invite, autoComplete: 'off', spellCheck: false, autoFocus: true, placeholder: 'https://…/join/msi_…', onChange: (e) => { setInvite(e.target.value); setError(''); } }),
+          h('p', { className: 'msc-note' }, t.inviteHelp)),
+        needName ? h('div', { className: 'msc-field' },
+          h('label', { className: 'msc-label', htmlFor: 'msc-person' }, t.personLabel),
+          h('input', { id: 'msc-person', className: 'msc-input', type: 'text', value: person, maxLength: 30, autoComplete: 'off', autoFocus: true, onChange: (e) => setPerson(e.target.value) }),
+          h('p', { className: 'msc-note' }, t.personHelp)) : null,
+        h(BotPick, { t, status, botId, setBotId }),
+        h(TokenPart, { t, status, token, setToken }));
+    }
 
-      // A saved token (kept from an earlier connect) lets the bot list load straight away.
-      React.useEffect(() => { if (hasSavedToken) check(); }, [hasSavedToken]);
+    function ApplyForm({ t, status, onDone, onBack }) {
+      const preset = status.presetUrl || '';
+      const [mothership, setMothership] = React.useState('');
+      const [person, setPerson] = React.useState('');
+      const [role, setRole] = React.useState('');
+      const [roles, setRoles] = React.useState([]);
+      const [applyOff, setApplyOff] = React.useState(false);
+      const [token, setToken] = React.useState('');
+      const [botId, setBotId] = useBot(status);
+      const [busy, setBusy] = React.useState(false);
+      const [error, setError] = React.useState('');
+      const addr = mothership.trim() || preset;
+
+      const loadRoles = React.useCallback(async (a) => {
+        if (!a) { setRoles([]); setApplyOff(false); return; }
+        const r = await call('info', { mothershipUrl: a }, '');
+        setRoles(r && r.ok && Array.isArray(r.roles) ? r.roles : []);
+        setApplyOff(!!(r && r.applyEnabled === false));
+      }, []);
+      React.useEffect(() => { if (preset) loadRoles(preset); }, [preset]);
 
       const submit = async (event) => {
         event.preventDefault();
-        setBusy('connect'); setError(''); setInfo('');
-        const r = await call('connect', { invite: invite.trim(), apiToken: token.trim() || undefined, botId }, t.loadFailed);
-        setBusy('');
+        setBusy(true); setError('');
+        const r = await call('apply', { mothershipUrl: mothership.trim() || undefined, personName: person.trim(), role: role || undefined, botId: botId || undefined, apiToken: token.trim() || undefined }, t.loadFailed);
+        setBusy(false);
         if (!r.ok) return setError(r.message || t.loadFailed);
         setToken('');
-        setInvite('');
         onDone(r);
       };
-
-      return h('form', { onSubmit: submit, className: 'msc-root-form', style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+      return h(FormShell, { t, onSubmit: submit, error, busy, busyLabel: t.applying, submitLabel: t.apply, onBack, disabled: applyOff || !addr || !person.trim() || (status.needsApiToken && !token.trim() && !status.hasApiToken) },
+        applyOff ? h('p', { className: 'msc-warn', role: 'status' }, t.applyOff) : null,
+        preset ? null : h('div', { className: 'msc-field' },
+          h('label', { className: 'msc-label', htmlFor: 'msc-ms' }, t.mothershipLabel),
+          h('input', { id: 'msc-ms', className: 'msc-input', type: 'text', value: mothership, autoComplete: 'off', spellCheck: false, placeholder: 'https://…', onChange: (e) => setMothership(e.target.value), onBlur: () => loadRoles(mothership.trim()) }),
+          h('p', { className: 'msc-note' }, t.mothershipHelp)),
         h('div', { className: 'msc-field' },
-          h('label', { className: 'msc-label', htmlFor: 'msc-invite' }, t.inviteLabel),
-          h('input', { id: 'msc-invite', className: 'msc-input', type: 'text', value: invite, autoComplete: 'off', spellCheck: false, placeholder: 'https://…/join/msi_…', onChange: (e) => { setInvite(e.target.value); setError(''); } }),
-          h('p', { className: 'msc-note' }, t.inviteHelp)),
-        h('div', { className: 'msc-field' },
-          h('label', { className: 'msc-label', htmlFor: 'msc-token' }, t.tokenLabel),
-          h('input', { id: 'msc-token', className: 'msc-input', type: 'password', value: token, autoComplete: 'off', spellCheck: false, placeholder: hasSavedToken ? t.tokenSaved : t.tokenPlaceholder, onChange: (e) => { setToken(e.target.value); setError(''); } }),
-          h('p', { className: 'msc-note' }, t.tokenHelp)),
-        h('div', { className: 'msc-field' },
-          h('label', { className: 'msc-label', htmlFor: 'msc-bot' }, t.botLabel),
-          h('div', { className: 'msc-row' },
-            h('select', { id: 'msc-bot', className: 'msc-input', style: { width: 'auto', minWidth: 200 }, value: botId, disabled: bots.length === 0, onChange: (e) => setBotId(e.target.value) },
-              bots.length === 0 ? h('option', { value: '' }, t.botNone) : bots.map((b) => h('option', { key: b.id, value: b.id }, b.name + (b.isMain ? t.mainTag : '')))),
-            h('button', { type: 'button', className: 'msc-btn', disabled: !canCheck, onClick: check }, busy === 'check' ? t.checking : t.check)),
-          h('p', { className: 'msc-note' }, t.botHelp)),
-        error ? h('p', { className: 'msc-error', role: 'alert' }, error) : null,
-        info ? h('p', { className: 'msc-ok' }, info) : null,
-        h('div', { className: 'msc-row' },
-          h('button', { type: 'submit', className: 'msc-btn msc-primary', disabled: !!busy || !invite.trim() || !botId || !(token.trim() || hasSavedToken) }, busy === 'connect' ? t.connecting : t.connect),
-          onCancel ? h('button', { type: 'button', className: 'msc-btn', onClick: onCancel }, t.cancel) : null));
+          h('label', { className: 'msc-label', htmlFor: 'msc-person' }, t.personLabel),
+          h('input', { id: 'msc-person', className: 'msc-input', type: 'text', value: person, maxLength: 30, autoComplete: 'off', autoFocus: true, onChange: (e) => { setPerson(e.target.value); setError(''); } }),
+          h('p', { className: 'msc-note' }, t.personHelp)),
+        roles.length > 0 ? h('div', { className: 'msc-field' },
+          h('label', { className: 'msc-label', htmlFor: 'msc-role' }, t.roleLabel),
+          h('select', { id: 'msc-role', className: 'msc-input', style: { width: 'auto', minWidth: 200 }, value: role, onChange: (e) => setRole(e.target.value) },
+            h('option', { value: '' }, t.roleNone),
+            roles.map((r) => h('option', { key: r.key, value: r.key }, r.label))),
+          h('p', { className: 'msc-note' }, t.roleHelp)) : null,
+        h(BotPick, { t, status, botId, setBotId }),
+        h(TokenPart, { t, status, token, setToken }),
+        preset ? h('details', { className: 'msc-adv' },
+          h('summary', null, t.advanced),
+          h('div', { className: 'msc-field', style: { marginTop: 8 } },
+            h('label', { className: 'msc-label', htmlFor: 'msc-ms' }, t.mothershipLabel),
+            h('input', { id: 'msc-ms', className: 'msc-input', type: 'text', value: mothership, autoComplete: 'off', spellCheck: false, placeholder: preset, onChange: (e) => setMothership(e.target.value), onBlur: () => loadRoles(mothership.trim() || preset) }))) : null);
     }
 
-    function StatusCard({ t, status, result, busy, onRetry, onReconnect }) {
+    function Home({ t, status, onDone, onCancel }) {
+      const [view, setView] = React.useState('home');
+      const [applyOn, setApplyOn] = React.useState(true);
+      // 预置了母舰地址就先问一下开不开放申请：不开放就不显示「申请加入」
+      React.useEffect(() => {
+        if (!status.presetUrl) return;
+        let alive = true;
+        call('info', { mothershipUrl: status.presetUrl }, '').then((r) => { if (alive && r && r.applyEnabled === false) setApplyOn(false); });
+        return () => { alive = false; };
+      }, [status.presetUrl]);
+      if (view === 'invite') return h(InviteForm, { t, status, onDone, onBack: () => setView('home') });
+      if (view === 'apply') return h(ApplyForm, { t, status, onDone, onBack: () => setView('home') });
+      return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+        h('div', { className: 'msc-big' },
+          h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('invite') }, h('strong', null, t.haveInvite), h('span', null, t.haveInviteHelp)),
+          applyOn ? h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('apply') }, h('strong', null, t.applyJoin), h('span', null, t.applyJoinHelp)) : null),
+        onCancel ? h('div', { className: 'msc-row' }, h('button', { type: 'button', className: 'msc-btn', onClick: onCancel }, t.cancel)) : null);
+    }
+
+    function Awaiting({ t, status, onAgain }) {
+      const a = status.approval;
+      const state = a.state;
+      return h('div', { className: 'msc-card' },
+        h('div', { className: 'msc-head' },
+          h('h3', { className: 'msc-title' }, state === 'waiting' ? t.awaitTitle : state === 'denied' ? t.deniedTitle : state === 'delivered' ? t.deliveredTitle : t.expiredTitle),
+          state === 'waiting' ? h('span', { className: 'msc-badge' }, '…') : h('span', { className: 'msc-badge msc-badge-bad' }, '×')),
+        state === 'waiting' ? h('p', { className: 'msc-note', role: 'status' }, t.awaitNote) : null,
+        state === 'denied' && a.reason ? h('p', { className: 'msc-warn', role: 'status' }, t.deniedReason(a.reason)) : null,
+        state === 'expired' ? h('p', { className: 'msc-note', role: 'status' }, t.expiredNote) : null,
+        state === 'delivered' ? h('p', { className: 'msc-note', role: 'status' }, t.deliveredNote) : null,
+        h('dl', { className: 'msc-kv' },
+          h('dt', null, t.mothership), h('dd', null, a.mothershipUrl),
+          a.personName ? [h('dt', { key: 'k' }, t.personLabel), h('dd', { key: 'v' }, a.personName)] : null),
+        h('div', { className: 'msc-row' },
+          h('button', { className: state === 'waiting' ? 'msc-btn' : 'msc-btn msc-primary', onClick: onAgain }, state === 'waiting' ? t.cancelApply : t.applyAgain)));
+    }
+
+    function StatusCard({ t, status, result, busy, onRetry, onReconnect, onDisconnect }) {
       const b = status.bindings[0];
       const managed = status.mode === 'managed';
       const v = stateView(t, b);
+      const [confirming, setConfirming] = React.useState(false);
       return h('div', { className: 'msc-card' },
         h('div', { className: 'msc-head' },
           h('h3', { className: 'msc-title' }, managed ? t.managedTitle : v.title),
@@ -277,9 +440,16 @@ window.__ModuleLoader__.load({
           h('dt', null, t.owner), h('dd', null, b.ownerName || b.owner),
           h('dt', null, t.role), h('dd', null, b.role),
           h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft))) : null,
-        managed ? h('p', { className: 'msc-note' }, t.managedNote) : h('div', { className: 'msc-row' },
-          v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: onRetry }, t.retry) : null,
-          h('button', { className: 'msc-btn', onClick: onReconnect }, t.reconnect)));
+        managed ? h('p', { className: 'msc-note' }, t.managedNote)
+          : confirming ? h('div', { className: 'msc-warn', role: 'alertdialog' },
+            h('p', { style: { margin: '0 0 8px' } }, t.disconnectAsk),
+            h('div', { className: 'msc-row' },
+              h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => { setConfirming(false); onDisconnect(); } }, t.disconnectYes),
+              h('button', { className: 'msc-btn', onClick: () => setConfirming(false) }, t.cancel)))
+          : h('div', { className: 'msc-row' },
+            v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: onRetry }, t.retry) : null,
+            h('button', { className: 'msc-btn', onClick: onReconnect }, t.reconnect),
+            h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
     }
 
     function Page() {
@@ -289,6 +459,7 @@ window.__ModuleLoader__.load({
       const [reconnecting, setReconnecting] = React.useState(false);
       const [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
+      const [note, setNote] = React.useState('');
 
       const load = React.useCallback(async () => {
         const s = await call('status', undefined, t.loadFailed);
@@ -301,26 +472,35 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer);
       }, [load]);
 
-      const retry = async () => {
+      const act = async (name, after) => {
         setBusy(true);
-        const r = await call('finish', {}, t.loadFailed);
+        const r = await call(name, {}, t.loadFailed);
         setBusy(false);
-        setResult(r);
+        if (after) after(r);
         if (r.status) setStatus(r.status);
+        else load();
+        return r;
       };
+      const retry = async () => setResult(await act('finish'));
+      const disconnect = () => act('disconnect', (r) => { setResult(r); setNote(r.ok ? t.disconnected : ''); });
+      const again = () => act('cancel', () => setResult(null));
+      const done = (r) => { setReconnecting(false); setResult(r); setNote(''); if (r.status) setStatus(r.status); load(); };
 
       let body;
       if (!status) body = h('p', { className: 'msc-note' }, failed ? t.loadFailed : t.loading);
-      else if (status.mode === 'pending' || reconnecting) {
-        body = h(ConnectForm, { t, status, onCancel: reconnecting ? () => setReconnecting(false) : null, onDone: (r) => { setReconnecting(false); setResult(r); if (r.status) setStatus(r.status); load(); } });
-      } else body = h(StatusCard, { t, status, result, busy, onRetry: retry, onReconnect: () => { setResult(null); setReconnecting(true); } });
+      else if (status.mode === 'awaiting') body = h(Awaiting, { t, status, onAgain: again });
+      else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null });
+      else body = h(StatusCard, { t, status, result, busy, onRetry: retry, onDisconnect: disconnect, onReconnect: () => { setResult(null); setReconnecting(true); } });
 
+      const intro = !status || status.mode === 'pending' || reconnecting;
       return h('div', { className: 'msc-root', 'data-testid': 'mothership-connect-panel' },
         h('style', null, css),
         h('div', { className: 'msc-head' },
           h('h2', { className: 'msc-title' }, t.title),
           status && status.mode !== 'pending' && !reconnecting ? h('button', { className: 'msc-btn', style: { marginLeft: 'auto' }, onClick: load }, t.refresh) : null),
-        !status || status.mode === 'pending' || reconnecting ? h('p', { className: 'msc-note' }, reconnecting ? t.reconnectNote : t.intro) : null,
+        intro ? h('p', { className: 'msc-note' }, reconnecting ? t.reconnectNote : t.intro) : null,
+        note && status && status.mode === 'pending' ? h('p', { className: 'msc-note', role: 'status' }, note) : null,
+        status && status.mode === 'pending' && status.disconnecting && !note ? h('p', { className: 'msc-note', role: 'status' }, t.disconnected) : null,
         body);
     }
 

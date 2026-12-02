@@ -5,7 +5,9 @@ import { startBinding } from './binding.ts'
 import type { Binding, BindingStatus } from './binding.ts'
 import { parseConfig } from './config.ts'
 import type { ResolvedConfig } from './config.ts'
-import { applyPendingCapability, createConnector } from './connect.ts'
+import { createApprovalWatcher } from './approval.ts'
+import { applyPendingCapability, createConnector, reconcileAtStart } from './connect.ts'
+import { readPreset } from './preset.ts'
 import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
@@ -91,7 +93,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   const cfg = parseConfig(rawConfig ?? {}, process.env) // 配置有误直接抛错：插件激活失败，DSH 会显示原因
   const log = makeLog(ctx, cfg.logFile)
   const store = new PluginStore(cfg.stateDir)
-  // 「接入母舰」页面没能让 bot 自己挂上能力时记下的待办：趁 DS Bot 还没读 state.json（它启动后才拿 state.lock）补上
+  // 趁 DS Bot 还没读它的文件（它启动后才拿 state.lock）：断开的清理；已接入的自愈（Secret、能力、本机 API 令牌缺了就补，卸载重装后自动恢复）；再补上页面记下的待挂能力
+  reconcileAtStart({ cfg, store, log })
   applyPendingCapability({ store, dsHome: cfg.dsHome, log })
 
   let runtime: Runtime | undefined
@@ -119,7 +122,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   }
   let stoppedAll = false
 
-  const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [] })
+  let watcher: ReturnType<typeof createApprovalWatcher> | undefined
+  const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset() })
   const routes = (webServer: WebServerLike) => {
     const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector) }))
     return () => disposers.forEach(d => d())
@@ -137,8 +141,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   const start = () => {
     stoppedAll = false
     launch()
+    watcher = createApprovalWatcher({ store, log, complete: (a, r) => connector.completeApproval(a, r) })
+    watcher.kick() // 上次关 App 时还在等审核的，接着等
     return () => {
       stoppedAll = true
+      void watcher?.stop()
       void shutdown().then(() => log({ ev: 'plugin.stop' }))
     }
   }
