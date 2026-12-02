@@ -3,3 +3,4 @@ lib/
 !packages/dsh-plugin-mothership/lib/
 *.tgz
 .DS_Store
+release/dist/
