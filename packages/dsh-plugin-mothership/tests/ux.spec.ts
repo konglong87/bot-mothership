@@ -538,18 +538,35 @@ describe('版本读取（detectVersions）', () => {
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name, version }))
   }
 
-  it('DSH：从启动脚本往上找，找不到就从插件所在位置往上找 node_modules/@deepseek-ai/dsh', () => {
+  it('DSH：只认当前运行的那一份——命令行版：启动脚本所在的 @deepseek-ai/dsh 包', () => {
     const root = mkdtempSync(join(tmpdir(), 'dshver-'))
     pkg(join(root, 'install', 'dsh'), '@deepseek-ai/dsh', '0.2.1-rc.3')
     mkdirSync(join(root, 'install', 'dsh', 'bin'), { recursive: true })
     expect(detectVersions({ argv1: join(root, 'install', 'dsh', 'bin', 'dsh.js'), pluginDir: join(root, 'nowhere') }).dsh).toBe('0.2.1-rc.3')
+  })
 
-    const profile = join(root, 'profile')
-    pkg(join(profile, 'node_modules', '@deepseek-ai', 'dsh'), '@deepseek-ai/dsh', '0.2.2')
+  it('DSH：桌面版——启动脚本是 App 自带的 dsh-desktop-host，旁边的 node_modules/@deepseek-ai/dsh 才是它用的；profile 里躺着的旧版本不能顶替', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dshver-'))
+    const runtime = join(root, 'App', 'Resources', 'dsh')
+    pkg(join(runtime, 'node_modules', '@deepseek-ai', 'dsh'), '@deepseek-ai/dsh', '0.2.3-alpha.2')
+    pkg(join(runtime, 'node_modules', '@deepseek-ai', 'dsh-desktop-host'), '@deepseek-ai/dsh-desktop-host', '0.2.3-alpha.2')
+    mkdirSync(join(runtime, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib'), { recursive: true })
+    // 用户 profile 里的老版本（用户桌面版后台曾因此显示 0.2.1-rc.3）
+    const profile = join(root, 'home', '.dsh', 'profiles', 'desktop')
+    pkg(join(profile, 'node_modules', '@deepseek-ai', 'dsh'), '@deepseek-ai/dsh', '0.2.1-rc.3')
     pkg(join(profile, 'node_modules', 'ds-bot'), 'ds-bot', '0.4.3')
     mkdirSync(join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib'), { recursive: true })
-    const found = detectVersions({ argv1: join(root, 'elsewhere', 'main.js'), pluginDir: join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib') })
-    expect(found).toEqual({ dsh: '0.2.2', dsBot: '0.4.3' })
+    const found = detectVersions({ argv1: join(runtime, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'index.js'), pluginDir: join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib') })
+    expect(found).toEqual({ dsh: '0.2.3-alpha.2', dsBot: '0.4.3' })
+  })
+
+  it('DSH：从启动脚本找不到就是 null（后台写「未知」），不从插件所在位置猜别的版本', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dshver-'))
+    const profile = join(root, 'profile')
+    pkg(join(profile, 'node_modules', '@deepseek-ai', 'dsh'), '@deepseek-ai/dsh', '0.2.1-rc.3')
+    mkdirSync(join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib'), { recursive: true })
+    expect(detectVersions({ argv1: join(root, 'elsewhere', 'main.js'), pluginDir: join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib') }).dsh).toBeNull()
+    expect(detectVersions({ argv1: undefined, pluginDir: join(profile, 'node_modules', 'dsh-plugin-mothership', 'lib') }).dsh).toBeNull()
   })
 
   it('名字对不上的 package.json 不算（不会把别的包的版本当成 DSH 的）', () => {

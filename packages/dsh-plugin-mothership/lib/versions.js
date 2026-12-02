@@ -40,9 +40,11 @@ const real = (p) => {
 export function detectVersions(opts = {}) {
     const argv1 = opts.argv1 ?? process.argv[1];
     const pluginDir = opts.pluginDir ?? dirname(fileURLToPath(import.meta.url));
-    // 启动脚本往上找 DSH 自己的 package.json；找不到（比如宿主是打包好的）就从插件所在位置往上找 node_modules/@deepseek-ai/dsh
-    const dsh = (argv1 ? walkUp(dirname(real(argv1)), dir => readVersion(join(dir, 'package.json'), '@deepseek-ai/dsh')) : null) ??
-        walkUp(real(pluginDir), dir => readVersion(join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), '@deepseek-ai/dsh'));
+    // DSH：只认「当前正在运行的」那一份，从启动脚本往上找，两种布局：
+    //   命令行（npm 全局装）：启动脚本就在 @deepseek-ai/dsh 包里，往上第一个 name 对得上的 package.json；
+    //   桌面版：启动脚本是 App 自带的 @deepseek-ai/dsh-desktop-host，旁边的 node_modules/@deepseek-ai/dsh 才是它用的 DSH（0.2.3-alpha.2）。
+    // 不再从插件所在位置往上找：profile 的 node_modules 里可能躺着别的版本（例如旧的 0.2.1-rc.3），会报错版本。找不到就是 null（后台显示「未知」）。
+    const dsh = argv1 ? walkUp(dirname(real(argv1)), dir => readVersion(join(dir, 'package.json'), '@deepseek-ai/dsh') ?? readVersion(join(dir, 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), '@deepseek-ai/dsh')) : null;
     let dsBot = walkUp(real(pluginDir), dir => readVersion(join(dir, 'node_modules', 'ds-bot', 'package.json'), 'ds-bot') ?? readVersion(join(dir, 'ds-bot', 'package.json'), 'ds-bot'));
     if (!dsBot && opts.dsHome) {
         const profiles = join(dirname(opts.dsHome), 'profiles');

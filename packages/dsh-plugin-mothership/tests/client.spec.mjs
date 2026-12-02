@@ -11,7 +11,7 @@ const require_ = createRequire(import.meta.url)
 const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', hasApiToken: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
-const binding = (over = {}) => ({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ok', ...over })
+const binding = (over = {}) => ({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
 const CONNECTED = (over = {}) => ({ mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com', hasApiToken: true, apiUrl: 'http://127.0.0.1:17830', ready: true })
 
 /** 假的 Host 一半：按路由名回答，记下收到的请求。 */
@@ -156,17 +156,56 @@ describe('接入母舰页面（浏览器那一半）', () => {
     expect(container.querySelector('[role=alert]').textContent).toContain('无效')
   })
 
-  it('已接入：显示已接入 / 在线、母舰地址、bot、主人、令牌还剩几天；有「重新接入」', async () => {
+  it('工具就绪：标签「已接入 · 在线」，母舰地址、bot、主人、令牌还剩几天；有「重新接入」；没有多余的说明', async () => {
     fakeRoutes({ status: () => CONNECTED() })
     const { registered } = load()
     await render(registered[1].component)
-    const t = container.textContent
-    for (const want of ['已接入母舰', '在线', 'https://ms.example.com', '主助手', 'zhang-san-bot', '张三', '还剩 29 天', '已就绪']) expect(t).toContain(want)
+    const t = visible()
+    for (const want of ['已接入母舰', '已接入 · 在线', 'https://ms.example.com', '主助手', 'zhang-san-bot', '张三', '还剩 29 天']) expect(t).toContain(want)
+    expect(container.querySelector('[role=status]')).toBeNull()
+    expect(t).not.toContain('重开')
     expect(byText('重新接入')).toBeDefined()
     expect(container.querySelector('input')).toBeNull()
   })
 
-  it('令牌不过期、停用、连接中、还差最后一步：各有各的说法', async () => {
+  it('重开 App 之前：标签「插件已连上 · 等你重开 App」，不写「在线」；那句说明只出现一次', async () => {
+    fakeRoutes({ status: () => CONNECTED({ capability: 'pending-restart' }) })
+    const { registered } = load()
+    await render(registered[1].component)
+    const t = visible()
+    expect(t).toContain('插件已连上 · 等你重开 App')
+    expect(t).toContain('重开一次 App 后，你的 bot 才能收发母舰的消息。')
+    expect(t).not.toContain('在线')
+    expect(t).not.toContain('还差最后一步')
+    expect(t.match(/重开/g)).toHaveLength(2) // 标签里一次、说明里一次
+    expect(t.match(/才能收发母舰的消息/g)).toHaveLength(1)
+    expect(container.querySelector('[role=status]')).not.toBeNull()
+    expect(byText('再试一次')).toBeUndefined()
+  })
+
+  it('接入成功后也不再另外说一遍「已接入 / 还差最后一步」（状态标签已经说了）', async () => {
+    let state = PENDING
+    fakeRoutes({
+      status: () => state,
+      check: () => ({ ok: true, bots: [{ id: 'bot-main', name: '主助手', isMain: true }] }),
+      connect: () => ((state = CONNECTED({ capability: 'pending-restart' })), { ok: true, message: '接入基本完成，还差最后一步：请退出并重新打开一次 App。', status: state })
+    })
+    const { registered } = load()
+    await render(registered[1].component)
+    await type(container.querySelector('#msc-token'), 'tok')
+    await click(byText('检查令牌'))
+    await settle()
+    await type(container.querySelector('#msc-invite'), 'https://ms.example.com/join/msi_abcdef123456')
+    await submit()
+    await settle()
+    const t = visible()
+    expect(t).not.toContain('还差最后一步')
+    expect(t).not.toContain('接入基本完成，')
+    expect(t).toContain('插件已连上 · 等你重开 App')
+    expect(container.querySelector('.msc-ok')).toBeNull()
+  })
+
+  it('工具没就绪（缺失 / 出错）：一句人话 + 怎么办 + 「再试一次」；出错带原因', async () => {
     const show = async over => {
       fakeRoutes({ status: () => CONNECTED(over) })
       const { registered } = load()
@@ -174,30 +213,54 @@ describe('接入母舰页面（浏览器那一半）', () => {
       root = undefined
       container.replaceChildren()
       await render(registered[1].component)
-      return container.textContent
+      return visible()
+    }
+    const missing = await show({ capability: 'missing', capabilityNote: 'bot 里还没有母舰的工具' })
+    expect(missing).toContain('已接入 · bot 工具未就绪')
+    expect(missing).toContain('你的 bot 还没有母舰的工具。点「再试一次」，然后重开一次 App。')
+    expect(missing).not.toContain('在线')
+    expect(byText('再试一次')).toBeDefined()
+    const error = await show({ capability: 'error', capabilityNote: '令牌不在 DS Bot 的保险箱（Secrets）里' })
+    expect(error).toContain('你的 bot 的母舰工具有问题：令牌不在 DS Bot 的保险箱（Secrets）里。点「再试一次」，然后重开一次 App；还不行请联系管理员。')
+    expect(byText('再试一次')).toBeDefined()
+    expect(error).not.toMatch(/Secrets 里 \)|undefined/)
+    const unknown = await show({ capability: 'unknown' })
+    expect(unknown).toContain('插件已连上')
+    expect(unknown).toContain('暂时无法确认')
+    expect(unknown).not.toContain('已接入 · 在线')
+  })
+
+  it('令牌不过期、停用、连接中：各有各的说法', async () => {
+    const show = async over => {
+      fakeRoutes({ status: () => CONNECTED(over) })
+      const { registered } = load()
+      if (root) await act(async () => root.unmount())
+      root = undefined
+      container.replaceChildren()
+      await render(registered[1].component)
+      return visible()
     }
     expect(await show({ tokenDaysLeft: null })).toContain('不会过期')
     expect(await show({ phase: 'revoked' })).toContain('已被停用，请重新接入')
-    expect(await show({ phase: 'connecting' })).toContain('正在连接')
-    const pending = await show({ capability: 'pending-restart' })
-    expect(pending).toContain('请退出并重新打开一次 App')
-    expect(container.querySelector('[role=status]')).not.toBeNull()
-    expect(await show({ capability: 'missing' })).toContain('再试一次')
+    const connecting = await show({ phase: 'connecting' })
+    expect(connecting).toContain('已接入 · 正在连接')
+    expect(connecting).not.toContain('已接入 · 在线')
   })
 
   it('「再试一次」调 finish；「重新接入」回到表单，可取消', async () => {
-    const calls = fakeRoutes({ status: () => CONNECTED({ capability: 'missing' }), finish: () => ({ ok: true, message: '已接入。', status: CONNECTED() }), check: () => ({ ok: true, bots: [{ id: 'bot-main', name: '主助手', isMain: true }] }) })
+    let state = CONNECTED({ capability: 'missing' })
+    const calls = fakeRoutes({ status: () => state, finish: () => ((state = CONNECTED({ capability: 'pending-restart' })), { ok: true, message: '接入基本完成。', status: state }), check: () => ({ ok: true, bots: [{ id: 'bot-main', name: '主助手', isMain: true }] }) })
     const { registered } = load()
     await render(registered[1].component)
     await click(byText('再试一次'))
     await settle()
     expect(calls.some(c => c.name === 'finish' && c.method === 'POST')).toBe(true)
-    expect(container.textContent).toContain('已就绪')
+    expect(visible()).toContain('插件已连上 · 等你重开 App')
     await click(byText('重新接入'))
     expect(container.querySelector('#msc-invite')).not.toBeNull()
     expect(container.textContent).toContain('新的邀请链接')
     await click(byText('取消'))
-    expect(container.textContent).toContain('已接入母舰')
+    expect(container.textContent).toContain('接入基本完成')
   })
 
   it('配置文件管理的：只显示状态，没有「重新接入」', async () => {

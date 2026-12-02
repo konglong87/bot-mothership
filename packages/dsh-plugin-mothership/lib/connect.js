@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { addMcpCapability, capabilityState, dsHostRunning, writeSecret, defaultSecretName } from "./dsfiles.js";
+import { addMcpCapability, capabilityHealth, dsHostRunning, writeSecret, defaultSecretName } from "./dsfiles.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
 import { avatarHash, currentProfile } from "./profile.js";
@@ -98,11 +98,10 @@ export function createConnector(deps) {
     /** 页面里填的令牌优先；没填就用存过的（配置里指定了令牌来源时，页面里填的不用）。 */
     const tokenFrom = (input) => (cfg.dsBot.apiTokenGiven ? savedToken() : (cleanToken(input) ?? savedToken()));
     const connection = () => (cfg.configured ? undefined : store.loadConnection());
-    function capabilityStatus(conn) {
-        if (store.loadPending())
-            return 'pending-restart';
-        const st = capabilityState(cfg.dsHome, { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret });
-        return st === 'ok' ? 'ok' : st === undefined ? 'unknown' : 'missing';
+    function capabilityStatus(conn, token) {
+        const botId = store.loadLocalId(conn.localBotId) ?? conn.localBotId; // 配置里写的可能是名字，state.json 里按 DS Bot 的 bot id 找
+        const h = capabilityHealth({ home: cfg.dsHome, botId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, token, pending: store.loadPending()?.botId === botId });
+        return h ? { capability: h.state, ...(h.note ? { capabilityNote: h.note } : {}) } : { capability: 'unknown' };
     }
     function status() {
         const stored = connection();
@@ -120,7 +119,7 @@ export function createConnector(deps) {
                 role: c?.role ?? '',
                 phase: c?.revokedAt ? 'revoked' : (runtime.find(r => r.localBotId === b.localBotId)?.phase ?? 'starting'),
                 tokenDaysLeft: left,
-                capability: capabilityStatus({ localBotId: b.localBotId, capability: b.capability, mothershipUrl, tokenSecret: b.tokenSecret })
+                ...capabilityStatus({ localBotId: b.localBotId, capability: b.capability, mothershipUrl, tokenSecret: b.tokenSecret }, c?.token)
             };
         };
         if (cfg.configured)

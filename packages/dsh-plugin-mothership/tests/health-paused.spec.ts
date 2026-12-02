@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { writeSecret } from '../src/dsfiles.ts'
 import { PLUGIN_VERSION } from '../src/version.ts'
 import { BOT, fastSettings, makeEnv, sleep, waitFor } from './helpers.ts'
 import type { Env } from './helpers.ts'
@@ -21,7 +23,7 @@ describe('健康上报（POST /v1/health）', () => {
     env.start()
     await waitFor(() => phase(env!) === 'online', '上线')
     await waitFor(() => env!.ms.healthReports(BOT.mother).length >= 1, '第一次上报')
-    expect(env.ms.healthReports(BOT.mother)[0]).toEqual({ plugin: PLUGIN_VERSION, dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 0, failures1h: 0 })
+    expect(env.ms.healthReports(BOT.mother)[0]).toEqual({ plugin: PLUGIN_VERSION, dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 0, failures1h: 0, capability: 'missing', capabilityNote: 'bot 里还没有母舰的工具' }) // 这个测试环境的 bot 没有挂母舰能力
     await waitFor(() => env!.ms.healthReports(BOT.mother).length >= 3, '定时再报')
     const req = env.ms.requests.find(r => r.path === '/v1/health')!
     expect(req.method).toBe('POST')
@@ -117,5 +119,65 @@ describe('紧急停止：paused / resumed', () => {
     await waitFor(() => phase(env!) === 'online', '重连')
     env.ms.emit(BOT.mother, 'paused', { scope: 'bot', reason: 'x' }) // 母舰重连后重新告知
     await waitFor(() => env!.binding!.status().paused === true, '再次暂停')
+  })
+})
+
+describe('健康上报：bot 的母舰工具状态（capability）', () => {
+  let env2: Env | undefined
+  afterEach(async () => {
+    await env2?.close()
+    env2 = undefined
+  })
+
+  const report = async (e: Env) => {
+    e.start({ settings: fastSettings({ health: { intervalMs: 3_600_000, dsh: '', dsBot: '' } }) })
+    await waitFor(() => e.ms.healthReports(BOT.mother).length >= 1, '第一次上报')
+    return e.ms.healthReports(BOT.mother)[0]!
+  }
+  const mountCapability = (e: Env, over: { url?: string; secret?: string } = {}) => {
+    const path = join(e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(path, 'utf8'))
+    state.capabilities = { items: { mothership: { name: 'mothership', kind: 'mcp', transport: 'streamable-http', url: over.url ?? `${e.ms.url}/mcp`, headers: { Authorization: `Bearer \${DSH_SECRET_${over.secret ?? BOT.secret}}` } } } }
+    state.bots[BOT.localId].capabilities = ['mothership']
+    writeFileSync(path, JSON.stringify(state))
+  }
+
+  it('没有能力：missing + 原因；等重开 App（有待挂能力）：pending-restart；挂好且令牌在 Secrets 里：ready（不带原因）', async () => {
+    env2 = await makeEnv()
+    expect(await report(env2)).toMatchObject({ capability: 'missing', capabilityNote: 'bot 里还没有母舰的工具' })
+    await env2.close()
+
+    env2 = await makeEnv()
+    env2.store.savePending({ version: 1, botId: BOT.localId, name: 'mothership', url: `${env2.ms.url}/mcp`, secretName: BOT.secret, at: new Date().toISOString() })
+    const pending = await report(env2)
+    expect(pending.capability).toBe('pending-restart')
+    expect(pending).not.toHaveProperty('capabilityNote')
+    await env2.close()
+
+    env2 = await makeEnv()
+    mountCapability(env2)
+    writeSecret(env2.dsHome, { name: BOT.secret, value: env2.creds.token, botId: BOT.localId, purpose: 'test' })
+    const ready = await report(env2)
+    expect(ready.capability).toBe('ready')
+    expect(ready).not.toHaveProperty('capabilityNote')
+  })
+
+  it('出错：能力地址不对 / 令牌不在 Secrets 里 / 和接入时拿到的不一致：error + 一句原因（不含令牌）', async () => {
+    env2 = await makeEnv()
+    mountCapability(env2, { url: 'http://wrong.example/mcp' })
+    expect(await report(env2)).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('地址或令牌引用不对') })
+    await env2.close()
+
+    env2 = await makeEnv()
+    mountCapability(env2)
+    rmSync(join(env2.dsHome, 'secrets.json'), { force: true })
+    // 绑定启动时会自愈：先把令牌镜像进 Secrets——所以这里直接测函数
+    const { capabilityHealth } = await import('../src/dsfiles.ts')
+    expect(capabilityHealth({ home: env2.dsHome, botId: BOT.localId, name: 'mothership', url: `${env2.ms.url}/mcp`, secretName: BOT.secret, token: env2.creds.token, pending: false })).toMatchObject({ state: 'error', note: expect.stringContaining('保险箱') })
+    writeSecret(env2.dsHome, { name: BOT.secret, value: 'another-token', botId: BOT.localId, purpose: 'test' })
+    const h = capabilityHealth({ home: env2.dsHome, botId: BOT.localId, name: 'mothership', url: `${env2.ms.url}/mcp`, secretName: BOT.secret, token: env2.creds.token, pending: false })
+    expect(h).toMatchObject({ state: 'error', note: expect.stringContaining('不一致') })
+    expect(JSON.stringify(h)).not.toContain('another-token')
+    expect(capabilityHealth({ home: join(env2.dsHome, 'nowhere'), botId: BOT.localId, name: 'mothership', url: 'x', secretName: BOT.secret, pending: false })).toBeUndefined() // 读不了 state.json：不乱报
   })
 })

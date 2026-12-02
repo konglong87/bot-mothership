@@ -225,4 +225,8 @@ export interface HealthReport {
   wakeups1h: number
   failures1h: number
   usage?: Record<string, number>
+  /** bot 的母舰工具（MCP 能力）状态：ready / pending-restart（等主人重开 App）/ missing / error。拿不到就不带。 */
+  capability?: 'ready' | 'pending-restart' | 'missing' | 'error'
+  /** 一句原因（≤ 120 字），missing / error 时带。 */
+  capabilityNote?: string
 }

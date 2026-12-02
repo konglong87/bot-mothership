@@ -1,7 +1,7 @@
 import { brandResolver } from './branding.ts'
 import type { Brand } from './branding.ts'
 import type { BindingConfig, Settings } from './config.ts'
-import { writeSecret } from './dsfiles.ts'
+import { capabilityHealth, writeSecret } from './dsfiles.ts'
 import type { DsBotClient } from './dsbot.ts'
 import { rememberRun, sweepRuns } from './janitor.ts'
 import type { MothershipClient } from './mothership.ts'
@@ -340,12 +340,16 @@ export function startBinding(deps: BindingDeps): Binding {
         const ds = await dsBot.info()
         // 版本自动取（运行环境里读得到的最准），读不到才用配置
         const auto = () => (detected ??= detectVersions({ dsHome: deps.dsHome }))
+        // bot 的母舰工具好不好用：母舰后台据此告诉管理员「bot 工具未就绪：等主人重开 App」之类（拿不到 bot id / 读不了 state.json 就不报）
+        const botId = await resolveLocal().catch(() => undefined)
+        const cap = botId ? capabilityHealth({ home: deps.dsHome, botId, name: binding.capability, url: `${deps.mothershipUrl}/mcp`, secretName: binding.tokenSecret, token: cred?.token, pending: store.loadPending()?.botId === botId }) : undefined
         const report: HealthReport = {
           plugin: PLUGIN_VERSION,
           dsh: process.env.DSH_VERSION || auto().dsh || settings.health.dsh || null,
           dsBot: ds.version || auto().dsBot || settings.health.dsBot || null,
           binding: ds.ok ? 'bound' : 'error',
-          ...waker.recent()
+          ...waker.recent(),
+          ...(cap ? { capability: cap.state, ...(cap.note ? { capabilityNote: cap.note } : {}) } : {})
         }
         try {
           await mothership.health(getToken(), report)

@@ -134,8 +134,37 @@ describe('「接入母舰」：接入', () => {
     expect(state.capabilities.items.mothership).toMatchObject({ kind: 'mcp', transport: 'streamable-http', url: CAP_URL(e.ms.url), headers: { Authorization: `Bearer \${DSH_SECRET_${SECRET}}` } })
     expect(state.bots['bot-main'].capabilities).toContain('mothership')
     expect(state.bots[BOT.localId].capabilities).toEqual([]) // 只挂给选的那个 bot
-    expect(connector.status().bindings[0]!.capability).toBe('ok')
+    expect(connector.status().bindings[0]!.capability).toBe('ready')
     expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('none')
+  })
+
+  it('状态里的工具状态：待重开 → 就绪；能力不见了 → missing；令牌被改 / 不在 Secrets 里 → error + 原因（不含令牌）', async () => {
+    const { e, connector } = await setup()
+    await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
+    const cap = () => connector.status().bindings[0]!
+    expect(cap().capability).toBe('pending-restart')
+    applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })
+    expect(cap()).toMatchObject({ capability: 'ready' })
+    expect(cap()).not.toHaveProperty('capabilityNote')
+    // 令牌不在保险箱里
+    const secretsPath = join(e.dsHome, 'secrets.json')
+    const secrets = readFileSync(secretsPath, 'utf8')
+    writeFileSync(secretsPath, JSON.stringify({ version: 1, secrets: [] }))
+    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('保险箱') })
+    // 令牌和接入时拿到的不一致
+    writeFileSync(secretsPath, secrets.replace(/mst_fake_[A-Za-z0-9_]+/, 'other-token'))
+    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('不一致') })
+    expect(JSON.stringify(connector.status())).not.toContain('other-token')
+    writeFileSync(secretsPath, secrets)
+    // 能力被删了
+    const statePath = join(e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(statePath, 'utf8'))
+    state.bots['bot-main'].capabilities = []
+    writeFileSync(statePath, JSON.stringify(state))
+    expect(cap()).toMatchObject({ capability: 'missing', capabilityNote: expect.stringContaining('没有母舰的工具') })
+    // state.json 读不了：unknown（不乱说）
+    writeFileSync(statePath, '{broken')
+    expect(cap().capability).toBe('unknown')
   })
 
   it('第二次接入（重新接入）：令牌用存过的，不用再填；能力已经在也照样提示重启（令牌是新的）', async () => {

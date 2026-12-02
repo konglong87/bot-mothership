@@ -3,8 +3,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { BindingStatus } from './binding.ts'
 import type { ResolvedConfig } from './config.ts'
-import { addMcpCapability, capabilityState, dsHostRunning, writeSecret, defaultSecretName } from './dsfiles.ts'
-import type { CapabilityState } from './dsfiles.ts'
+import { addMcpCapability, capabilityHealth, dsHostRunning, writeSecret, defaultSecretName } from './dsfiles.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { avatarHash, currentProfile } from './profile.ts'
@@ -92,7 +91,8 @@ const writeAtomic = (path: string, content: string): void => {
 
 // ---------------------------------------------------------------- 状态
 
-export type CapabilityStatus = 'ok' | 'pending-restart' | 'missing' | 'unknown'
+/** ready 就绪 / pending-restart 等重开 App / missing 没有 / error 出错（带原因）/ unknown 读不了 state.json。和健康上报里的 capability 一致。 */
+export type CapabilityStatus = 'ready' | 'pending-restart' | 'missing' | 'error' | 'unknown'
 
 export interface ConnectStatus {
   /** managed = 配置文件里写了（页面只看状态）；pending = 还没接入；connected = 页面接入过。 */
@@ -109,6 +109,8 @@ export interface ConnectStatus {
     /** 令牌还剩几天；不过期 = null。 */
     tokenDaysLeft: number | null
     capability: CapabilityStatus
+    /** missing / error 时的一句原因。 */
+    capabilityNote?: string
   }>
   mothershipUrl: string
   /** 页面里已经存了 DS Bot 的 API 令牌（只告诉有没有，不回显）。 */
@@ -175,10 +177,10 @@ export function createConnector(deps: ConnectorDeps): Connector {
 
   const connection = (): StoredConnection | undefined => (cfg.configured ? undefined : store.loadConnection())
 
-  function capabilityStatus(conn: { localBotId: string; capability: string; mothershipUrl: string; tokenSecret: string }): CapabilityStatus {
-    if (store.loadPending()) return 'pending-restart'
-    const st: CapabilityState | undefined = capabilityState(cfg.dsHome, { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret })
-    return st === 'ok' ? 'ok' : st === undefined ? 'unknown' : 'missing'
+  function capabilityStatus(conn: { localBotId: string; capability: string; mothershipUrl: string; tokenSecret: string }, token: string | undefined): { capability: CapabilityStatus; capabilityNote?: string } {
+    const botId = store.loadLocalId(conn.localBotId) ?? conn.localBotId // 配置里写的可能是名字，state.json 里按 DS Bot 的 bot id 找
+    const h = capabilityHealth({ home: cfg.dsHome, botId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, token, pending: store.loadPending()?.botId === botId })
+    return h ? { capability: h.state, ...(h.note ? { capabilityNote: h.note } : {}) } : { capability: 'unknown' }
   }
 
   function status(): ConnectStatus {
@@ -197,7 +199,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
         role: c?.role ?? '',
         phase: c?.revokedAt ? 'revoked' : (runtime.find(r => r.localBotId === b.localBotId)?.phase ?? 'starting'),
         tokenDaysLeft: left,
-        capability: capabilityStatus({ localBotId: b.localBotId, capability: b.capability, mothershipUrl, tokenSecret: b.tokenSecret })
+        ...capabilityStatus({ localBotId: b.localBotId, capability: b.capability, mothershipUrl, tokenSecret: b.tokenSecret }, c?.token)
       }
     }
     if (cfg.configured) return { mode: 'managed', bindings: cfg.bindings.map(b => one(b, cfg.mothershipUrl)), mothershipUrl: cfg.mothershipUrl, hasApiToken, apiUrl: apiUrl(), ready: true }

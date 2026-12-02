@@ -175,6 +175,31 @@ export function capabilityState(home, input) {
         return undefined;
     }
 }
+/**
+ * bot 的母舰工具现在好不好用（页面和健康上报共用）：
+ *   pending-restart  接入时记了「待挂能力」，要等主人重开 App（令牌是新写的，运行中的 DS Bot 也看不到）
+ *   missing          state.json 里这个 bot 没有这个能力
+ *   error            能力在，但地址 / 令牌引用不对，或令牌不在 Secrets 里 / 和接入时拿到的不一致
+ *   ready            都对
+ * state.json 读不了返回 undefined（不知道，不乱报）。note 是给人看的一句原因。
+ */
+export function capabilityHealth(o) {
+    if (o.pending)
+        return { state: 'pending-restart' };
+    const st = capabilityState(o.home, { botId: o.botId, name: o.name, url: o.url, secretName: o.secretName });
+    if (st === undefined)
+        return undefined;
+    if (st === 'missing')
+        return { state: 'missing', note: 'bot 里还没有母舰的工具' };
+    if (st === 'different')
+        return { state: 'error', note: 'bot 里母舰工具的地址或令牌引用不对' };
+    const secret = readSecretValue(o.home, o.secretName);
+    if (secret === undefined)
+        return { state: 'error', note: '令牌不在 DS Bot 的保险箱（Secrets）里' };
+    if (o.token !== undefined && secret !== o.token)
+        return { state: 'error', note: 'DS Bot 保险箱里的令牌和接入时拿到的不一致' };
+    return { state: 'ready' };
+}
 /** 只读：这个 bot 是不是已经挂了这个能力（status 命令用）。 */
 export function hasCapability(home, bot, name) {
     try {

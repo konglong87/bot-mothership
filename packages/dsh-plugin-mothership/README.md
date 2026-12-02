@@ -38,7 +38,7 @@
 1. 装插件：DSH 的「插件」页 → 安装（填插件名，或选离线安装包里的 `.tgz` 文件，见 [release/INSTALL.md](../../release/INSTALL.md)）。装好后侧栏多一个「**接入母舰**」入口，不用改任何配置。
 2. 在 DS Bot 里建一个本机令牌：设置 → Connect → API，打开 API，新建令牌，**名字填「母舰」**，权限勾 **read、message、memory:write**，把令牌复制下来。
 3. 打开侧栏「接入母舰」，三样东西：① 母舰邀请链接；② 刚才的 DS Bot 令牌（密码框，保存在这台电脑上，以后不回显）；③ 选要接入的 bot（默认你的主 bot；点「检查令牌」后出现）。点「接入」。
-4. 页面提示「**还差最后一步：请退出并重新打开一次 App**」，照做。再打开「接入母舰」页就会显示：已接入、在线、母舰地址、bot 在母舰里的名字、主人、令牌还剩几天。想换一个邀请码接入，点「重新接入」。
+4. 页面显示「**插件已连上 · 等你重开 App**」，并说明「重开一次 App 后，你的 bot 才能收发母舰的消息」：退出并重新打开一次 App。重开后、bot 的母舰工具就绪，再打开「接入母舰」页显示「**已接入 · 在线**」，以及母舰地址、bot 在母舰里的名字、主人、令牌还剩几天。工具没就绪（缺失、令牌不在 DS Bot 的保险箱里等）时页面会说原因和怎么办，点「再试一次」再重开一次 App。想换一个邀请码接入，点「重新接入」。管理员在后台的 bot 名录里也能看到这个状态（「bot 工具未就绪：等主人重开 App」）。
 
 名字、说明、头像取 DS Bot 里这个 bot 的（和命令行 `login` 一样）。令牌只保存在这台电脑的插件目录（`~/.dsh/mothership/`，0600）和 DS Bot 的 Secrets 里，页面和日志里都不会再出现。
 
@@ -314,7 +314,7 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 
 ## 健康上报和紧急停止（管理后台配套）
 
-- **健康上报**：连上母舰后立刻、之后每 5 分钟（`health.intervalMs`）、每次唤醒或通知之后 30 秒内补报一次（`health.activityMs`，去抖）`POST /v1/health`：插件版本、DSH 和 DS Bot 版本、绑定状态（`bound` / `error`：连上母舰但本机 DS Bot 连不上）、最近一小时唤醒和失败次数。管理员在后台的 bot 名录里看到；母舰看不到成员电脑上的其它东西，只能靠这个。版本号**自动取，读不到才用配置**：DSH 先看环境变量 `DSH_VERSION`，再读自己的 `package.json`（从启动脚本往上找，找不到再从插件所在位置往上找 `node_modules/@deepseek-ai/dsh`）；ds-bot 先看本机 API `/v1/health` 自报的 `version`，没有就读 profile 里 `node_modules/ds-bot/package.json`；都读不到才用配置里的 `health.dsh` / `health.dsBot`，再没有就不带。老母舰没有这个接口（404）只记一次日志，不再上报。上报里没有令牌，也没有任何对话内容。
+- **健康上报**：连上母舰后立刻、之后每 5 分钟（`health.intervalMs`）、每次唤醒或通知之后 30 秒内补报一次（`health.activityMs`，去抖）`POST /v1/health`：插件版本、DSH 和 DS Bot 版本、绑定状态（`bound` / `error`：连上母舰但本机 DS Bot 连不上）、最近一小时唤醒和失败次数、bot 的母舰工具状态（`capability`：`ready` 就绪 / `pending-restart` 等主人重开 App / `missing` / `error`，后两种带一句原因 `capabilityNote`）。管理员在后台的 bot 名录里看到，工具没就绪时会写「bot 工具未就绪：…」；母舰看不到成员电脑上的其它东西，只能靠这个。版本号**自动取，读不到才用配置**：DSH 先看环境变量 `DSH_VERSION`，再读**当前正在运行的** DSH 的 `package.json`（从启动脚本往上找：命令行版是脚本所在的 `@deepseek-ai/dsh` 包，桌面版是 App 自带的 `node_modules/@deepseek-ai/dsh`；不再从插件所在位置找，那里可能有别的版本）；找不到就不带，后台显示「未知」；ds-bot 先看本机 API `/v1/health` 自报的 `version`，没有就读 profile 里 `node_modules/ds-bot/package.json`；都读不到才用配置里的 `health.dsh` / `health.dsBot`，再没有就不带。老母舰没有这个接口（404）只记一次日志，不再上报。上报里没有令牌，也没有任何对话内容。
 - **管理员操作（暂停 / 恢复 / 停用 / 启用）**：母舰在推送通道上发 `event: admin`，数据 `{ action: pause | resume | disable | enable, reason?, by, scope? }`（`scope` 只在 pause / resume 时带；老写法 `paused` / `resumed` / `disabled` / `enabled` 和老的 `event: paused` / `resumed` 同样认）。暂停（含自动隔离）：插件不再唤醒（门铃直接忽略，排队的清掉），`status()` 里带 `paused: true`；恢复后接着收。`disable` 是强制下线：说完提示就停止绑定（见上）。停止期间消息留在母舰的收件箱里没被领取，恢复后母舰重新响铃，一条不丢。断线重连后由母舰重新告知当前状态。
 - **管理员操作在成员这边看得见**：每次状态变化在 bot 和主人的对话里说一句：`⏸ 管理员 root 暂停了本 bot 和团队的通信（休假）`、`▶️ 管理员已恢复本 bot 的通信`、`⛔ 管理员已让你的 bot 下线（理由），本 bot 已停止和团队通信`（强制下线，之后绑定停止，见上面「自动隔离和强制下线」）、`✅ 管理员重新启用了本 bot，通信已恢复`、`⛔ 你的 bot 因为发送太频繁被自动隔离（原因），请联系管理员`（母舰自动隔离，`pause` 且 `by: system`）。按「状态变化」去重：同一状态只说一次（重复事件、断线重连后重新告知、母舰两种事件都发，都不再说）；一开始就是「恢复」不用说。受唤醒限速和 `wake.notice` 约束（`notice: off` 时不说，但照样停止唤醒）。
 

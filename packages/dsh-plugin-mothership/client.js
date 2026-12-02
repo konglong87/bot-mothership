@@ -41,8 +41,13 @@ const TEXT = {
     connectedTitle: '已接入母舰',
     managedTitle: '已接入母舰（由配置文件管理）',
     managedNote: '这台电脑的接入写在配置文件里，需要改动请联系管理员。',
-    online: '在线',
-    offline: '正在连接……',
+    online: '已接入 · 在线',
+    offline: '已接入 · 正在连接……',
+    pendingBadge: '插件已连上 · 等你重开 App',
+    pendingNote: '重开一次 App 后，你的 bot 才能收发母舰的消息。',
+    pendingTitle: '接入基本完成',
+    toolsBadge: '已接入 · bot 工具未就绪',
+    unknownBadge: '插件已连上',
     revoked: '已被停用，请重新接入',
     waiting: '另一个窗口正在使用这个 bot（同一个 bot 只能在一处在线）',
     stopped: '已停止',
@@ -55,11 +60,9 @@ const TEXT = {
     token: '令牌',
     daysLeft: (n) => `还剩 ${n} 天`,
     neverExpires: '不会过期',
-    capability: '连接状态',
-    capOk: '已就绪',
-    capPending: '还差最后一步：请退出并重新打开一次 App。',
-    capMissing: '还没有挂上母舰的功能。请点「再试一次」。',
-    capUnknown: '无法确认',
+    capMissing: '你的 bot 还没有母舰的工具。点「再试一次」，然后重开一次 App。',
+    capError: (why) => `你的 bot 的母舰工具有问题${why ? `：${why}` : ''}。点「再试一次」，然后重开一次 App；还不行请联系管理员。`,
+    capUnknown: '暂时无法确认你的 bot 的母舰工具是否就绪。',
     reconnectNote: '重新接入需要一个新的邀请链接。',
     done: '接入成功！',
   },
@@ -90,8 +93,13 @@ const TEXT = {
     connectedTitle: 'Connected to the mothership',
     managedTitle: 'Connected (managed by the configuration file)',
     managedNote: 'This computer\'s connection is set in the configuration file; ask your admin to change it.',
-    online: 'Online',
-    offline: 'Connecting…',
+    online: 'Connected · online',
+    offline: 'Connected · connecting…',
+    pendingBadge: 'Plugin connected · reopen the app',
+    pendingNote: 'After you reopen the app once, your bot can send and receive mothership messages.',
+    pendingTitle: 'Almost done',
+    toolsBadge: 'Connected · bot tools not ready',
+    unknownBadge: 'Plugin connected',
     revoked: 'Switched off — please connect again',
     waiting: 'Another window is using this bot (a bot can be online in one place only)',
     stopped: 'Stopped',
@@ -104,11 +112,9 @@ const TEXT = {
     token: 'Token',
     daysLeft: (n) => `${n} days left`,
     neverExpires: 'does not expire',
-    capability: 'Connection',
-    capOk: 'Ready',
-    capPending: 'One last step: quit and reopen the app once.',
-    capMissing: 'The mothership feature is not attached to the bot yet. Press "Try again".',
-    capUnknown: 'Cannot tell',
+    capMissing: 'Your bot does not have the mothership tools yet. Press "Try again", then reopen the app once.',
+    capError: (why) => `Your bot's mothership tools have a problem${why ? `: ${why}` : ''}. Press "Try again", then reopen the app once; if it persists, ask your admin.`,
+    capUnknown: 'Cannot tell right now whether your bot\'s mothership tools are ready.',
     reconnectNote: 'Connecting again needs a new invite link.',
     done: 'Connected!',
   },
@@ -177,13 +183,22 @@ window.__ModuleLoader__.load({
         h('path', { d: 'M8 14v-1M16 14v-1' }));
     }
 
-    function phaseView(t, phase) {
-      if (phase === 'online') return { text: t.online, cls: 'msc-badge msc-badge-ok' };
-      if (phase === 'revoked') return { text: t.revoked, cls: 'msc-badge msc-badge-bad' };
-      if (phase === 'lease-held') return { text: t.waiting, cls: 'msc-badge' };
-      if (phase === 'stopped') return { text: t.stopped, cls: 'msc-badge' };
-      if (phase === 'no-credentials') return { text: t.noCreds, cls: 'msc-badge msc-badge-bad' };
-      return { text: t.offline, cls: 'msc-badge' };
+    /** 状态标签和说明：一个状态只在一处说一遍（标签 + 最多一句说明）。 */
+    function stateView(t, b) {
+      if (!b) return { title: t.connectedTitle, badge: t.noCreds, cls: 'msc-badge msc-badge-bad', note: '' };
+      const phase = b.phase;
+      if (phase === 'revoked') return { title: t.connectedTitle, badge: t.revoked, cls: 'msc-badge msc-badge-bad', note: '' };
+      if (phase === 'no-credentials') return { title: t.connectedTitle, badge: t.noCreds, cls: 'msc-badge msc-badge-bad', note: '' };
+      if (phase === 'stopped') return { title: t.connectedTitle, badge: t.stopped, cls: 'msc-badge', note: '' };
+      if (phase === 'lease-held') return { title: t.connectedTitle, badge: t.waiting, cls: 'msc-badge', note: '' };
+      const online = phase === 'online';
+      switch (b.capability) {
+        case 'pending-restart': return { title: t.pendingTitle, badge: online ? t.pendingBadge : t.offline, cls: 'msc-badge', note: t.pendingNote };
+        case 'missing': return { title: t.connectedTitle, badge: t.toolsBadge, cls: 'msc-badge msc-badge-bad', note: t.capMissing, retry: true };
+        case 'error': return { title: t.connectedTitle, badge: t.toolsBadge, cls: 'msc-badge msc-badge-bad', note: t.capError(b.capabilityNote), retry: true };
+        case 'ready': return { title: t.connectedTitle, badge: online ? t.online : t.offline, cls: online ? 'msc-badge msc-badge-ok' : 'msc-badge', note: '' };
+        default: return { title: t.connectedTitle, badge: t.unknownBadge, cls: 'msc-badge', note: t.capUnknown };
+      }
     }
 
     function ConnectForm({ t, status, onDone, onCancel }) {
@@ -247,15 +262,13 @@ window.__ModuleLoader__.load({
     function StatusCard({ t, status, result, busy, onRetry, onReconnect }) {
       const b = status.bindings[0];
       const managed = status.mode === 'managed';
-      const pv = phaseView(t, b ? b.phase : '');
-      const cap = b ? b.capability : 'unknown';
+      const v = stateView(t, b);
       return h('div', { className: 'msc-card' },
         h('div', { className: 'msc-head' },
-          h('h3', { className: 'msc-title' }, managed ? t.managedTitle : t.connectedTitle),
-          h('span', { className: pv.cls }, pv.text)),
-        result && result.ok && result.message ? h('p', { className: 'msc-ok' }, result.message) : null,
-        cap === 'pending-restart' ? h('p', { className: 'msc-warn', role: 'status' }, t.capPending) : null,
-        cap === 'missing' ? h('p', { className: 'msc-warn', role: 'status' }, t.capMissing) : null,
+          h('h3', { className: 'msc-title' }, managed ? t.managedTitle : v.title),
+          h('span', { className: v.cls }, v.badge)),
+        v.note ? h('p', { className: v.retry ? 'msc-warn' : 'msc-note', role: 'status' }, v.note) : null,
+        // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示
         result && !result.ok && result.message ? h('p', { className: 'msc-error', role: 'alert' }, result.message) : null,
         b ? h('dl', { className: 'msc-kv' },
           h('dt', null, t.mothership), h('dd', null, status.mothershipUrl),
@@ -263,10 +276,9 @@ window.__ModuleLoader__.load({
           h('dt', null, t.botIdLabel), h('dd', null, b.motherBotId),
           h('dt', null, t.owner), h('dd', null, b.ownerName || b.owner),
           h('dt', null, t.role), h('dd', null, b.role),
-          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft)),
-          h('dt', null, t.capability), h('dd', null, cap === 'ok' ? t.capOk : cap === 'pending-restart' ? t.capPending : cap === 'missing' ? t.capMissing : t.capUnknown)) : null,
+          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft))) : null,
         managed ? h('p', { className: 'msc-note' }, t.managedNote) : h('div', { className: 'msc-row' },
-          cap === 'missing' ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: onRetry }, t.retry) : null,
+          v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: onRetry }, t.retry) : null,
           h('button', { className: 'msc-btn', onClick: onReconnect }, t.reconnect)));
     }
 
