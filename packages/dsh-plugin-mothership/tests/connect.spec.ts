@@ -74,7 +74,8 @@ describe('「接入母舰」：检查令牌、列出 bot', () => {
     await e.ds.close()
     const off = await connector.check({ apiToken: e.ds.token })
     expect(off.ok).toBe(false)
-    expect(off.message).toContain('打开 API')
+    expect(off.message).toBe('连不上 DS Bot：请到 DS Bot 设置 → Connect → API，打开 API 后再试。')
+    expect(off.message).not.toBe(wrong.message) // 连不上和令牌不对分开说
   })
 
   it('令牌对：列出 bot，主 bot 带标记（页面默认选它）；令牌没有被保存', async () => {

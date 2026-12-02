@@ -85,6 +85,19 @@ export class DsBotClient {
     }
   }
 
+  /**
+   * 本机 API 起来了没有：up = 通了；unauthorized = 通了但令牌不被认（401 / 403，等也没用，别当成「还没起来」）；down = 连不上（还没起来、API 没打开）。
+   */
+  async reachable(): Promise<'up' | 'unauthorized' | 'down'> {
+    try {
+      await this.call<unknown>('health', 'GET', '/v1/health')
+      return 'up'
+    } catch (error) {
+      if (error instanceof HttpFailure) return error.status === 401 || error.status === 403 ? 'unauthorized' : 'up'
+      return 'down'
+    }
+  }
+
   /** DS Bot 里所有的 bot（「接入母舰」页面让成员选；isMain = 主 bot，默认选它）。出错（401、连不上）照常抛。 */
   async listBots(): Promise<Array<{ id: string; name: string; role: string; isMain: boolean }>> {
     const { value } = await this.call<{ bots: Array<{ id: string; name: string; role?: string; isMain?: boolean }> }>('bots', 'GET', '/v1/bots')

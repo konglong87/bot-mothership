@@ -69,6 +69,48 @@ export function startBinding(deps) {
         local = { id: hit.id, at: now() };
         return hit.id;
     };
+    // ---------------------------------------------------------------- 等 DS Bot 本机 API
+    /**
+     * 重开 App 时插件常比 DS Bot 本机 API 先起来：这时第一批请求（Secret 镜像、记忆同步、健康上报、资料同步）都会 fetch failed，
+     * 记成失败、健康还报 error，其实只是它还没起来。所以这些任务先等 API 可用：指数退避（dsApi.retryInitialMs 起，单次最长 retryMaxMs），
+     * 总共最多等 dsApi.waitMs；等待期间什么都不记成失败、不报 error；API 一可用，等着的任务接着跑一遍（记忆同步就是这样补跑的）。
+     * 等满了还连不上，才按真的出错处理（任务照常失败、健康报 error），并在 60 秒后才会再等一轮，不让每个周期都卡很久。
+     */
+    let dsUp = false;
+    let dsGaveUpAt = -Infinity;
+    let dsWait;
+    const ensureDsApi = () => {
+        if (dsUp)
+            return Promise.resolve(true);
+        if (now() - dsGaveUpAt < 60_000)
+            return Promise.resolve(false);
+        return (dsWait ??= (async () => {
+            const t0 = now();
+            let delay = settings.dsApi.retryInitialMs;
+            let logged = false;
+            for (;;) {
+                if ((await dsBot.reachable()) !== 'down') {
+                    dsUp = true;
+                    if (logged)
+                        log({ ev: 'ds-api.ready', waitedMs: now() - t0 });
+                    return true;
+                }
+                if (stopAll.signal.aborted)
+                    return false;
+                if (now() - t0 >= settings.dsApi.waitMs) {
+                    dsGaveUpAt = now();
+                    log({ ev: 'ds-api.unavailable', waitedMs: now() - t0, hint: '等了很久还是连不上 DS Bot 的本机 API：请到 DS Bot 设置 → Connect → API 确认已打开' });
+                    return false;
+                }
+                if (!logged) {
+                    logged = true;
+                    log({ ev: 'ds-api.waiting', hint: 'DS Bot 的本机 API 还没起来，等它（不算失败）' });
+                }
+                await sleep(delay);
+                delay = Math.min(delay * 2, settings.dsApi.retryMaxMs);
+            }
+        })().finally(() => (dsWait = undefined)));
+    };
     /** 自己写凭据后更新「戳」，免得把自己的写入当成 login 换了凭据。 */
     const saveCred = (c) => {
         store.saveCredentials(c);
@@ -86,6 +128,7 @@ export function startBinding(deps) {
     async function ensureMirror(recheck = true) {
         if (!cred)
             return;
+        await ensureDsApi();
         let botId;
         try {
             botId = await resolveLocal();
@@ -227,8 +270,11 @@ export function startBinding(deps) {
             ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText(info)), onApproved: info => waker.notifyLocal(`approved-${info.proposalId}`, proposalApprovedText(info)) })
             : undefined;
         /** 一个周期任务出错只记日志；401 = 被吊销。 */
+        const NEEDS_DS = new Set(['memory.personal', 'memory.team', 'memory.team.proposals', 'janitor', 'profile', 'health']);
         const guarded = async (name, fn) => {
             try {
+                if (NEEDS_DS.has(name))
+                    await ensureDsApi(); // DS Bot 本机 API 还没起来：先等，不算失败（等满了才按真的出错走下面）
                 await fn();
             }
             catch (error) {

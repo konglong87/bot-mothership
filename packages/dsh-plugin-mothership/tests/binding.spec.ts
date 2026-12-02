@@ -160,13 +160,14 @@ describe('令牌续期 + 放进 DS Bot Secrets', () => {
     await waitFor(() => readSecretValue(env!.dsHome, BOT.secret) === env!.creds.token, 'Secrets 自愈')
   })
 
-  it('DS Bot 的本机 API 还没起来（它通常比插件晚几秒）：先延后，稍后自动重试写入', async () => {
+  it('DS Bot 的本机 API 还没起来（它通常比插件晚几秒）：先等它（不记失败），起来后自动写入 Secrets', async () => {
     env = await makeEnv()
     let calls = 0
     const flaky = new DsBotClient({ apiUrl: env.ds.url, apiToken: () => env!.ds.token, fetch: (input, init) => (++calls <= 2 ? Promise.reject(new TypeError('fetch failed')) : fetch(input, init)) })
     env.start({ dsBot: flaky })
     await waitFor(() => readSecretValue(env!.dsHome, BOT.secret) === env!.creds.token, '稍后写入 Secrets')
-    expect(env.logs.filter(l => l.ev === 'mirror.deferred').length).toBeGreaterThanOrEqual(1)
+    expect(env.logs.some(l => l.ev === 'ds-api.waiting')).toBe(true)
+    expect(env.logs.filter(l => l.ev === 'mirror.deferred' || l.ev === 'job.failed')).toEqual([]) // 等它起来不算失败
   })
 
   it('Secrets 开了静态加密：写不了，只记一次日志，绑定照常工作', async () => {

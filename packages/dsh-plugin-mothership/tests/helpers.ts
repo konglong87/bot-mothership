@@ -43,6 +43,7 @@ export const fastSettings = (over: { [K in keyof Settings]?: Settings[K] extends
   health: { ...DEFAULT_SETTINGS.health, intervalMs: 3_600_000, ...over.health },
   push: { backoffInitialMs: 20, backoffMaxMs: 100, leaseHeldWaitMs: 60, ...over.push },
   profile: { intervalMs: 3_600_000, ...over.profile },
+  dsApi: { retryInitialMs: 20, retryMaxMs: 50, waitMs: 3000, ...over.dsApi },
   credentialPollMs: over.credentialPollMs ?? 40,
   mirrorCheckMs: over.mirrorCheckMs ?? 3_600_000,
   mirrorRetryMs: over.mirrorRetryMs ?? 40

@@ -140,6 +140,7 @@ tail -f ~/.dsh/mothership/plugin.log
 | `dsBot.apiTokenFile` / `apiTokenEnv` | `<stateDir>/ds-bot-api.token` | 本机 API 令牌来源，二选一 |
 | `branding.name` | `母舰` | 团队给产品起的名字，放进对话文字里（如「母舰公告」→「星河公告」）。不写就取母舰的 `GET /v1/branding`，再没有用默认 |
 | `branding.botTerm` | `助手` | 对 bot 的称呼（如「向你的助手提了一个问题」→「向你的小伙伴…」；管理员提示里默认叫「bot」）。取值顺序同上：配置 → 母舰 → 默认 |
+| `dsApi.retryInitialMs` / `retryMaxMs` / `waitMs` | 1000 / 15000 / 180000 | 启动时 DS Bot 本机 API 还没起来（重开 App 时插件常先起）：按指数退避重试，总共最多等 `waitMs`；等待期间不记失败、不报 error，API 一可用记忆同步等就补跑一次；等满了还连不上才按真的出错处理 |
 | `logFile` | `<stateDir>/plugin.log` | 插件日志（JSON 行，超过 2 MB 轮转成 `.1`）；`false` = 不写文件。日志里没有令牌 |
 | `wake.coalesceMs` | 80 | 攒一小会儿，一次唤醒处理这一批 |
 | `wake.maxPerMinute` | 6 | 每个 bot 每分钟最多唤醒几次（任务和通知合计）；超了排队，不丢 |

@@ -127,6 +127,7 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `stateDir` | `$DSH_HOME/mothership` | plugin state (credentials, cursors, log; 0700) |
 | `branding.name` | `母舰` ("mothership") | the team's product name used in chat texts (e.g. "母舰公告" → "<name>公告"). Not set → the mothership's `GET /v1/branding`, then the default |
 | `branding.botTerm` | `助手` ("assistant") | how chat texts call a bot ("向你的助手…"; admin notices default to "bot"). Same order: config → mothership → default |
+| `dsApi.retryInitialMs` / `retryMaxMs` / `waitMs` | 1000 / 15000 / 180000 | at start the DS Bot local API may not be up yet (the plugin often starts first when the app reopens): retry with exponential back-off for at most `waitMs`; while waiting nothing counts as a failure and no `error` health is reported; memory sync and the rest run as soon as the API is up; only after the wait runs out is it treated as a real error |
 | `dsBot.apiUrl` / `apiTokenFile` / `apiTokenEnv` | `http://127.0.0.1:17830` / `<stateDir>/ds-bot-api.token` | DS Bot local API and token source |
 | `wake.maxPerMinute` | 6 | max wake-ups per bot per minute (queued beyond that, never dropped) |
 | `wake.maxNoticeWakesPerMessage` | 1 | how many times one answer/notification may be put into the conversation (only successful ones count). Default 1: **the same message appears once in your conversation**; anything not handled stays in the mothership inbox and the bot reads it the next time it checks |

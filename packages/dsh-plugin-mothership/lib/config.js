@@ -10,6 +10,7 @@ export const DEFAULT_SETTINGS = {
     janitor: { intervalMs: 600_000, staleRunMs: 1_800_000 },
     health: { intervalMs: 300_000, settleMs: 20_000, activityMs: 30_000, dsh: '', dsBot: '' },
     push: { backoffInitialMs: 500, backoffMaxMs: 30_000, leaseHeldWaitMs: 15_000 },
+    dsApi: { retryInitialMs: 1_000, retryMaxMs: 15_000, waitMs: 180_000 },
     profile: { intervalMs: 600_000 },
     credentialPollMs: 5_000,
     mirrorCheckMs: 600_000,
@@ -103,6 +104,7 @@ export function parseConfig(raw, env = process.env) {
         health: section(raw, 'health', DEFAULT_SETTINGS.health),
         push: section(raw, 'push', DEFAULT_SETTINGS.push),
         profile: section(raw, 'profile', DEFAULT_SETTINGS.profile),
+        dsApi: section(raw, 'dsApi', DEFAULT_SETTINGS.dsApi),
         credentialPollMs: typeof raw.credentialPollMs === 'number' ? raw.credentialPollMs : DEFAULT_SETTINGS.credentialPollMs,
         mirrorCheckMs: typeof raw.mirrorCheckMs === 'number' ? raw.mirrorCheckMs : DEFAULT_SETTINGS.mirrorCheckMs,
         mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs

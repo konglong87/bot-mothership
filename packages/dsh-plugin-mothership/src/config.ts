@@ -49,6 +49,11 @@ export interface Settings {
    */
   health: { intervalMs: number; settleMs: number; activityMs: number; dsh: string; dsBot: string }
   push: { backoffInitialMs: number; backoffMaxMs: number; leaseHeldWaitMs: number }
+  /**
+   * 启动时等 DS Bot 本机 API 可用（插件常比它先起来）：从 retryInitialMs 起指数退避、单次最长 retryMaxMs，总共最多等 waitMs；
+   * 等待期间不报 error、不算失败，API 一可用就把记忆同步等补跑一次。等满了还连不上才按真的出错处理。
+   */
+  dsApi: { retryInitialMs: number; retryMaxMs: number; waitMs: number }
   /** 名录资料同步：连上母舰时和之后每 intervalMs 比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母舰（不需要审批）。 */
   profile: { intervalMs: number }
   credentialPollMs: number
@@ -64,6 +69,7 @@ export const DEFAULT_SETTINGS: Settings = {
   janitor: { intervalMs: 600_000, staleRunMs: 1_800_000 },
   health: { intervalMs: 300_000, settleMs: 20_000, activityMs: 30_000, dsh: '', dsBot: '' },
   push: { backoffInitialMs: 500, backoffMaxMs: 30_000, leaseHeldWaitMs: 15_000 },
+  dsApi: { retryInitialMs: 1_000, retryMaxMs: 15_000, waitMs: 180_000 },
   profile: { intervalMs: 600_000 },
   credentialPollMs: 5_000,
   mirrorCheckMs: 600_000,
@@ -168,6 +174,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     health: section(raw, 'health', DEFAULT_SETTINGS.health),
     push: section(raw, 'push', DEFAULT_SETTINGS.push),
     profile: section(raw, 'profile', DEFAULT_SETTINGS.profile),
+    dsApi: section(raw, 'dsApi', DEFAULT_SETTINGS.dsApi),
     credentialPollMs: typeof raw.credentialPollMs === 'number' ? raw.credentialPollMs : DEFAULT_SETTINGS.credentialPollMs,
     mirrorCheckMs: typeof raw.mirrorCheckMs === 'number' ? raw.mirrorCheckMs : DEFAULT_SETTINGS.mirrorCheckMs,
     mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs

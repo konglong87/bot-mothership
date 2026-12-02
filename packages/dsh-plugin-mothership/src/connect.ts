@@ -71,7 +71,7 @@ export function redeemMessage(error: unknown, mothershipUrl: string): string {
   return `连不上母舰（${mothershipUrl}）。请检查链接里的地址和你的网络。`
 }
 
-const DS_OFF = '连不上 DS Bot 的本机接口。请先在 DS Bot 里打开 API：设置 → Connect → API。'
+const DS_OFF = '连不上 DS Bot：请到 DS Bot 设置 → Connect → API，打开 API 后再试。'
 const DS_TOKEN = 'DS Bot 的令牌不对，或者权限不够。请在 DS Bot 里重新新建一个：设置 → Connect → API → 新建令牌，名字填「母舰」，权限勾 read、message、memory:write。'
 
 export function dsMessage(error: unknown): string {
