@@ -12,7 +12,7 @@ export const SERVICE_TOKEN_PREFIX = 'mss_'
 
 /**
  * 服务身份：给「审核服务」这类受信的后端用，不是 bot。命令行创建，只存哈希，明文只显示一次。
- * 每个令牌带一份「可写的产物类型」清单；和配置里的 serviceWriters 一起，决定它能不能写某个类型。
+ * 每个令牌带一份「可写的文件类型」清单；和配置里的 serviceWriters 一起，决定它能不能写某个类型。
  */
 export class ServiceTokens {
   private readonly store: MothershipStore
@@ -26,8 +26,8 @@ export class ServiceTokens {
   async create(name: string, types: string[]): Promise<{ service: ServiceRow; token: string }> {
     if (!SAFE_ID.test(name)) throw new CollabError('BAD_ID', `服务名不合法：${name}（字母、数字、点、下划线、短横线）`)
     const unique = [...new Set(types)]
-    if (unique.length === 0) throw new CollabError('USAGE', '要用 --types 写明这个服务可以写哪些产物类型')
-    for (const t of unique) if (!(ARTIFACT_TYPES as readonly string[]).includes(t)) throw new CollabError('BAD_TYPE', `产物类型应为 ${ARTIFACT_TYPES.join(' | ')}，收到：${t}`)
+    if (unique.length === 0) throw new CollabError('USAGE', '要用 --types 写明这个服务可以写哪些文件类型')
+    for (const t of unique) if (!(ARTIFACT_TYPES as readonly string[]).includes(t)) throw new CollabError('BAD_TYPE', `文件类型应为 ${ARTIFACT_TYPES.join(' | ')}，收到：${t}`)
     const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
     const at = this.now().toISOString()
     try {
@@ -53,7 +53,7 @@ export class ServiceTokens {
     return this.store.admin.getServiceByTokenHash(sha256(token))
   }
 
-  /** 这个服务的令牌允许写这个类型吗（只看令牌自己的清单；配置里的 serviceWriters 由产物层另外把关）。 */
+  /** 这个服务的令牌允许写这个类型吗（只看令牌自己的清单；配置里的 serviceWriters 由文件层另外把关）。 */
   static mayWrite(service: ServiceRow, type: ArtifactType): boolean {
     return service.types.includes(type)
   }

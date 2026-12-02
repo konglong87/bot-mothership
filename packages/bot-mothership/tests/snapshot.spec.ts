@@ -121,7 +121,7 @@ describe('artifact_share：一步写快照产物 + 通知一组 bot / 角色', (
     const { author, dev, other } = await setup()
     const r = await author.call('artifact_share', { to: ['zhang-dev', 'role:backend'], link: LINK, snapshot: { content: '# 需求\n正文' }, summary: '登录改版', note: '请看第 2 节' })
     expect(r.isError).toBe(false)
-    expect(r.data.ref).toMatch(/^DOC-[0-9a-f]{8}\/design@v1$/)
+    expect(r.data.ref).toMatch(/^DOC-[0-9a-f]{8}\/doc@v1$/)
     expect(r.data.manifest).toMatchObject({ status: 'draft', author: { kind: 'bot', id: 'wang-pm' }, snapshot: { bytes: expect.any(Number) } })
     expect(r.data.failed).toEqual([])
     expect(r.data.sent.map((s: { to: string }) => s.to).sort()).toEqual(['bot:other-bot', 'bot:zhang-dev'])
@@ -130,19 +130,19 @@ describe('artifact_share：一步写快照产物 + 通知一组 bot / 角色', (
     const msg = inbox.data.messages[0]
     expect(msg).toMatchObject({ kind: 'notify', refs: [r.data.ref], workItem: r.data.manifest.workItem })
     expect(msg.body).toContain('请看第 2 节')
-    expect(msg.body).toContain('Markdown 快照')
+    expect(msg.body).toContain('Markdown 内容副本')
     expect(msg.body).not.toContain('正文') // 消息里只有引用，没有快照内容
     const got = await dev.call('artifact_get', { ref: msg.refs[0] })
     expect(got.data.snapshot).toMatchObject({ available: true, content: '# 需求\n正文' })
     expect((await other.call('artifact_get', { ref: msg.refs[0] })).data.snapshot.available).toBe(true) // role:backend 解析到了 other-bot
   })
 
-  it('没有快照只有链接时，消息里明说「没有快照」；超限整体拒绝（不会写产物也不会发消息）；有的收件人发不出去单独列在 failed', async () => {
+  it('没有内容副本只有链接时，消息里明说「没有内容副本」；超限整体拒绝（不会写产物也不会发消息）；有的收件人发不出去单独列在 failed', async () => {
     const { rig, author, dev } = await setup()
     const linkOnly = await author.call('artifact_share', { to: ['zhang-dev'], link: LINK, workItem: 'REQ-S020', project: 'proj', type: 'requirement' })
     expect(linkOnly.data.ref).toBe('REQ-S020/requirement@v1')
     expect(linkOnly.data.manifest.snapshot).toBeUndefined()
-    expect((await dev.call('inbox_pull', {})).data.messages[0].body).toContain('没有快照')
+    expect((await dev.call('inbox_pull', {})).data.messages[0].body).toContain('没有内容副本')
 
     const big = await author.call('artifact_share', { to: ['zhang-dev'], link: LINK, snapshot: { content: 'a'.repeat(256 * 1024 + 1) } })
     expect(big).toMatchObject({ isError: true, data: { code: 'SNAPSHOT_TOO_LARGE' } })
@@ -162,14 +162,14 @@ describe('artifact_share：一步写快照产物 + 通知一组 bot / 角色', (
 })
 
 describe('给 bot 的说明（工具描述）', () => {
-  it('分享文档：读得到正文才给快照、读不到不要假装；只有链接又打不开时请对方附快照；inbox_pull 说明 refs 怎么读', async () => {
+  it('分享文档：读得到内容才给内容副本、读不到不要假装；只有链接又打不开时请对方附内容副本；inbox_pull 说明 refs 怎么读', async () => {
     const { author } = await setup()
     const tools = Object.fromEntries((await author.client.listTools()).tools.map(t => [t.name, t.description ?? '']))
     expect(tools.artifact_share).toContain('不要假装读过')
     expect(tools.artifact_share).toContain('Markdown / PDF')
     expect(tools.artifact_share).toContain('256 KB')
-    expect(tools.artifact_put).toContain('读不到就不要给快照')
-    expect(tools.artifact_get).toContain('请对方附一份 Markdown 快照')
+    expect(tools.artifact_put).toContain('读不到就不要给内容副本')
+    expect(tools.artifact_get).toContain('请对方附一份 Markdown 内容副本')
     expect(tools.inbox_pull).toContain('artifact_get')
     expect(tools.inbox_pull).toContain('请读取收件箱里的消息')
     expect(tools.inbox_ack).toContain('确认已读')

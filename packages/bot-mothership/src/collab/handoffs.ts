@@ -13,11 +13,11 @@ export interface CreateInput {
   workItem: string
   project?: string
   trigger: Trigger
-  /** 模板触发：哪个产物触发了规则表。 */
+  /** 模板触发：哪个文件触发了规则表。 */
   source?: string
   /** 即时触发：直接指派给谁。 */
   to?: { kind: 'bot' | 'person'; id: string }
-  /** 随交接给下游的产物引用（只有引用，没有正文）。模板触发时 source 自动算一个。 */
+  /** 随交接给下游的文件引用（只有引用，没有内容）。模板触发时 source 自动算一个。 */
   artifactRefs?: string[]
 }
 
@@ -63,7 +63,7 @@ export class HandoffService {
     const refs: string[] = []
 
     if (input.trigger === 'template') {
-      if (!input.source) throw new CollabError('BAD_INPUT', '模板触发需要 source（触发规则表的产物引用）')
+      if (!input.source) throw new CollabError('BAD_INPUT', '模板触发需要 source（触发规则表的文件引用）')
       if (input.to) throw new CollabError('BAD_INPUT', '模板触发由规则表决定交给谁，不能同时指定 to')
       const decided = await this.decide(ctx, input.source, 'template', input.workItem)
       decision = decided.decision
@@ -90,7 +90,7 @@ export class HandoffService {
 
     refs.push(...(input.artifactRefs ?? []))
     const artifactRefs = [...new Set(refs)]
-    if (artifactRefs.length === 0) throw new CollabError('NO_REFS', '交接必须带至少一个产物引用（交接只传引用，不传正文）')
+    if (artifactRefs.length === 0) throw new CollabError('NO_REFS', '交接必须带至少一个文件引用（交接只传引用，不传内容）')
     const target = decision.target!
     await this.checkRefs(input.workItem, artifactRefs, target.kind === 'bot')
 
@@ -177,7 +177,7 @@ export class HandoffService {
 
   async transition(ctx: Ctx, id: string, to: HandoffState, reason: string, artifactRefs: string[] = []): Promise<Handoff> {
     if (!HANDOFF_STATES.includes(to)) throw new CollabError('BAD_STATE', `未知状态：${to}`)
-    if (!reason.trim() || reason.length > 200) throw new CollabError('BAD_REASON', '理由必填，且不超过 200 字（交接只传引用，不传正文）')
+    if (!reason.trim() || reason.length > 200) throw new CollabError('BAD_REASON', '理由必填，且不超过 200 字（交接只传引用，不传内容）')
     const current = await this.get(id)
     const deny = async (code: string, message: string): Promise<never> => {
       await this.audit.append('handoff.denied', ctx, { handoffId: id, from: current.state, to, reason: message })
@@ -191,7 +191,7 @@ export class HandoffService {
     }
     const denial = this.authorize(ctx, current, to)
     if (denial) return deny('NOT_ALLOWED', denial)
-    if (to === 'needs_review' && artifactRefs.length === 0) return deny('NO_REFS', '提交审核必须带上产出的产物引用')
+    if (to === 'needs_review' && artifactRefs.length === 0) return deny('NO_REFS', '提交审核必须带上产出的文件引用')
     try {
       await this.checkRefs(current.workItem, artifactRefs, false)
     } catch (error) {
@@ -285,7 +285,7 @@ export class HandoffService {
     return out.sort((a, b) => Number(ID_RE.exec(a.id)?.[2]) - Number(ID_RE.exec(b.id)?.[2]))
   }
 
-  /** 某个 bot 因交接而被授权读取的产物引用（它名下交接里出现过的引用）。 */
+  /** 某个 bot 因交接而被授权读取的文件引用（它名下交接里出现过的引用）。 */
   async grantedRefs(project: string, workItem: string, botId: string): Promise<Set<string>> {
     const out = new Set<string>()
     for (const h of await this.listIn(project, workItem)) {

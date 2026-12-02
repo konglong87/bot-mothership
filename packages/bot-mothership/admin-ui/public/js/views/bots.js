@@ -3,7 +3,27 @@ import { fmtSpan, fmtTime, h, timeEl } from '../dom.js'
 import { TRUSTS, bindingLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
+import { filterMatcher, renderSeats } from './bots-seats.js'
 import { avatarEl } from './shared.js'
+
+const VIEW_KEY = 'mothership-admin-bots-view'
+const LAYOUT_KEY = 'mothership-admin-bots-layout'
+/** 页面上的两个小偏好（座位 / 列表、平铺 / 按职能）记在本机；读写失败就用默认值。 */
+const readPref = (key, allowed, fallback) => {
+  try {
+    const v = window.localStorage.getItem(key)
+    return allowed.includes(v) ? v : fallback
+  } catch {
+    return fallback
+  }
+}
+const savePref = (key, value) => {
+  try {
+    window.localStorage.setItem(key, value)
+  } catch {
+    /* 存不了就只在这个页面里有效 */
+  }
+}
 
 const STALE_HEALTH_MS = 15 * 60_000
 /** 令牌 7 天内到期标黄。 */
@@ -155,6 +175,13 @@ export default {
       return a.length ? h('div', { class: 'row-actions' }, a) : h('span', { class: 'muted' }, '—')
     }
 
+    // 筛选：平铺视图里「点查询」只是换一组变淡的座位，不用再向接口要数据，所以要记住「已应用」的那一组
+    let applied = {}
+    const applyFilters = () => {
+      applied = filters.values()
+      if (wantAll() && dataParams === '' && lastBots) resultHost.replaceChildren(render(lastBots))
+      else reload()
+    }
     const filters = filterBar(
       [
         { name: 'owner', label: '主人', placeholder: '主人的名字' },
@@ -162,37 +189,81 @@ export default {
         { name: 'trust', label: '信任等级', type: 'select', options: [['', '全部'], ...TRUSTS.map(t => [t, trustLabel(t)])] },
         { name: 'status', label: '状态', type: 'select', options: [['', '全部'], ['active', '正常'], ['disabled', '已停用'], ['revoked', '已吊销']] }
       ],
-      () => reload(),
-      { extra: button('刷新', { onclick: () => reload() }) }
+      applyFilters,
+      { extra: button('刷新', { onclick: () => { applied = filters.values(); reload() } }) }
     )
 
-    host.append(filters.el, resultHost)
+    // 座位 / 列表（默认座位）和 座位下的 平铺 / 按职能（默认平铺）：选择记在本机（localStorage），共用上面的筛选和刷新
+    let mode = readPref(VIEW_KEY, ['seats', 'list'], 'seats')
+    let layout = readPref(LAYOUT_KEY, ['flat', 'grouped'], 'flat')
+    let lastBots = null
+    /** 平铺要拿全部 bot（不符合筛选的座位只变淡、不移位），其余视图让接口按筛选返回。dataParams = 手上这批数据是用什么查询串要来的。 */
+    let dataParams = null
+    const wantAll = () => mode === 'seats' && layout === 'flat'
+    const wantedParams = () => {
+      const params = new URLSearchParams()
+      if (!wantAll()) for (const [k, val] of Object.entries(filters.values())) if (val) params.set(k, val)
+      return params.toString()
+    }
+    const empty = { empty: '没有符合条件的 bot', hint: '成员在自己的 DS Bot 里装好母体插件、发起设备码登录后，到「待批准」页批准，bot 就会出现在这里。' }
+    const toggle = (label, items, get, set) => {
+      const buttons = items.map(([key, text, title]) => h('button', { type: 'button', class: 'btn small', 'data-mode': key, title, onclick: () => set(key) }, text))
+      const sync = () => {
+        for (const b of buttons) {
+          const on = b.dataset.mode === get()
+          b.classList.toggle('primary', on)
+          b.setAttribute('aria-pressed', String(on))
+        }
+      }
+      sync()
+      return { el: h('div', { class: 'view-switch', role: 'group', 'aria-label': label }, buttons), sync }
+    }
+    const modeSwitch = toggle('名录显示方式', [['seats', '座位', '像电影院座位一样，一个 bot 一个方格'], ['list', '列表', '详细的列表，带操作按钮']], () => mode, next => change(() => (mode = next), VIEW_KEY, next))
+    const layoutSwitch = toggle('座位排列方式', [['flat', '平铺', '所有 bot 连成一片，按加入母体的先后排'], ['grouped', '按职能', '按角色分排']], () => layout, next => change(() => (layout = next), LAYOUT_KEY, next))
+    const render = bots => {
+      if (mode === 'list') return dataTable(listColumns(), bots, empty)
+      return renderSeats(ctx, bots, { layout, matches: filterMatcher(applied), ...empty })
+    }
+    /** 切换视图 / 排列：存下来；要的数据和手上的不一样（全部 vs 筛选后）就重新向接口要，否则直接用手上的重画。 */
+    function change(assign, key, value) {
+      assign()
+      savePref(key, value)
+      modeSwitch.sync()
+      layoutSwitch.sync()
+      layoutSwitch.el.hidden = mode !== 'seats'
+      applied = filters.values()
+      if (!lastBots || dataParams !== wantedParams()) reload()
+      else resultHost.replaceChildren(render(lastBots))
+    }
+    layoutSwitch.el.hidden = mode !== 'seats'
+
+    host.append(h('div', { class: 'bots-head' }, layoutSwitch.el, modeSwitch.el), filters.el, resultHost)
     const syncRoleOptions = () => {
       const sel = filters.el.querySelector('select[name="role"]')
       const cur = sel.value
       sel.replaceChildren(...[['', '全部'], ...roleOptions()].map(([v, t]) => h('option', { value: v }, t)))
       sel.value = cur
     }
+    const listColumns = () => [
+      { label: 'bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
+      { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
+      { label: '状态', render: b => statusCell(ctx, b) },
+      { label: '租约', render: b => leaseCell(ctx, b) },
+      { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },
+      { label: '健康', render: b => healthCell(ctx, b) },
+      { label: '操作', render: actions }
+    ]
     reload = asyncPanel(resultHost, async () => {
       await ctx.loadRoles()
       syncRoleOptions()
-      const v = filters.values()
-      const params = new URLSearchParams()
-      for (const [k, val] of Object.entries(v)) if (val) params.set(k, val)
-      const { bots } = await ctx.api.get(`bots${params.size ? `?${params}` : ''}`)
-      return dataTable(
-        [
-          { label: 'bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
-          { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
-          { label: '状态', render: b => statusCell(ctx, b) },
-          { label: '租约', render: b => leaseCell(ctx, b) },
-          { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },
-          { label: '健康', render: b => healthCell(ctx, b) },
-          { label: '操作', render: actions }
-        ],
-        bots,
-        { empty: '没有符合条件的 bot', hint: '成员在自己的 DS Bot 里装好母体插件、发起设备码登录后，到「待批准」页批准，bot 就会出现在这里。' }
-      )
+      const query = wantedParams()
+      const { bots } = await ctx.api.get(`bots${query ? `?${query}` : ''}`)
+      lastBots = bots
+      dataParams = query
+      // 静默刷新会重建座位：键盘正聚焦在某个座位上的话，重建后把焦点放回去
+      const focused = resultHost.contains(document.activeElement) ? document.activeElement?.dataset?.botId : null
+      if (focused) setTimeout(() => [...resultHost.querySelectorAll('.seat')].find(el => el.dataset.botId === focused)?.focus(), 0)
+      return render(bots)
     })
     return { refresh: opts => reload(opts) }
   }

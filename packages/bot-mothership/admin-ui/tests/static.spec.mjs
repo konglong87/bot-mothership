@@ -75,7 +75,16 @@ describe('静态页面', () => {
       const src = readFileSync(join(PUBLIC, rel), 'utf8')
       expect(src, rel).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/)
       expect(src, rel).not.toMatch(/setAttribute\(\s*['"]style/)
-      expect(src, rel).not.toMatch(/localStorage|document\.cookie/) // 令牌只放 sessionStorage
+      expect(src, rel).not.toMatch(/document\.cookie/)
+      // 令牌只放 sessionStorage；localStorage 只有名录页拿来记「座位 / 列表」「平铺 / 按职能」两个选择（只读写 VIEW_KEY、LAYOUT_KEY）
+      if (rel === 'js/views/bots.js') {
+        const uses = [...src.matchAll(/localStorage\.(\w+)\(([^)]*)\)/g)]
+        expect(uses.length).toBeGreaterThan(0)
+        for (const [, , args] of uses) expect(args, rel).toMatch(/^key\b/) // 只在 readPref / savePref 里，key 只来自下面两个常量
+        expect([...src.matchAll(/(?:readPref|savePref)\((\w+)/g)].map(m => m[1]).filter(k => k !== 'key' && !/^(VIEW_KEY|LAYOUT_KEY)$/.test(k))).toEqual([])
+        expect(src).toContain("const VIEW_KEY = 'mothership-admin-bots-view'")
+        expect(src).toContain("const LAYOUT_KEY = 'mothership-admin-bots-layout'")
+      } else expect(src, rel).not.toMatch(/localStorage/)
     }
   })
 

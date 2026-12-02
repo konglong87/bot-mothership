@@ -6,8 +6,8 @@ import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcont
 import { createCollab } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
 import type { CollabConfig } from './collab/config.ts'
-import { readArtifact } from './collab/collab.ts'
-import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, MrRefSchema, ROLES } from './collab/types.ts'
+import { canRead, readArtifact } from './collab/collab.ts'
+import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, MrRefSchema, ROLES, tryParseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { dirname, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,6 +15,7 @@ import { z } from 'zod'
 import { AdminTokens } from './admin-auth.ts'
 import { createAdminHandler } from './admin-api.ts'
 import { Broadcasts } from './broadcast.ts'
+import type { Branding } from './branding.ts'
 import { ANONYMOUS, MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
 import type { DeviceLimits } from './device-login.ts'
@@ -23,6 +24,7 @@ import { HandoffDispatcher } from './dispatcher.ts'
 import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
 import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
+import { LimitSettings } from './limit-settings.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
 import { Social } from './social.ts'
@@ -63,6 +65,8 @@ export interface MothershipOptions {
   /** 团队记忆审批人（配置文件 mothership.memoryApprovers）：只有他们能在命令行批准 / 拒绝 bot 写的提议。命令行批准那一边自己读配置，服务这边只在这里用来展示和校验。 */
   memoryApprovers?: string[]
   teamMemory?: Partial<TeamMemoryLimits>
+  /** 品牌（配置文件 mothership.branding）：bot 用 GET /v1/branding 读，管理后台按它显示名字、logo、主色调。不填 = 空对象 = 现在的样子。 */
+  branding?: Branding
   /** 管理页面目录（默认包内的 admin-ui/public）；目录不存在就没有 /admin/ 页面，但 /admin/v1 接口照常。 */
   adminWebDir?: string
   /** 允许嵌入管理页面的网页来源（见 admin-api 的 frameAncestors）。 */
@@ -182,8 +186,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
+  const limitSettings = new LimitSettings(store, mailbox, audit, now)
+  await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -280,11 +286,36 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     pushConns.set(bot.id, { instance, res })
     // 推送只是「门铃」：不带正文，bot 收到后用 inbox_pull 读（读取才会写投递审计、才受 hop/信任等级约束）
     let paused = await pausedOf(store.admin, bot)
-    const send = (e: { id: string; kind: string; from: string; workItem?: string; hop: number; createdAt: string; title?: string; priority?: string; requireAck?: boolean }) => {
+    type Bell = { id: string; kind: string; from: string; workItem?: string; hop: number; createdAt: string; refs?: string[]; title?: string; priority?: string; requireAck?: boolean }
+    const self: Ctx = { actor: { kind: 'bot', id: bot.id } }
+    /** 消息带的产物引用 → 门铃里的 { ref, title?, link? }：只给这个 bot 看得到 manifest 的（草稿没授权的、找不到的不给），不含正文。 */
+    const bellRefs = async (refs: readonly string[] | undefined) => {
+      const out: Array<{ ref: string; title?: string; link?: string }> = []
+      for (const ref of refs ?? []) {
+        if (!tryParseRef(ref)) continue
+        try {
+          const m = await collab.store.findByRef(ref)
+          if (!(await canRead(collab, self, m))) continue
+          const title = m.snapshot?.sourceTitle ?? m.link?.title ?? m.summary?.split(/\r?\n/).find(l => l.trim())?.trim().slice(0, 100)
+          out.push({ ref, ...(title ? { title } : {}), ...(m.link ? { link: m.link.url } : {}) })
+        } catch {
+          /* 找不到 / 读不了：门铃里不带这个引用，bot 用 inbox_pull 照常能看到原始的 refs */
+        }
+      }
+      return out
+    }
+    // 门铃要按到达顺序写；带引用的要先去查 manifest（异步），所以排一条队，保证顺序不乱
+    let bellChain: Promise<void> = Promise.resolve()
+    const ring = async (e: Bell) => {
       if (paused) return
       // 周知（kind = broadcast）多带 title / priority / requireAck；正文仍然只能 inbox_pull 读
       const extra = e.kind === 'broadcast' ? { title: e.title, priority: e.priority, requireAck: e.requireAck } : {}
-      res.write(`id: ${e.id}\nevent: message\ndata: ${JSON.stringify({ id: e.id, kind: e.kind, from: e.from, workItem: e.workItem, hop: e.hop, createdAt: e.createdAt, ...extra })}\n\n`)
+      const refs = e.kind === 'broadcast' ? [] : await bellRefs(e.refs)
+      if (paused || res.writableEnded) return
+      res.write(`id: ${e.id}\nevent: message\ndata: ${JSON.stringify({ id: e.id, kind: e.kind, from: e.from, workItem: e.workItem, hop: e.hop, createdAt: e.createdAt, ...extra, ...(refs.length ? { refs } : {}) })}\n\n`)
+    }
+    const send = (e: Bell) => {
+      bellChain = bellChain.then(() => ring(e)).catch(() => {})
     }
     res.write(`event: ready\ndata: ${JSON.stringify({ bot: bot.id, instance, serverTime: now().toISOString() })}\n\n`)
     // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母体重启后也是）
@@ -463,6 +494,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, { roles: (await registry.roles.list()).map(({ key, label, description }) => ({ key, label, description })) })
   }
 
+  /** 品牌：名字、「bot」的叫法、logo、主色调；没配置就是空对象。 */
+  async function handleBranding(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    json(res, 200, opts.branding ?? {})
+  }
+
   /** 收发设置：GET 看、PATCH 改（只改自己的；管理员在后台可以覆盖）。 */
   async function handleSettings(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method === 'GET') return json(res, 200, await social.getSettings(bot.id))
@@ -630,6 +667,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
         if (url.pathname === '/v1/inbox/status') return await handleInboxStatus(req, res, bot, url)
         if (url.pathname === '/v1/roles') return await handleRoles(req, res)
+        if (url.pathname === '/v1/branding') return await handleBranding(req, res)
         if (url.pathname === '/v1/me/settings') return await handleSettings(req, res, bot)
         if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)

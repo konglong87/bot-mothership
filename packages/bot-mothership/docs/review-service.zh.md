@@ -3,13 +3,13 @@
 目的：「这个 MR 审核通过了吗」这类结论，不能由会被提示词注入、会被人诱导的 bot 自己写，只能由一个受信的**审核服务**写进档案。母体用**服务身份**做到这一点。
 
 ```
- 审核服务（你的后端）──  POST /v1/service/artifacts  Bearer mss_…  ──►  母体  ──►  档案里的 review 产物（作者 = service:review-gate）
+ 审核服务（你的后端）──  POST /v1/service/artifacts  Bearer mss_…  ──►  母体  ──►  档案里的 review 文件（作者 = service:review-gate）
  审核 bot ───────────  artifact_put(type=review)  Bearer mst_…   ──►  母体  ──►  403 SERVICE_ONLY + 审计 artifact.put.denied
 ```
 
 ## 一次性设置
 
-1. 配置文件里写清楚哪些产物类型**只能由哪些服务**写：
+1. 配置文件里写清楚哪些文件类型**只能由哪些服务**写：
 
    ```json
    { "serviceWriters": { "review": ["review-gate"] } }
@@ -25,7 +25,7 @@
    bot-mothership service token revoke review-gate     # 吊销，立即生效
    ```
 
-   `--types` 是这个令牌能写的产物类型（`requirement|design|plan|mr|review|merge`，逗号分隔）。**写入要同时满足两条**：类型在令牌的清单里；配置里 `serviceWriters` 对这个类型有名单的话，服务名要在名单里。命令会提示不一致的地方。
+   `--types` 是这个令牌能写的文件类型（`requirement|design|plan|mr|review|merge`，逗号分隔）。**写入要同时满足两条**：类型在令牌的清单里；配置里 `serviceWriters` 对这个类型有名单的话，服务名要在名单里。命令会提示不一致的地方。
 
 ## 接口
 
@@ -39,7 +39,7 @@
 |---|---|---|
 | `project` | 是 | 项目名（字母、数字、`.` `_` `-`） |
 | `workItem` | 是 | 工作项编号，同一个编号只能属于一个项目 |
-| `type` | 是 | 产物类型，这里是 `review` |
+| `type` | 是 | 文件类型，这里是 `review` |
 | `content` | 是 | 正文。`review` 必须是 JSON 字符串：`{"mr":"mr-1","sourceSha":"<7～64 位十六进制>","verdict":"pass\|changes\|human","findings":[{"level":"must\|suggest","file":"…","line":1,"text":"…"}],"summary":"…"}` |
 | `format` | 否 | `md` 或 `json`；`review` 固定 `json` |
 | `round` | 否 | 轮次；不填 = 当前最大轮次。审核退回修改后的新一轮要填交接里的 `round` |
@@ -66,9 +66,9 @@ curl -s http://127.0.0.1:18700/v1/service/artifacts \
 
 之后的流程：审核服务把 `ref` 交回给负责这次交接的 bot（例如作为它调用的审核工具的返回值），bot 用 `handoff_transition(to=needs_review, artifactRefs=[ref])` 提交审核；规则表按 `verdict` 决定下一步。**bot 全程不写 review，只搬引用。**
 
-### `GET /v1/service/artifacts?workItem=&type=&which=latest|latest_confirmed` — 读产物
+### `GET /v1/service/artifacts?workItem=&type=&which=latest|latest_confirmed` — 读文件
 
-也可用 `version=<n>` 读指定版本；`project=` 可选。服务可以读任何产物（含草稿，例如 `mr`）。返回 `{ ref, manifest, content }`。
+也可用 `version=<n>` 读指定版本；`project=` 可选。服务可以读任何文件（含草稿，例如 `mr`）。返回 `{ ref, manifest, content }`。
 
 ## 错误码
 
@@ -101,5 +101,5 @@ bot 通过 MCP 写 `review`（或命令行里的人写）被拒时的错误是�
 ## 已知限制
 
 - 写入不带幂等键：服务超时重试会多出一个版本（后一个是最新）。规则表和合并检查都取最新版本，所以不会错，只是多一条记录。
-- 服务身份只有「写 / 读产物」两个接口，不能推进交接（交接仍由被派的 bot 或人推进）。
+- 服务身份只有「写 / 读文件」两个接口，不能推进交接（交接仍由被派的 bot 或人推进）。
 - 令牌是明文 Bearer，母体前面要有 TLS（见 README 的安全说明）。

@@ -3,13 +3,13 @@
 Goal: a conclusion such as "this MR passed review" must not be written by a bot that can be prompt-injected or talked into it. Only a trusted **review service** may write it. The mothership enforces this with a **service identity**.
 
 ```
- review service (your backend) ── POST /v1/service/artifacts  Bearer mss_… ──►  mothership ──►  review artifact (author = service:review-gate)
+ review service (your backend) ── POST /v1/service/artifacts  Bearer mss_… ──►  mothership ──►  review file (author = service:review-gate)
  review bot ───────────────────── artifact_put(type=review)   Bearer mst_… ──►  mothership ──►  403 SERVICE_ONLY + audit artifact.put.denied
 ```
 
 ## One-time setup
 
-1. In the config file, declare which artifact types may **only** be written by which services:
+1. In the config file, declare which file types may **only** be written by which services:
 
    ```json
    { "serviceWriters": { "review": ["review-gate"] } }
@@ -25,7 +25,7 @@ Goal: a conclusion such as "this MR passed review" must not be written by a bot 
    bot-mothership service token revoke review-gate     # takes effect immediately
    ```
 
-   `--types` is the list of artifact types this token may write (`requirement|design|plan|mr|review|merge`, comma separated). **Both conditions must hold**: the type is in the token's list, and, if `serviceWriters` has an entry for that type, the service name is on it. The command warns about mismatches.
+   `--types` is the list of file types this token may write (`requirement|design|plan|mr|review|merge`, comma separated). **Both conditions must hold**: the type is in the token's list, and, if `serviceWriters` has an entry for that type, the service name is on it. The command warns about mismatches.
 
 ## API
 
@@ -39,7 +39,7 @@ JSON body:
 |---|---|---|
 | `project` | yes | project name (letters, digits, `.` `_` `-`) |
 | `workItem` | yes | work item id; one id belongs to one project |
-| `type` | yes | artifact type, here `review` |
+| `type` | yes | file type, here `review` |
 | `content` | yes | body. For `review` it must be a JSON string: `{"mr":"mr-1","sourceSha":"<7–64 hex>","verdict":"pass\|changes\|human","findings":[{"level":"must\|suggest","file":"…","line":1,"text":"…"}],"summary":"…"}` |
 | `format` | no | `md` or `json`; `review` is always `json` |
 | `round` | no | round number; default = current highest. After a "changes requested" loop, pass the `round` from the handoff |
@@ -66,9 +66,9 @@ curl -s http://127.0.0.1:18700/v1/service/artifacts \
 
 What happens next: the service hands `ref` back to the bot that owns the handoff (for example as the return value of the review tool the bot called), and the bot submits it with `handoff_transition(to=needs_review, artifactRefs=[ref])`; the rule table routes on `verdict`. **The bot never writes the review; it only carries the reference.**
 
-### `GET /v1/service/artifacts?workItem=&type=&which=latest|latest_confirmed` — read an artifact
+### `GET /v1/service/artifacts?workItem=&type=&which=latest|latest_confirmed` — read a file
 
-`version=<n>` reads a specific version; `project=` is optional. A service can read any artifact, drafts included (e.g. `mr`). Returns `{ ref, manifest, content }`.
+`version=<n>` reads a specific version; `project=` is optional. A service can read any file, drafts included (e.g. `mr`). Returns `{ ref, manifest, content }`.
 
 ## Error codes
 
@@ -101,5 +101,5 @@ When a bot tries to write `review` over MCP (or a person via the CLI), the error
 ## Known limitations
 
 - Writes carry no idempotency key: a retry after a timeout creates one more version (the later one is the latest). The rule table and merge checks always use the latest version, so results stay correct; there is just an extra record.
-- A service identity has only "write / read artifacts"; it cannot advance handoffs (those stay with the assigned bot or a person).
+- A service identity has only "write / read files"; it cannot advance handoffs (those stay with the assigned bot or a person).
 - Tokens are plaintext Bearer tokens, so put TLS in front of the mothership (see the security notes in the README).

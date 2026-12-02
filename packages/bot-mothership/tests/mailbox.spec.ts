@@ -154,8 +154,8 @@ describe('跳数上限', () => {
 })
 
 describe('来回熔断', () => {
-  it('同一工作项里同一对 bot 互发 6 条以内可以，第 7 条熔断；双方的主人收到通知；之后一律拒绝', async () => {
-    const rig = await startRig()
+  it('旧配置只给 maxPairMessages: 6 就当作窗口内的上限：6 条以内可以，第 7 条熔断；双方的主人收到通知；之后一律拒绝', async () => {
+    const rig = await startRig({ limits: { maxPairMessages: 6 } })
     const b = await bots(rig, [['bot-a', 'dev', 'local', 'owner-a'], ['bot-b', 'dev', 'local', 'owner-b']])
     const send = (from: string, to: string, n: number, workItem = 'REQ-M001') => b[from]!.call('notify', { to, body: `第 ${n} 条`, workItem })
     for (let i = 1; i <= 6; i += 1) expect((await send(i % 2 ? 'bot-a' : 'bot-b', i % 2 ? 'bot-b' : 'bot-a', i)).isError).toBe(false)
@@ -174,8 +174,8 @@ describe('来回熔断', () => {
     expect((await send('bot-a', 'bot-b', 10)).isError).toBe(false)
   })
 
-  it('问询和回答也算来回：3 个来回（6 条）之后第 7 条被拦', async () => {
-    const rig = await startRig()
+  it('问询和回答也算来回：3 个来回（6 条）之后第 7 条被拦（上限设成 6 时）', async () => {
+    const rig = await startRig({ limits: { maxPairMessages: 6 } })
     const b = await bots(rig, [['bot-a', 'dev'], ['bot-b', 'dev']])
     for (let i = 0; i < 3; i += 1) {
       const q = await b['bot-a']!.call('ask', { to: 'bot-b', body: `问${i}`, workItem: 'REQ-M001' })

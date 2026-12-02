@@ -1,4 +1,5 @@
 import { HttpFailure, RevokedError } from './types.ts'
+import type { Brand } from './branding.ts'
 import type { HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母体的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
@@ -120,6 +121,21 @@ export class MothershipClient {
   /** 母体名录（显示名等）：用来把消息里的 bot id 换成成员认得的名字。 */
   directory(token: string): Promise<{ bots: Array<{ id: string; displayName: string }> }> {
     return this.call('directory', '/v1/directory', { token })
+  }
+
+  // ---- 品牌 ----
+  /**
+   * 团队给产品起的名字和对 bot 的叫法（GET /v1/branding）。母体没配置（返回空对象）或太旧（404 / 405）= undefined。
+   * 其它错误（网络、5xx、401）照常抛，调用方决定要不要重试。5 秒没回就放弃。
+   */
+  async branding(token: string): Promise<Brand | undefined> {
+    try {
+      const r = await this.call<Brand | undefined>('branding', '/v1/branding', { token, signal: AbortSignal.timeout(5000) })
+      return r && typeof r === 'object' ? r : undefined
+    } catch (error) {
+      if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return undefined
+      throw error
+    }
   }
 
   // ---- 收件箱状态 ----

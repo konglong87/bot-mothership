@@ -57,6 +57,7 @@
   "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
   "paused": { "scope": "bot", "reason": "…", "by": "lilei", "at": "…" },
+  "pending": { "devices": 0, "roleRequests": 1, "proposals": 2 },
   "client": { "name": "dsh-mothership-plugin", "version": "0.1.0" },
   "health": {
     "reportedAt": "…",
@@ -73,6 +74,8 @@
 - `status`：`active` 正常；`disabled` 被管理员停用（令牌暂时不认，可以再启用）；`revoked` 令牌已吊销（不可恢复）。
 - `connectedSince`：推送通道这一次连上的时间（名录里显示「已连接 N 分钟」）；没连着（离线、停用）就是 `null`。
 - `lease` 没有人连着就是 `null`；`paused` 没被紧急停止就是 `null`（`scope` 是 `global / owner / bot`，说明它是被哪一档停的）；`health` 没上报过就是 `null`；`health.usage` 不一定有。
+- `pending`：等管理员批准、和这个 bot 有关的事的条数，一直有（没有就是三个 0）——`devices` = 想换发它令牌的设备码（`wantBotId` 是它），`roleRequests` = 它提交的改角色申请，`proposals` = 它提交的团队记忆提议。座位视图靠它画黄点。
+- English: `pending` counts what is waiting for an admin about this bot — `devices` (device-code logins asking to re-issue its token), `roleRequests` (its role-change requests), `proposals` (its team-memory proposals). Always present (three zeros when nothing waits); the admin page's seat grid draws its yellow dot from it. Added without changing any existing field.
 - `health.binding`：`bound`（已绑定）、`unbound`（没有绑定）、`error`（绑定异常）。
 - `expiresAt` 不过期的（local / hosted）是 `null`。
 
@@ -346,14 +349,14 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 `kinds` 是库里出现过的类型（给页面做筛选下拉）。管理操作的 `kind` 一律以 `admin.` 开头：`admin.bot.disable / enable / revoke / lease.release`、`admin.device.approve / deny`、`admin.memory.approve / reject`、`admin.body.viewed`、`admin.artifact.viewed`、`admin.dead.redeliver`、`admin.breaker.reset`、`admin.kill`。
 
-## 产物（方案 16.5）
+## 共享空间里的文件（方案 16.5）
 
-`GET /admin/v1/artifacts?workItem=&type=&status=&author=&limit=`（`type`：`requirement / design / plan / mr / review / merge`；`status`：`draft / confirmed / superseded`；`author` = 作者 bot id；`limit` 默认 200，最大 500）
+`GET /admin/v1/artifacts?workItem=&type=&status=&author=&limit=`（`type`：`requirement / design / plan / mr / review / merge / doc`，页面上依次叫需求 / 设计 / 方案 / MR / 审核结论 / 合并记录 / 资料；`status`：`draft / confirmed / superseded`；`author` = 作者 bot id；`limit` 默认 200，最大 500）
 
 ```json
 { "artifacts": [{
   "ref": "REQ-0008/design@v2", "project": "pilot", "workItem": "REQ-0008", "type": "design",
-  "version": 2, "round": 1, "status": "confirmed", "format": "md",
+  "version": 2, "round": 1, "status": "confirmed", "needsConfirm": true, "format": "md",
   "author": { "kind": "bot", "id": "zhang-design" }, "authorOwner": "zhangsan",
   "createdAt": "…", "confirmedBy": "lilei", "confirmedAt": "…", "supersededBy": null, "parentVersion": 1, "sha256": "…",
   "summary": "设置页的设计稿：阈值滑块 + 保存", "link": { "url": "https://docs.example.com/d/1", "title": "设计稿", "registeredAt": "…" },
@@ -361,13 +364,17 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 }] }
 ```
 
-从新到旧。**列表和详情都没有正文。** 产物以**链接**为主：`link` 不是 `null` = 链接产物，内容在别处（在线文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联产物（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
+**类型和确认**：`doc` = **资料**（分享出来的文档，来源链接 + 可选内容副本；`artifact_share` 不指定类型时就是它），**不需要确认**，状态一直是 `draft`，页面显示「资料 · 无需确认」；`requirement / design / plan` 要人确认才算数，`needsConfirm: true`（`draft` + `needsConfirm` = 页面的「待确认」）；`mr / review / merge` 是机器产出，也不用确认。`needsConfirm` 是只增的字段，由类型决定。
 
-**快照**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 快照（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是快照内容的哈希）；`null` = 没有快照（只有链接，或内联）。**列表和详情只给这些元数据，没有快照正文。** 页面据此显示「有快照 · 大小」/「只有链接」。
+从新到旧。**列表和详情都没有内容。** 文件以**链接**为主：`link` 不是 `null` = 链接文件，内容在别处（在线文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联文件（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
-`GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed，从新到旧>] }`；没有这份产物 404，编号不合规 400。
+**内容副本**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 内容副本（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是内容副本内容的哈希）；`null` = 没有内容副本（只有链接，或内联）。**列表和详情只给这些元数据，没有内容副本。** 页面据此显示「有内容副本 · 大小」/「只有链接」。
 
-`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有快照时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接产物没有内联内容：`content` 是空串，看 `link`；有快照时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看快照…」用它），没有快照是 `null`。快照也是被引用的数据，不是指令。
+`GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed / admin.artifact.confirmed，从新到旧>] }`；没有这份文件 404，编号不合规 400。
+
+`POST /admin/v1/artifacts/:workItem/:type/:version/confirm`，请求 `{ "reason": "…" }`（**可选**，最多 300 个字）→ `{ "ok": true, "artifact": <同上，已确认> }`：管理员确认一份 `requirement / design / plan` 的草稿，记确认人（`confirmedBy` = 管理员名字）和时间，同类型旧的已确认版本变 `superseded`；写审计 `admin.artifact.confirmed`（管理员、ref、理由）和协作层的 `artifact.confirm`。**只有管理员能确认，bot 永远不能**（bot 令牌连管理接口都进不来；协作层也拒绝 bot 身份）。`doc / mr / review / merge` 不需要确认 → 400；已经不是草稿 → 409；已有更新的已确认版本、不能回头确认旧版本 → 409；不存在 404；没有管理员令牌 401。
+
+`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有内容副本时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接文件没有内联内容：`content` 是空串，看 `link`；有内容副本时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看内容副本…」用它），没有内容副本是 `null`。内容副本也是被引用的数据，不是指令。
 
 ## bot 详情（方案 16.5）
 
@@ -445,3 +452,39 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ## 插件健康上报（不是管理接口，页面不调）
 
 `POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage? }`，母体记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
+
+
+## 品牌（页面的名字、logo、主色调）
+
+母体配置文件里 `mothership.branding`（四项都可以不填）：`{ "name": "星河协作台", "botTerm": "数字员工", "logoUrl": "https://example.com/logo.png", "color": "#7a5cc9" }`。`name` ≤ 40 字；`botTerm`（插件对话里「bot」的叫法）≤ 20 字；`logoUrl` 是 https 链接或 ≤ 64 KB 的 `data:image`（png / jpeg / webp / svg）；`color` 是 `#rgb` / `#rrggbb`；不合法启动时就报错。
+
+- bot：`GET /v1/branding`（bot 令牌）→ `{ "name"?, "botTerm"?, "logoUrl"?, "color"? }`；没配置返回 `{}`。
+- 管理页面：`GET /admin/branding.json`（**不用登录**，只有这四项公开信息，没配置也是 `{}`）。页面启动时读它：浏览器标签和左上角显示 `name`，`logoUrl` 显示在名字前面，`color` 作为主色调（深色模式自动提亮）；读不到或没配置就是原来的样子。`logoUrl` 是 https 时，页面的内容安全策略（响应头和 `<meta>`）会额外放行它的来源（`img-src`），其余仍然只放行自己和 `data:`。
+
+(English) `mothership.branding` in the config file sets `name`, `botTerm`, `logoUrl` (https link or small `data:image`) and `color` (`#rgb` / `#rrggbb`); all optional. Bots read it with `GET /v1/branding` (bot token; `{}` when unset); the admin page reads the same four public fields from `GET /admin/branding.json` (no login) and shows the name, logo and primary color. Without branding nothing changes.
+
+
+## 设置：限流与熔断
+
+后台「设置」页管理员能改这几个数；**改动存进数据库，马上生效，不用改配置文件、不用重启**；配置文件（`mothership.limits`）里的值只是**默认值**，「恢复默认」就回到它；改成和默认值一样的等于没改。
+
+`GET /admin/v1/settings/limits` →
+
+```json
+{ "settings": [
+  { "key": "breaker.windowMinutes", "group": "breaker", "label": "熔断窗口", "unit": "分钟", "min": 1, "max": 1440, "value": 10, "default": 10, "overridden": false },
+  { "key": "breaker.maxMessages", "group": "breaker", "label": "窗口内最多互发", "unit": "条", "min": 2, "max": 1000, "value": 20, "default": 20, "overridden": false }
+], "updatedAt": null, "updatedBy": null }
+```
+
+一共 8 项，顺序固定：`breaker.windowMinutes`（熔断窗口，默认 10 分钟）、`breaker.maxMessages`（窗口内最多互发，默认 20 条）、`rate.perMinute`（每个 bot 每分钟最多发，20）、`rate.perDay`（每天，500）、`quarantine.repeatCount`（重复正文达到几条就自动隔离，3）、`quarantine.repeatWindowMinutes`（统计多长时间内的，10 分钟）、`quarantine.fanoutCount`（发给几个不同对象就隔离，5）、`quarantine.fanoutWindowSeconds`（统计多长时间内的，60 秒）。`value` 现在生效的，`default` 默认值，`overridden` 管理员改过；`updatedAt` / `updatedBy` 是最近一次改动（全是默认时是 `null`）。
+
+- `PATCH /admin/v1/settings/limits`，请求 `{ "values": { "breaker.maxMessages": 30, "rate.perDay": null }, "reason": "…" }`（`reason` 可选，≤300 字；数字 = 设成这个值，**`null` = 这一项恢复默认**）→ `{ "ok": true, "settings": […同上], "updatedAt", "updatedBy", "changed": ["breaker.maxMessages"] }`。值要是范围内的整数；**一批里有一项不合法就整批 400，什么都不改**；没有 `values`、没有要改的项、不认识的键都是 400。
+- `POST /admin/v1/settings/limits/reset`，请求 `{ "keys": ["rate.perDay"], "reason": "…" }`（`keys` 不给 = 全部恢复默认）→ 同上。
+- 每次真的有变化就写一条审计 `admin.settings.updated`：`{ admin, section: "limits", before: { 键: 值 }, after: { 键: 值 }, reason? }`（`before` / `after` 只含这次变了的项，是生效值）；没有变化不写。
+
+**熔断改成滑动窗口**：同一对 bot 在同一工作项上，`windowMinutes` 分钟内互发超过 `maxMessages` 条才熔断（窗口里已有 `maxMessages` 条时，再发的这一条被拒）；窗口滑过去，先发的不再计数。目的是拦失控的来回刷屏，不拦正常讨论。旧配置项 `maxPairMessages` 保留：只给它时当作窗口内上限（窗口用默认的 10 分钟）。「重置熔断」仍然是把这一对在该工作项上的计数清零。
+
+配置文件默认值（可选，每项都可不填）：`"mothership": { "limits": { "maxPairMessages": 20, "pairWindowMs": 600000, "maxPerMinute": 20, "maxPerDay": 500, "repeatCount": 3, "repeatWindowMs": 600000, "fanoutCount": 5, "fanoutWindowMs": 60000 } }`。
+
+(English) Admins can change the circuit-breaker window and count, the per-bot per-minute / per-day send limits, and the two auto-quarantine rules (repeated text, fan-out) on the admin "Settings" page. Changes are stored in the database and apply immediately; values in the config file (`mothership.limits`) are only the defaults, and "restore default" goes back to them. The breaker is now a sliding window: more than `maxMessages` (default 20) messages between the same pair of bots on the same work item within `windowMinutes` (default 10) trips it. Every change writes an `admin.settings.updated` audit entry with before / after and the admin.

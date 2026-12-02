@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -384,6 +384,19 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       CREATE INDEX idx_messages_pair ON messages (pair_key, wi_key);
       CREATE INDEX idx_messages_broadcast ON messages (broadcast_id);
       CREATE INDEX idx_messages_sender ON messages (sender, created_at);
+    `
+  },
+  {
+    // 管理员在后台「设置」页改的母体设置（限流与熔断）：按键存 JSON，只存改过的；熔断改成滑动窗口，按时间数条数要有索引
+    version: 11,
+    sql: `
+      CREATE TABLE system_settings (
+        key TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_by TEXT NOT NULL
+      );
+      CREATE INDEX idx_messages_pair_time ON messages (pair_key, wi_key, created_at);
     `
   }
 ]
@@ -813,8 +826,15 @@ class SqliteMessages implements MessageRepo {
     })
   }
 
-  countPair(pairKey: string, wiKey: string): Promise<number> {
-    return this.wrap(() => Number((this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE pair_key = ? AND wi_key = ?').get(pairKey, wiKey) as { n: number }).n))
+  countPair(pairKey: string, wiKey: string, sinceIso?: string): Promise<number> {
+    return this.wrap(() => {
+      const row = (
+        sinceIso === undefined
+          ? this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE pair_key = ? AND wi_key = ?').get(pairKey, wiKey)
+          : this.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE pair_key = ? AND wi_key = ? AND created_at >= ?').get(pairKey, wiKey, sinceIso)
+      ) as { n: number }
+      return Number(row.n)
+    })
   }
 
   rekeyPair(pairKey: string, wiKey: string, newWiKey: string): Promise<void> {
@@ -1173,6 +1193,27 @@ class SqliteSettings implements SettingsRepo {
   }
 }
 
+class SqliteSystemSettings implements SystemSettingsRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  get(key: string): Promise<SystemSettingRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT value_json, updated_at, updated_by FROM system_settings WHERE key = ?').get(key) as { value_json: string; updated_at: string; updated_by: string } | undefined
+      return r ? { key, value: JSON.parse(r.value_json) as unknown, updatedAt: r.updated_at, updatedBy: r.updated_by } : undefined
+    })
+  }
+  put(row: SystemSettingRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO system_settings (key, value_json, updated_at, updated_by) VALUES (?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by').run(row.key, JSON.stringify(row.value), row.updatedAt, row.updatedBy))
+  }
+  delete(key: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM system_settings WHERE key = ?').run(key).changes) > 0)
+  }
+}
+
 class SqliteLimits implements LimitRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1346,6 +1387,7 @@ export class SqliteStore implements MothershipStore {
   readonly roles: RoleRepo
   readonly roleRequests: RoleRequestRepo
   readonly settings: SettingsRepo
+  readonly systemSettings: SystemSettingsRepo
   private readonly txRepos: Tx
 
   constructor(path: string) {
@@ -1373,6 +1415,7 @@ export class SqliteStore implements MothershipStore {
     this.roles = new SqliteRoles(this.db, queued)
     this.roleRequests = new SqliteRoleRequests(this.db, queued)
     this.settings = new SqliteSettings(this.db, queued)
+    this.systemSettings = new SqliteSystemSettings(this.db, queued)
     this.txRepos = {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
@@ -1385,7 +1428,8 @@ export class SqliteStore implements MothershipStore {
       admin: new SqliteAdmin(this.db, direct),
       roles: new SqliteRoles(this.db, direct),
       roleRequests: new SqliteRoleRequests(this.db, direct),
-      settings: new SqliteSettings(this.db, direct)
+      settings: new SqliteSettings(this.db, direct),
+      systemSettings: new SqliteSystemSettings(this.db, direct)
     }
   }
 

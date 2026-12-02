@@ -34,12 +34,38 @@ export const dialog = () => $('.overlay .dialog')
 export const dialogOk = () => $('button[type="submit"]', dialog())
 export const dialogCancel = () => byText('button', '取消', dialog())
 
-/** 起一个假接口 + 一个挂在 jsdom 里的页面。 */
-export async function startEnv({ fake: fakeOptions, app: appOptions } = {}) {
+/** 新版 Node 自带一个实验性的 localStorage（没给文件路径就是坏的），会盖住 jsdom 的；坏了就换一个内存版。 */
+function ensureLocalStorage() {
+  let ok = false
+  try {
+    ok = typeof window.localStorage?.clear === 'function'
+  } catch {
+    /* 取不到也算坏了 */
+  }
+  if (ok) return
+  const data = new Map()
+  const stub = {
+    getItem: k => (data.has(String(k)) ? data.get(String(k)) : null),
+    setItem: (k, v) => void data.set(String(k), String(v)),
+    removeItem: k => void data.delete(String(k)),
+    clear: () => data.clear()
+  }
+  Object.defineProperty(window, 'localStorage', { value: stub, configurable: true })
+}
+
+/**
+ * 起一个假接口 + 一个挂在 jsdom 里的页面。
+ * botsView：名录页的视图（座位 / 列表）。默认 'list'——除了 seats.spec 以外的测试都是在看表格和表格里的按钮；
+ * 传 null 就不预设，页面按真实默认（座位）走。
+ */
+export async function startEnv({ fake: fakeOptions, app: appOptions, botsView = 'list' } = {}) {
   const fake = await startFakeAdmin(fakeOptions)
   document.body.replaceChildren()
   document.body.append(Object.assign(document.createElement('div'), { id: 'app' }))
   window.sessionStorage.clear()
+  ensureLocalStorage()
+  window.localStorage.clear()
+  if (botsView) window.localStorage.setItem('mothership-admin-bots-view', botsView)
   location.hash = ''
   const app = createApp({ root: document.getElementById('app'), apiBase: `${fake.url}/admin/v1/`, fetchImpl: nodeFetch, pollMs: 0, ...appOptions })
   const env = {

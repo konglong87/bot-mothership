@@ -114,7 +114,14 @@ export function startWaker(opts) {
                 }
             }));
         }
-        return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) };
+        let brand;
+        try {
+            brand = await opts.brand?.();
+        }
+        catch {
+            // 取不到品牌不影响投递：用默认文字
+        }
+        return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)), ...(brand ? { brand } : {}) };
     }
     /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
     async function onlyOpen(batch) {

@@ -1,3 +1,4 @@
+import { brandResolver } from "./branding.js";
 import { writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
 import { pushPersonal } from "./personal-memory.js";
@@ -198,8 +199,12 @@ export function startBinding(deps) {
             }, settings.health.activityMs);
             healthTimer.unref?.();
         };
+        /** 品牌文字：配置优先，其次母体（连上后取一次，缓存）；取不到用默认，不影响别的功能。 */
+        const brand = brandResolver({ configured: deps.branding ?? {}, fetch: () => mothership.branding(getToken()), log, now });
+        void brand.get().catch(() => { });
         const waker = startWaker({
             motherBotId: binding.motherBotId,
+            brand: brand.get,
             capability: binding.capability,
             dsBot,
             resolveLocalBot: resolveLocal,
@@ -404,7 +409,7 @@ export function startBinding(deps) {
             if (a.action === adminSaid || (adminSaid === undefined && !paused))
                 return;
             adminSaid = a.action;
-            waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText(a));
+            waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText({ ...a, brand: brand.peek() }));
             // 强制下线：母体已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
             if (a.action === 'disabled') {
                 forcedFlush = waker

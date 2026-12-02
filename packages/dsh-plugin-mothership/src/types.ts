@@ -14,6 +14,16 @@ export interface Doorbell {
   title?: string
   priority?: string
   requireAck?: boolean
+  /** kind=message 且消息带共享空间里的文件引用时可选：文件编号、标题、来源链接（只是元数据，不含正文）。母体没带就没有这个字段。 */
+  refs?: DoorbellRef[]
+}
+
+/** 门铃里的一个文件引用（共享空间里的文件）。 */
+export interface DoorbellRef {
+  ref: string
+  title?: string
+  /** 来源链接（原文所在的网址）。 */
+  link?: string
 }
 
 /** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */

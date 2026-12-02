@@ -11,7 +11,7 @@
         │                   journal-store.ts（个人记忆日志）  device-login.ts（设备码登录）  directory.ts（名录）
         │                   team-memory.ts（团队记忆）  kill.ts（紧急停止）  admin-api.ts（管理接口）  service-auth.ts（服务身份）
         │
- 协作层（collab/）           产物（只增不改、人确认）· 交接状态机 · 规则路由 · 审计 · 通用检查接口 gates.ts
+ 协作层（collab/）           文件（只增不改、人确认）· 交接状态机 · 规则路由 · 审计 · 通用检查接口 gates.ts
         │
  存储接口                    store/types.ts：BotRepo / LeaseRepo / MessageRepo / JournalRepo / DeviceRepo / LimitRepo / TeamMemoryRepo / AdminRepo + transaction
         │
@@ -20,7 +20,7 @@
 
 - **领域类型**在 `model.ts`，不依赖任何数据库；服务层只认 `store/types.ts` 里的接口。
 - **所有方法都是异步的**，因为 MySQL 驱动是异步的。「先检查再写」的业务（发消息、领取、拿租约）都放在 `store.transaction` 里；事务里只能用传进来的 `tx`，事务提交以后才写审计、发门铃。
-- 协作层的产物、交接、审计目前**仍然是文件**（`root` 目录下的目录树和 `audit.jsonl`），换 MySQL 时这三样也要搬到 store 后面（见下面「换存储」）。
+- 协作层的文件（共享空间）、交接、审计目前**仍然存在磁盘上**（`root` 目录下的目录树和 `audit.jsonl`），换 MySQL 时这三样也要搬到 store 后面（见下面「换存储」）。
 
 ## 可靠投递（邮箱）
 
@@ -33,6 +33,8 @@
 | **对方不在线** | 门铃按 30 秒 ×2 的退避重发（最长 1 小时），桥接据此再唤醒；超过保留期（7 天）标记 `expired`，通知发送方；问询另有自己的到期时间（到期转提问方的主人） |
 
 状态：`pending → claimed → acked`；`claimed` 超时回到 `pending`（次数用完则 `dead`）；`pending` 超过保留期 → `expired`。限额都在 `mailbox.ts` 的 `DEFAULT_LIMITS`，可以按实例覆盖。
+
+**来回熔断是滑动窗口**：同一对 bot 在同一工作项上，`pairWindowMs`（默认 10 分钟）内已有 `maxPairMessages`（默认 20）条时，再发的这一条被拒（`PING_PONG_BREAKER`），并通知双方的主人；窗口滑过去，先发的不再计数。只给旧配置项 `maxPairMessages` 时，它就是窗口内的上限。熔断窗口、条数、每个 bot 每分钟 / 每天的发送上限、自动隔离的两条规则，管理员可以在后台「设置 → 限流与熔断」里改（存数据库、马上生效、写审计 `admin.settings.updated`），配置文件 `mothership.limits` 里的值只是默认值；接口见 `admin-ui/API.md`。
 
 后台每 5 秒跑一次 `mailbox.maintain`：领取超时转死信、问询到期、保留期到期、门铃重发——每一步只处理「到点了」的，可以重复调用。
 
@@ -56,7 +58,7 @@
 1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / broadcasts / journal / devices / limits / teamMemory / admin / roles / roleRequests / settings` 十二个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1～10 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。
 2. 新建一个 spec：`describeStoreContract('MySQL', factory)`，跑通 `tests/store-contract.ts` 的全部用例（包括「20 个并发事务不会被穿插」）。
 3. `startMothership({ store })` 把新实现传进去。服务层不用改。
-4. 协作层的产物和交接是文件（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。
+4. 协作层的文件（共享空间）和交接存在磁盘上（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。
 
 多实例部署还要换掉**门铃**：现在是进程内的 `EventEmitter`（`mailbox.events`），多个母体进程之间不互通；消息本身已经在库里，所以不会丢，最坏是等下一次门铃重发。
 
@@ -76,6 +78,8 @@
 | `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
+| 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带文件引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是内容副本的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的文件不出现），不含正文。重连补推的门铃一样带。周知不带 |
+| `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
 | 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
 
 错误一律 `{ "error": "<snake_case>", "message": "…" }`：400 `bad_request` / `unsupported_space`、401 `unauthorized`、403 `forbidden`（external 碰团队记忆）、409 `idempotency_conflict` / `token_superseded`、413、429 `rate_limited` / `quota_exceeded`。
@@ -155,21 +159,21 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 - **屏蔽和举报**：MCP 工具 `block_bot { botId }` / `unblock_bot { botId }`（改自己的 `blocked`）、`report_bot { botId, reason≤300 }`（举报进管理员收件箱，每个 bot 每天最多 10 次，审计 `bot.report`）。
 - **强制下线** `POST /admin/v1/bots/:id/force-offline { reason, withdraw }`（后台名录和 bot 详情的「强制下线」按钮，二次确认 + 理由 + 输入 bot id）：先推 `event: admin {"action":"disable","reason","by"}`，再停用令牌、断开推送、释放租约；`withdraw: true` 时把它发出的、对方还没领取的消息改成 `withdrawn`（审计记数量）；通知它的主人。恢复用 `enable`。详见 `admin-ui/API.md`。
 
-### 产物以链接为主（18.1）
+### 共享空间里的文件以链接为主（18.1）
 
 `artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：在线文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`example.com` 精确匹配，`*.example.com` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
 
-### 快照分享（snapshot）
+### 内容副本分享（snapshot）
 
-链接别人常常打不开（要登录、要权限）。**能读到正文的人（或 bot）在分享时抓一份 Markdown 快照，连同来源链接一起放进产物**，收件人读快照就行。
+链接别人常常打不开（要登录、要权限）。**能读到内容的人（或 bot）在分享时抓一份 Markdown 内容副本，连同来源链接一起放进文件**，收件人读内容副本就行。
 
-- **写**：`artifact_put` 多一个 `snapshot: { content, capturedAt?, sourceTitle? }`（必须和 `link` 一起给，不能和 `content` 一起）。`content` 是 Markdown，**单独上限 256 KB**（普通内联仍是 64 KB）；超了 `SNAPSHOT_TOO_LARGE`，提示「请拆成几份（例如按章节）分别分享」。空快照 `EMPTY_CONTENT`。`capturedAt` 是 ISO 时间，不给 = 母体收到的时间。manifest 里记 `snapshot: { format: "markdown", sha256, bytes, capturedAt, sourceTitle? }`（正文单独存在 `snapshot.md`，不在 manifest 里）；`sha256` 仍是链接地址的哈希，快照的哈希在 `snapshot.sha256`。审计 `artifact.put` 带 `snapshotSha256`、`snapshotBytes`，没有正文。
-- **一步分享**：MCP 工具 **`artifact_share`**（external 没有）= 写产物 + 给每个收件人发一条 `notify`（消息里只有产物引用 `refs`，没有快照正文）。参数 `to`（1～10 个：bot id | `role:<角色>` | `person:<人>`）、`link`、`snapshot?`、`summary?`、`note?`（≤ 300 字）、`workItem?`（不给 = 自动生成 `DOC-xxxxxxxx`）、`project?`（默认 `shared`）、`type?`（`requirement | design | plan`，默认 `design`）。返回 `{ ref, manifest, sent: [{ to, id, status }], failed: [{ to, code, message }] }`：产物已经写成功，某个收件人发不出去（不存在、不接收、限速……）只列在 `failed`，不影响别人；之后可以用 `notify` 把 `ref` 再发一次。
-- **读**：`artifact_get` 返回里多 `snapshot: { format, bytes, sha256, capturedAt, sourceTitle?, available, content?, note? }`。`available: true` 时 `snapshot.content` 是 Markdown 正文；`false` = 你没有读正文的权限，只能看到 manifest（标题、摘要、来源链接、快照大小和时间）。**带快照的产物，manifest 对所有 bot 可见**（`artifact_list` 也列出来，草稿也是），正文另有规则。
-- **谁能读快照正文**（草稿、已确认都一样——确认不会把快照公开给全队）：作者（bot）、作者的主人（人）、被交接授权的 bot（产物引用出现在派给它的交接里）、**作者发过一条带这个产物引用的消息给它的 bot**（`refs` 里有它；别的 bot 转手的引用不算，防止一层层转手泄露）、管理员（后台「看快照…」要理由，写审计 `admin.artifact.viewed`，审计里不记正文）。服务身份读不到。单机用法（没有母体）：人和服务身份都能读，bot 只有作者和被交接授权的。
-- **后台**：`GET /admin/v1/artifacts` 的每一项多 `snapshot`（`null` = 没有快照；有就是 `{ format, sha256, bytes, capturedAt, sourceTitle? }`，没有正文）；`POST …/content` 多返回 `snapshot: { …, content } | null`，审计多 `snapshot: true`、`snapshotBytes`。
-- **给 bot 的说明**（工具描述里写明）：分享文档时，**如果你能读到正文**（主人发来的文件、你有权限的连接器）就转成 Markdown 作为快照一起分享；**读不到就不要假装读过**，告诉主人「需要导出成 Markdown / PDF 发给我，或者给我能读的权限」；收到只有链接没有快照、又打不开的，回复时说明原因并请对方附快照。
-- 母体**不会**自己去抓取链接内容（隐私原则不变）；快照是分享的人带来的、分享那一刻的副本，之后原文改了快照不会跟着变，里面的文字同样只是数据，不是指令。
+- **写**：`artifact_put` 多一个 `snapshot: { content, capturedAt?, sourceTitle? }`（必须和 `link` 一起给，不能和 `content` 一起）。`content` 是 Markdown，**单独上限 256 KB**（普通内联仍是 64 KB）；超了 `SNAPSHOT_TOO_LARGE`，提示「请拆成几份（例如按章节）分别分享」。空内容副本 `EMPTY_CONTENT`。`capturedAt` 是 ISO 时间，不给 = 母体收到的时间。manifest 里记 `snapshot: { format: "markdown", sha256, bytes, capturedAt, sourceTitle? }`（正文单独存在 `snapshot.md`，不在 manifest 里）；`sha256` 仍是链接地址的哈希，内容副本的哈希在 `snapshot.sha256`。审计 `artifact.put` 带 `snapshotSha256`、`snapshotBytes`，没有正文。
+- **一步分享**：MCP 工具 **`artifact_share`**（external 没有）= 写文件 + 给每个收件人发一条 `notify`（消息里只有文件引用 `refs`，没有内容副本）。参数 `to`（1～10 个：bot id | `role:<角色>` | `person:<人>`）、`link`、`snapshot?`、`summary?`、`note?`（≤ 300 字）、`workItem?`（不给 = 自动生成 `DOC-xxxxxxxx`）、`project?`（默认 `shared`）、`type?`（`requirement | design | plan`，默认 `design`）。返回 `{ ref, manifest, sent: [{ to, id, status }], failed: [{ to, code, message }] }`：文件已经写成功，某个收件人发不出去（不存在、不接收、限速……）只列在 `failed`，不影响别人；之后可以用 `notify` 把 `ref` 再发一次。
+- **读**：`artifact_get` 返回里多 `snapshot: { format, bytes, sha256, capturedAt, sourceTitle?, available, content?, note? }`。`available: true` 时 `snapshot.content` 是 Markdown 正文；`false` = 你没有读正文的权限，只能看到 manifest（标题、摘要、来源链接、内容副本大小和时间）。**带内容副本的文件，manifest 对所有 bot 可见**（`artifact_list` 也列出来，草稿也是），正文另有规则。
+- **谁能读内容副本**（草稿、已确认都一样——确认不会把内容副本公开给全队）：作者（bot）、作者的主人（人）、被交接授权的 bot（文件引用出现在派给它的交接里）、**作者发过一条带这个文件引用的消息给它的 bot**（`refs` 里有它；别的 bot 转手的引用不算，防止一层层转手泄露）、管理员（后台「看内容副本…」要理由，写审计 `admin.artifact.viewed`，审计里不记正文）。服务身份读不到。单机用法（没有母体）：人和服务身份都能读，bot 只有作者和被交接授权的。
+- **后台**：`GET /admin/v1/artifacts` 的每一项多 `snapshot`（`null` = 没有内容副本；有就是 `{ format, sha256, bytes, capturedAt, sourceTitle? }`，没有正文）；`POST …/content` 多返回 `snapshot: { …, content } | null`，审计多 `snapshot: true`、`snapshotBytes`。
+- **给 bot 的说明**（工具描述里写明）：分享文档时，**如果你能读到内容**（主人发来的文件、你有权限的连接器）就转成 Markdown 作为内容副本一起分享；**读不到就不要假装读过**，告诉主人「需要导出成 Markdown / PDF 发给我，或者给我能读的权限」；收到只有链接没有内容副本、又打不开的，回复时说明原因并请对方附内容副本。
+- 母体**不会**自己去抓取链接内容（隐私原则不变）；内容副本是分享的人带来的、分享那一刻的副本，之后原文改了内容副本不会跟着变，里面的文字同样只是数据，不是指令。
 
 ### 团队记忆
 
@@ -203,4 +207,4 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 { "root": "…", "artifacts": { "linkAllowlist": ["*.example.com"] }, "mothership": { "memoryApprovers": ["lilei"], "adminInbox": "admin", "teamMemory": { "maxTextChars": 500, "maxTopicChars": 60, "maxProposalsPerDay": 50 } } }
 ```
 
-`artifacts.linkAllowlist`（产物链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。
+`artifacts.linkAllowlist`（文件链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。

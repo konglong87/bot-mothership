@@ -1,15 +1,18 @@
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
-import { ARTIFACT_TYPES, CollabError, SAFE_ID, formatRef } from './collab/types.ts'
+import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Manifest } from './collab/types.ts'
 import type { Collab } from './collab/collab.ts'
 import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
+import { logoOrigin } from './branding.ts'
+import type { Branding } from './branding.ts'
 import type { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
+import type { LimitSettings } from './limit-settings.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
@@ -35,12 +38,15 @@ export interface AdminDeps {
   adminTokens: AdminTokens
   collab: Collab
   audit: MothershipAudit
+  limitSettings: LimitSettings
   memoryApprovers: string[]
   now: () => Date
   /** 管理页面所在目录（admin-ui/public）；不存在就不提供 /admin/ 页面。 */
   webDir: string
   /** 允许把管理页面嵌进来的网页来源（例如 DSH 管理面板插件所在的 http://127.0.0.1:3911）；默认空 = 谁都不能嵌（防点击劫持）。 */
   frameAncestors?: string[]
+  /** 品牌（名字、logo、主色调）：管理页面启动时从 /admin/branding.json 读（不用登录，只有这几项公开信息）。 */
+  branding?: Branding
 }
 
 class ApiFail extends Error {
@@ -68,6 +74,8 @@ const CODE_STATUS: Record<string, [number, string]> = {
   NOT_APPROVER: [403, 'not_approver'],
   NOT_PENDING: [409, 'conflict'],
   NOT_DEAD: [409, 'conflict'],
+  NOT_DRAFT: [409, 'conflict'],
+  NEWER_CONFIRMED: [409, 'conflict'],
   BOT_REVOKED: [409, 'conflict'],
   CODE_EXPIRED: [409, 'conflict'],
   KEY_NOT_FOUND: [409, 'conflict'],
@@ -75,8 +83,8 @@ const CODE_STATUS: Record<string, [number, string]> = {
 }
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }
-const csp = (frameAncestors: readonly string[] = []) =>
-  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestors.length ? frameAncestors.join(' ') : "'none'"}`
+const csp = (frameAncestors: readonly string[] = [], imgOrigin?: string) =>
+  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:${imgOrigin ? ` ${imgOrigin}` : ''}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestors.length ? frameAncestors.join(' ') : "'none'"}`
 const SECURITY = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -110,7 +118,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export function createAdminHandler(d: AdminDeps) {
   const bots = async () => d.registry.list()
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -133,20 +141,32 @@ export function createAdminHandler(d: AdminDeps) {
       expiresAt: b.expiresAt,
       lease: lease ? { instance: lease.instance, acquiredAt: lease.acquiredAt, expiresAt: new Date(lease.expiresAt).toISOString() } : null,
       paused,
+      /** 等管理员批准的事：想换发令牌的设备码、改角色申请、它提交的记忆提议（名录「座位」视图的黄点用） */
+      pending: ctx.pending.get(b.id) ?? { devices: 0, roleRequests: 0, proposals: 0 },
       client: b.clientName ? { name: b.clientName, version: b.clientVersion ?? '' } : null,
       health: h ? { reportedAt: h.reportedAt, plugin: h.plugin, dsh: h.dsh, dsBot: h.dsBot, binding: h.binding, wakeups1h: h.wakeups1h, failures1h: h.failures1h, ...(h.usage ? { usage: h.usage } : {}) } : null
     }
   }
 
   async function botViews(filter: Partial<Record<'owner' | 'role' | 'trust' | 'status', string>> = {}) {
-    const [all, kills, health, presence] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth(), d.store.admin.lastPresencePerBot()])
+    const [all, kills, health, presence, devices, roleRequests, proposals] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth(), d.store.admin.lastPresencePerBot(), d.deviceLogin.list(false), d.profiles.listRequests('pending'), d.teamMemory.list('pending')])
+    const pending = new Map<string, { devices: number; roleRequests: number; proposals: number }>()
+    const bump = (id: string | null | undefined, k: 'devices' | 'roleRequests' | 'proposals') => {
+      if (!id) return
+      const c = pending.get(id) ?? { devices: 0, roleRequests: 0, proposals: 0 }
+      c[k] += 1
+      pending.set(id, c)
+    }
+    for (const v of devices) if (v.state === 'pending') bump(v.request.wantBotId, 'devices')
+    for (const r of roleRequests) bump(r.botId, 'roleRequests')
+    for (const p of proposals) bump(p.via, 'proposals')
     const leases = new Map<string, { instance: string; acquiredAt: string; expiresAt: number }>()
     for (const b of all) {
       const l = await d.registry.leaseOf(b.id)
       if (l) leases.set(b.id, l)
     }
     const roleLabels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels }
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))
@@ -178,7 +198,7 @@ export function createAdminHandler(d: AdminDeps) {
 
   const breakerId = (b: { pairKey: string; workItem: string }) => `${b.pairKey}~${b.workItem}`
 
-  // ---------- 产物 ----------
+  // ---------- 文件 ----------
   async function artifactView(m: Manifest, owners: Map<string, string>) {
     return {
       ref: formatRef(m.workItem, m.type, m.version),
@@ -188,6 +208,8 @@ export function createAdminHandler(d: AdminDeps) {
       version: m.version,
       round: m.round,
       status: m.status,
+      /** 要人确认才算数的类型（requirement / design / plan）；doc、mr、review、merge 不用确认。草稿 + needsConfirm = 「待确认」。 */
+      needsConfirm: HUMAN_DECIDED_TYPES.includes(m.type),
       format: m.format,
       author: m.author,
       authorOwner: m.author.kind === 'bot' ? (owners.get(m.author.id) ?? null) : m.author.kind === 'service' ? null : m.author.id,
@@ -198,20 +220,20 @@ export function createAdminHandler(d: AdminDeps) {
       parentVersion: m.parentVersion ?? null,
       sha256: m.sha256,
       summary: m.summary ?? null,
-      /** 链接产物：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
+      /** 链接文件：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
       link: m.link ?? null,
-      /** 有快照：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，正文要「看快照」写理由，记审计）；null = 只有链接 / 内联。 */
+      /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */
       snapshot: m.snapshot ?? null
     }
   }
   const ownersMap = async () => new Map((await bots()).map(b => [b.id, b.owner]))
 
   async function findManifest(workItem: string, type: string, version: string): Promise<Manifest> {
-    if (!(ARTIFACT_TYPES as readonly string[]).includes(type) || !/^[1-9][0-9]*$/.test(version) || !SAFE_ID.test(workItem)) throw bad('产物编号不合法')
+    if (!(ARTIFACT_TYPES as readonly string[]).includes(type) || !/^[1-9][0-9]*$/.test(version) || !SAFE_ID.test(workItem)) throw bad('文件编号不合法')
     try {
       return await d.collab.store.find(workItem, type as ArtifactType, { version: Number(version) })
     } catch {
-      throw notFound(`没有这份产物：${workItem}/${type}@v${version}`)
+      throw notFound(`没有这份文件：${workItem}/${type}@v${version}`)
     }
   }
 
@@ -278,7 +300,7 @@ export function createAdminHandler(d: AdminDeps) {
       case 'handoff.transition':
         return mine ? { type: e.kind, summary: e.kind === 'handoff.create' ? `创建交接 ${String(e.handoffId ?? '')}` : `交接 ${String(e.handoffId ?? '')}：${String(e.from ?? '?')} → ${String(e.to ?? '?')}`, data: { handoffId: e.handoffId ?? null } } : undefined
       case 'artifact.put':
-        return mine ? { type: e.kind, summary: `写产物 ${String(e.ref ?? '')}`, data: { ref: e.ref ?? null } } : undefined
+        return mine ? { type: e.kind, summary: `写文件 ${String(e.ref ?? '')}`, data: { ref: e.ref ?? null } } : undefined
       case 'memory.propose':
         return mine ? { type: e.kind, summary: `提议团队记忆（${String(e.op ?? '')}）`, data: { proposalId: e.proposalId ?? null } } : undefined
       case 'memory.apply':
@@ -409,6 +431,22 @@ export function createAdminHandler(d: AdminDeps) {
       return activityOf(seg[1]!, q)
     }
 
+    // ---------- 设置：限流与熔断（存在库里，马上生效；配置文件里的值是默认值） ----------
+    if (is('GET', 'settings', 'limits')) return d.limitSettings.view()
+    if (is('PATCH', 'settings', 'limits')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.limitSettings.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'limits', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+      return { ok: true, ...(await d.limitSettings.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)) }
+    }
+
     if (is('GET', 'artifacts')) {
       const filter = { ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}), ...(q.get('type') ? { type: q.get('type') as ArtifactType } : {}), ...(q.get('status') ? { status: q.get('status') as never } : {}) }
       const owners = await ownersMap()
@@ -425,20 +463,31 @@ export function createAdminHandler(d: AdminDeps) {
       const owners = await ownersMap()
       const versions = (await d.collab.store.list({ workItem: m.workItem, type: m.type })).sort((a, b) => a.version - b.version)
       const refs = new Set(versions.map(v => formatRef(v.workItem, v.type, v.version)))
-      const events = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => ['artifact.put', 'artifact.confirm', 'artifact.supersede', 'admin.artifact.viewed'].includes(e.kind) && refs.has(String(e.ref ?? ''))).reverse().slice(0, 100)
+      const events = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => ['artifact.put', 'artifact.confirm', 'artifact.supersede', 'admin.artifact.viewed', 'admin.artifact.confirmed'].includes(e.kind) && refs.has(String(e.ref ?? ''))).reverse().slice(0, 100)
       const mv = []
       for (const v of versions) mv.push(await artifactView(v, owners))
       return { artifact: await artifactView(m, owners), versions: mv, events }
     }
+    if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'confirm') {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
+      if (!HUMAN_DECIDED_TYPES.includes(m.type)) throw bad(`${m.type} 不需要确认（只有 ${HUMAN_DECIDED_TYPES.join(' / ')} 要人确认）`)
+      const ref = formatRef(m.workItem, m.type, m.version)
+      const confirmed = await d.collab.store.confirm(ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层
+      audit(admin, 'artifact.confirmed', { ref, ...(reason ? { reason } : {}) })
+      return { ok: true, artifact: await artifactView(confirmed, await ownersMap()) }
+    }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
       const reason = str(b.reason)
-      if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
+      if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       const ref = formatRef(m.workItem, m.type, m.version)
       const snapshot = await d.collab.store.snapshotContent(m)
       audit(admin, 'artifact.viewed', { ref, reason, ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
-      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接产物没有内联内容（content 是空串），看 link
+      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接文件没有内联内容（content 是空串），看 link
     }
 
     if (is('GET', 'conversations')) {
@@ -774,11 +823,15 @@ export function createAdminHandler(d: AdminDeps) {
     } catch {
       return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     }
+    if (rel === 'branding.json') return send(res, 200, d.branding ?? {})
     const file = resolve(join(root, rel))
     if (file !== root && !file.startsWith(root + sep)) return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     try {
-      const data = await readFile(file)
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...SECURITY, 'content-security-policy': csp(d.frameAncestors) })
+      let data: Buffer | string = await readFile(file)
+      // logo 是 https 链接时，页面（meta）和响应头里的内容安全策略都要放行它的来源；其余照旧只放行自己和 data:
+      const origin = logoOrigin(d.branding ?? {})
+      if (origin && file === join(root, 'index.html')) data = data.toString('utf8').replace("img-src 'self' data:", `img-src 'self' data: ${origin}`)
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...SECURITY, 'content-security-policy': csp(d.frameAncestors, origin) })
       res.end(data)
     } catch {
       send(res, 404, { error: 'not_found', message: '没有这个页面' })

@@ -2,7 +2,8 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver]
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
  */
@@ -11,7 +12,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildSampleState } from './fake-data.mjs'
+import { addSeatDemoBots, buildSampleState } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -37,6 +38,7 @@ export async function startFakeAdmin(options = {}) {
   const approvers = options.approvers ?? [adminName]
   const now = options.now ?? (() => new Date())
   const state = buildSampleState(now().getTime())
+  if (options.seats) addSeatDemoBots(state, now().getTime())
   const tokenHash = hash(token)
   /** 测试用：让下一个（或接下来 N 个）管理接口请求直接失败 / 变慢。 */
   const inject = { failNext: null, delayMs: 0 }
@@ -59,7 +61,12 @@ export async function startFakeAdmin(options = {}) {
   const view = bot => {
     const online = bot.status === 'active' && bot.lease !== null
     const open = (state.presence[bot.id] ?? []).find(x => x.to === null)
-    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot) }
+    const pending = {
+      devices: state.devices.filter(d => effectiveDevice(d).status === 'pending' && d.wantBotId === bot.id).length,
+      roleRequests: state.roleRequests.filter(r => r.status === 'pending' && r.botId === bot.id).length,
+      proposals: state.proposals.filter(p => p.status === 'pending' && p.via === bot.id).length
+    }
+    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending }
   }
   const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
@@ -537,9 +544,74 @@ export async function startFakeAdmin(options = {}) {
     return { entries: list.slice(0, limit), kinds: [...new Set(state.audit.map(e => e.kind))].sort() }
   })
 
-  // ---------- 产物、bot 详情、对话（方案 16.5） ----------
-  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
-  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
+  // ---------- 文件（共享空间）、bot 详情、对话（方案 16.5） ----------
+  const NEED_CONFIRM = ['requirement', 'design', 'plan']
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
+  // ---------- 设置：限流与熔断（和母体一样：只存改过的，改了马上生效，改动写审计） ----------
+  const TUNABLES = [
+    ['breaker.windowMinutes', 'breaker', '熔断窗口', '分钟', 1, 1440, 10],
+    ['breaker.maxMessages', 'breaker', '窗口内最多互发', '条', 2, 1000, 20],
+    ['rate.perMinute', 'rate', '每个 bot 每分钟最多发', '条', 1, 1000, 20],
+    ['rate.perDay', 'rate', '每个 bot 每天最多发', '条', 1, 100000, 500],
+    ['quarantine.repeatCount', 'quarantine', '重复正文：达到几条就隔离', '条', 2, 100, 3],
+    ['quarantine.repeatWindowMinutes', 'quarantine', '重复正文：统计多长时间内的', '分钟', 1, 1440, 10],
+    ['quarantine.fanoutCount', 'quarantine', '群发：发给几个不同对象就隔离', '个', 2, 100, 5],
+    ['quarantine.fanoutWindowSeconds', 'quarantine', '群发：统计多长时间内的', '秒', 5, 3600, 60]
+  ].map(([key, group, label, unit, min, max, def]) => ({ key, group, label, unit, min, max, def }))
+  const limitOverrides = {}
+  let limitsMeta = { updatedAt: null, updatedBy: null }
+  const limitsView = () => ({
+    settings: TUNABLES.map(t => ({ key: t.key, group: t.group, label: t.label, unit: t.unit, min: t.min, max: t.max, value: limitOverrides[t.key] ?? t.def, default: t.def, overridden: limitOverrides[t.key] !== undefined })),
+    ...limitsMeta
+  })
+  const limitReason = body => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    return reason
+  }
+  function commitLimits(next, touched, reason) {
+    const eff = (o, t) => o[t.key] ?? t.def
+    const changed = [...new Set(touched)].filter(k => eff(limitOverrides, TUNABLES.find(t => t.key === k)) !== eff(next, TUNABLES.find(t => t.key === k)))
+    if (changed.length) {
+      const pick = o => Object.fromEntries(changed.map(k => [k, eff(o, TUNABLES.find(t => t.key === k))]))
+      const before = pick(limitOverrides)
+      const after = pick(next)
+      for (const k of Object.keys(limitOverrides)) delete limitOverrides[k]
+      Object.assign(limitOverrides, next)
+      limitsMeta = Object.keys(next).length ? { updatedAt: iso(), updatedBy: adminName } : { updatedAt: null, updatedBy: null }
+      writeAudit('admin.settings.updated', { section: 'limits', before, after, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...limitsView(), changed }
+  }
+  route('GET', '/settings/limits', () => limitsView())
+  route('PATCH', '/settings/limits', ({ body }) => {
+    const reason = limitReason(body)
+    const patch = body?.values
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw bad('values 要是对象：{ "breaker.maxMessages": 30, "rate.perDay": null }（null = 恢复默认）')
+    const entries = Object.entries(patch)
+    if (entries.length === 0) throw bad('没有要改的项')
+    const next = { ...limitOverrides }
+    for (const [key, raw] of entries) {
+      const t = TUNABLES.find(x => x.key === key) ?? (() => { throw bad(`不认识的设置项：${key}`) })()
+      if (raw === null) { delete next[key]; continue }
+      if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${t.label}要是整数（${t.min}～${t.max} ${t.unit}），收到：${JSON.stringify(raw)}`)
+      if (raw < t.min || raw > t.max) throw bad(`${t.label}要在 ${t.min}～${t.max} ${t.unit}之间，收到：${raw}`)
+      if (raw === t.def) delete next[key]
+      else next[key] = raw
+    }
+    return commitLimits(next, entries.map(([k]) => k), reason)
+  })
+  route('POST', '/settings/limits/reset', ({ body }) => {
+    const reason = limitReason(body)
+    if (body?.keys !== undefined && (!Array.isArray(body.keys) || body.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+    const keys = body?.keys ?? TUNABLES.map(t => t.key)
+    for (const k of keys) if (!TUNABLES.some(t => t.key === k)) throw bad(`不认识的设置项：${k}`)
+    const next = { ...limitOverrides }
+    for (const k of keys) delete next[k]
+    return commitLimits(next, keys, reason)
+  })
+
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
     for (const k of ['workItem', 'type', 'status']) if (query.get(k)) list = list.filter(a => a[k] === query.get(k))
@@ -559,9 +631,23 @@ export async function startFakeAdmin(options = {}) {
     events.sort((x, y) => y.at.localeCompare(x.at))
     return { artifact: artifactView(a), versions: versions.map(artifactView), events }
   })
+  route('POST', '/artifacts/:workItem/:type/:version/confirm', ({ params, body }) => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    const a = findArtifact(params.workItem, params.type, params.version)
+    if (!NEED_CONFIRM.includes(a.type)) throw bad(`${a.type} 不需要确认（只有 ${NEED_CONFIRM.join(' / ')} 要人确认）`)
+    if (a.status !== 'draft') throw conflict(`${a.ref} 当前是 ${a.status}，只有草稿能确认`)
+    const same = state.artifacts.filter(x => x.workItem === a.workItem && x.type === a.type)
+    const newer = same.find(x => x.status === 'confirmed' && x.version > a.version)
+    if (newer) throw conflict(`已有更新的已确认版本 v${newer.version}，不能确认旧版本 v${a.version}`)
+    for (const old of same.filter(x => x.status === 'confirmed')) Object.assign(old, { status: 'superseded', supersededBy: a.version })
+    Object.assign(a, { status: 'confirmed', confirmedBy: adminName, confirmedAt: iso() })
+    writeAudit('admin.artifact.confirmed', { ref: a.ref, ...(reason ? { reason } : {}) })
+    return { ok: true, artifact: artifactView(a) }
+  })
   route('POST', '/artifacts/:workItem/:type/:version/content', ({ params, body }) => {
     const reason = String(body?.reason ?? '').trim()
-    if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
+    if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
     const a = findArtifact(params.workItem, params.type, params.version)
     writeAudit('admin.artifact.viewed', { ref: a.ref, reason, ...(a.snapshot ? { snapshot: true, snapshotBytes: a.snapshot.bytes } : {}) })
     return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null, snapshot: a.snapshot ? { ...a.snapshot, content: a.snapshotContent } : null }
@@ -609,7 +695,7 @@ export async function startFakeAdmin(options = {}) {
       }
     }
     for (const h of state.handoffs) for (const t of h.history) if (t.by.id === id) ev.push({ at: t.at, type: t.from ? 'handoff.transition' : 'handoff.create', summary: t.from ? `交接 ${h.id}：${t.from} → ${t.to}` : `创建交接 ${h.id}`, data: { handoffId: h.id } })
-    for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写产物 ${a.ref}`, data: { ref: a.ref } })
+    for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写文件 ${a.ref}`, data: { ref: a.ref } })
     for (const p of state.proposals) if (p.via === id) ev.push({ at: p.createdAt, type: 'memory.propose', summary: `提议团队记忆（${p.op}）`, data: { proposalId: p.id } })
     for (const s of state.presence[id] ?? []) {
       ev.push({ at: s.from, type: 'presence.connect', summary: `连上母体（实例 ${s.instance}）`, data: { instance: s.instance } })
@@ -714,13 +800,22 @@ export async function startFakeAdmin(options = {}) {
     return m !== null && timingSafeEqual(hash(m[1]), tokenHash)
   }
 
+  /** 品牌：和母体一样，管理页面启动时从 /admin/branding.json 读（不用登录）；logo 是 https 时，页面的内容安全策略放行它的来源。 */
+  const branding = options.branding ?? {}
+  const logoOrigin = /^https:/i.test(branding.logoUrl ?? '') ? new URL(branding.logoUrl).origin : undefined
   async function serveStatic(res, pathname) {
+    if (pathname === '/admin/branding.json') return sendJson(res, 200, branding)
     const rel = pathname === '/admin' || pathname === '/admin/' ? 'index.html' : decodeURIComponent(pathname.slice('/admin/'.length))
     const file = resolve(join(PUBLIC_DIR, rel))
     if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) return sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
     try {
-      const data = await readFile(file)
-      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', ...securityHeaders })
+      let data = await readFile(file)
+      let headers = securityHeaders
+      if (logoOrigin && file === join(PUBLIC_DIR, 'index.html')) {
+        data = data.toString('utf8').replace("img-src 'self' data:", `img-src 'self' data: ${logoOrigin}`)
+        headers = { ...securityHeaders, 'Content-Security-Policy': String(securityHeaders['Content-Security-Policy']).replace("img-src 'self' data:", `img-src 'self' data: ${logoOrigin}`) }
+      }
+      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', ...headers })
       res.end(data)
     } catch {
       sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
@@ -798,6 +893,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     port: arg('port') ? Number(arg('port')) : 18701,
     token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
     admin: arg('admin'),
+    seats: process.argv.includes('--seats'),
+    ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })
   console.log(`假管理接口已启动（只在本机）：${fake.adminUrl}`)

@@ -25,13 +25,14 @@ export interface Ctx {
   client?: { name: string; version?: string }
 }
 
-// ---------- 产物 ----------
+// ---------- 文件 ----------
 
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge'] as const
+/** doc = 资料：分享出去的文档（来源链接 + 可选内容副本），不需要确认，bot 之间直接用。 */
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'] as const
 export const ArtifactTypeSchema = z.enum(ARTIFACT_TYPES)
 export type ArtifactType = z.infer<typeof ArtifactTypeSchema>
 
-/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge 是机器产出，不要求确认。 */
+/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge 是机器产出、doc 是分享的资料，都不要求确认。 */
 export const HUMAN_DECIDED_TYPES: readonly ArtifactType[] = ['requirement', 'design', 'plan']
 
 export const ArtifactStatusSchema = z.enum(['draft', 'confirmed', 'superseded'])
@@ -64,13 +65,13 @@ export const ManifestSchema = z.object({
   sha256: z.string().length(64),
   parentVersion: z.number().int().min(1).optional(),
   ref: MrRefSchema.optional(),
-  /** ≤500 字的摘要（给人和 bot 一眼看出这份产物是什么）。 */
+  /** ≤500 字的摘要（给人和 bot 一眼看出这份文件是什么）。 */
   summary: z.string().max(500).optional(),
-  /** 链接产物：内容在别处（在线文档、claude.ai artifact……），母体只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母体（内联）。 */
+  /** 链接文件：内容在别处（在线文档、claude.ai artifact……），母体只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母体（内联）。 */
   link: z.object({ url: z.string(), title: z.string().optional(), registeredAt: z.string() }).optional(),
   /**
-   * 快照：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 正文，和 link（来源）配套。母体只记哈希和大小，正文单独存（snapshot.md），
-   * 只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由 + 审计）读得到；别人只看到这份 manifest（标题、摘要、来源链接、快照大小和时间）。
+   * 内容副本：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 内容，和 link（来源）配套。母体只记哈希和大小，内容副本单独存（snapshot.md），
+   * 只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由 + 审计）读得到；别人只看到这份 manifest（标题、摘要、来源链接、内容副本大小和时间）。
    */
   snapshot: z.object({ format: z.literal('markdown'), sha256: z.string().length(64), bytes: z.number().int().min(1), capturedAt: z.string(), sourceTitle: z.string().optional() }).optional()
 })
@@ -127,11 +128,11 @@ export function tryParseRef(text: string): ParsedRef | undefined {
 
 export function parseRef(text: string): ParsedRef {
   const parsed = tryParseRef(text)
-  if (!parsed) throw new CollabError('BAD_REF', `产物引用格式应为 <工作项>/<类型>@v<版本>，收到：${text}`)
+  if (!parsed) throw new CollabError('BAD_REF', `文件引用格式应为 <工作项>/<类型>@v<版本>，收到：${text}`)
   return parsed
 }
 
-export const RefSchema = z.string().regex(REF_RE, '产物引用格式应为 <工作项>/<类型>@v<版本>，例如 REQ-P001/requirement@v2')
+export const RefSchema = z.string().regex(REF_RE, '文件引用格式应为 <工作项>/<类型>@v<版本>，例如 REQ-P001/requirement@v2')
 
 // ---------- 交接 ----------
 
@@ -165,7 +166,7 @@ export const RouteDecisionSchema = z.object({
   at: z.string(),
   trigger: TriggerSchema,
   workItem: z.string(),
-  source: z.string().optional(), // 触发路由的产物引用
+  source: z.string().optional(), // 触发路由的文件引用
   ruleId: z.string(),
   target: AssigneeSchema.nullable(), // null = 这一步没有下游
   round: z.number().int().min(1),
@@ -194,7 +195,7 @@ export const HandoffSchema = z.object({
   assignee: AssigneeSchema,
   round: z.number().int().min(1),
   mr: z.string().optional(),
-  artifactRefs: z.array(RefSchema), // 交接时给到下游的输入，只有引用，没有正文
+  artifactRefs: z.array(RefSchema), // 交接时给到下游的输入，只有引用，没有内容
   state: HandoffStateSchema,
   history: z.array(TransitionSchema),
   routing: z.array(RouteDecisionSchema),

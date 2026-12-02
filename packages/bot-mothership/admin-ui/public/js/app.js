@@ -18,6 +18,9 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   let shell = null
   let pollTimer = null
   let loggingIn = false
+  /** 品牌（名字、logo、主色调）：启动时从 /admin/branding.json 读（不用登录）；没配置、读不到就是原来的样子。 */
+  let brand = {}
+  const brandName = () => brand.name || '母体管理后台'
   /** bot id → 显示名（名录里的）；页面里到处「显示名为主、id 为辅」靠它。 */
   const botNames = new Map()
 
@@ -54,6 +57,45 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     }
   })
 
+  // ---------- 品牌 ----------
+  const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
+  /** 文字该用黑还是白：按颜色的亮度挑。 */
+  function onColor(hex) {
+    const full = hex.length === 4 ? `#${[...hex.slice(1)].map(c => c + c).join('')}` : hex
+    const [r, g, b] = [1, 3, 5].map(i => Number.parseInt(full.slice(i, i + 2), 16) / 255).map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? '#101418' : '#ffffff'
+  }
+  /** logo：只认 https 链接和 data:image（接口已经校验过，这里再挡一次）。 */
+  function logoEl() {
+    const url = brand.logoUrl
+    if (typeof url !== 'string' || !(/^https:\/\/\S+$/i.test(url) || /^data:image\//i.test(url))) return null
+    return h('img', { class: 'brand-logo', src: url, alt: '', height: 28 })
+  }
+  function applyBrand() {
+    const root = document.documentElement
+    if (typeof brand.color === 'string' && HEX.test(brand.color)) {
+      root.dataset.brand = 'on'
+      root.style.setProperty('--brand', brand.color)
+      root.style.setProperty('--brand-on', onColor(brand.color))
+    } else {
+      delete root.dataset.brand
+      root.style.removeProperty('--brand')
+      root.style.removeProperty('--brand-on')
+    }
+  }
+  /** 读品牌：最多等 3 秒，读不到就用默认（品牌不是必须的，不能挡住登录）。 */
+  async function loadBranding() {
+    try {
+      const get = (fetchImpl ?? fetch)(new URL('../branding.json', new URL(apiBase, location.href)).href, { headers: { accept: 'application/json' }, cache: 'no-store' })
+      const res = await Promise.race([get, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 3000))])
+      const data = res.ok ? await res.json() : {}
+      brand = data && typeof data === 'object' && !Array.isArray(data) ? data : {}
+    } catch {
+      brand = {}
+    }
+    applyBrand()
+  }
+
   // ---------- 提示 ----------
   function toast(message, tone = 'ok') {
     if (!shell) return
@@ -83,7 +125,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
 
   function showLogin(message) {
     clear(root)
-    document.title = '登录 · 母体管理后台'
+    document.title = `登录 · ${brandName()}`
     const error = h('p', { class: 'form-error', role: 'alert' }, message ?? '')
     const input = h('input', { id: 'token', name: 'token', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: '管理员令牌' })
     const submitButton = h('button', { type: 'submit', class: 'btn primary' }, '登录')
@@ -118,7 +160,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
           }
         }
       },
-      h('h1', null, '母体管理后台'),
+      h('h1', { class: 'brand-title' }, logoEl(), brandName()),
       h('p', { class: 'muted' }, '请输入管理员令牌。令牌只保存在这个浏览器标签页里，关掉标签页就没了。'),
       h('label', { for: 'token' }, '管理员令牌'),
       input,
@@ -145,7 +187,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     const header = h(
       'header',
       { class: 'topbar' },
-      h('div', { class: 'brand' }, h('strong', null, '母体管理后台'), h('span', { class: 'muted local-note' }, '只在本机')),
+      h('div', { class: 'brand' }, logoEl(), h('strong', null, brandName()), h('span', { class: 'muted local-note' }, '只在本机')),
       h('div', { class: 'who' }, updated, adminLabel, button('退出', { onclick: () => logout() }))
     )
     root.append(header, banner, nav, main, toasts)
@@ -305,7 +347,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
       if (on) link.setAttribute('aria-current', 'page')
       else link.removeAttribute('aria-current')
     }
-    document.title = `${view.title} · 母体管理后台`
+    document.title = `${view.title} · ${brandName()}`
     clear(shell.main)
     shell.main.append(h('h1', { class: 'view-title' }, view.hidden && arg ? `${view.title}：${arg}` : view.title))
     const host = h('div', { class: 'view-body', 'data-view': view.id })
@@ -328,6 +370,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     navigate,
     /** 页面加载时调用：有令牌就先试一下，没有就显示登录。 */
     async start() {
+      await loadBranding()
       token = store.get()
       if (!token) return showLogin()
       clear(root).append(h('p', { class: 'loading boot', role: 'status' }, '正在连接母体…'))
@@ -340,7 +383,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
         loggingIn = false
         if (err.status === 401) return logout('登录已失效，请重新登录')
         clear(root).append(
-          h('main', { class: 'login' }, h('div', { class: 'login-card' }, h('h1', null, '母体管理后台'), h('p', { class: 'form-error', role: 'alert' }, err.message), h('div', { class: 'actions' }, button('退出', { onclick: () => logout() }), button('重试', { tone: 'primary', onclick: () => this.start() }))))
+          h('main', { class: 'login' }, h('div', { class: 'login-card' }, h('h1', { class: 'brand-title' }, logoEl(), brandName()), h('p', { class: 'form-error', role: 'alert' }, err.message), h('div', { class: 'actions' }, button('退出', { onclick: () => logout() }), button('重试', { tone: 'primary', onclick: () => this.start() }))))
         )
       }
     },

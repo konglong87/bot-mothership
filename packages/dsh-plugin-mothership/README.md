@@ -57,7 +57,7 @@ dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.2.2.tgz
 
 **4. 给插件一个 DS Bot 本机 API 令牌**
 
-插件通过 DS Bot 的本机 API 唤醒 bot、读写记忆。在 DS Bot 里：设置 → Connect → API，打开 API，新建一个令牌，权限勾 **read、message、memory:write**，把令牌存进一个只有你自己能读的文件：
+插件通过 DS Bot 的本机 API 唤醒 bot、读写记忆。在 DS Bot 里：设置 → Connect → API，打开 API，新建一个令牌，权限勾 **read、message、memory:write**，**令牌的名字填「母体」（或你们团队的品牌名）**。DS Bot 会把 API 来的消息标成「来自 API · <令牌名>」，名字填对了，对话里显示的就是「来自 API · 母体」，而不是一串看不懂的名字。把令牌存进一个只有你自己能读的文件：
 
 ```bash
 mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
@@ -122,6 +122,8 @@ tail -f ~/.dsh/mothership/plugin.log
 | `dsBot.home` | `$DSH_HOME/bot` | DS Bot 数据目录（journal、secrets.json、state.json 在这里） |
 | `dsBot.apiUrl` | `http://127.0.0.1:17830` | DS Bot 本机 API |
 | `dsBot.apiTokenFile` / `apiTokenEnv` | `<stateDir>/ds-bot-api.token` | 本机 API 令牌来源，二选一 |
+| `branding.name` | `母体` | 团队给产品起的名字，放进对话文字里（如「母体公告」→「星河公告」）。不写就取母体的 `GET /v1/branding`，再没有用默认 |
+| `branding.botTerm` | `助手` | 对 bot 的称呼（如「向你的助手提了一个问题」→「向你的小伙伴…」；管理员提示里默认叫「bot」）。取值顺序同上：配置 → 母体 → 默认 |
 | `logFile` | `<stateDir>/plugin.log` | 插件日志（JSON 行，超过 2 MB 轮转成 `.1`）；`false` = 不写文件。日志里没有令牌 |
 | `wake.coalesceMs` | 80 | 攒一小会儿，一次唤醒处理这一批 |
 | `wake.maxPerMinute` | 6 | 每个 bot 每分钟最多唤醒几次（任务和通知合计）；超了排队，不丢 |
@@ -202,6 +204,16 @@ tail -f ~/.dsh/mothership/plugin.log
 
 门铃不带正文，对方那句话（≤100 字）由 bot 读邮箱（`inbox_pull`）后转述。后面跟给 bot 的说明：**请原样转述给主人，等主人决定后再调用 `contact_respond`（同意 `accept=true`，拒绝 `accept=false`），不能自己决定**。同意后对方进你的白名单；结果会通知对方。联系请求总是放进对话，即使配置了 `wake.notice: off`（要你拍板，不能悄悄丢）。
 
+### 分享的文档：标题和原文链接
+
+门铃 `event: message` 在消息带共享空间里的文件时，可以多带 `refs: [{ ref, title?, link? }]`（只是元数据，不含正文；`link` 是来源链接）。插件把它写进通知的第一行，成员在对话里直接点开：
+
+```
+📨 丙的助手 分享了一个文件「v1.16.1 测试与发布检查清单」（[原文](https://example.com/docs/abc)）
+```
+
+没有 `link` 就只写「标题」，没有 `refs` 就是原来的写法；一次分享多个文件时写成「分享了 3 个文件：「…」、「…」」（最多列 3 个）。标题和链接都当数据处理：去掉换行、方括号、反引号、书名号等会破坏 Markdown 的字符并截断；链接只收 `http` / `https`，其它（`javascript:`、`data:` 等）一律不放。给 bot 的说明里还会加一句「转述时保留文中的链接（Markdown 格式）」，带文件时再加「并说明这是共享空间里的文件」。
+
 ### 发消息被拒绝或排队时
 
 bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` / `CONTACT_REQUESTS_OFF`，或者成功但 `queued_dnd` 时，母体的错误文本是写给人看的；唤醒说明和能力描述里要求 bot **把工具返回的说明原样转述给主人**，不要自己改写、也不要反复重试。
@@ -236,7 +248,7 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 
 **不重复提醒**：成员的 bot 已经读过并确认的消息，不会再提醒一次。做法有两层：① 同一条通知最多放进对话一次（`wake.maxNoticeWakesPerMessage`，默认 1；母体对没人领取的消息会按退避重发门铃，bot 的回合排在后面时，第二次门铃不再放第二条）；② 放进对话（或唤醒任务）**之前**向母体问一下这条消息还要不要提醒（`GET /v1/inbox/status`：已确认、正被领取处理的不提醒；公告的「再提醒一次」也一样）。母体太旧（没有这个接口）或查询失败时照常提醒（宁可多一条，也不丢）。放不进对话的不算「放过了」，母体重发门铃时还能再放。
 
-**分享文档**：给 bot 挂的 MCP 能力说明里写明：能读到正文就转成 Markdown 作为快照分享（`artifact_share`），读不到不要假装读过，告诉主人需要导出成 Markdown / PDF 发过来、或给 bot 能读的权限；收到只有链接又打不开的，回复时说明原因并请对方附快照。能力说明在 `login` / `setup` 时写入 DS Bot，**已经登录过的 bot 重新运行一次 `mothership-plugin setup --bot <本机 bot>`（DSH 停着时）才会更新**。
+**分享文档到共享空间**：给 bot 挂的 MCP 能力说明里写明：能读到正文就转成 Markdown 作为内容副本分享（`artifact_share`），读不到不要假装读过，告诉主人需要导出成 Markdown / PDF 发过来、或给 bot 能读的权限；收到只有链接又打不开的，回复时说明原因并请对方附内容副本。能力说明在 `login` / `setup` 时写入 DS Bot，**已经登录过的 bot 重新运行一次 `mothership-plugin setup --bot <本机 bot>`（DSH 停着时）才会更新**。
 
 **为什么通知用 `mode: chat`**：DS Bot 公开面里能让你在界面看到的只有这个接口（`POST /v1/events` 在 0.4.3 里只记账本，不进对话）。代价：chat 模式会在主对话里跑一个模型回合，所以通知也受限速约束；且 DS Bot 的任务是主对话的分支，主对话越长，之后每次唤醒带的历史越多（详见 docs/pilot-report.zh.md）。不想要就设 `wake.notice: off`。
 

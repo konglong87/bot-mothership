@@ -16,27 +16,28 @@ const go = async (hash, selector) => {
   await waitFor(() => $(selector) && !$('.loading', $(selector)))
 }
 
-describe('产物页', () => {
+describe('共享空间（产物页）', () => {
+  const rows = () => $$('article.artifact-card') // 共享空间页是卡片（不是表格）
   it('列表：工作项、类型、版本、状态、作者和他的主人、确认人；没有正文；能筛选', async () => {
     await env.view('artifacts')
-    expect(rows()).toHaveLength(8)
+    expect(rows()).toHaveLength(10)
     const design = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
     expect(design.textContent).toContain('已确认')
     expect(design.textContent).toContain('zhang-design')
     expect(design.textContent).toContain('主人 zhangsan')
     expect(design.textContent).toContain('lilei')
-    expect(rows().find(tr => tr.textContent.includes('REQ-0008/requirement@v1')).textContent).toContain('已取代')
-    expect(rows().find(tr => tr.textContent.includes('plan@v1')).textContent).toContain('草稿')
+    expect(rows().find(tr => tr.textContent.includes('REQ-0008/requirement@v1')).textContent).toContain('旧版本')
+    expect(rows().find(tr => tr.textContent.includes('plan@v1')).textContent).toContain('待确认') // 方案的草稿 = 待确认
     expect(pageText()).not.toContain('设计稿 v1')
     const sel = $('select[name="type"]')
     sel.value = 'requirement'
     sel.dispatchEvent(new Event('change'))
     $('.filter-bar button[type="submit"]').click()
     await waitFor(() => rows().length === 3)
-    expect(env.fake.requests.at(-1).path).toContain('type=requirement')
+    expect(env.fake.requests.filter(r => r.path.includes('/artifacts')).at(-1).path).toContain('type=requirement')
   })
 
-  it('详情：版本历史和相关审计；看正文要理由，写审计，审计里没有正文', async () => {
+  it('详情：版本历史和相关审计；看内容要理由，写审计，审计里没有内容', async () => {
     await env.view('artifacts')
     byText('button', '详情', rows().find(tr => tr.textContent.includes('REQ-0008/requirement@v2'))).click()
     await waitFor(dialog)
@@ -45,7 +46,7 @@ describe('产物页', () => {
     expect(dialog().textContent).toContain('被 v2 取代'.replace('被 v2 取代', 'v2'))
     expect(dialog().textContent).toContain('由 lilei 确认')
     expect(dialog().textContent).toContain('artifact.put')
-    byText('button', '看正文…', dialog()).click()
+    byText('button', '看内容…', dialog()).click()
     await waitFor(() => $$('.overlay').length === 2)
     const inner = $$('.overlay')[1]
     expect($('button[type="submit"]', inner).disabled).toBe(true)
@@ -144,9 +145,9 @@ describe('bot 详情', () => {
     expect($('.error-panel').textContent).toContain('没有这个 bot')
   })
 
-  it('导航里有「对话」「产物」，bot 详情不进导航', async () => {
+  it('导航里有「对话」「共享空间」，bot 详情不进导航', async () => {
     const labels = $$('.nav a').map(a => a.textContent.replace(/\d+|!/g, '').trim())
-    expect(labels).toEqual(expect.arrayContaining(['对话', '产物']))
+    expect(labels).toEqual(expect.arrayContaining(['对话', '共享空间']))
     expect($('.nav a[data-view="bot"]')).toBeNull()
   })
 })

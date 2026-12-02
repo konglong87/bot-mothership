@@ -8,7 +8,7 @@
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -110,6 +110,7 @@ export function describeAdminContract(vt, name, factory) {
           expect(isNullOr(b.expiresAt, isIso)).toBe(true)
           expect(isNullOr(b.lease, l => typeof l.instance === 'string' && isIso(l.expiresAt))).toBe(true)
           expect(isNullOr(b.paused, p => ['global', 'owner', 'bot'].includes(p.scope))).toBe(true)
+          for (const k of ['devices', 'roleRequests', 'proposals']) expect(Number.isInteger(b.pending?.[k]) && b.pending[k] >= 0, `${b.id}.pending.${k}`).toBe(true)
           expect(isNullOr(b.health, hl => isIso(hl.reportedAt) && ['bound', 'unbound', 'error'].includes(hl.binding))).toBe(true)
           expect(JSON.stringify(b)).not.toMatch(/token_hash|tokenHash|"token"/) // 令牌不出现在名录里
         }
@@ -204,6 +205,67 @@ export function describeAdminContract(vt, name, factory) {
       })
     })
 
+    describe('设置：限流与熔断', () => {
+      it('GET：8 项，每项有当前值、默认值、是否改过、范围；PATCH 改了马上能读到并写审计，null / reset 恢复默认；不合法整批拒绝', async () => {
+        const read = async () => (await ok('GET', 'settings/limits')).settings
+        const list = await read()
+        expect(list.map(x => x.key)).toEqual(['breaker.windowMinutes', 'breaker.maxMessages', 'rate.perMinute', 'rate.perDay', 'quarantine.repeatCount', 'quarantine.repeatWindowMinutes', 'quarantine.fanoutCount', 'quarantine.fanoutWindowSeconds'])
+        for (const x of list) {
+          expect(['breaker', 'rate', 'quarantine']).toContain(x.group)
+          for (const k of ['value', 'default', 'min', 'max']) expect(Number.isInteger(x[k]), `${x.key}.${k}`).toBe(true)
+          expect(typeof x.overridden).toBe('boolean')
+          expect(typeof x.label).toBe('string')
+          expect(typeof x.unit).toBe('string')
+          expect(x.value).toBeGreaterThanOrEqual(x.min)
+          expect(x.value).toBeLessThanOrEqual(x.max)
+        }
+        // 不合法的值整批拒绝，什么都不改
+        const key = 'breaker.maxMessages'
+        const was = list.find(x => x.key === key)
+        for (const values of [{ [key]: 'x' }, { [key]: 1.5 }, { [key]: was.max + 1 }, { 'nope.x': 1 }, {}, null]) expectError(await call('PATCH', 'settings/limits', { body: { values } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/limits', { body: { values: { [key]: 5 }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('POST', 'settings/limits/reset', { body: { keys: ['nope'] } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/limits', { token: null, body: { values: { [key]: 5 } } }), 401, 'unauthorized')
+        expect((await read()).find(x => x.key === key).value).toBe(was.value)
+        // 改一下，读回来，写审计，再改回去（不留痕迹在设置里；审计里会有两条）
+        const target = was.value === was.max ? was.value - 1 : was.value + 1
+        const reason = `契约检查 ${Date.now()}`
+        const r = await ok('PATCH', 'settings/limits', { values: { [key]: target }, reason })
+        expect(r.ok).toBe(true)
+        expect(r.changed).toEqual([key])
+        const after = r.settings.find(x => x.key === key)
+        expect(after.value).toBe(target)
+        expect(after.overridden).toBe(target !== was.default)
+        expect(r.updatedBy).toBe(h.adminName)
+        expect(isIso(r.updatedAt)).toBe(true)
+        expect((await read()).find(x => x.key === key).value).toBe(target)
+        const { entries } = await ok('GET', 'audit?kind=admin.settings.updated&limit=20')
+        const e = entries.find(x => x.reason === reason)
+        expect(e).toMatchObject({ admin: h.adminName, section: 'limits', before: { [key]: was.value }, after: { [key]: target } })
+        const back = await ok('PATCH', 'settings/limits', { values: { [key]: was.overridden ? was.value : null } })
+        expect(back.settings.find(x => x.key === key)).toMatchObject({ value: was.value, overridden: was.overridden })
+        // 全部恢复默认只在本来就没有改过的服务上做（不动别人的设置）
+        if (!(await read()).some(x => x.overridden)) {
+          const none = await ok('POST', 'settings/limits/reset', {})
+          expect(none.changed).toEqual([])
+        }
+      })
+    })
+
+    describe('品牌', () => {
+      it('/admin/branding.json：不用登录，是只含 name / botTerm / logoUrl / color 的对象（没配置就是空对象）', async () => {
+        const res = await fetch(`${h.base}/admin/branding.json`)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('content-type')).toMatch(/json/)
+        const b = await res.json()
+        expect(b !== null && typeof b === 'object' && !Array.isArray(b)).toBe(true)
+        for (const [k, v] of Object.entries(b)) {
+          expect(['name', 'botTerm', 'logoUrl', 'color'], k).toContain(k)
+          expect(typeof v, k).toBe('string')
+        }
+      })
+    })
+
     describe('产物、bot 详情、对话（方案 16.5）', () => {
       it('artifacts：形状齐全，没有正文；有产物时详情和看正文（要理由、写审计）管用', async () => {
         const { artifacts } = await ok('GET', 'artifacts')
@@ -214,9 +276,19 @@ export function describeAdminContract(vt, name, factory) {
           expect(a.author).toMatchObject({ kind: expect.stringMatching(/^(bot|person)$/), id: expect.any(String) })
           expect(isIso(a.createdAt)).toBe(true)
           expect(a).not.toHaveProperty('content')
+          expect(typeof a.needsConfirm, `${a.ref}.needsConfirm`).toBe('boolean')
+          expect(a.needsConfirm, a.ref).toBe(['requirement', 'design', 'plan'].includes(a.type))
         }
         expect((await call('GET', 'artifacts/NOPE-1/design/1')).status).toBe(404)
         expect((await call('GET', 'artifacts/NOPE-1/nope/1')).status).toBe(400)
+        // 确认（只有管理员，bot 永远不能）：这里只检查拒绝的情况，不会真的确认任何东西
+        expectError(await call('POST', 'artifacts/NOPE-1/design/1/confirm', { body: {} }), 404, 'not_found')
+        expectError(await call('POST', 'artifacts/NOPE-1/nope/1/confirm', { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', 'artifacts/NOPE-1/design/1/confirm', { token: null, body: {} }), 401, 'unauthorized')
+        for (const t of ['doc', 'mr', 'review']) {
+          const x = artifacts.find(a => a.type === t)
+          if (x) expectError(await call('POST', `artifacts/${encodeURIComponent(x.workItem)}/${t}/${x.version}/confirm`, { body: {} }), 400, 'bad_request') // 不需要确认
+        }
         if (artifacts.length === 0) return
         for (const x of artifacts) {
           expect(isNullOr(x.summary, v => typeof v === 'string' && [...v].length <= 500), `${x.ref}.summary`).toBe(true)

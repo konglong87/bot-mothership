@@ -233,7 +233,7 @@ export function buildSampleState(nowMs) {
   push(5 * MIN, 'device.start', { kind: 'bot', id: '-' }, { userCode: 'H4TN-9ZCA', localBotId: 'li-dev' })
   audit.sort((a, b) => a.at.localeCompare(b.at))
 
-  // ---------- 产物 ----------
+  // ---------- 文件（共享空间） ----------
   const art = (workItem, type, version, status, author, ago, content, extra = {}) => ({
     ref: `${workItem}/${type}@v${version}`, project: 'pilot', workItem, type, version, round: 1, status, format: type === 'review' ? 'json' : 'md',
     author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null, summary: null, link: null,
@@ -258,10 +258,25 @@ export function buildSampleState(nowMs) {
     {
       ...art('REQ-0012', 'requirement', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 9, ''),
       format: 'md',
-      summary: '导出功能的需求说明（在线文档，附 Markdown 快照）。',
+      summary: '导出功能的需求说明（在线文档，附 Markdown 内容副本）。',
       link: { url: 'https://docs.example.com/req/export', title: '导出功能需求（在线文档）', registeredAt: at(9 * MIN) },
       snapshot: { format: 'markdown', sha256: 'c'.repeat(64), bytes: 2048, capturedAt: at(9 * MIN), sourceTitle: '导出功能需求' },
       snapshotContent: '# 导出功能需求\n\n1. 支持导出 PDF。\n2. 默认导出最近 30 天。'
+    },
+    // 资料（doc）：分享出来的文档，不需要确认
+    {
+      ...art('DOC-7f3a9c01', 'doc', 1, 'draft', { kind: 'bot', id: 'zhang-design' }, 25, ''),
+      format: 'md',
+      summary: '登录改版的用户调研结论：扫码登录的使用率、失败原因和三条改进建议。\n附原始问卷数据的链接，已脱敏。',
+      link: { url: 'https://docs.example.com/research/login-2026', title: '登录改版调研（共享文档）', registeredAt: at(25 * MIN) },
+      snapshot: { format: 'markdown', sha256: 'd'.repeat(64), bytes: 18_432, capturedAt: at(25 * MIN), sourceTitle: '登录改版调研结论' },
+      snapshotContent: '# 登录改版调研结论\n\n1. 扫码登录使用率 62%。\n2. 失败的主要原因是二维码过期。'
+    },
+    {
+      ...art('DOC-2b8e5d44', 'doc', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 70, ''),
+      format: 'md',
+      summary: '竞品的导出功能对比表。',
+      link: { url: 'https://docs.example.com/market/export-compare', registeredAt: at(70 * MIN) }
     }
   )
 
@@ -316,7 +331,7 @@ export function buildSampleState(nowMs) {
     { key: 'frontend', label: '前端', description: '写页面和交互代码', step: 'dev' },
     { key: 'backend', label: '后端', description: '写服务端和接口', step: 'dev' },
     { key: 'qa', label: '测试', description: '写测试、验证功能', step: null },
-    { key: 'review', label: '审核', description: '审代码和产物', step: 'review' },
+    { key: 'review', label: '审核', description: '审代码和文件', step: 'review' },
     { key: 'assistant', label: '个人助手', description: '只服务自己的主人，不参与协作路由', step: null }
   ]
   const roleRequests = [
@@ -330,4 +345,42 @@ export function buildSampleState(nowMs) {
     bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox, roles, roleRequests, settings,
     kill: { global: null, owners: [], bots: [] }
   }
+}
+
+/**
+ * 座位视图演示用：在示例数据上再补 14 个 bot（共 21 个），覆盖在线 / 离线 / 紧急停止 / 自动隔离 / 已停用 / 有待批准的事，角色 5 个，还有一个没有角色（落到「未分角色」）。
+ * 只在 `startFakeAdmin({ seats: true })`（命令行 `--seats`）时才加，所以默认的示例数据和测试不受影响。
+ */
+export function addSeatDemoBots(state, nowMs) {
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const ahead = ms => new Date(nowMs + ms).toISOString()
+  const names = ['陈', '刘', '周', '吴', '郑', '孙', '马', '朱', '胡', '林', '何', '高', '罗', '梁']
+  // [id, 角色, 状态: on | off | disabled | kill | quarantine, 待批准: null | 'device' | 'role' | 'memory', 有头像]
+  const plan = [
+    ['chen-fe', 'frontend', 'on'], ['liu-fe', 'frontend', 'on', 'role'], ['zhou-fe', 'frontend', 'off'],
+    ['wu-be', 'backend', 'on'], ['zheng-be', 'backend', 'kill'], ['sun-be', 'backend', 'on', 'memory'], ['ma-be', 'backend', 'quarantine'],
+    ['zhu-qa', 'qa', 'on'], ['hu-qa', 'qa', 'off', 'device'],
+    ['lin-ui', 'ui-design', 'on'], ['he-ui', 'ui-design', 'disabled'],
+    ['gao-rv', 'review', 'on'], ['luo-rv', 'review', 'off'],
+    ['liang-x', '', 'on'] // 没有角色 → 最后一排「未分角色」
+  ]
+  plan.forEach(([id, role, mode, pending], i) => {
+    const online = mode === 'on' || mode === 'kill'
+    state.bots.push({
+      id, displayName: `${names[i]}${role === 'frontend' ? '的前端' : role === 'backend' ? '的后端' : role === 'qa' ? '的测试' : role === 'ui-design' ? '的设计' : role === 'review' ? '的评审' : '的实习'} bot`, description: '', owner: `${id.split('-')[0]}`, role, trust: i % 5 === 4 ? 'external' : 'local',
+      avatar: i % 4 === 0 ? 'data:image/svg+xml,' : undefined,
+      status: mode === 'disabled' ? 'disabled' : 'active', lastSeenAt: online ? at(15_000 + i * 1000) : at((2 + i) * 60 * MIN), createdAt: at((3 + i) * 24 * HOUR), expiresAt: null,
+      lease: online ? { instance: `host-${id}`, acquiredAt: at((1 + i) * 20 * MIN), expiresAt: ahead(40_000) } : null,
+      client: { name: 'dsh-mothership-plugin', version: '0.2.2' },
+      health: mode === 'disabled' ? null : { reportedAt: at((1 + (i % 3)) * MIN), plugin: '0.2.2', dsh: '0.2.1', dsBot: '0.4.3', binding: 'bound', wakeups1h: (i * 3) % 11, failures1h: mode === 'quarantine' ? 7 : i % 6 === 0 ? 1 : 0 }
+    })
+    if (online) state.presence[id] = [{ instance: `host-${id}`, from: at((1 + i) * 20 * MIN), to: null, endReason: null }]
+    if (mode === 'kill') state.kill.bots.push({ target: id, reason: '行为异常，先停一下', by: 'lilei', at: at(20 * MIN) })
+    if (mode === 'quarantine') state.kill.bots.push({ target: id, reason: '5 分钟内发了 40 条消息，疑似刷屏', by: 'system', at: at(8 * MIN) })
+    if (pending === 'role') state.roleRequests.push({ id: `RR-s${i}`, botId: id, reason: '换了岗位', toRole: 'backend', status: 'pending', createdAt: at(10 * MIN), decidedBy: null, decidedAt: null, decisionReason: null })
+    if (pending === 'memory') state.proposals.push({ id: `TMP-s${i}`, space: 'team', op: 'add', key: null, topic: '测试约定', text: '提测前先跑一遍冒烟用例。', by: `bot:${id}`, sourceKind: 'bot', via: id, localRef: null, status: 'pending', reason: null, decidedBy: null, decidedAt: null, createdAt: at(15 * MIN) })
+    if (pending === 'device')
+      state.devices.push({ userCode: `ZZ${i}K-77PQ`, clientName: 'dsh-mothership-plugin', clientVersion: '0.2.2', localBotId: id, displayName: `换电脑的 ${id}`, description: '', avatar: null, role: null, wantBotId: id, remote: '127.0.0.1', createdAt: at(4 * MIN), expiresAt: ahead(56 * MIN), status: 'pending', decidedBy: null, decidedAt: null, botId: null })
+  })
+  for (const b of state.bots) if (b.avatar === 'data:image/svg+xml,') b.avatar = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#7a5cc9"/><circle cx="16" cy="13" r="6" fill="#fff"/><rect x="7" y="21" width="18" height="8" rx="4" fill="#fff"/></svg>`)}`
 }

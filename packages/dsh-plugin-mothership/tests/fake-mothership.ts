@@ -53,6 +53,9 @@ export interface FakeMothership {
   setMessageStatus: (id: string, status: 'pending' | 'claimed' | 'acked' | 'dead' | 'expired' | 'withdrawn', open?: boolean) => void
   /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母体太旧 404 / 出错 500）；不传 = 恢复。 */
   failInboxStatus: (status?: number) => void
+  /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母体没有这个接口）。brandingRequests = 收到几次请求。 */
+  setBranding: (value?: Record<string, unknown> | number) => void
+  brandingRequests: () => number
   /** 名录（GET /v1/directory 返回的 bots）：测试里直接改。 */
   directory: Array<{ id: string; displayName: string }>
   /** 收到的健康上报（POST /v1/health），最新的在最后。 */
@@ -105,6 +108,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   let counter = 0
   const messageStatuses = new Map<string, { status: string; open: boolean }>()
   let inboxStatusFailure: number | undefined
+  let brandingValue: Record<string, unknown> | number | undefined
+  let brandingRequests = 0
   let refreshes = 0
 
   const mint = (): string => `mst_fake_${++counter}_${Math.random().toString(36).slice(2, 10)}`
@@ -225,6 +230,12 @@ export async function startFakeMothership(): Promise<FakeMothership> {
             return json(res, 200, memberSettings.get(auth.botId))
           }
           return json(res, 200, cur)
+        }
+
+        if (path === '/v1/branding' && req.method === 'GET') {
+          brandingRequests += 1
+          if (brandingValue === undefined) return json(res, 404, { error: 'not found' })
+          return typeof brandingValue === 'number' ? json(res, brandingValue, { error: 'fail' }) : json(res, 200, brandingValue)
         }
 
         if (path === '/v1/directory' && req.method === 'GET') return json(res, 200, { bots: api.directory })
@@ -370,6 +381,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     failInboxStatus: status => {
       inboxStatusFailure = status
     },
+    setBranding: value => {
+      brandingValue = value
+    },
+    brandingRequests: () => brandingRequests,
     directory: [],
     healthReports: botId => healths.get(botId) ?? [],
     dropPush: botId => {

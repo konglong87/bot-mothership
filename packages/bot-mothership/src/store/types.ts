@@ -92,8 +92,8 @@ export interface MessageRepo {
   /** 一次广播发出去的所有周知消息。 */
   listByBroadcast(broadcastId: string): Promise<MessageRecord[]>
 
-  /** 这一对 bot 在这个工作项键下已有几条消息（熔断用）。 */
-  countPair(pairKey: string, wiKey: string): Promise<number>
+  /** 这一对 bot 在这个工作项键下已有几条消息（熔断用）；给了 sinceIso 只数这个时间（含）之后创建的（滑动窗口）。 */
+  countPair(pairKey: string, wiKey: string, sinceIso?: string): Promise<number>
   /** 重置熔断：把这一对在该工作项键下的旧消息改到新键，之后重新计数（旧消息保留）。 */
   rekeyPair(pairKey: string, wiKey: string, newWiKey: string): Promise<void>
   getBreaker(pairKey: string, wiKey: string): Promise<BreakerRow | undefined>
@@ -236,6 +236,20 @@ export interface SettingsRepo {
   all(): Promise<Array<{ botId: string; settings: Partial<BotSettings> }>>
 }
 
+/** 管理员在后台改的母体设置（按键存一份 JSON，只存改过的；没有 = 用配置 / 内置默认）。 */
+export interface SystemSettingRow {
+  key: string
+  value: unknown
+  updatedAt: string
+  updatedBy: string
+}
+export interface SystemSettingsRepo {
+  get(key: string): Promise<SystemSettingRow | undefined>
+  put(row: SystemSettingRow): Promise<void>
+  /** 删掉 = 恢复默认；本来就没有返回 false。 */
+  delete(key: string): Promise<boolean>
+}
+
 export interface Tx {
   admin: AdminRepo,
   bots: BotRepo
@@ -249,6 +263,7 @@ export interface Tx {
   roles: RoleRepo
   roleRequests: RoleRequestRepo
   settings: SettingsRepo
+  systemSettings: SystemSettingsRepo
 }
 
 export interface MothershipStore extends Tx {
