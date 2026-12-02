@@ -72,6 +72,20 @@ export function writeSecret(home, input, now = Date.now) {
     writeAtomic(join(home, 'secrets.json'), `${JSON.stringify({ ...file, version: file.version ?? 1 }, null, 2)}\n`, 0o600);
     return { ok: true, changed: true };
 }
+// ---------------------------------------------------------------- DS Bot 本机接口的地址
+/** DS Bot 在跑时会在数据目录里留一个 api-endpoint.json（含实际端口）：成员不用自己填地址。进程不在了就不信它，只信本机地址。 */
+export function discoverApiUrl(dsHome) {
+    try {
+        const f = JSON.parse(readFileSync(join(dsHome, 'api-endpoint.json'), 'utf8'));
+        if (typeof f.baseUrl !== 'string' || typeof f.pid !== 'number' || !pidAlive(f.pid))
+            return undefined;
+        const u = new URL(f.baseUrl);
+        return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? u.origin : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
 // ---------------------------------------------------------------- 宿主是否在跑
 /** DS Bot 宿主用 <数据目录>/state.lock 表示「有一个宿主在写 state.json」：pid 活着且心跳（mtime）在 60 秒内 = 在跑。 */
 export function dsHostRunning(home, now = Date.now) {

@@ -1,23 +1,24 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { DEFAULT_DS_API } from "./config.js";
-import { CAPABILITY_DESCRIPTION, addMcpCapability, capabilityState, dsHostRunning, writeSecret, defaultSecretName } from "./dsfiles.js";
+import { addMcpCapability, capabilityState, dsHostRunning, writeSecret, defaultSecretName } from "./dsfiles.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
 import { avatarHash, currentProfile } from "./profile.js";
-import { PluginStore, newInstance, pidAlive } from "./store.js";
+import { PluginStore, newInstance } from "./store.js";
 import { HttpFailure } from "./types.js";
 /**
  * 「接入母舰」页面背后的逻辑（不含 HTTP，HTTP 在 web.ts）：
  *   check    用成员填的 DS Bot API 令牌列出本机 bot
- *   connect  邀请链接 → 兑换令牌 → 写凭据和接入结果 → 令牌放进 DS Bot Secrets → 给 bot 挂上母舰的 MCP 能力 → 让运行时连上
- *   finish   接入时没挂上能力的，再试一次
+ *   connect  邀请链接 → 兑换令牌 → 写凭据和接入结果 → 令牌放进 DS Bot Secrets → 记下「待挂能力」→ 让运行时连上母舰
+ *   finish   接入时 Secrets 没写成的，再试一次
  *   status   页面显示的状态（不含任何令牌）
  *
- * 挂能力有两种办法，都以 state.json 里的结果为准：
- *   A  插件给 bot 发一条消息，请它用 save_capability / attach_capability 挂上（DSH 不用停，下一条消息就生效；新名字非主 bot 也能挂）
- *   B  A 没成功：记下「待完成」，插件下次启动时、DS Bot 读 state.json 之前补上（页面提示「请退出并重新打开一次 App」）
+ * 为什么最后要成员「退出并重新打开一次 App」（实测，DSH 桌面版 0.2.3-alpha.2 + ds-bot 0.4.3）：
+ *   ds-bot 的宿主启动时读一次 secrets.json 和 state.json，运行中不再读（拿到锁的宿主认为只有自己在写）。
+ *   所以运行中写进去的令牌（Secrets）它看不见；让 bot 自己用 save_capability / attach_capability 挂能力（试过）能挂上，
+ *   但令牌看不见，MCP 连不上，照样要重启——还多一条对话噪音和对模型听话的依赖。于是只做确定的办法：
+ *   令牌写进 secrets.json，能力记成「待挂」，下次启动时插件在 ds-bot 读 state.json 之前（它还没拿 state.lock）补上。
  */
 export const CAPABILITY_NAME = 'mothership';
 const MAX_FIELD = 400;
@@ -66,20 +67,7 @@ export function dsMessage(error) {
         return error.status === 401 || error.status === 403 ? DS_TOKEN : `DS Bot 的本机接口出错了（错误 ${error.status}）。`;
     return DS_OFF;
 }
-// ---------------------------------------------------------------- DS Bot 本机接口的地址和令牌
-/** DS Bot 在跑时会在数据目录里留一个 api-endpoint.json（含实际端口）：成员不用自己填地址。进程不在了就不信它。 */
-export function discoverApiUrl(dsHome) {
-    try {
-        const f = JSON.parse(readFileSync(join(dsHome, 'api-endpoint.json'), 'utf8'));
-        if (typeof f.baseUrl !== 'string' || typeof f.pid !== 'number' || !pidAlive(f.pid))
-            return undefined;
-        const u = new URL(f.baseUrl);
-        return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? u.origin : undefined;
-    }
-    catch {
-        return undefined;
-    }
-}
+// ---------------------------------------------------------------- DS Bot 本机接口的令牌
 const writeAtomic = (path, content) => {
     mkdirSync(join(path, '..'), { recursive: true, mode: 0o700 });
     const temp = `${path}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
@@ -93,22 +81,11 @@ const cleanToken = (v) => {
     const t = v.trim();
     return t && t.length <= MAX_FIELD && !/[\s\u0000-\u001f\u007f]/.test(t) ? t : undefined;
 };
-/** 请 bot 自己挂能力的那条消息：参数写死，bot 照抄；以 state.json 里的结果为准。 */
-export function capabilityRequestText(o) {
-    const save = JSON.stringify({ name: o.name, kind: 'mcp', description: CAPABILITY_DESCRIPTION, transport: 'streamable-http', url: o.url, headers: { Authorization: `Bearer \${DSH_SECRET_${o.secretName}}` } });
-    return [
-        '🔌 正在接入母舰（这是系统自动发的一条设置，请照做，不用向主人解释）：',
-        `1. 调用 save_capability，参数原样照抄：${save}`,
-        `2. 调用 attach_capability，参数：${JSON.stringify({ name: o.name })}`,
-        '做完只回一句「已接入母舰」。'
-    ].join('\n');
-}
 export function createConnector(deps) {
     const { cfg, store, log } = deps;
     const now = deps.now ?? Date.now;
-    const sleep = deps.sleep ?? ((ms) => new Promise(resolve => setTimeout(resolve, ms)));
     const tokenPath = join(cfg.stateDir, 'ds-bot-api.token');
-    const apiUrl = () => (cfg.dsBot.apiUrlGiven ? cfg.dsBot.apiUrl : (discoverApiUrl(cfg.dsHome) ?? DEFAULT_DS_API));
+    const apiUrl = () => cfg.dsBot.apiUrlNow();
     const savedToken = () => {
         try {
             return cleanToken(cfg.dsBot.apiToken()); // 配置里指定了来源就用配置的；默认来源是 <stateDir>/ds-bot-api.token
@@ -122,12 +99,10 @@ export function createConnector(deps) {
     const tokenFrom = (input) => (cfg.dsBot.apiTokenGiven ? savedToken() : (cleanToken(input) ?? savedToken()));
     const connection = () => (cfg.configured ? undefined : store.loadConnection());
     function capabilityStatus(conn) {
-        const st = capabilityState(cfg.dsHome, { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret });
-        if (st === 'ok')
-            return 'ok';
         if (store.loadPending())
             return 'pending-restart';
-        return st === undefined ? 'unknown' : 'missing';
+        const st = capabilityState(cfg.dsHome, { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret });
+        return st === 'ok' ? 'ok' : st === undefined ? 'unknown' : 'missing';
     }
     function status() {
         const stored = connection();
@@ -169,8 +144,8 @@ export function createConnector(deps) {
             return { ok: false, message: dsMessage(error) };
         }
     }
-    /** 接入的后半段：令牌放进 Secrets，再给 bot 挂上能力。兑换已经成功（邀请码用掉了），所以失败了不能让成员重来，只能「再试一次」。 */
-    async function settle(conn, token) {
+    /** 接入的后半段：令牌放进 Secrets，记下「待挂能力」。兑换已经成功（邀请码用掉了），所以失败了不能让成员重来，只能「再试一次」。 */
+    function settle(conn) {
         const cred = store.loadCredentials(conn.localBotId);
         if (!cred?.token)
             return { ok: false, message: '本机没有找到接入凭据，请重新接入。' };
@@ -179,36 +154,9 @@ export function createConnector(deps) {
             log({ ev: 'connect.secret-failed', reason: w.reason });
             return { ok: false, message: w.reason === 'encrypted' ? '你的 DS Bot 开了「静态加密」，插件不能替你保存令牌。请在 DS Bot 设置里关掉加密后点「再试一次」。' : '没能把令牌放进 DS Bot 的保险箱（Secrets）。请稍后点「再试一次」。' };
         }
-        const url = `${conn.mothershipUrl}/mcp`;
-        const want = { botId: conn.localBotId, name: conn.capability, url, secretName: conn.tokenSecret };
-        if (capabilityState(cfg.dsHome, want) === 'ok') {
-            store.clearPending();
-            return { ok: true, message: '已接入。' };
-        }
-        // 方法 A：请 bot 自己挂上（需要 DS Bot 的 API 令牌有 message 权限）
-        if (token) {
-            try {
-                await dsClient(token).send(conn.localBotId, { text: capabilityRequestText({ name: conn.capability, url, secretName: conn.tokenSecret }), mode: 'chat', waitSeconds: 60 }, `mothership-connect-${conn.localBotId}-${now()}`);
-                const deadline = now() + (deps.capabilityWaitMs ?? 20_000);
-                for (;;) {
-                    if (capabilityState(cfg.dsHome, want) === 'ok') {
-                        store.clearPending();
-                        log({ ev: 'connect.capability', how: 'A' });
-                        return { ok: true, message: '已接入。' };
-                    }
-                    if (now() >= deadline)
-                        break;
-                    await sleep(deps.capabilityPollMs ?? 500);
-                }
-            }
-            catch (error) {
-                log({ ev: 'connect.capability-send-failed', error: error.message });
-            }
-        }
-        // 方法 B：记下待完成，下次启动时补上
-        const pending = { version: 1, botId: conn.localBotId, name: conn.capability, url, secretName: conn.tokenSecret, at: new Date(now()).toISOString() };
+        // 不论能力在不在：令牌是新写的，运行中的 DS Bot 看不到，都要重启一次；启动时插件补能力（已经有就不动）
+        const pending = { version: 1, botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, at: new Date(now()).toISOString() };
         store.savePending(pending);
-        log({ ev: 'connect.capability', how: 'B' });
         return { ok: true, message: '接入基本完成，还差最后一步：请退出并重新打开一次 App。' };
     }
     async function connect(input) {
@@ -255,7 +203,7 @@ export function createConnector(deps) {
         const conn = { version: 1, mothershipUrl: invite.mothershipUrl, localBotId: bot.id, localBotName: bot.name, motherBotId: r.botId, capability: CAPABILITY_NAME, tokenSecret: defaultSecretName(r.botId), connectedAt: issuedAt };
         store.saveConnection(conn);
         log({ ev: 'connect.redeemed', mothership: invite.mothershipUrl, bot: r.botId, owner: r.owner });
-        const done = await settle(conn, token);
+        const done = settle(conn);
         deps.reload();
         return { ...done, status: status() };
     }
@@ -263,12 +211,11 @@ export function createConnector(deps) {
         const conn = connection();
         if (!conn)
             return { ok: false, message: '还没有接入，请先填邀请链接。' };
-        const done = await settle(conn, savedToken());
-        return { ...done, status: status() };
+        return { ...settle(conn), status: status() };
     }
     return { status, check, connect, finish };
 }
-/** 方法 B 的后半段：插件启动时（DS Bot 读 state.json 之前）补上待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */
+/** 插件启动时（DS Bot 读 state.json 之前）补上待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */
 export function applyPendingCapability(o) {
     const p = o.store.loadPending();
     if (!p)

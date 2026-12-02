@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseBranding } from './branding.ts'
 import type { Brand } from './branding.ts'
-import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
+import { SECRET_NAME, defaultSecretName, discoverApiUrl } from './dsfiles.ts'
 
 /**
  * 插件配置（profile 的 cordis.patch.yml 里 `mothership` 这一行的 config）。全部可以不写：不写 mothershipUrl 和 bindings 时，
@@ -78,7 +78,7 @@ export interface ResolvedConfig {
   stateDir: string
   dsHome: string
   /** apiUrlGiven：配置里明写了 apiUrl（没写就由运行时按 DS Bot 数据目录里的 api-endpoint.json 找，找不到才用默认）。 */
-  dsBot: { apiUrl: string; apiUrlGiven: boolean; apiTokenGiven: boolean; apiToken: () => string }
+  dsBot: { apiUrl: string; apiUrlGiven: boolean; /** 现在该用的地址：明写的就用明写的，否则每次按 DS Bot 数据目录里的 api-endpoint.json 找（DS Bot 比插件晚起来、端口换了都跟得上），找不到用默认。 */ apiUrlNow: () => string; apiTokenGiven: boolean; apiToken: () => string }
   bindings: BindingConfig[]
   teamBinding: string | undefined
   /** 配置里写的品牌文字（可以是空对象）。 */
@@ -174,12 +174,13 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
   }
   if (settings.wake.notice !== 'chat' && settings.wake.notice !== 'off') throw new ConfigError('wake.notice 只能是 chat 或 off')
   if (settings.wake.broadcast !== 'chat' && settings.wake.broadcast !== 'off') throw new ConfigError('wake.broadcast 只能是 chat 或 off')
+  const apiUrlText = (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, '')
   return {
     configured,
     mothershipUrl,
     stateDir: dirs.stateDir,
     dsHome,
-    dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
+    dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiUrlNow: () => (typeof ds.apiUrl === 'string' ? apiUrlText : (discoverApiUrl(dsHome) ?? apiUrlText)), apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
     bindings,
     teamBinding,
     branding: parseBranding(raw.branding),

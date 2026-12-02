@@ -50,7 +50,7 @@ export interface FakeDsBot {
 
 const entryId = (scope: string, topic: string | null, text: string) => `mem_${createHash('sha256').update(`${scope}\0${topic ?? ''}\0${text}`).digest('hex').slice(0, 16)}`
 
-export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string; /** 收到 messages 时调用（模拟 bot 按消息里的要求动手，比如挂能力）。 */ onMessage?: (m: SentMessage) => void }): Promise<FakeDsBot> {
+export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string }): Promise<FakeDsBot> {
   const token = opts.token ?? 'fake-ds-bot-api-token'
   const bots = opts.bots ?? [{ id: 'bot-1', name: '审核员' }]
   const journalPath = join(opts.home, 'memory', 'journal.jsonl')
@@ -143,7 +143,6 @@ export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: st
           runs.push(run)
           if (key) idemRuns.set(key, { fingerprint, run })
           sent.push({ botId, text: String(b.text), mode, ...(b.title ? { title: String(b.title) } : {}), ...(b.wait ? { wait: Number(b.wait) } : {}), ...(key ? { idempotencyKey: key } : {}), replayed: false })
-          opts.onMessage?.(sent[sent.length - 1]!)
           return json(res, run.status === 'completed' ? 200 : 202, run)
         }
         if (seg[1] === 'runs' && seg.length === 2 && method === 'GET') {

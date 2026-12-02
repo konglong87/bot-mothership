@@ -1,8 +1,6 @@
 import { createServer, request as httpRequest } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply } from '../src/index.ts'
 import { ROUTE_PREFIX, admit } from '../src/web.ts'
@@ -116,20 +114,7 @@ describe('apply()：路由和待接入状态', () => {
 
 describe('路由：整条接入流程（假 DSH + 假母舰 + 假 DS Bot）', () => {
   it('status → check → connect → 运行时自动连上母舰（不用重启）→ status 显示在线', async () => {
-    const holder: { e?: Env } = {}
-    env = await makeEnv({
-      login: false,
-      extraBots: [{ id: 'bot-main', name: '主助手', role: '我的主 bot', isMain: true }],
-      dsOnMessage: m => {
-        if (!m.text.includes('save_capability')) return
-        const path = join(holder.e!.dsHome, 'state.json')
-        const state = JSON.parse(readFileSync(path, 'utf8'))
-        state.capabilities = { items: { mothership: { name: 'mothership', kind: 'mcp', transport: 'streamable-http', url: `${holder.e!.ms.url}/mcp`, headers: { Authorization: 'Bearer ${DSH_SECRET_MOTHERSHIP_TOKEN_ZHANG_SAN_BOT}' } } } }
-        state.bots['bot-main'].capabilities = ['mothership']
-        writeFileSync(path, JSON.stringify(state))
-      }
-    })
-    holder.e = env
+    env = await makeEnv({ login: false, extraBots: [{ id: 'bot-main', name: '主助手', role: '我的主 bot', isMain: true }] })
     env.ms.addInvite('msi_abcdef123456', { botId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三' })
     host = fakeHost()
     apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, memory: { team: false } })
@@ -142,7 +127,7 @@ describe('路由：整条接入流程（假 DSH + 假母舰 + 假 DS Bot）', ()
 
     const r = await post('connect', { invite: `${env.ms.url}/join/msi_abcdef123456`, apiToken: env.ds.token, botId: 'bot-main' })
     expect(r.status).toBe(200)
-    expect(r.json).toMatchObject({ ok: true, status: { mode: 'connected', bindings: [{ motherBotId: 'zhang-san-bot', ownerName: '张三', capability: 'ok' }] } })
+    expect(r.json).toMatchObject({ ok: true, status: { mode: 'connected', bindings: [{ motherBotId: 'zhang-san-bot', ownerName: '张三', capability: 'pending-restart' }] } })
     expect(r.text).not.toContain(env.ds.token)
     expect(r.text).not.toMatch(/mst_fake_/)
 

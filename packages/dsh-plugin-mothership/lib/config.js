@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseBranding } from "./branding.js";
-import { SECRET_NAME, defaultSecretName } from "./dsfiles.js";
+import { SECRET_NAME, defaultSecretName, discoverApiUrl } from "./dsfiles.js";
 export const DEFAULT_SETTINGS = {
     wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 1, notice: 'chat', broadcast: 'chat' },
     memory: { personal: true, team: true, intervalMs: 30_000, teamPullIntervalMs: 300_000, proposalCheckMs: 10_000, proposeExisting: false },
@@ -111,12 +111,13 @@ export function parseConfig(raw, env = process.env) {
         throw new ConfigError('wake.notice 只能是 chat 或 off');
     if (settings.wake.broadcast !== 'chat' && settings.wake.broadcast !== 'off')
         throw new ConfigError('wake.broadcast 只能是 chat 或 off');
+    const apiUrlText = (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, '');
     return {
         configured,
         mothershipUrl,
         stateDir: dirs.stateDir,
         dsHome,
-        dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
+        dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiUrlNow: () => (typeof ds.apiUrl === 'string' ? apiUrlText : (discoverApiUrl(dsHome) ?? apiUrlText)), apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
         bindings,
         teamBinding,
         branding: parseBranding(raw.branding),

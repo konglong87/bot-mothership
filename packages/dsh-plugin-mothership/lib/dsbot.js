@@ -4,16 +4,17 @@ const retryAfter = (res) => {
     return Number.isFinite(v) && v > 0 ? v * 1000 : undefined;
 };
 export class DsBotClient {
-    base;
+    baseOf;
     doFetch;
     token;
     constructor(opts) {
-        this.base = opts.apiUrl.replace(/\/+$/, '');
+        const url = opts.apiUrl;
+        this.baseOf = typeof url === 'function' ? () => url().replace(/\/+$/, '') : () => url.replace(/\/+$/, '');
         this.token = opts.apiToken;
         this.doFetch = opts.fetch ?? fetch;
     }
     async call(what, method, path, body, headers = {}) {
-        const res = await this.doFetch(`${this.base}${path}`, {
+        const res = await this.doFetch(`${this.baseOf()}${path}`, {
             method,
             headers: { authorization: `Bearer ${this.token()}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
             ...(body !== undefined ? { body: JSON.stringify(body) } : {})

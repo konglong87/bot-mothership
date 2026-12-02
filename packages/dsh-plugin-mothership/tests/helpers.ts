@@ -10,7 +10,7 @@ import { MothershipClient } from '../src/mothership.ts'
 import { PluginStore } from '../src/store.ts'
 import type { Credentials } from '../src/types.ts'
 import { startFakeDsBot } from './fake-dsbot.ts'
-import type { FakeDsBot, SentMessage } from './fake-dsbot.ts'
+import type { FakeDsBot } from './fake-dsbot.ts'
 import { startFakeMothership } from './fake-mothership.ts'
 import type { FakeMothership } from './fake-mothership.ts'
 
@@ -67,14 +67,14 @@ export interface Env {
 export const BOT = { local: '审核员', localId: 'bot-1', role: '审查 MR 的本机 bot', mother: 'review-alice', secret: 'MOTHERSHIP_TOKEN_REVIEW_ALICE', capability: 'mothership' }
 
 /** 起一个假母舰 + 假 DS Bot + 已登录的凭据；start() 才真正启动绑定。 */
-export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; dsOnMessage?: (m: SentMessage) => void } = {}): Promise<Env> {
+export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }> } = {}): Promise<Env> {
   const dir = tmp()
   const stateDir = join(dir, 'plugin')
   const dsHome = join(dir, 'dsbot-home')
   const bots = [{ id: BOT.localId, name: BOT.local, role: BOT.role }, ...(o.extraBots ?? [])]
   makeDsState(dsHome, bots)
   const ms = await startFakeMothership()
-  const ds = await startFakeDsBot({ home: dsHome, bots, ...(o.dsOnMessage ? { onMessage: o.dsOnMessage } : {}) })
+  const ds = await startFakeDsBot({ home: dsHome, bots })
   const store = new PluginStore(stateDir)
   const token = ms.issue(BOT.mother, { owner: 'alice', ttlMs: o.ttlMs === undefined ? 30 * 86_400_000 : o.ttlMs })
   const now = Date.now()

@@ -13,7 +13,8 @@ import type { DsMemoryEntry } from './types.ts'
  */
 
 export interface DsBotClientOptions {
-  apiUrl: string
+  /** 固定地址，或每次请求时现取（DS Bot 的端口要靠它的 api-endpoint.json 找时用）。 */
+  apiUrl: string | (() => string)
   /** 每次请求都重新取（令牌文件换了不用重启）。 */
   apiToken: () => string
   fetch?: typeof fetch
@@ -38,18 +39,19 @@ const retryAfter = (res: Response): number | undefined => {
 }
 
 export class DsBotClient {
-  private readonly base: string
+  private readonly baseOf: () => string
   private readonly doFetch: typeof fetch
   private readonly token: () => string
 
   constructor(opts: DsBotClientOptions) {
-    this.base = opts.apiUrl.replace(/\/+$/, '')
+    const url = opts.apiUrl
+    this.baseOf = typeof url === 'function' ? () => url().replace(/\/+$/, '') : () => url.replace(/\/+$/, '')
     this.token = opts.apiToken
     this.doFetch = opts.fetch ?? fetch
   }
 
   private async call<T>(what: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ status: number; value: T }> {
-    const res = await this.doFetch(`${this.base}${path}`, {
+    const res = await this.doFetch(`${this.baseOf()}${path}`, {
       method,
       headers: { authorization: `Bearer ${this.token()}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {})

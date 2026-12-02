@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node
 import { dirname } from 'node:path';
 import { startBinding } from "./binding.js";
 import { parseConfig } from "./config.js";
-import { applyPendingCapability, createConnector, discoverApiUrl } from "./connect.js";
+import { applyPendingCapability, createConnector } from "./connect.js";
 import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
@@ -15,7 +15,7 @@ export const name = 'bot-team-dsh-mothership';
 export function startRuntime(cfg, opts) {
     const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now()) : undefined);
     const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrl, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrlNow, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
     return {
         bindings,
@@ -53,18 +53,14 @@ export function makeLog(ctx, logFile = null) {
         }
     };
 }
-/**
- * 实际要用的配置：配置文件（cordis.patch.yml）里写了就以它为准；没写就用「接入母舰」页面存下的接入结果；都没有 = undefined（待接入）。
- * DS Bot 本机接口的地址没明写时，按 DS Bot 数据目录里的 api-endpoint.json 找实际端口。
- */
+/** 实际要用的配置：配置文件（cordis.patch.yml）里写了就以它为准；没写就用「接入母舰」页面存下的接入结果；都没有 = undefined（待接入）。 */
 export function effectiveConfig(cfg, store) {
-    const apiUrl = cfg.dsBot.apiUrlGiven ? cfg.dsBot.apiUrl : (discoverApiUrl(cfg.dsHome) ?? cfg.dsBot.apiUrl);
     if (cfg.configured)
-        return { ...cfg, dsBot: { ...cfg.dsBot, apiUrl } };
+        return cfg;
     const c = store.loadConnection();
     if (!c)
         return undefined;
-    return { ...cfg, mothershipUrl: c.mothershipUrl, bindings: [{ localBotId: c.localBotId, motherBotId: c.motherBotId, tokenSecret: c.tokenSecret, capability: c.capability }], teamBinding: c.localBotId, dsBot: { ...cfg.dsBot, apiUrl } };
+    return { ...cfg, mothershipUrl: c.mothershipUrl, bindings: [{ localBotId: c.localBotId, motherBotId: c.motherBotId, tokenSecret: c.tokenSecret, capability: c.capability }], teamBinding: c.localBotId };
 }
 export function apply(ctx, rawConfig) {
     const cfg = parseConfig(rawConfig ?? {}, process.env); // 配置有误直接抛错：插件激活失败，DSH 会显示原因
