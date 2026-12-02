@@ -89,11 +89,11 @@ describe('能力描述里的提示', () => {
     expect(d).toContain('只有主人明确要求时才改')
     expect(d).toContain('contact_respond')
     expect(d).toContain('原样转述')
-    // 分享文档：读得到正文就附 Markdown 快照，读不到不假装读过
+    // 分享文档：读得到正文就附 Markdown 内容副本，读不到不假装读过
     expect(d).toContain('artifact_share')
-    expect(d).toContain('Markdown 作为快照')
+    expect(d).toContain('Markdown 作为内容副本')
     expect(d).toContain('不要假装读过')
-    expect(d).toContain('请对方附快照')
+    expect(d).toContain('请对方附内容副本')
     // 说明文字改过之后，重新 setup 会更新已经挂上的能力（旧文字的不算「已经就绪」）
     const st = JSON.parse(readFileSync(join(env.dsHome, 'state.json'), 'utf8'))
     st.capabilities.items.mothership.description = '旧的说明'
