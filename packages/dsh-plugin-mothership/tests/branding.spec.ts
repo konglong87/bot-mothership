@@ -93,8 +93,8 @@ describe('通知里共享空间文件的标题和来源链接', () => {
 })
 
 describe('品牌文字', () => {
-  it('默认：和以前一样（母体公告、助手、bot）', () => {
-    expect(first(broadcastText(env0(), [bell('1', 'broadcast', { title: '周五停机', priority: 'important' })]))).toBe('📢 母体公告（重要）：周五停机')
+  it('默认：和以前一样（母舰公告、助手、bot）', () => {
+    expect(first(broadcastText(env0(), [bell('1', 'broadcast', { title: '周五停机', priority: 'important' })]))).toBe('📢 母舰公告（重要）：周五停机')
     expect(headline(env0(), bell('1', 'ask'))).toBe('❓ 丙的助手 向你的助手提了一个问题')
     expect(first(adminText({ action: 'paused' }))).toBe('⏸ 管理员暂停了本 bot 和团队的通信')
   })
@@ -113,7 +113,7 @@ describe('品牌文字', () => {
   it('只配一项：另一项还是默认', () => {
     expect(first(broadcastText(env0({ name: '星河' }), [bell('1', 'broadcast')]))).toBe('📢 星河公告')
     expect(headline(env0({ name: '星河' }), bell('1', 'ask'))).toBe('❓ 丙的助手 向你的助手提了一个问题')
-    expect(first(broadcastText(env0({ botTerm: '小伙伴' }), [bell('1', 'broadcast')]))).toBe('📢 母体公告')
+    expect(first(broadcastText(env0({ botTerm: '小伙伴' }), [bell('1', 'broadcast')]))).toBe('📢 母舰公告')
   })
 
   it('稳定短语不因品牌改变（验收脚本靠它们）', () => {
@@ -129,7 +129,7 @@ describe('品牌文字', () => {
     expect(texts[2]).toContain('请读取收件箱里的这条公告')
   })
 
-  describe('取值顺序：配置 → 母体 → 默认', () => {
+  describe('取值顺序：配置 → 母舰 → 默认', () => {
     it('parseBranding：只收字符串，去掉 Markdown 字符和换行、截断；空的当没写', () => {
       expect(parseBranding(undefined)).toEqual({})
       expect(parseBranding([1])).toEqual({})
@@ -137,8 +137,8 @@ describe('品牌文字', () => {
       expect(parseBranding({ name: '星[河](x)`\n`', botTerm: '助手'.repeat(40) })).toEqual({ name: '星河(x)', botTerm: '助手'.repeat(10) })
     })
 
-    it('配置的优先于母体的；配置里没有的项用母体的', () => {
-      expect(mergeBrand({ name: '配置名' }, { name: '母体名', botTerm: '母体叫法' })).toEqual({ name: '配置名', botTerm: '母体叫法' })
+    it('配置的优先于母舰的；配置里没有的项用母舰的', () => {
+      expect(mergeBrand({ name: '配置名' }, { name: '母舰名', botTerm: '母舰叫法' })).toEqual({ name: '配置名', botTerm: '母舰叫法' })
       expect(mergeBrand({}, undefined)).toEqual({})
     })
 
@@ -148,14 +148,14 @@ describe('品牌文字', () => {
       expect(parseConfig({ ...raw, branding: { name: '星河', botTerm: '小伙伴', logoUrl: 'ignored' } }, {}).branding).toEqual({ name: '星河', botTerm: '小伙伴' })
     })
 
-    it('母体取得到：用母体的（清洗过）；配置两项都有：根本不问母体', async () => {
+    it('母舰取得到：用母舰的（清洗过）；配置两项都有：根本不问母舰', async () => {
       let asked = 0
       const fetchBrand = async () => {
         asked += 1
-        return { name: '[母体]的名字', botTerm: '同事', logoUrl: 'https://x/logo.png', color: '#fff' }
+        return { name: '[母舰]的名字', botTerm: '同事', logoUrl: 'https://x/logo.png', color: '#fff' }
       }
       const r = brandResolver({ configured: {}, fetch: fetchBrand })
-      expect(await r.get()).toEqual({ name: '母体的名字', botTerm: '同事' })
+      expect(await r.get()).toEqual({ name: '母舰的名字', botTerm: '同事' })
       await r.get()
       expect(asked).toBe(1) // 只取一次，缓存
       const full = brandResolver({ configured: { name: 'A', botTerm: 'B' }, fetch: fetchBrand })
@@ -165,7 +165,7 @@ describe('品牌文字', () => {
       expect(await part.get()).toEqual({ name: 'A', botTerm: '同事' })
     })
 
-    it('母体没配置（undefined / 空对象）：缓存「没有」，不再问', async () => {
+    it('母舰没配置（undefined / 空对象）：缓存「没有」，不再问', async () => {
       let asked = 0
       const r = brandResolver({ configured: {}, fetch: async () => (asked += 1, undefined) })
       expect(await r.get()).toEqual({})
@@ -202,7 +202,7 @@ describe('品牌文字', () => {
   })
 })
 
-describe('GET /v1/branding（母体客户端）', () => {
+describe('GET /v1/branding（母舰客户端）', () => {
   let env: Env | undefined
   afterEach(async () => {
     await env?.close()
@@ -247,16 +247,16 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     expect(first(text(env, 0))).toBe(`📨 丙的助手 分享了一个文件「${TITLE}」（[原文](${LINK})）`)
   })
 
-  it('母体没有 /v1/branding：用默认文字，照常投递', async () => {
+  it('母舰没有 /v1/branding：用默认文字，照常投递', async () => {
     env = await makeEnv()
     await online(env)
     env.ms.ring(BOT.mother, { id: 'b1', kind: 'broadcast', from: 'admin:root', title: '周五停机' })
     await waitFor(() => env!.ds.sent.length === 1, '公告')
-    expect(first(text(env, 0))).toBe('📢 母体公告：周五停机')
+    expect(first(text(env, 0))).toBe('📢 母舰公告：周五停机')
     expect(env.ms.brandingRequests()).toBeGreaterThanOrEqual(1)
   })
 
-  it('母体给了品牌：公告用母体的名字；之后的消息里对 bot 的称呼也换', async () => {
+  it('母舰给了品牌：公告用母舰的名字；之后的消息里对 bot 的称呼也换', async () => {
     env = await makeEnv()
     env.ms.setBranding({ name: '星河', botTerm: '小伙伴' })
     await online(env)
@@ -268,7 +268,7 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     expect(first(text(env, 1))).toBe('❓ dev-bob 向你的小伙伴提了一个问题')
   })
 
-  it('配置优先于母体；取品牌失败（500）不影响投递', async () => {
+  it('配置优先于母舰；取品牌失败（500）不影响投递', async () => {
     env = await makeEnv()
     env.ms.setBranding(500)
     env.binding = undefined
@@ -276,7 +276,7 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     await waitFor(() => env!.binding!.status().phase === 'online', '上线')
     env.ms.ring(BOT.mother, { id: 'b1', kind: 'broadcast', from: 'admin:root', title: '周五停机' })
     await waitFor(() => env!.ds.sent.length === 1, '公告')
-    expect(first(text(env, 0))).toBe('📢 母体公告：周五停机')
+    expect(first(text(env, 0))).toBe('📢 母舰公告：周五停机')
     expect(env.logs.some(l => l.ev === 'branding.failed')).toBe(true)
   })
 })

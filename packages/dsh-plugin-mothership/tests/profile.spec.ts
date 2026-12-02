@@ -73,8 +73,8 @@ describe('login 带上资料', () => {
     const r = await cli(env, ['login', '--bot', BOT.local, '--as', 'review-alice'], { onPoll: approve(env) })
     expect(r.code).toBe(0)
     expect(startBody(env).profile).toEqual({ displayName: BOT.local, avatar: PNG, description: BOT.role })
-    expect(startBody(env)).toMatchObject({ displayName: BOT.local, description: BOT.role }) // 老母体只认这两个
-    expect(r.out).toContain(`带给母体的资料：名字「${BOT.local}」；头像 有（`)
+    expect(startBody(env)).toMatchObject({ displayName: BOT.local, description: BOT.role }) // 老母舰只认这两个
+    expect(r.out).toContain(`带给母舰的资料：名字「${BOT.local}」；头像 有（`)
     expect(env.store.loadProfile(BOT.local)).toEqual({ name: BOT.local, description: BOT.role, avatar: avatarHash(PNG) })
   })
 
@@ -106,7 +106,7 @@ describe('login 带上资料', () => {
     expect(env.ms.requests.some(x => x.path === '/v1/device/start')).toBe(false)
   })
 
-  it('母体没有 /v1/roles（老母体）：不拦着，照样发起登录', async () => {
+  it('母舰没有 /v1/roles（老母舰）：不拦着，照样发起登录', async () => {
     env = await makeEnv({ login: false })
     env.ms.failNext('/v1/roles', 404)
     const r = await cli(env, ['login', '--bot', BOT.local, '--role', 'dev'], { onPoll: approve(env) })
@@ -135,12 +135,12 @@ describe('role-request', () => {
   })
 })
 
-describe('运行中同步资料（DS Bot 里改了，母体名录自动跟上）', () => {
+describe('运行中同步资料（DS Bot 里改了，母舰名录自动跟上）', () => {
   const snapshot = (e: Env, over: Partial<{ name: string; description: string; avatar: string }> = {}) => {
     e.store.saveProfile(BOT.local, { name: BOT.local, description: BOT.role, avatar: '', ...over })
   }
 
-  it('连上母体时：名字 / 说明 / 头像和上次记录不一样就 PATCH，只发变了的；之后记录更新，不重复发', async () => {
+  it('连上母舰时：名字 / 说明 / 头像和上次记录不一样就 PATCH，只发变了的；之后记录更新，不重复发', async () => {
     env = await makeEnv()
     editLocal(env, { avatar: { image: PNG } })
     snapshot(env, { name: '旧名字', description: '旧说明' })
@@ -153,7 +153,7 @@ describe('运行中同步资料（DS Bot 里改了，母体名录自动跟上）
     expect(env.ms.profilePatches(BOT.mother)).toHaveLength(1)
   })
 
-  it('没变就不发；没有记录（老版本登录的）只记下当前值，不改母体', async () => {
+  it('没变就不发；没有记录（老版本登录的）只记下当前值，不改母舰', async () => {
     env = await makeEnv()
     snapshot(env)
     env.start()
@@ -180,7 +180,7 @@ describe('运行中同步资料（DS Bot 里改了，母体名录自动跟上）
     expect(env.ms.profilePatches(BOT.mother)[0]).toEqual({ displayName: '新名字' })
   })
 
-  it('头像去掉（只剩内置形象）：不动母体那边的头像，只更新记录', async () => {
+  it('头像去掉（只剩内置形象）：不动母舰那边的头像，只更新记录', async () => {
     env = await makeEnv()
     snapshot(env, { avatar: avatarHash(PNG2) })
     env.start()
@@ -188,7 +188,7 @@ describe('运行中同步资料（DS Bot 里改了，母体名录自动跟上）
     expect(env.ms.profilePatches(BOT.mother)).toEqual([])
   })
 
-  it('母体不收（400）：记日志，更新记录，不每个周期重试；母体没有这个接口（404）：不再同步', async () => {
+  it('母舰不收（400）：记日志，更新记录，不每个周期重试；母舰没有这个接口（404）：不再同步', async () => {
     env = await makeEnv()
     snapshot(env, { name: '旧名字' })
     env.ms.failNext('/v1/me/profile', 400)

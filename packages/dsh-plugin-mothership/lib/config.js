@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { parseBranding } from "./branding.js";
-import { SECRET_NAME, defaultSecretName } from "./dsfiles.js";
+import { SECRET_NAME, defaultSecretName, discoverApiUrl } from "./dsfiles.js";
 export const DEFAULT_SETTINGS = {
     wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 1, notice: 'chat', broadcast: 'chat' },
     memory: { personal: true, team: true, intervalMs: 30_000, teamPullIntervalMs: 300_000, proposalCheckMs: 10_000, proposeExisting: false },
@@ -15,9 +15,10 @@ export const DEFAULT_SETTINGS = {
     mirrorCheckMs: 600_000,
     mirrorRetryMs: 5_000
 };
+export const DEFAULT_DS_API = 'http://127.0.0.1:17830';
 export class ConfigError extends Error {
     constructor(message) {
-        super(`母体插件配置有误：${message}`);
+        super(`母舰插件配置有误：${message}`);
         this.name = 'ConfigError';
     }
 }
@@ -58,16 +59,18 @@ export function parseConfig(raw, env = process.env) {
     if (!isObj(raw))
         throw new ConfigError('config 要是一个对象');
     const mothershipUrl = typeof raw.mothershipUrl === 'string' ? raw.mothershipUrl.trim().replace(/\/+$/, '') : '';
-    if (!/^https?:\/\//.test(mothershipUrl))
+    // 两项都没写 = 还没接入，不报错：进入「待接入」，由「接入母舰」页面写入；只写了一项才是配置有误
+    const configured = raw.mothershipUrl !== undefined || raw.bindings !== undefined;
+    if (configured && !/^https?:\/\//.test(mothershipUrl))
         throw new ConfigError('mothershipUrl 要写成 http(s)://…');
     const dirs = defaultDirs(env, { ...(typeof raw.stateDir === 'string' ? { stateDir: raw.stateDir } : {}) });
     const ds = isObj(raw.dsBot) ? raw.dsBot : {};
     const dsHome = expandHome(typeof ds.home === 'string' ? ds.home : dirs.dsHome);
     const apiTokenEnv = typeof ds.apiTokenEnv === 'string' ? ds.apiTokenEnv : undefined;
     const apiTokenFile = typeof ds.apiTokenFile === 'string' ? ds.apiTokenFile : join(dirs.stateDir, 'ds-bot-api.token');
-    if (!Array.isArray(raw.bindings) || raw.bindings.length === 0)
+    if (configured && (!Array.isArray(raw.bindings) || raw.bindings.length === 0))
         throw new ConfigError('bindings 至少要有一个：[{ localBotId, motherBotId }]');
-    const bindings = raw.bindings.map((b, i) => {
+    const bindings = (configured ? raw.bindings : []).map((b, i) => {
         if (!isObj(b))
             throw new ConfigError(`bindings[${i}] 要是一个对象`);
         for (const f of ['localBotId', 'motherBotId'])
@@ -81,7 +84,7 @@ export function parseConfig(raw, env = process.env) {
             throw new ConfigError(`bindings[${i}].capability「${capability}」不合法：[A-Za-z0-9_-]{1,32}`);
         return { localBotId: b.localBotId.trim(), motherBotId: b.motherBotId.trim(), tokenSecret, capability };
     });
-    for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母体 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']]) {
+    for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母舰 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']]) {
         const seen = new Set();
         for (const b of bindings) {
             if (seen.has(b[field]))
@@ -89,8 +92,8 @@ export function parseConfig(raw, env = process.env) {
             seen.add(b[field]);
         }
     }
-    const teamBinding = typeof raw.teamBinding === 'string' ? raw.teamBinding : bindings[0].localBotId;
-    if (!bindings.some(b => b.localBotId === teamBinding))
+    const teamBinding = typeof raw.teamBinding === 'string' ? raw.teamBinding : bindings[0]?.localBotId;
+    if (configured && !bindings.some(b => b.localBotId === teamBinding))
         throw new ConfigError(`teamBinding「${teamBinding}」不在 bindings 里`);
     const settings = {
         wake: section(raw, 'wake', DEFAULT_SETTINGS.wake),
@@ -108,11 +111,13 @@ export function parseConfig(raw, env = process.env) {
         throw new ConfigError('wake.notice 只能是 chat 或 off');
     if (settings.wake.broadcast !== 'chat' && settings.wake.broadcast !== 'off')
         throw new ConfigError('wake.broadcast 只能是 chat 或 off');
+    const apiUrlText = (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, '');
     return {
+        configured,
         mothershipUrl,
         stateDir: dirs.stateDir,
         dsHome,
-        dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
+        dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiUrlNow: () => (typeof ds.apiUrl === 'string' ? apiUrlText : (discoverApiUrl(dsHome) ?? apiUrlText)), apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
         bindings,
         teamBinding,
         branding: parseBranding(raw.branding),

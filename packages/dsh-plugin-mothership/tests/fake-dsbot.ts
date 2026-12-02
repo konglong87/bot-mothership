@@ -50,7 +50,7 @@ export interface FakeDsBot {
 
 const entryId = (scope: string, topic: string | null, text: string) => `mem_${createHash('sha256').update(`${scope}\0${topic ?? ''}\0${text}`).digest('hex').slice(0, 16)}`
 
-export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string }>; token?: string; runStatus?: string; version?: string }): Promise<FakeDsBot> {
+export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string }): Promise<FakeDsBot> {
   const token = opts.token ?? 'fake-ds-bot-api-token'
   const bots = opts.bots ?? [{ id: 'bot-1', name: '审核员' }]
   const journalPath = join(opts.home, 'memory', 'journal.jsonl')

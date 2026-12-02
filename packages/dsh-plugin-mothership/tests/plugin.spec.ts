@@ -24,12 +24,12 @@ const config = (e: Env) => ({
 })
 
 describe('cordis 插件入口 apply()', () => {
-  it('跟着宿主启动：连上母体；宿主卸载（dispose）时停止，关掉长连接；日志写进文件', async () => {
+  it('跟着宿主启动：连上母舰；宿主卸载（dispose）时停止，关掉长连接；日志写进文件', async () => {
     env = await makeEnv()
     process.env.PLUGIN_TEST_DS_TOKEN = env.ds.token
     const disposers: Array<() => void> = []
     apply({ effect: fn => void disposers.push(fn()) }, config(env))
-    await waitFor(() => env!.ms.pushConnections(BOT.mother) === 1, '插件连上母体')
+    await waitFor(() => env!.ms.pushConnections(BOT.mother) === 1, '插件连上母舰')
     env.ms.ring(BOT.mother, { id: 'm1', kind: 'ask' })
     await waitFor(() => env!.ds.sent.length === 1, '唤醒')
     expect(disposers).toHaveLength(1)
@@ -48,12 +48,13 @@ describe('cordis 插件入口 apply()', () => {
     env = await makeEnv()
     process.env.PLUGIN_TEST_DS_TOKEN = env.ds.token
     apply({}, config(env))
-    await waitFor(() => env!.ms.pushConnections(BOT.mother) === 1, '插件连上母体')
+    await waitFor(() => env!.ms.pushConnections(BOT.mother) === 1, '插件连上母舰')
   })
 
   it('配置有误：激活失败并说明原因（DSH 会显示）', () => {
     expect(() => apply({}, { bindings: [] })).toThrow(ConfigError)
-    expect(() => apply({}, undefined)).toThrow(/mothershipUrl/)
+    expect(() => apply({}, { bindings: [{ localBotId: 'a', motherBotId: 'b' }] })).toThrow(/mothershipUrl/) // 只写了一项
+    expect(() => apply({}, { mothershipUrl: 'http://x' })).toThrow(/bindings/)
   })
 })
 

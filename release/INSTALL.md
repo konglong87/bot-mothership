@@ -6,10 +6,17 @@
 
 ## 前提
 
-- 已经装好 DSH（`@deepseek-ai/dsh`，验证过 0.2.1-rc.3）和 ds-bot（0.4.3）。
-- macOS 或 Linux（Windows 没有现成脚本，见最后）。
+- 已经装好 DSH（桌面版或网页版；验证过桌面版 0.2.3-alpha.2 和 `@deepseek-ai/dsh` 0.2.1-rc.3）和 ds-bot（0.4.3）。
+- 同事（不用终端）走「**用 DSH 插件页安装**」；技术人员也可以用脚本（macOS / Linux）。
 
-## 安装
+## 用 DSH 插件页安装（推荐，不用终端）
+
+1. 解压这个文件夹，找到 `dsh-plugin-mothership-<版本>.tgz`。
+2. 打开 DSH：侧栏「插件」→「添加插件」→ 在输入框里填这个 `.tgz` 文件的**完整路径**（在 Finder 里选中文件，按 ⌥⌘C 复制路径，粘贴进去），点「安装」，装好后点「立即启用」。
+3. 侧栏出现「**接入母舰**」：打开它，粘贴管理员给你的邀请链接，按页面上的说明做（建 DS Bot 令牌时名字填「母舰」）。最后按提示退出并重新打开一次 App。完整步骤见插件 README 的「接入母舰」一节。
+4. 管理员再装一次 `dsh-plugin-mothership-admin-<版本>.tgz`（同样的方法），侧栏会出现「母舰管理后台」。
+
+## 用脚本安装（技术人员，macOS / Linux）
 
 ```bash
 ./install.sh <你的 profile 名>             # 成员：装 dsh-plugin-mothership
@@ -20,11 +27,11 @@
 
 ## 装好以后
 
-插件默认是关闭的，要配置并登录：成员看 `dsh-plugin-mothership` 的 README（在 [GitHub 仓库](https://github.com/konglong87/bot-mothership) 的 `packages/dsh-plugin-mothership/`），管理员再看 `dsh-plugin-mothership-admin` 的 README。
+成员：启动 DSH，在侧栏打开「接入母舰」（插件默认打开，不用改配置文件）。想用配置文件和命令行登录的技术人员，看 `dsh-plugin-mothership` 的 README（在 [GitHub 仓库](https://github.com/konglong87/bot-mothership) 的 `packages/dsh-plugin-mothership/`）。管理员再看 `dsh-plugin-mothership-admin` 的 README。
 
 ## 升级
 
-拿到新版本的安装包，再运行一次 `./install.sh`。已经登录过的 bot 升级后，先停 DSH，再运行一次 `mothership-plugin setup --bot <本机 bot>`（Release 说明里会写这个版本要不要做）。
+拿到新版本的安装包，再装一次（插件页或 `./install.sh`）。已经用命令行登录过的 bot 升级后，先停 DSH，再运行一次 `mothership-plugin setup --bot <本机 bot>`（Release 说明里会写这个版本要不要做）；用页面接入的不用做。
 
 ## 不用脚本（含 Windows）
 
@@ -41,7 +48,16 @@ dsh plugin --profile <profile> add file:/绝对路径/dsh-plugin-mothership-admi
 
 This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256SUMS`. No GitHub access is needed.
 
-**Prerequisites**: DSH (`@deepseek-ai/dsh`, verified with 0.2.1-rc.3) and ds-bot (0.4.3) installed; macOS or Linux (Windows: use the manual commands below).
+**Prerequisites**: DSH (desktop or web; verified with the desktop app 0.2.3-alpha.2 and `@deepseek-ai/dsh` 0.2.1-rc.3) and ds-bot (0.4.3). Colleagues without a terminal use "Install from DSH's Plugins page"; technical members can use the script (macOS / Linux).
+
+### Install from DSH's Plugins page (recommended, no terminal)
+
+1. Unzip this folder and find `dsh-plugin-mothership-<version>.tgz`.
+2. In DSH: sidebar "Plugins" → "Add plugin" → enter the **full path** of that `.tgz` file (in Finder select the file and press ⌥⌘C to copy its path), press Install, then "Enable now".
+3. A **"Connect to Mothership"** entry appears in the sidebar: open it, paste the invite link from your admin and follow the page (name the DS Bot token "Mothership"). At the end quit and reopen the app once. Full steps: "Connect from the app" in the plugin README.
+4. Administrators install `dsh-plugin-mothership-admin-<version>.tgz` the same way; a "Mothership admin" entry appears.
+
+### Install with the script (technical members, macOS / Linux)
 
 ```bash
 ./install.sh <your profile>             # members: installs dsh-plugin-mothership
@@ -50,8 +66,8 @@ This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256S
 
 The script verifies the files, copies the packages to `~/.dsh/plugin-packages/` (so deleting this folder later is harmless) and runs `dsh plugin --profile <profile> add file:<path>` for each. It changes nothing else.
 
-**After installing**: the plugins are disabled by default; configure and log in following the README of `dsh-plugin-mothership` (in the [GitHub repository](https://github.com/konglong87/bot-mothership) under `packages/dsh-plugin-mothership/`), and for administrators the README of `dsh-plugin-mothership-admin`.
+**After installing**: members start DSH and open "Connect to Mothership" in the sidebar (the plugin is enabled by default; no config file needed). Technical members who prefer the patch file and command-line login: see the README of `dsh-plugin-mothership` (in the [GitHub repository](https://github.com/konglong87/bot-mothership) under `packages/dsh-plugin-mothership/`); administrators also read the README of `dsh-plugin-mothership-admin`.
 
-**Upgrading**: get the new installer and run `./install.sh` again. For bots that are already logged in, stop DSH and run `mothership-plugin setup --bot <local bot>` once (the release notes say whether a version needs it).
+**Upgrading**: get the new installer and install again (Plugins page or `./install.sh`). Bots logged in from the command line: stop DSH and run `mothership-plugin setup --bot <local bot>` once (the release notes say whether a version needs it); not needed for bots connected from the page.
 
 **Manual install (also Windows)**: `dsh plugin --profile <profile> add file:/absolute/path/dsh-plugin-mothership-<version>.tgz` (and the `-admin-` package for administrators).

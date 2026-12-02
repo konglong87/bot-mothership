@@ -7,7 +7,7 @@ import { BOT, fastSettings, makeEnv, waitFor } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
 /**
- * bot 写的团队记忆被审批人拒绝：母体不会下发任何条目，所以提议方自己查（GET /v1/memory/team/proposals?ids=），
+ * bot 写的团队记忆被审批人拒绝：母舰不会下发任何条目，所以提议方自己查（GET /v1/memory/team/proposals?ids=），
  * 查到 rejected 就把本机那条撤掉（防回环照样生效），并通知主人。
  */
 
@@ -91,7 +91,7 @@ describe('被拒绝的 bot 提议：撤掉本机那条', () => {
     expect(rejections[0]).toMatchObject({ outcome: 'unchanged' })
   })
 
-  it('replace 被拒绝：本机改回母体认的旧正文，对照表也改回；防回环登记，不会再被当成提议', async () => {
+  it('replace 被拒绝：本机改回母舰认的旧正文，对照表也改回；防回环登记，不会再被当成提议', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -125,7 +125,7 @@ describe('被拒绝的 bot 提议：撤掉本机那条', () => {
     expect(env.store.loadState(BOT.local).teamMap.k1).toMatchObject({ text: '共享的一条' })
   })
 
-  it('母体当场按规则拒绝的 bot 提议（像密钥）：本机那条也撤掉并通知；人写的被规则拒绝则保留（那是人自己的内容）', async () => {
+  it('母舰当场按规则拒绝的 bot 提议（像密钥）：本机那条也撤掉并通知；人写的被规则拒绝则保留（那是人自己的内容）', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -138,7 +138,7 @@ describe('被拒绝的 bot 提议：撤掉本机那条', () => {
     expect(rejections[0]).toMatchObject({ op: 'add', outcome: 'removed', reason: '疑似密钥' })
   })
 
-  it('母体不认识这条提议（库被重置）：不再查，不通知；母体暂时不可用（5xx）：下次再来', async () => {
+  it('母舰不认识这条提议（库被重置）：不再查，不通知；母舰暂时不可用（5xx）：下次再来', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -148,7 +148,7 @@ describe('被拒绝的 bot 提议：撤掉本机那条', () => {
     env.ms.failNext('/v1/memory/team/proposals', 503)
     await expect(team.checkProposals()).rejects.toThrow(/503/)
     expect(env.store.loadState(BOT.local).teamProposals[p.id]).toBeDefined()
-    env.ms.team.proposals.length = 0 // 母体「忘了」
+    env.ms.team.proposals.length = 0 // 母舰「忘了」
     await team.checkProposals()
     expect(env.store.loadState(BOT.local).teamProposals[p.id]).toBeUndefined()
     expect(texts(env)).toEqual(['x'])
@@ -177,7 +177,7 @@ describe('绑定里：定时查 → 撤掉 → 在 bot 和主人的对话里说�
     await waitFor(() => env!.binding!.status().phase === 'online', '上线')
     await new Promise(r => setTimeout(r, 200)) // 首次同步把游标定在 journal 末尾
     botWrite(env, { op: 'add', text: '周五不发版' })
-    await waitFor(() => env!.ms.team.proposals.length === 1, 'bot 的提议交给母体')
+    await waitFor(() => env!.ms.team.proposals.length === 1, 'bot 的提议交给母舰')
     expect(env.ds.sent).toHaveLength(0)
 
     env.ms.rejectProposal(env.ms.team.proposals[0]!.id, '和发布规范冲突')

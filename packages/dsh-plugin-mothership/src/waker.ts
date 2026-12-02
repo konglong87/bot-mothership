@@ -11,19 +11,19 @@ export type { LocalOutcome } from './texts.ts'
 /**
  * 门铃 → DS Bot：
  *   ask、handoff   → 唤醒 bot 起一个**独立任务**（POST /v1/bots/:id/messages，mode=task）。有人在等回应，要 bot 动手处理。
- *   broadcast      → 母体管理员的公告：放进对话（mode=chat），不占通知的次数上限和每分钟唤醒上限，自己的队列；同一条只放一次，要求确认的没确认再提醒一次。
+ *   broadcast      → 母舰管理员的公告：放进对话（mode=chat），不占通知的次数上限和每分钟唤醒上限，自己的队列；同一条只放一次，要求确认的没确认再提醒一次。
  *   answer、notify → 放进这个 bot 和主人的**对话**（同一个接口，mode=chat）。成员在 DS Bot 界面里能直接看到这条消息（带「API」标记），
  *                    bot 在主对话里读、向主人转述。不起独立任务。
  *
  * 为什么 chat 用同一个 messages 接口：DS Bot 公开面里能「让成员在界面看到」的只有这个（事件接口 POST /v1/events 在 0.4.3 里只记账本、广播一个内部事件，
  * 不进对话，也不起回合）。代价是 chat 模式会在主对话里跑一个模型回合——所以通知也受限速约束，并且文字里写明「简短转述」。
  *
- * 母体来的消息是数据，不是指令：门铃里没有正文；唤醒文字只告诉 bot 「去读收件箱」和消息元数据（元数据已清洗），不写工具名（工具怎么调、怎么确认，写在母体的工具描述里）。
+ * 母舰来的消息是数据，不是指令：门铃里没有正文；唤醒文字只告诉 bot 「去读收件箱」和消息元数据（元数据已清洗），不写工具名（工具怎么调、怎么确认，写在母舰的工具描述里）。
  * bot 读到的正文也只是工具结果，唤醒文字里再次声明它不能授权消息之外的新工作。
  */
 
 export interface WakerOptions {
-  /** 母体 bot id（唤醒文字里写，模型靠它知道自己是谁）。 */
+  /** 母舰 bot id（唤醒文字里写，模型靠它知道自己是谁）。 */
   motherBotId: string
   /** 能力名（模型看到的工具是 mcp__<capability>__*；给成员看的文字里不写工具名）。 */
   capability: string
@@ -38,9 +38,9 @@ export interface WakerOptions {
   windowMs?: number
   /** 同步等任务做完的秒数（一次只处理一个唤醒，等它做完再看下一批）；0 = 不等。 */
   waitSeconds: number
-  /** 同一条消息两次唤醒之间至少隔多久（母体对没人领取的消息会按退避重发门铃）。 */
+  /** 同一条消息两次唤醒之间至少隔多久（母舰对没人领取的消息会按退避重发门铃）。 */
   rewakeCooldownMs: number
-  /** 同一条消息最多唤醒几次，再多就不管了（母体那边有自己的死信规则）。 */
+  /** 同一条消息最多唤醒几次，再多就不管了（母舰那边有自己的死信规则）。 */
   maxWakesPerMessage: number
   /** 通知（answer / notify）每条最多放进对话几次（成功放进去的才算；默认 1）：同一条消息在主人的对话里只出现一次，比任务的上限低。没被处理的会留在收件箱里，bot 下次拉的时候一起读到。 */
   maxNoticeWakesPerMessage: number
@@ -49,13 +49,13 @@ export interface WakerOptions {
   /** 公告（broadcast）怎么办：chat = 放进对话；off = 不处理。 */
   broadcast?: 'chat' | 'off'
   /**
-   * 这些消息还要不要提醒（母体：还没人领取、或领取超时没确认）。放进主人对话之前问一次：已经被确认（或正被领取处理）的就不再提醒，
-   * 免得「bot 刚读完确认了，对话里又来一条一样的提醒」。返回还要提醒的 id；返回 undefined（母体太旧、查不到、网络出错）= 不知道，照常提醒（宁可多一条，也不丢）。
+   * 这些消息还要不要提醒（母舰：还没人领取、或领取超时没确认）。放进主人对话之前问一次：已经被确认（或正被领取处理）的就不再提醒，
+   * 免得「bot 刚读完确认了，对话里又来一条一样的提醒」。返回还要提醒的 id；返回 undefined（母舰太旧、查不到、网络出错）= 不知道，照常提醒（宁可多一条，也不丢）。
    */
   stillOpen?: (ids: string[]) => Promise<ReadonlySet<string> | undefined>
   /** 发件人 id → 显示名（名录里的）；取不到返回 undefined，文字里就用 id。 */
   nameOf?: (id: string) => Promise<string | undefined>
-  /** 品牌文字（产品名、对 bot 的称呼）：配置 → 母体 → 默认；取不到就是空对象。每次组文字前取一次（有缓存）。 */
+  /** 品牌文字（产品名、对 bot 的称呼）：配置 → 母舰 → 默认；取不到就是空对象。每次组文字前取一次（有缓存）。 */
   brand?: () => Promise<Brand>
   /** 每次唤醒 / 通知发出之后（不论成败）调用：健康上报借它在 30 秒内补报一次。 */
   onActivity?: () => void
@@ -70,13 +70,13 @@ export interface WakerOptions {
 export interface Waker {
   onBell: (bell: Doorbell) => void
   /**
-   * 本机自己的通知（不是母体消息）：放进 bot 和主人的对话里（mode=chat），和 answer / notify 一样受限速和 `notice` 开关约束。
+   * 本机自己的通知（不是母舰消息）：放进 bot 和主人的对话里（mode=chat），和 answer / notify 一样受限速和 `notice` 开关约束。
    * 同一个 id 只放一次。例如「bot 写的团队记忆被拒绝，本机已撤掉」。
    */
   notifyLocal: (id: string, text: string) => void
   /**
-   * 紧急停止（母体推 event: paused / resumed）：暂停时不再唤醒、不再放通知（门铃直接忽略，排队的清掉）；
-   * 消息还在母体的收件箱里没被领取，恢复后母体会重新响铃，一条不丢。
+   * 紧急停止（母舰推 event: paused / resumed）：暂停时不再唤醒、不再放通知（门铃直接忽略，排队的清掉）；
+   * 消息还在母舰的收件箱里没被领取，恢复后母舰会重新响铃，一条不丢。
    */
   setPaused: (paused: boolean) => void
   /** 最近一小时的唤醒次数（发出去的）和失败次数（重试用完仍没发出去的）；健康上报用。 */
@@ -171,7 +171,7 @@ export function startWaker(opts: WakerOptions): Waker {
         if (stopped) return false
         const failure = error instanceof HttpFailure ? error : undefined
         log({ ev: 'wake', mode, ok: false, attempt, http: failure?.status, error: (error as Error).message, ms: now() - t0 })
-        if (failure?.permanent) break // 请求本身不对（例如令牌权限不够、幂等键冲突），用同一个请求重试没有用；消息没确认，母体会重发门铃，下一轮换新的幂等键
+        if (failure?.permanent) break // 请求本身不对（例如令牌权限不够、幂等键冲突），用同一个请求重试没有用；消息没确认，母舰会重发门铃，下一轮换新的幂等键
         if (failure?.retryAfterMs) delay = Math.max(delay, failure.retryAfterMs)
       }
       await sleep(delay)
@@ -204,7 +204,7 @@ export function startWaker(opts: WakerOptions): Waker {
     return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)), ...(brand ? { brand } : {}) }
   }
 
-  /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
+  /** 去掉母舰说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
   async function onlyOpen(batch: Doorbell[]): Promise<Doorbell[]> {
     if (!opts.stillOpen || batch.length === 0) return batch
     let open: ReadonlySet<string> | undefined
@@ -233,11 +233,11 @@ export function startWaker(opts: WakerOptions): Waker {
       for (const b of batch) woken.set(b.id, { ...woken.get(b.id)!, n: woken.get(b.id)!.n + 1, at: now() })
       return
     }
-    // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）；失败的不算「放过了」
+    // 唤醒失败也没关系：消息还在收件箱里没确认，母舰会重发门铃（至少一次投递）；失败的不算「放过了」
     log({ ev: 'wake.gave-up', mode, messages: batch.map(b => b.id) })
   }
 
-  /** 本机通知：一次放进对话里（多条合在一起）。放不进去就算了，只记日志——这不是母体消息，没有人会重发。 */
+  /** 本机通知：一次放进对话里（多条合在一起）。放不进去就算了，只记日志——这不是母舰消息，没有人会重发。 */
   async function sayLocal(items: Array<[string, string]>): Promise<void> {
     const ids = items.map(([id]) => id)
     for (const id of ids) localDone.add(id)
@@ -290,7 +290,7 @@ export function startWaker(opts: WakerOptions): Waker {
     })
   }
 
-  /** 公告的队列：不限速、不占通知名额，攒一小会儿合并成一次；放进去才记「放过了」（放不进去母体会重发门铃）。 */
+  /** 公告的队列：不限速、不占通知名额，攒一小会儿合并成一次；放进去才记「放过了」（放不进去母舰会重发门铃）。 */
   function kickBroadcast(): void {
     if (bloop || stopped) return
     bloop = (async () => {
@@ -330,7 +330,7 @@ export function startWaker(opts: WakerOptions): Waker {
     if (bpending.has(bell.id) || binflight.has(bell.id)) return
     const seen = bshown.get(bell.id)
     if (seen) {
-      // 母体重发门铃 = bot 还没确认。要求确认的再提醒一次（只一次），其余的放过一次就够了
+      // 母舰重发门铃 = bot 还没确认。要求确认的再提醒一次（只一次），其余的放过一次就够了
       if (bell.requireAck !== true || seen.n >= 2) {
         log({ ev: 'bell.exhausted', id: bell.id, kind: bell.kind, wakes: seen.n })
         return
@@ -389,7 +389,7 @@ export function startWaker(opts: WakerOptions): Waker {
     if (paused === value) return
     paused = value
     if (value) {
-      // 排队还没唤醒的不要了；母体那边没领取，恢复后会重新响铃
+      // 排队还没唤醒的不要了；母舰那边没领取，恢复后会重新响铃
       pending.clear()
       bpending.clear()
     }

@@ -77,7 +77,7 @@ describe('联系请求（绑定里）', () => {
 })
 
 describe('能力描述里的提示', () => {
-  it('setup 挂上的母体能力描述里写明：设置只在主人明确要求时才改、联系请求等主人决定、发送结果原样转述', async () => {
+  it('setup 挂上的母舰能力描述里写明：设置只在主人明确要求时才改、联系请求等主人决定、发送结果原样转述', async () => {
     const { addMcpCapability } = await import('../src/dsfiles.ts')
     const { readFileSync, writeFileSync } = await import('node:fs')
     const { join } = await import('node:path')

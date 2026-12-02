@@ -4,16 +4,17 @@ const retryAfter = (res) => {
     return Number.isFinite(v) && v > 0 ? v * 1000 : undefined;
 };
 export class DsBotClient {
-    base;
+    baseOf;
     doFetch;
     token;
     constructor(opts) {
-        this.base = opts.apiUrl.replace(/\/+$/, '');
+        const url = opts.apiUrl;
+        this.baseOf = typeof url === 'function' ? () => url().replace(/\/+$/, '') : () => url.replace(/\/+$/, '');
         this.token = opts.apiToken;
         this.doFetch = opts.fetch ?? fetch;
     }
     async call(what, method, path, body, headers = {}) {
-        const res = await this.doFetch(`${this.base}${path}`, {
+        const res = await this.doFetch(`${this.baseOf()}${path}`, {
             method,
             headers: { authorization: `Bearer ${this.token()}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...headers },
             ...(body !== undefined ? { body: JSON.stringify(body) } : {})
@@ -45,6 +46,11 @@ export class DsBotClient {
         catch {
             return { ok: false, version: null };
         }
+    }
+    /** DS Bot 里所有的 bot（「接入母舰」页面让成员选；isMain = 主 bot，默认选它）。出错（401、连不上）照常抛。 */
+    async listBots() {
+        const { value } = await this.call('bots', 'GET', '/v1/bots');
+        return value.bots.map(b => ({ id: b.id, name: b.name, role: b.role ?? '', isMain: b.isMain === true }));
     }
     /** 按 id 或名字找 bot，返回 DS Bot 里的 bot id。 */
     async resolveBot(idOrName) {

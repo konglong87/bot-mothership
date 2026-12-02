@@ -21,7 +21,7 @@
     "multi-agent"
   ],
   "type": "module",
-  "description": "DSH plugin that connects a member's own DS Bot to a bot-mothership: messages and wake-ups, team memory, personal memory backup, device-code login. DSH 母体插件：让成员自己的 DS Bot 接入母体。",
+  "description": "DSH plugin that connects a member's own DS Bot to a bot-mothership: messages and wake-ups, team memory, personal memory backup, device-code login. DSH 母舰插件：让成员自己的 DS Bot 接入母舰。",
   "main": "./lib/index.js",
   "bin": {
     "mothership-plugin": "./bin/mothership-plugin.js"
@@ -29,12 +29,14 @@
   "exports": {
     ".": "./lib/index.js",
     "./cli": "./lib/cli.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "client.js",
     "bin",
     "cordis.patch.yml",
     "locale",
@@ -49,17 +51,28 @@
   "scripts": {
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node --check client.js",
     "cli": "node src/cli.ts",
     "check:lib": "pnpm build && git diff --exit-code -- lib"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "devDependencies": {
     "@types/node": "22.20.0",
+    "jsdom": "29.1.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
     "typescript": "6.0.3",
     "vitest": "4.1.8"
   },

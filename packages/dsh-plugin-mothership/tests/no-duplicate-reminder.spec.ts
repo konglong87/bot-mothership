@@ -11,14 +11,14 @@ import type { Env } from './helpers.ts'
 /**
  * 用户截图里的现象：丙已经读过并确认了「甲的助手 回答了你的问题」，之后对话里又来一条同样的提醒，bot 自己说「这条是重复通知」。
  * 原因有两个：
- *  1. 母体对没人领取的消息按退避重发门铃（30 秒、1 分钟……）。bot 的回合排在后面、还没来得及读时，第二次门铃又放进一条一样的通知；等 bot 读完确认，第二条才轮到它。
+ *  1. 母舰对没人领取的消息按退避重发门铃（30 秒、1 分钟……）。bot 的回合排在后面、还没来得及读时，第二次门铃又放进一条一样的通知；等 bot 读完确认，第二条才轮到它。
  *  2. 通知在插件里排队（攒一小会儿、或被每分钟唤醒上限挡住）的时候，bot 已经因为别的唤醒把它读了、确认了（inbox_pull 会领走收件箱里的全部消息），排队的通知还是发出去了。
- * 修法：同一条通知只放进对话一次（成功放进去才算）；放进去之前向母体问一下这条是不是已经处理过（GET /v1/inbox/status）。
+ * 修法：同一条通知只放进对话一次（成功放进去才算）；放进去之前向母舰问一下这条是不是已经处理过（GET /v1/inbox/status）。
  */
 
 const bell = (id: string, kind: string, extra: Partial<Doorbell> = {}): Doorbell => ({ id, kind, from: 'dev-bob', hop: 1, createdAt: new Date().toISOString(), ...extra })
 
-describe('端到端：母体重发门铃 + 已确认的消息', () => {
+describe('端到端：母舰重发门铃 + 已确认的消息', () => {
   let env: Env
   beforeEach(async () => {
     env = await makeEnv()
@@ -27,23 +27,23 @@ describe('端到端：母体重发门铃 + 已确认的消息', () => {
     await env.close()
   })
 
-  it('同一条通知在主人对话里只出现一次：母体按退避重发门铃（bot 还没来得及读）也不再放第二条', async () => {
+  it('同一条通知在主人对话里只出现一次：母舰按退避重发门铃（bot 还没来得及读）也不再放第二条', async () => {
     env.start()
-    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母体')
+    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母舰')
     env.ms.setMessageStatus('m1', 'pending')
     env.ms.ring(BOT.mother, { id: 'm1', kind: 'answer', from: 'dev-bob' })
     await waitFor(() => env.ds.sent.length === 1, '放进对话')
     for (let i = 0; i < 3; i += 1) {
-      env.ms.ring(BOT.mother, { id: 'm1', kind: 'answer', from: 'dev-bob' }) // 母体的 30 秒 / 1 分钟 / 2 分钟重发
+      env.ms.ring(BOT.mother, { id: 'm1', kind: 'answer', from: 'dev-bob' }) // 母舰的 30 秒 / 1 分钟 / 2 分钟重发
       await sleep(80)
     }
     expect(env.ds.sent.filter(s => s.mode === 'chat')).toHaveLength(1)
     expect(env.logs.some(l => l.ev === 'bell.exhausted')).toBe(true)
   })
 
-  it('母体说这条已经确认了：门铃到了也不放进对话（不再提醒已确认的消息）', async () => {
+  it('母舰说这条已经确认了：门铃到了也不放进对话（不再提醒已确认的消息）', async () => {
     env.start()
-    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母体')
+    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母舰')
     env.ms.setMessageStatus('m2', 'acked')
     env.ms.ring(BOT.mother, { id: 'm2', kind: 'answer', from: 'dev-bob' })
     await waitFor(() => env.logs.some(l => l.ev === 'wake.skipped'), '查到已确认、跳过')
@@ -56,9 +56,9 @@ describe('端到端：母体重发门铃 + 已确认的消息', () => {
     expect(env.ms.requests.some(r => r.path.startsWith('/v1/inbox/status?ids=m2'))).toBe(true)
   })
 
-  it('母体太旧（没有 /v1/inbox/status，404）或查询出错：照常提醒，不丢消息', async () => {
+  it('母舰太旧（没有 /v1/inbox/status，404）或查询出错：照常提醒，不丢消息', async () => {
     env.start()
-    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母体')
+    await waitFor(() => env.ms.pushConnections(BOT.mother) === 1, '连上母舰')
     env.ms.failInboxStatus(404)
     env.ms.ring(BOT.mother, { id: 'o1', kind: 'answer', from: 'dev-bob' })
     await waitFor(() => env.ds.sent.length === 1, '404 时照常提醒')
@@ -148,7 +148,7 @@ describe('waker：排队期间被确认 / 放不进去不占名额', () => {
     expect(ds.sent).toHaveLength(1)
   })
 
-  it('放不进对话（DS Bot 拒收）的通知不算「放过了」：母体重发门铃时还能再放，之后才不再放', async () => {
+  it('放不进对话（DS Bot 拒收）的通知不算「放过了」：母舰重发门铃时还能再放，之后才不再放', async () => {
     ds.failMessages(403, 1)
     const w = make({ retries: 1 })
     w.onBell(bell('n1', 'answer'))

@@ -16,8 +16,8 @@ const makeTeam = (e: Env, over: { proposeExisting?: boolean } = {}): TeamMemoryS
 const texts = (e: Env) => e.ds.teamMemory().map(x => x.text)
 const proposals = (e: Env) => e.ms.team.proposals
 
-describe('母体 → 本机：拉取并写进 DS Bot 团队记忆', () => {
-  it('add / replace / remove 按序号应用，记下「母体 key ↔ 本机条目」，游标往前走', async () => {
+describe('母舰 → 本机：拉取并写进 DS Bot 团队记忆', () => {
+  it('add / replace / remove 按序号应用，记下「母舰 key ↔ 本机条目」，游标往前走', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     env.ms.addTeamEntry({ op: 'add', key: 'k1', topic: '规范', text: '迁移脚本要有回滚步骤', by: 'alice', approvedBy: 'alice' })
@@ -100,7 +100,7 @@ describe('母体 → 本机：拉取并写进 DS Bot 团队记忆', () => {
   })
 })
 
-describe('防回环：插件自己写进本机的条目，不能再被当成新提议推回母体', () => {
+describe('防回环：插件自己写进本机的条目，不能再被当成新提议推回母舰', () => {
   it('拉取写入本机（DS Bot 的 journal 里留下 actor=user 的行）→ 扫 journal 时认出是回声，一条提议都不发；登记被消耗', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
@@ -122,7 +122,7 @@ describe('防回环：插件自己写进本机的条目，不能再被当成新�
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
-    env.ms.addTeamEntry({ op: 'add', key: 'k1', text: '母体来的' })
+    env.ms.addTeamEntry({ op: 'add', key: 'k1', text: '母舰来的' })
     await team.pull()
     env.ds.humanWrite({ scope: 'team', op: 'add', text: '人写的', topic: '规范' })
     expect(await team.propose()).toBe(1)
@@ -164,14 +164,14 @@ describe('防回环：插件自己写进本机的条目，不能再被当成新�
     expect(proposals(env)).toHaveLength(0)
   })
 
-  it('完整往返：本机人写 → 提议上去 → 母体下发 → 本机拉取时发现已有 → 不重复写、不再提议', async () => {
+  it('完整往返：本机人写 → 提议上去 → 母舰下发 → 本机拉取时发现已有 → 不重复写、不再提议', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
     env.ds.humanWrite({ scope: 'team', op: 'add', text: '往返测试', topic: '规范' })
     expect(await team.propose()).toBe(1)
     expect(env.ms.team.entries).toHaveLength(1)
-    expect(await team.pull()).toBe(0) // 母体把它下发回来：本机已经有，只记对照
+    expect(await team.pull()).toBe(0) // 母舰把它下发回来：本机已经有，只记对照
     expect(texts(env)).toEqual(['往返测试'])
     expect(Object.values(env.store.loadState(BOT.local).teamMap).map(m => m.text)).toEqual(['往返测试'])
     expect(await team.propose()).toBe(0)
@@ -179,8 +179,8 @@ describe('防回环：插件自己写进本机的条目，不能再被当成新�
   })
 })
 
-describe('本机 → 母体：journal 里新出现的 team 行变成提议', () => {
-  it('人写的标 person（主人的名字），母体直接生效；带幂等键和 localRef', async () => {
+describe('本机 → 母舰：journal 里新出现的 team 行变成提议', () => {
+  it('人写的标 person（主人的名字），母舰直接生效；带幂等键和 localRef', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -206,7 +206,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     expect(env.ms.team.entries[0]).not.toHaveProperty('topic')
   })
 
-  it('bot 写的标 bot，母体放进待批准；批准后下发，本机拉取时发现已有 → 不重复写', async () => {
+  it('bot 写的标 bot，母舰放进待批准；批准后下发，本机拉取时发现已有 → 不重复写', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -214,7 +214,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     env.ds.humanWrite({ scope: 'team', op: 'add', text: '另一个 bot 写的', actor: 'bot-7', actorName: '开发员' })
     expect(await team.propose()).toBe(2)
     expect(proposals(env).map(p => [p.proposal.source, p.status])).toEqual([
-      [{ kind: 'bot', id: BOT.mother }, 'pending'], // 本绑定的 bot：用母体 bot id
+      [{ kind: 'bot', id: BOT.mother }, 'pending'], // 本绑定的 bot：用母舰 bot id
       [{ kind: 'bot', id: 'local:开发员' }, 'pending'] // 别的本机 bot：标明是本机的
     ])
     expect(env.ms.team.entries).toHaveLength(0)
@@ -243,11 +243,11 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     ])
   })
 
-  it('母体从没有过的条目被本机删了：不用提议（被拒绝的提议、待批准的 bot 提议都没有 key）', async () => {
+  it('母舰从没有过的条目被本机删了：不用提议（被拒绝的提议、待批准的 bot 提议都没有 key）', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
-    env.ds.humanWrite({ scope: 'team', op: 'add', text: `密钥是 ${'sk'}-${'ABCDEFGHIJKLMNOP'}` }) // 被拒绝：母体没有这条
+    env.ds.humanWrite({ scope: 'team', op: 'add', text: `密钥是 ${'sk'}-${'ABCDEFGHIJKLMNOP'}` }) // 被拒绝：母舰没有这条
     env.ds.humanWrite({ scope: 'team', op: 'add', text: 'bot 写的', actor: BOT.localId, actorName: '审核员' }) // 待批准：key 为 null
     expect(await team.propose()).toBe(2)
     env.ds.humanWrite({ scope: 'team', op: 'remove', text: `密钥是 ${'sk'}-${'ABCDEFGHIJKLMNOP'}` })
@@ -268,7 +268,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     expect(env.ms.team.entries.at(-1)).toMatchObject({ op: 'remove', key })
   })
 
-  it('母体拒绝（疑似密钥）：记下原因，不抛错，游标照常往前走', async () => {
+  it('母舰拒绝（疑似密钥）：记下原因，不抛错，游标照常往前走', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -294,7 +294,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     expect(await makeTeam(env, { proposeExisting: true }).propose()).toBe(1)
   })
 
-  it('网络 / 5xx：游标不动；重试用同一个幂等键，母体只收一条', async () => {
+  it('网络 / 5xx：游标不动；重试用同一个幂等键，母舰只收一条', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -308,7 +308,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
     expect(await team.propose()).toBe(0)
   })
 
-  it('母体回 4xx（请求本身不对）：记下，跳过，不卡住后面的', async () => {
+  it('母舰回 4xx（请求本身不对）：记下，跳过，不卡住后面的', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -331,7 +331,7 @@ describe('本机 → 母体：journal 里新出现的 team 行变成提议', () 
 })
 
 describe('集成：绑定在线时', () => {
-  it('母体门铃 event: memory → 自动拉取并写进本机；本机人写的 → 下一轮周期任务提议上去', async () => {
+  it('母舰门铃 event: memory → 自动拉取并写进本机；本机人写的 → 下一轮周期任务提议上去', async () => {
     env = await makeEnv()
     env.start()
     await waitFor(() => env!.binding!.status().phase === 'online', '上线')
@@ -345,7 +345,7 @@ describe('集成：绑定在线时', () => {
     expect(proposals(env).map(p => p.proposal.text)).toEqual(['本机新写的']) // 门铃触发的那条是回声，没有被提议
   })
 
-  it('母体没有团队记忆接口（旧版本回 404）：记一次日志，暂停，不刷失败；个人记忆照常', async () => {
+  it('母舰没有团队记忆接口（旧版本回 404）：记一次日志，暂停，不刷失败；个人记忆照常', async () => {
     env = await makeEnv()
     env.ms.failNext('/v1/memory/team', 404, 5)
     env.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: '个人的' })

@@ -1,8 +1,8 @@
-/** 插件里各层共用的类型。接口形状按方案 15.3（插件 ↔ 母体接口约定）。 */
+/** 插件里各层共用的类型。接口形状按方案 15.3（插件 ↔ 母舰接口约定）。 */
 
 export type Log = (entry: Record<string, unknown>) => void
 
-/** 门铃：母体通过 /v1/push 发来，只有消息的元数据，没有正文。 */
+/** 门铃：母舰通过 /v1/push 发来，只有消息的元数据，没有正文。 */
 export interface Doorbell {
   id: string
   kind: string
@@ -10,11 +10,11 @@ export interface Doorbell {
   workItem?: string
   hop: number
   createdAt: string
-  /** kind=broadcast 时可选：公告标题、重要程度、是否要求确认（母体带了就用，没带就退化成「母体公告」）。 */
+  /** kind=broadcast 时可选：公告标题、重要程度、是否要求确认（母舰带了就用，没带就退化成「母舰公告」）。 */
   title?: string
   priority?: string
   requireAck?: boolean
-  /** kind=message 且消息带共享空间里的文件引用时可选：文件编号、标题、来源链接（只是元数据，不含正文）。母体没带就没有这个字段。 */
+  /** kind=message 且消息带共享空间里的文件引用时可选：文件编号、标题、来源链接（只是元数据，不含正文）。母舰没带就没有这个字段。 */
   refs?: DoorbellRef[]
 }
 
@@ -28,7 +28,7 @@ export interface DoorbellRef {
 
 /** 门铃 `event: admin` 的数据：管理员对这个 bot 做的操作。 */
 export interface AdminEvent {
-  /** 母体写 pause / resume / disable / enable；老写法 paused / resumed / disabled / enabled 也认。 */
+  /** 母舰写 pause / resume / disable / enable；老写法 paused / resumed / disabled / enabled 也认。 */
   action: 'pause' | 'resume' | 'disable' | 'enable' | 'paused' | 'resumed' | 'disabled' | 'enabled'
   reason?: string
   by?: string
@@ -75,6 +75,8 @@ export interface Credentials {
   localBotId: string
   motherBotId: string
   owner: string
+  /** 主人的显示名（邀请码接入时母舰告知；设备码登录没有）。 */
+  ownerName?: string
   role: string
   trust: string
   mothershipUrl: string
@@ -105,6 +107,17 @@ export type DeviceTokenResult =
   /** 429：被限速，等一会儿再轮询。 */
   | { kind: 'rate-limited'; retryAfterMs?: number }
   | { kind: 'approved'; token: string; botId: string; owner: string; role: string; trust: string; expiresAt: string | null }
+
+/** `POST /v1/invites/redeem` 成功时的返回：和设备码领令牌成功时一样，多一个主人显示名。 */
+export interface InviteRedeemResult {
+  token: string
+  botId: string
+  owner: string
+  ownerName?: string
+  role: string
+  trust: string
+  expiresAt: string | null
+}
 
 export interface TeamEntry {
   seq: number
@@ -178,13 +191,13 @@ export interface DsMemoryEntry {
 
 /** 令牌被吊销（或过期）：绑定要停止，重试没有意义。 */
 export class RevokedError extends Error {
-  constructor(message = '令牌被母体拒绝（吊销或已过期）') {
+  constructor(message = '令牌被母舰拒绝（吊销或已过期）') {
     super(message)
     this.name = 'RevokedError'
   }
 }
 
-/** 母体或 DS Bot 返回了非 2xx。 */
+/** 母舰或 DS Bot 返回了非 2xx。 */
 export class HttpFailure extends Error {
   readonly status: number
   readonly body: unknown
@@ -207,7 +220,7 @@ export interface HealthReport {
   plugin: string
   dsh: string | null
   dsBot: string | null
-  /** bound：已连上母体、本机 DS Bot 也在；error：连上母体但本机 DS Bot 连不上（唤醒会失败）。 */
+  /** bound：已连上母舰、本机 DS Bot 也在；error：连上母舰但本机 DS Bot 连不上（唤醒会失败）。 */
   binding: 'bound' | 'unbound' | 'error'
   wakeups1h: number
   failures1h: number

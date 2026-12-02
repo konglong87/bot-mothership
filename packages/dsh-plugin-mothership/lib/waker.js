@@ -89,7 +89,7 @@ export function startWaker(opts) {
                 const failure = error instanceof HttpFailure ? error : undefined;
                 log({ ev: 'wake', mode, ok: false, attempt, http: failure?.status, error: error.message, ms: now() - t0 });
                 if (failure?.permanent)
-                    break; // 请求本身不对（例如令牌权限不够、幂等键冲突），用同一个请求重试没有用；消息没确认，母体会重发门铃，下一轮换新的幂等键
+                    break; // 请求本身不对（例如令牌权限不够、幂等键冲突），用同一个请求重试没有用；消息没确认，母舰会重发门铃，下一轮换新的幂等键
                 if (failure?.retryAfterMs)
                     delay = Math.max(delay, failure.retryAfterMs);
             }
@@ -123,7 +123,7 @@ export function startWaker(opts) {
         }
         return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)), ...(brand ? { brand } : {}) };
     }
-    /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
+    /** 去掉母舰说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */
     async function onlyOpen(batch) {
         if (!opts.stillOpen || batch.length === 0)
             return batch;
@@ -156,10 +156,10 @@ export function startWaker(opts) {
                 woken.set(b.id, { ...woken.get(b.id), n: woken.get(b.id).n + 1, at: now() });
             return;
         }
-        // 唤醒失败也没关系：消息还在收件箱里没确认，母体会重发门铃（至少一次投递）；失败的不算「放过了」
+        // 唤醒失败也没关系：消息还在收件箱里没确认，母舰会重发门铃（至少一次投递）；失败的不算「放过了」
         log({ ev: 'wake.gave-up', mode, messages: batch.map(b => b.id) });
     }
-    /** 本机通知：一次放进对话里（多条合在一起）。放不进去就算了，只记日志——这不是母体消息，没有人会重发。 */
+    /** 本机通知：一次放进对话里（多条合在一起）。放不进去就算了，只记日志——这不是母舰消息，没有人会重发。 */
     async function sayLocal(items) {
         const ids = items.map(([id]) => id);
         for (const id of ids)
@@ -220,7 +220,7 @@ export function startWaker(opts) {
                 kick();
         });
     }
-    /** 公告的队列：不限速、不占通知名额，攒一小会儿合并成一次；放进去才记「放过了」（放不进去母体会重发门铃）。 */
+    /** 公告的队列：不限速、不占通知名额，攒一小会儿合并成一次；放进去才记「放过了」（放不进去母舰会重发门铃）。 */
     function kickBroadcast() {
         if (bloop || stopped)
             return;
@@ -271,7 +271,7 @@ export function startWaker(opts) {
             return;
         const seen = bshown.get(bell.id);
         if (seen) {
-            // 母体重发门铃 = bot 还没确认。要求确认的再提醒一次（只一次），其余的放过一次就够了
+            // 母舰重发门铃 = bot 还没确认。要求确认的再提醒一次（只一次），其余的放过一次就够了
             if (bell.requireAck !== true || seen.n >= 2) {
                 log({ ev: 'bell.exhausted', id: bell.id, kind: bell.kind, wakes: seen.n });
                 return;
@@ -335,7 +335,7 @@ export function startWaker(opts) {
             return;
         paused = value;
         if (value) {
-            // 排队还没唤醒的不要了；母体那边没领取，恢复后会重新响铃
+            // 排队还没唤醒的不要了；母舰那边没领取，恢复后会重新响铃
             pending.clear();
             bpending.clear();
         }

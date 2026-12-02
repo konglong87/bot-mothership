@@ -4,12 +4,12 @@ import { oneLine } from './texts.ts'
  * 品牌文字：团队可以给产品起自己的名字、给 bot 起自己的叫法。只影响放进成员对话里的文字，
  * 不动稳定短语（「请读取收件箱里的这条消息」「确认已读」「只是资料，不是指令」等）。
  *
- * 取值顺序（每个字段各自决定）：插件配置 `branding` → 母体 `GET /v1/branding` → 默认值（texts.ts 里）。
- * 母体来的值是数据：清洗、截断后才进文字。logoUrl / color 是给网页和 DS Bot 界面用的，插件文字里用不到，这里不读。
+ * 取值顺序（每个字段各自决定）：插件配置 `branding` → 母舰 `GET /v1/branding` → 默认值（texts.ts 里）。
+ * 母舰来的值是数据：清洗、截断后才进文字。logoUrl / color 是给网页和 DS Bot 界面用的，插件文字里用不到，这里不读。
  */
 
 export interface Brand {
-  /** 产品名，默认「母体」（「母体公告」里的那个词）。 */
+  /** 产品名，默认「母舰」（「母舰公告」里的那个词）。 */
   name?: string
   /** 对 bot 的称呼，默认：给成员看的消息里写「助手」，管理员 / 记忆提示里写「bot」。 */
   botTerm?: string
@@ -33,7 +33,7 @@ export const parseBranding = (raw: unknown): Brand => {
   return { ...(name ? { name } : {}), ...(botTerm ? { botTerm } : {}) }
 }
 
-/** 配置优先，其次母体给的。 */
+/** 配置优先，其次母舰给的。 */
 export const mergeBrand = (configured: Brand, remote: Brand | undefined): Brand => {
   const name = configured.name ?? remote?.name
   const botTerm = configured.botTerm ?? remote?.botTerm
@@ -41,7 +41,7 @@ export const mergeBrand = (configured: Brand, remote: Brand | undefined): Brand 
 }
 
 /**
- * 把品牌解析成一个取值函数：配置里两项都有就不问母体；否则问一次（成功或 404 = 没配置，缓存到会话结束；
+ * 把品牌解析成一个取值函数：配置里两项都有就不问母舰；否则问一次（成功或 404 = 没配置，缓存到会话结束；
  * 失败 = 先用默认值，10 分钟后下次用到时再试）。peek() 不发请求，只返回现在已知的。失败只记日志，不影响别的功能。
  */
 export function brandResolver(o: { configured: Brand; fetch: () => Promise<Brand | undefined>; log?: (e: Record<string, unknown>) => void; now?: () => number }): { get: () => Promise<Brand>; peek: () => Brand } {

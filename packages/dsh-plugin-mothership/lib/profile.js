@@ -8,9 +8,9 @@ import { join } from 'node:path';
  *   名字、角色说明 → 本机 API 的 GET /v1/bots 里有（name、role）；DSH 停着时读 state.json。
  *   头像 → 本机 API **不返回**头像（bot 摘要里没有）。state.json 里 bots[id].avatar 是 `{ shape: 'whale' }`（内置形象，没有图片）
  *          或 `{ image: 'data:image/png;base64,…' }`（成员上传的图，PNG / JPEG / WebP / GIF，DS Bot 自己限 160 KB）。
- *          所以只有「上传过图」的才有头像可带；内置形象没有图，不带。母体收 ≤64 KB 的 data URL，更大的这里没有缩图工具，不带，说明原因。
+ *          所以只有「上传过图」的才有头像可带；内置形象没有图，不带。母舰收 ≤64 KB 的 data URL，更大的这里没有缩图工具，不带，说明原因。
  */
-/** 母体收的头像上限（data URL 字符数）。 */
+/** 母舰收的头像上限（data URL 字符数）。 */
 export const MAX_AVATAR = 64 * 1024;
 const IMAGE_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 const oneLine200 = (v) => v.replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -55,7 +55,7 @@ export async function currentProfile(o) {
         return file;
     }
 }
-/** login 要带给母体的资料：`--name` / `--description` 覆盖 DS Bot 里的；头像取 DS Bot 的（取不到就不带）。 */
+/** login 要带给母舰的资料：`--name` / `--description` 覆盖 DS Bot 里的；头像取 DS Bot 的（取不到就不带）。 */
 export function loginProfile(o) {
     const description = oneLine200(o.description ?? o.local?.description ?? '');
     return {

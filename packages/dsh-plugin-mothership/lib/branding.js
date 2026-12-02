@@ -16,14 +16,14 @@ export const parseBranding = (raw) => {
     const botTerm = brandWord(r.botTerm);
     return { ...(name ? { name } : {}), ...(botTerm ? { botTerm } : {}) };
 };
-/** 配置优先，其次母体给的。 */
+/** 配置优先，其次母舰给的。 */
 export const mergeBrand = (configured, remote) => {
     const name = configured.name ?? remote?.name;
     const botTerm = configured.botTerm ?? remote?.botTerm;
     return { ...(name ? { name } : {}), ...(botTerm ? { botTerm } : {}) };
 };
 /**
- * 把品牌解析成一个取值函数：配置里两项都有就不问母体；否则问一次（成功或 404 = 没配置，缓存到会话结束；
+ * 把品牌解析成一个取值函数：配置里两项都有就不问母舰；否则问一次（成功或 404 = 没配置，缓存到会话结束；
  * 失败 = 先用默认值，10 分钟后下次用到时再试）。peek() 不发请求，只返回现在已知的。失败只记日志，不影响别的功能。
  */
 export function brandResolver(o) {

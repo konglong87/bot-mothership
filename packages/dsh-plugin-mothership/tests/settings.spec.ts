@@ -73,7 +73,7 @@ describe('settings 命令', () => {
     expect(env.ms.requests.filter(x => x.path === '/v1/me/settings').map(x => x.method)).toEqual(['GET'])
   })
 
-  it('set accept=dnd dndUntil=…：只发要改的项，母体里生效，打印改完后的全部设置', async () => {
+  it('set accept=dnd dndUntil=…：只发要改的项，母舰里生效，打印改完后的全部设置', async () => {
     env = await makeEnv()
     const r = await cli(env, ['settings', 'set', '--bot', BOT.local, 'accept=dnd', 'dndUntil=18:00'])
     expect(r.code).toBe(0)
@@ -94,7 +94,7 @@ describe('settings 命令', () => {
     expect(r.out).toContain('勿扰没有结束时间')
   })
 
-  it('写错的值：不发请求，说明可选值；母体拒绝（400）：显示原因', async () => {
+  it('写错的值：不发请求，说明可选值；母舰拒绝（400）：显示原因', async () => {
     env = await makeEnv()
     const bad = await cli(env, ['settings', 'set', 'accept=maybe'])
     expect(bad.code).toBe(2)

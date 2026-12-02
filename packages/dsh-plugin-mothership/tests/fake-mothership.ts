@@ -4,8 +4,8 @@ import type { AddressInfo } from 'node:net'
 import type { Doorbell, JournalRow, MemoryBell, TeamEntry, TeamProposal, TeamProposalResult } from '../src/types.ts'
 
 /**
- * 假母体：按方案 15.3 的接口约定实现（设备码登录、令牌续期、门铃 + 租约、个人记忆 journal、团队记忆和提议）。
- * 只给测试用，行为尽量贴近真母体 ae4116f 已有的部分（租约是「拒绝」不是「顶掉」、401 一律不说原因、同一个提议幂等键只收一次）。
+ * 假母舰：按方案 15.3 的接口约定实现（设备码登录、令牌续期、门铃 + 租约、个人记忆 journal、团队记忆和提议）。
+ * 只给测试用，行为尽量贴近真母舰 ae4116f 已有的部分（租约是「拒绝」不是「顶掉」、401 一律不说原因、同一个提议幂等键只收一次）。
  */
 
 interface TokenInfo {
@@ -41,7 +41,7 @@ export interface FakeMothership {
   /** 收到的 PATCH /v1/me/profile 和 POST /v1/me/role-request。 */
   profilePatches: (botId: string) => Array<Record<string, unknown>>
   roleRequests: (botId: string) => Array<Record<string, unknown>>
-  /** 收发设置（GET / PATCH /v1/me/settings）：默认值和真母体一样。 */
+  /** 收发设置（GET / PATCH /v1/me/settings）：默认值和真母舰一样。 */
   settings: (botId: string) => Record<string, unknown>
   revokeBot: (botId: string) => void
   /** 敲门铃。 */
@@ -51,9 +51,13 @@ export interface FakeMothership {
   emit: (botId: string, event: string, data: unknown) => boolean
   /** 消息的投递状态（GET /v1/inbox/status 用）：没设过的 id 不出现在返回里（插件当作「还要提醒」）；status 为 pending（或领取超时）才算 open。 */
   setMessageStatus: (id: string, status: 'pending' | 'claimed' | 'acked' | 'dead' | 'expired' | 'withdrawn', open?: boolean) => void
-  /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母体太旧 404 / 出错 500）；不传 = 恢复。 */
+  /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母舰太旧 404 / 出错 500）；不传 = 恢复。 */
   failInboxStatus: (status?: number) => void
-  /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母体没有这个接口）。brandingRequests = 收到几次请求。 */
+  /** 邀请码（POST /v1/invites/redeem）：addInvite 加一个能用的；之后兑换 404 无效 / 410 已用；failInvite 让某个 code 返回指定状态。redeemed = 收到的兑换请求。 */
+  addInvite: (code: string, info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }) => void
+  failInvite: (code: string, status: number) => void
+  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string }>
+  /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母舰没有这个接口）。brandingRequests = 收到几次请求。 */
   setBranding: (value?: Record<string, unknown> | number) => void
   brandingRequests: () => number
   /** 名录（GET /v1/directory 返回的 bots）：测试里直接改。 */
@@ -64,16 +68,16 @@ export interface FakeMothership {
   pushConnections: (botId: string) => number
   leaseHolder: (botId: string) => string | undefined
   setLeaseHolder: (botId: string, instance: string | undefined) => void
-  /** 个人记忆：母体存的行。 */
+  /** 个人记忆：母舰存的行。 */
   journal: (botId: string) => Array<JournalRow & { seq: number }>
-  /** 预置母体里已有的个人记忆行（restore 测试用）。 */
+  /** 预置母舰里已有的个人记忆行（restore 测试用）。 */
   seedJournal: (botId: string, rows: JournalRow[]) => void
   /** 团队记忆。 */
   team: { entries: TeamEntry[]; proposals: Array<{ id: string; proposal: TeamProposal; status: string; by: string; key: string | null; reason?: string | null }> }
   /** 每个 bot 每天最多提议几条；超了回 429（带 retry-after）。 */
   setProposalLimit: (n: number | undefined) => void
   addTeamEntry: (e: Omit<TeamEntry, 'seq'>) => TeamEntry
-  /** 批准待批准的提议；opts.text = 审批人改过正文（母体下发的和本机的不一样）。 */
+  /** 批准待批准的提议；opts.text = 审批人改过正文（母舰下发的和本机的不一样）。 */
   approveProposal: (id: string, opts?: { text?: string }) => void
   /** 拒绝待批准的提议（审批人在命令行拒绝）：不下发任何条目，只是提议的状态变成 rejected。 */
   rejectProposal: (id: string, reason?: string) => void
@@ -107,6 +111,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   let seq = 0
   let counter = 0
   const messageStatuses = new Map<string, { status: string; open: boolean }>()
+  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }; used: boolean; fail?: number }>()
+  const redeemed: FakeMothership['redeemed'] = []
   let inboxStatusFailure: number | undefined
   let brandingValue: Record<string, unknown> | number | undefined
   let brandingRequests = 0
@@ -169,10 +175,23 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         }
 
         // ---- 设备码（无令牌）----
+        if (path === '/v1/invites/redeem' && req.method === 'POST') {
+          const b = body as { code?: string; name?: string; description?: string; avatar?: string }
+          const inv = typeof b.code === 'string' ? invites.get(b.code) : undefined
+          if (!inv) return json(res, 404, { error: 'not_found' })
+          if (inv.fail) return json(res, inv.fail, { error: 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})
+          if (inv.used) return json(res, 410, { error: 'gone' })
+          inv.used = true
+          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}) })
+          const token = issue(inv.info.botId, { owner: inv.info.owner ?? 'alice', ttlMs: inv.info.ttlMs === undefined ? 30 * 86_400_000 : inv.info.ttlMs, role: inv.info.role ?? 'dev', trust: inv.info.trust ?? 'local' })
+          const t = tokens.get(token)!
+          return json(res, 200, { token, botId: inv.info.botId, owner: t.owner, ownerName: inv.info.ownerName ?? '孔', role: t.role, trust: t.trust, expiresAt: t.expiresAt })
+        }
+
         if (path === '/v1/device/start' && req.method === 'POST') {
           const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
           if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
-          if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母体一样
+          if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母舰一样
           const deviceCode = `dc_${++counter}`
           const userCode = `ABCD-${String(1000 + counter)}`
           devices.set(deviceCode, { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}), ...(b.profile ? { profile: b.profile } : {}) })
@@ -381,6 +400,12 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     failInboxStatus: status => {
       inboxStatusFailure = status
     },
+    addInvite: (code, info) => void invites.set(code, { info, used: false }),
+    failInvite: (code, status) => {
+      const inv = invites.get(code)
+      if (inv) inv.fail = status
+    },
+    redeemed,
     setBranding: value => {
       brandingValue = value
     },

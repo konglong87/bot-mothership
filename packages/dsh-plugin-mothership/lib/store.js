@@ -5,7 +5,7 @@ import { join } from 'node:path';
 /**
  * 插件自己的状态目录（默认 <DSH_HOME>/mothership，权限 0700，文件 0600）：
  *   bindings/<bot>.json   登录凭据（令牌的主存放处；DS Bot Secrets 里放一份给 bot 的 MCP 能力用，见 secrets.ts）
- *   state/<bot>.json      同步游标、团队记忆的「母体 key ↔ 本机条目」对照、自己起的任务编号
+ *   state/<bot>.json      同步游标、团队记忆的「母舰 key ↔ 本机条目」对照、自己起的任务编号
  *   state/<bot>.echo      防回环登记簿（追加写，+ 登记 / - 消耗）
  * 所有写入都是「临时文件 + rename」，崩溃时不会留下半个文件。
  */
@@ -75,7 +75,7 @@ export class PluginStore {
         const path = this.bindingPath(localBotId);
         if (!existsSync(path))
             return false;
-        unlinkSync(path); // 令牌在母体那边仍然有效，要作废得让管理员吊销；这里只删本机这份
+        unlinkSync(path); // 令牌在母舰那边仍然有效，要作废得让管理员吊销；这里只删本机这份
         return true;
     }
     /** 状态目录里所有已登录的绑定（status / setup 用）。 */
@@ -109,7 +109,7 @@ export class PluginStore {
             return;
         this.saveCredentials({ ...c, revokedAt: this.now().toISOString(), revokedReason: reason });
     }
-    /** 拿一个能用的实例编号：记录里的进程已经死了（或就是自己）才复用，否则新生成一个（母体的租约会挡住重复的实例）。 */
+    /** 拿一个能用的实例编号：记录里的进程已经死了（或就是自己）才复用，否则新生成一个（母舰的租约会挡住重复的实例）。 */
     claimInstance(localBotId) {
         const c = this.loadCredentials(localBotId);
         if (!c)
@@ -119,6 +119,41 @@ export class PluginStore {
         if (instance !== c.instance || c.instancePid !== process.pid)
             this.saveCredentials({ ...c, instance, instancePid: process.pid });
         return instance;
+    }
+    // ---- 「接入母舰」页面写的接入结果 ----
+    connectionPath = () => join(this.dir, 'connection.json');
+    pendingPath = () => join(this.dir, 'pending-capability.json');
+    loadConnection() {
+        try {
+            const c = readJson(this.connectionPath());
+            return c && typeof c.mothershipUrl === 'string' && typeof c.localBotId === 'string' && typeof c.motherBotId === 'string' && typeof c.capability === 'string' && typeof c.tokenSecret === 'string' ? c : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    saveConnection(c) {
+        writeAtomic(this.connectionPath(), `${JSON.stringify(c, null, 2)}\n`);
+    }
+    loadPending() {
+        try {
+            const p = readJson(this.pendingPath());
+            return p && typeof p.botId === 'string' && typeof p.name === 'string' && typeof p.url === 'string' && typeof p.secretName === 'string' ? p : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    savePending(p) {
+        writeAtomic(this.pendingPath(), `${JSON.stringify(p, null, 2)}\n`);
+    }
+    clearPending() {
+        try {
+            unlinkSync(this.pendingPath());
+        }
+        catch {
+            /* 本来就没有 */
+        }
     }
     // ---- 同步状态 ----
     loadState(localBotId) {
@@ -141,7 +176,7 @@ export class PluginStore {
     }
     // ---- 名录资料快照 ----
     /**
-     * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母体那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
+     * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母舰那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
      * 单独一个文件：同步状态文件被好几个周期任务「读—改—写」，放在里面会被别的任务用旧内容盖掉。
      */
     loadProfile(localBotId) {

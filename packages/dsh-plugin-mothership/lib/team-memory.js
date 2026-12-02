@@ -5,7 +5,7 @@ const sameTopic = (a, b) => (a ?? null) === (b ?? null);
 const PROPOSALS_KEEP = 200;
 export class TeamMemorySync {
     chain = Promise.resolve();
-    /** 母体回 429（每天提议超限）后到这个时刻之前不再提议（拉取不受影响）。 */
+    /** 母舰回 429（每天提议超限）后到这个时刻之前不再提议（拉取不受影响）。 */
     proposeBlockedUntil = 0;
     log;
     d;
@@ -54,7 +54,7 @@ export class TeamMemorySync {
             await this.doCheck();
         });
     }
-    // ---------------------------------------------------------------- 母体 → 本机
+    // ---------------------------------------------------------------- 母舰 → 本机
     async doPull() {
         const { store, stateKey, mothership, ds } = this.d;
         const state = store.loadState(stateKey);
@@ -110,7 +110,7 @@ export class TeamMemorySync {
             throw error;
         }
     }
-    /** 应用母体的一条记录。返回有没有真的写本机。 */
+    /** 应用母舰的一条记录。返回有没有真的写本机。 */
     async apply(state, local, e) {
         const { ds } = this.d;
         const text = e.text ?? '';
@@ -129,7 +129,7 @@ export class TeamMemorySync {
                 return false;
             const known = state.teamMap[e.key];
             if (e.op === 'add' && known?.text === text)
-                return false; // 已经对照过（提议响应里的 key 立刻对上了，或者母体重复下发）
+                return false; // 已经对照过（提议响应里的 key 立刻对上了，或者母舰重复下发）
             if (rec && rec.text !== undefined) {
                 const mine = this.findLocal(local, rec.text, rec.topic); // 本机提议的版本（提议之后可能又被改过，所以按提议时的正文找）
                 if (mine) {
@@ -184,7 +184,7 @@ export class TeamMemorySync {
                 const rec = state.teamProposals[id];
                 const got = byId.get(id);
                 if (!got) {
-                    delete state.teamProposals[id]; // 母体不认识这条提议（库被重置之类）：不用再查
+                    delete state.teamProposals[id]; // 母舰不认识这条提议（库被重置之类）：不用再查
                     this.log({ ev: 'memory.team.proposal-unknown', proposalId: id });
                 }
                 else if (got.status === 'applied') {
@@ -212,7 +212,7 @@ export class TeamMemorySync {
     async undoRejected(state, rec) {
         const { ds } = this.d;
         const local = await ds.teamMemory();
-        const old = rec.key ? state.teamMap[rec.key] : undefined; // 母体那边现在认的旧版本（add 没有）
+        const old = rec.key ? state.teamMap[rec.key] : undefined; // 母舰那边现在认的旧版本（add 没有）
         if (rec.op === 'add') {
             const mine = rec.text !== undefined ? this.findLocal(local, rec.text, rec.topic) : undefined;
             if (!mine)
@@ -229,14 +229,14 @@ export class TeamMemorySync {
             state.teamMap[rec.key] = { topic: old.topic, text: old.text, ...(fresh ? { localId: fresh.id } : {}) };
             return 'restored';
         }
-        // remove：bot 在本机删了一条共享的，母体不同意 → 把旧条目加回来
+        // remove：bot 在本机删了一条共享的，母舰不同意 → 把旧条目加回来
         if (!old || this.findLocal(local, old.text, old.topic))
             return 'unchanged';
         const created = await this.writeLocal('add', old.text, () => ds.teamMemoryAdd(old.text, old.topic));
         state.teamMap[rec.key] = { topic: old.topic, text: old.text, ...(created ? { localId: created.id } : {}) };
         return 'restored';
     }
-    // ---------------------------------------------------------------- 本机 → 母体
+    // ---------------------------------------------------------------- 本机 → 母舰
     keyByText(state, text) {
         return Object.entries(state.teamMap).find(([, m]) => m.text === text)?.[0];
     }
@@ -259,7 +259,7 @@ export class TeamMemorySync {
         }
         if (row.op === 'remove') {
             const key = this.keyByText(state, before);
-            return key ? { ...base, op: 'remove', key } : undefined; // 母体从没有过这条：不用提议
+            return key ? { ...base, op: 'remove', key } : undefined; // 母舰从没有过这条：不用提议
         }
         return undefined; // move、archive 等：不提议
     }
@@ -317,7 +317,7 @@ export class TeamMemorySync {
                     proposed += 1;
                     this.log({ ev: 'memory.team.proposal', row: row.id, op: proposal.op, status: r.status, ...(r.key ? { key: r.key } : {}), ...(r.duplicate ? { duplicate: true } : {}), ...(r.reason ? { reason: r.reason } : {}) });
                     this.recordProposal(state, proposal, r, row.id);
-                    // bot 写的被规则当场拒绝（超长、像密钥…）：本机那条留着会和母体不一致，和被人拒绝一样撤掉并通知
+                    // bot 写的被规则当场拒绝（超长、像密钥…）：本机那条留着会和母舰不一致，和被人拒绝一样撤掉并通知
                     if (r.status === 'rejected' && proposal.source.kind === 'bot') {
                         const rec = { op: proposal.op, ...(proposal.text !== undefined ? { text: proposal.text } : {}), topic: proposal.topic ?? null, key: proposal.key ?? null, at: new Date().toISOString() };
                         const outcome = await this.undoRejected(state, rec);
@@ -342,7 +342,7 @@ export class TeamMemorySync {
                         state.rejected = state.rejected.slice(-20);
                         continue;
                     }
-                    throw error; // 网络或 5xx：游标不动，下次从这个块重来（同一个 Idempotency-Key，母体不会重复收）
+                    throw error; // 网络或 5xx：游标不动，下次从这个块重来（同一个 Idempotency-Key，母舰不会重复收）
                 }
             }
             state.teamCursor = chunk.next;

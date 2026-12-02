@@ -1,7 +1,7 @@
 import type { MemberSettings } from './types.ts'
 
 /**
- * 成员自己设的「谁能看到我的 bot、谁能给它发消息」（母体 GET / PATCH /v1/me/settings，管理员可以覆盖）。
+ * 成员自己设的「谁能看到我的 bot、谁能给它发消息」（母舰 GET / PATCH /v1/me/settings，管理员可以覆盖）。
  * 每一项的含义、别人会看到什么，README 里有同样的表；这里是命令行用的文字和校验。
  */
 
@@ -67,7 +67,7 @@ export function parseUntil(text: string, now: Date): string | null {
   return new Date(ms).toISOString()
 }
 
-/** `accept=dnd dndUntil=18:00 allowlist=a,b` → 发给母体的 PATCH 内容。写错的项直接报错，不发请求。 */
+/** `accept=dnd dndUntil=18:00 allowlist=a,b` → 发给母舰的 PATCH 内容。写错的项直接报错，不发请求。 */
 export function parseAssignments(items: readonly string[], now: Date): Record<string, unknown> {
   if (items.length === 0) throw new SettingsInputError(`没有要改的项。例：settings set accept=dnd dndUntil=18:00\n可以改的项：${keys.join('、')}`)
   const patch: Record<string, unknown> = {}
@@ -102,7 +102,7 @@ export function describeSettings(s: MemberSettings, now: Date = new Date()): str
     const over = key === 'accept' && value === 'dnd' && s.dndUntil && Date.parse(s.dndUntil) <= now.getTime() ? '（已过期，等于没有勿扰）' : ''
     lines.push(`${key} = ${value}${until}${over}`)
     lines.push(`    ${MEANING[key]!.what}`)
-    lines.push(`    现在：${(OPTIONS[key as EnumKey] as Record<string, string>)[value] ?? value}。对方会看到：${MEANING[key]!.others[value] ?? '（母体没有给出这个值的说明）'}`)
+    lines.push(`    现在：${(OPTIONS[key as EnumKey] as Record<string, string>)[value] ?? value}。对方会看到：${MEANING[key]!.others[value] ?? '（母舰没有给出这个值的说明）'}`)
   }
   lines.push(`allowlist = ${s.allowlist?.length ? s.allowlist.join('、') : '（空）'}`)
   lines.push('    白名单：接收消息设成 allowlist 时，只有这些 bot 的消息会送到你的 bot')

@@ -36,7 +36,7 @@ describe('推送长连接 + 租约', () => {
     expect(JSON.stringify(env.logs)).not.toContain(env.creds.token)
   })
 
-  it('断线（母体重启、网络抖动）：指数退避重连，同一个实例编号重新拿租约，之后的消息照常唤醒', async () => {
+  it('断线（母舰重启、网络抖动）：指数退避重连，同一个实例编号重新拿租约，之后的消息照常唤醒', async () => {
     env = await makeEnv()
     env.start()
     await waitFor(() => phase(env!) === 'online', '上线')
@@ -48,7 +48,7 @@ describe('推送长连接 + 租约', () => {
     expect(env.logs.some(l => l.ev === 'disconnected' || l.ev === 'connect.error')).toBe(true)
   })
 
-  it('母体一直连不上：退避重试，不崩；恢复后接上', async () => {
+  it('母舰一直连不上：退避重试，不崩；恢复后接上', async () => {
     env = await makeEnv()
     env.ms.failNext('/v1/push', 503, 3)
     env.start()
@@ -84,7 +84,7 @@ describe('推送长连接 + 租约', () => {
 })
 
 describe('吊销后停止', () => {
-  it('母体吊销令牌：停止这个绑定、记下原因、不再重连；重启插件也不再连；重新 login 后恢复', async () => {
+  it('母舰吊销令牌：停止这个绑定、记下原因、不再重连；重启插件也不再连；重新 login 后恢复', async () => {
     env = await makeEnv()
     env.start()
     await waitFor(() => phase(env!) === 'online', '上线')
@@ -189,7 +189,7 @@ describe('登录状态', () => {
     await waitFor(() => phase(env!) === 'online', '登录后上线')
   })
 
-  it('凭据是为另一个母体登录的：不连，说明原因', async () => {
+  it('凭据是为另一个母舰登录的：不连，说明原因', async () => {
     env = await makeEnv()
     env.store.saveCredentials({ ...env.creds, mothershipUrl: 'http://other.example' })
     env.start()

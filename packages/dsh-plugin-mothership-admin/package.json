@@ -21,7 +21,7 @@
     "admin"
   ],
   "type": "module",
-  "description": "Optional DSH plugin: a sidebar entry that opens the configured bot-mothership admin page (new window, or embedded). 可选的 DSH 插件：在侧栏加一个入口，打开配置好的母体管理后台。",
+  "description": "Optional DSH plugin: a sidebar entry that opens the configured bot-mothership admin page (new window, or embedded). 可选的 DSH 插件：在侧栏加一个入口，打开配置好的母舰管理后台。",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

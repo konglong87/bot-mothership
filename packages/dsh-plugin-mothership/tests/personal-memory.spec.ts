@@ -38,7 +38,7 @@ describe('pushPersonal', () => {
     expect(env.ms.journal(BOT.mother)).toHaveLength(2)
   })
 
-  it('没有租约：母体回 409，抛出去（调用方只在租约在手时才调）', async () => {
+  it('没有租约：母舰回 409，抛出去（调用方只在租约在手时才调）', async () => {
     env = await makeEnv()
     env.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: 'a' })
     await expect(pushPersonal(pushDeps(env))).rejects.toThrow(/409/)
@@ -55,7 +55,7 @@ describe('pushPersonal', () => {
     expect(env.ms.requests.filter(x => x.path === '/v1/sync/journal' && x.method === 'POST')).toHaveLength(3)
   })
 
-  it('母体拒绝的行（例如疑似密钥）出现在结果里，不影响别的行', async () => {
+  it('母舰拒绝的行（例如疑似密钥）出现在结果里，不影响别的行', async () => {
     env = await makeEnv()
     env.ms.setLeaseHolder(BOT.mother, 'inst-test')
     env.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: 'ok' })
@@ -80,7 +80,7 @@ describe('restore：取回并通过 DS Bot 本机 API 回放', () => {
     ])
   })
 
-  it('replace 找不到旧条目（旧版本不在母体里）：按新增处理', async () => {
+  it('replace 找不到旧条目（旧版本不在母舰里）：按新增处理', async () => {
     env = await makeEnv()
     const stats = await replayRows([{ id: 'x', op: 'replace', scope: 'bot:o', file: '规范.md', before: line('不存在的旧版本'), after: line('新版本') }], { ds: env.dsClient, botId: BOT.localId })
     expect(stats.replacedAsAdd).toBe(1)
@@ -93,7 +93,7 @@ describe('restore：取回并通过 DS Bot 本机 API 回放', () => {
     expect(env.ds.memory(BOT.localId)).toEqual([{ topic: null, text: '没有主题的个人记忆' }])
   })
 
-  it('防回环：回放写进 DS Bot 的行，登记过指纹，之后的个人记忆推送不会把它们又推回母体', async () => {
+  it('防回环：回放写进 DS Bot 的行，登记过指纹，之后的个人记忆推送不会把它们又推回母舰', async () => {
     env = await makeEnv()
     env.ms.seedJournal(BOT.mother, history)
     const rows = await fetchAll(env.mothership, env.creds.token)
