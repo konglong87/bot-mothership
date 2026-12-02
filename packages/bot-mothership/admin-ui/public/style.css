@@ -1060,10 +1060,6 @@ table.daily meter {
 h2.bot-cell {
   align-items: center;
 }
-.artifact-summary {
-  margin-top: 0.2rem;
-  max-width: 40ch;
-}
 
 /* 筛选条里的控件：字号统一、垂直对齐（复选框、按钮、下拉一样高） */
 .filter-bar .check {
@@ -1404,5 +1400,126 @@ h2.bot-cell {
 @media (max-width: 760px) {
   .seat-flat .seat-list {
     gap: 12px;
+  }
+}
+
+/* ---------- 品牌：主色调、logo ---------- */
+:root[data-brand] {
+  --primary: var(--brand);
+  --on-primary: var(--brand-on);
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-brand] {
+    --primary: color-mix(in srgb, var(--brand) 62%, #ffffff);
+    --on-primary: #0c1020;
+  }
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+  max-width: 120px;
+  object-fit: contain;
+}
+h1.brand-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ---------- 产物页：卡片 ---------- */
+.artifact-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 14px;
+}
+.artifact-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-width: 0;
+}
+.artifact-card.needs-confirm {
+  border-color: var(--warn);
+}
+.ac-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.35;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.ac-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.ac-author {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.ac-author .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+}
+.ac-summary {
+  margin: 0;
+  font-size: 14px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.ac-summary.open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+.ac-toggle {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+.ac-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ac-meta a {
+  color: var(--primary);
+}
+.ac-foot {
+  margin-top: auto;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .artifact-cards {
+    grid-template-columns: 1fr;
   }
 }

@@ -62,9 +62,11 @@ export function authorLabel(by) {
   return m ? `${m[1] === 'person' ? '人' : 'bot'} ${m[2]}` : String(by ?? '—')
 }
 
-export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '计划', mr: '合并请求', review: '评审', merge: '合并' })
+export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '方案', doc: '资料', mr: '合并请求', review: '评审', merge: '合并' })
 export const artifactStatusLabel = table({ draft: '草稿', confirmed: '已确认', superseded: '已取代' })
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge']
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 'review', 'merge']
+/** 要人确认才算数的类型（接口的 needsConfirm 是同一件事；老接口没有这个字段时用它兜底）。 */
+export const NEEDS_CONFIRM_TYPES = ['requirement', 'design', 'plan']
 export const ARTIFACT_STATUSES = ['draft', 'confirmed', 'superseded']
 export const endReasonLabel = table({
   closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母体重启', 'mothership-stop': '母体停止', superseded: '被新连接取代'

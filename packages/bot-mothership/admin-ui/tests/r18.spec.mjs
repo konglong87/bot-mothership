@@ -219,6 +219,7 @@ describe('名录和 bot 详情：头像、角色名、强制下线、收发设�
 })
 
 describe('产物页：链接和摘要', () => {
+  const rows = () => $$('article.artifact-card') // 产物页是卡片（不是表格）
   beforeEach(() => env.view('artifacts'))
 
   it('链接产物在列表里显示摘要和链接（新窗口打开、不带 opener）；内联产物没有链接', async () => {
@@ -228,7 +229,8 @@ describe('产物页：链接和摘要', () => {
     expect(a.getAttribute('href')).toBe('https://docs.example.com/design/report-v2')
     expect(a.getAttribute('rel')).toContain('noopener')
     expect(a.getAttribute('rel')).toContain('noreferrer')
-    expect(a.textContent).toBe('报告页改版设计稿（在线文档）')
+    expect(a.textContent).toBe('原文链接') // 标题在卡片上方，这里是「原文链接」
+    expect($('.ac-title', link).textContent).toBe('报告页改版设计稿（在线文档）')
     const inline = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
     expect($('a[target="_blank"]', inline)).toBeNull()
   })
@@ -254,6 +256,7 @@ describe('产物页：链接和摘要', () => {
 })
 
 describe('产物页：快照', () => {
+  const rows = () => $$('article.artifact-card')
   beforeEach(() => env.view('artifacts'))
 
   it('列表标出「有快照 · 大小」和「只有链接」；内联产物没有标记', async () => {
