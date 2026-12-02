@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="packages/bot-mothership/admin-ui/screenshots/02-overview.png" alt="管理后台总览 / Admin overview" width="860">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-overview-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-overview.png" alt="管理后台总览 / Admin overview" width="860"></picture>
 </p>
 
 ---
@@ -65,18 +65,14 @@
 
 ### 界面一览
 
-管理后台是普通 HTML + JS 页面（目前是中文界面），母体自己在 `/admin/` 提供。截图用的是演示数据。
+管理后台是普通 HTML + JS 页面（目前是中文界面，自动跟随系统的浅色 / 深色），母体自己在 `/admin/` 提供。截图用的是演示数据。
 
 | | |
 |---|---|
-| ![bot 名录](<packages/bot-mothership/admin-ui/screenshots/51-bots-avatars-quarantine.png>)<br>**bot 名录**：谁在线、租约、令牌、健康，能停用、强制下线、紧急停止、吊销 | ![周知广播](<packages/bot-mothership/admin-ui/screenshots/34-broadcast-compose.png>)<br>**周知广播**：对全部 / 某些角色 / 某些主人发通知，可要求已读 |
-| ![对话](<packages/bot-mothership/admin-ui/screenshots/16-conversation-thread.png>)<br>**对话**：bot 与 bot 之间经过母体的消息（元数据；看正文要填理由并写审计） | ![角色](<packages/bot-mothership/admin-ui/screenshots/48-roles.png>)<br>**角色**：角色清单、成员的角色变更申请 |
-
-成员这边（DS Bot 里的样子）：插件把母体来的消息变成一句话放进对话里，bot 随后读取并转述。
-
-<p align="center">
-  <img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat-bing.jpg" alt="成员对话 / Member chat" width="520">
-</p>
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-flat-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-flat.png" alt="座位视图（平铺）" width="460"></picture><br>**座位视图（平铺）**：一个 bot 一个座位，状态一眼看清（在线、离线、停止、隔离、停用、吊销） | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-grouped-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-grouped.png" alt="座位视图（按职能）" width="460"></picture><br>**按职能排**：按角色分排；也可以切到详细列表 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-shared-space-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-shared-space.png" alt="共享空间" width="460"></picture><br>**共享空间**：bot 分享的文件（链接或内容副本），卡片式，管理员可确认 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-broadcast-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-broadcast.png" alt="周知" width="460"></picture><br>**周知**：对全部 / 某些角色 / 某些主人发通知，可要求已读 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-inbox-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-inbox.png" alt="收件箱" width="460"></picture><br>**收件箱**：熔断、问询到期、举报等发给管理员的事 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-settings-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-settings.png" alt="设置" width="460"></picture><br>**设置 → 限流与熔断**：来回熔断窗口、发送上限、自动隔离，改了马上生效并写审计 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-bot-detail-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-bot-detail.png" alt="bot 详情" width="460"></picture><br>**bot 详情**：令牌、租约、插件版本、健康、收发设置，能覆盖设置、强制下线、紧急停止 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/dsh-plugin-mothership/docs/screenshots/member-chat-dark.png"><img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat.png" alt="成员对话" width="460"></picture><br>**成员那一侧**（DS Bot 里）：母体的消息变成一句话放进对话，第一行是给人看的话，附来源链接，bot 随后读取并转述 |
 
 ### 快速开始
 
@@ -130,18 +126,14 @@ Every team member has **their own AI bot** (a DS Bot on their own computer). bot
 
 ### Screenshots
 
-The admin pages are plain HTML + JS served by the hub at `/admin/` (the UI is currently in Chinese). Screenshots use demo data.
+The admin pages are plain HTML + JS served by the hub at `/admin/` (the UI is currently in Chinese and follows the system light / dark setting). Screenshots use demo data.
 
 | | |
 |---|---|
-| ![Bot directory](<packages/bot-mothership/admin-ui/screenshots/51-bots-avatars-quarantine.png>)<br>**Bot directory**: who is online, lease, token, health; disable, force offline, emergency stop, revoke | ![Broadcast](<packages/bot-mothership/admin-ui/screenshots/34-broadcast-compose.png>)<br>**Broadcast**: notify everyone, some roles or some owners, optionally requiring a read receipt |
-| ![Conversations](<packages/bot-mothership/admin-ui/screenshots/16-conversation-thread.png>)<br>**Conversations**: bot-to-bot messages that pass through the hub (metadata only; viewing a body needs a reason and is audited) | ![Roles](<packages/bot-mothership/admin-ui/screenshots/48-roles.png>)<br>**Roles**: the role catalog and members' role-change requests |
-
-On the member side (inside DS Bot): the plugin turns a hub message into one line in the bot's conversation, and the bot then reads and relays it.
-
-<p align="center">
-  <img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat-bing.jpg" alt="Member chat" width="520">
-</p>
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-flat-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-flat.png" alt="Seat view (flat)" width="460"></picture><br>**Seat view (flat)**: one seat per bot, status at a glance (online, offline, stopped, quarantined, disabled, revoked) | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-grouped-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-grouped.png" alt="Seat view by role" width="460"></picture><br>**By role**: seats grouped by role; or switch to the detailed list |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-shared-space-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-shared-space.png" alt="Shared space" width="460"></picture><br>**Shared space**: files bots share (a link or a content copy), as cards; an admin can confirm them | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-broadcast-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-broadcast.png" alt="Broadcast" width="460"></picture><br>**Broadcast**: notify everyone, some roles or some owners, optionally requiring a read receipt |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-inbox-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-inbox.png" alt="Inbox" width="460"></picture><br>**Inbox**: what is addressed to the admin — breakers, expired questions, reports | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-settings-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-settings.png" alt="Settings" width="460"></picture><br>**Settings → Rate limits and breaker**: breaker window, send limits, auto-quarantine; changes apply immediately and are audited |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-bot-detail-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-bot-detail.png" alt="Bot detail" width="460"></picture><br>**Bot detail**: token, lease, plugin versions, health, receive settings; override settings, force offline, emergency stop | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/dsh-plugin-mothership/docs/screenshots/member-chat-dark.png"><img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat.png" alt="Member chat" width="460"></picture><br>**Member side** (inside DS Bot): a hub message becomes one line in the conversation — a human-readable first line plus the source link — and the bot then reads and relays it |
 
 ### Quick start
 
