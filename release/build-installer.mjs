@@ -4,10 +4,10 @@
 //   --mothership-url：把母舰地址预置进成员插件包（写进 tgz 里的 preset.json），「接入母舰」页面默认用它、成员不用填。开源仓库里不写死任何地址，打包时才给。
 // 版本号取两个插件的 package.json（必须一致）。zip 和里面的 .tgz 都放进输出目录，发版时一起附到 GitHub Release。
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import { addFileToTgz, inspectTgz } from './tgz.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PLUGINS = ['dsh-plugin-mothership', 'dsh-plugin-mothership-admin']
@@ -39,20 +39,19 @@ const stage = join(out, `mothership-plugins-${version}`)
 mkdirSync(stage, { recursive: true })
 
 for (const n of PLUGINS) {
-  execFileSync('pnpm', ['pack', '--pack-destination', stage], { cwd: join(ROOT, 'packages', n), stdio: 'inherit' })
+  execFileSync('pnpm', ['pack', '--pack-destination', stage], { cwd: join(ROOT, 'packages', n), stdio: 'inherit', env: { ...process.env, COPYFILE_DISABLE: '1' } })
 }
 if (preset) {
-  // 只给成员插件：把 preset.json 放进 tgz 的 package/ 里（解开、加一个文件、再打回去）
+  // 只给成员插件：把 preset.json 加进 tgz 的 package/ 里。纯 Node 改（release/tgz.mjs），不经系统 tar：
+  // macOS 的 bsdtar 会把 com.apple.provenance 打成 AppleDouble「._*」条目和 xattr pax 头，装出来就有 `._en.json`，DSH 的插件元数据检查会报错。
   const tgzFile = join(stage, readdirSync(stage).find(f => /^dsh-plugin-mothership-\d.*\.tgz$/.test(f)))
-  const tmp = mkdtempSync(join(tmpdir(), 'preset-'))
-  try {
-    execFileSync('tar', ['-xzf', tgzFile, '-C', tmp])
-    writeFileSync(join(tmp, 'package', 'preset.json'), `${JSON.stringify({ mothershipUrl: preset }, null, 2)}\n`)
-    execFileSync('tar', ['-czf', tgzFile, '-C', tmp, 'package'])
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
+  addFileToTgz(tgzFile, 'package/preset.json', `${JSON.stringify({ mothershipUrl: preset }, null, 2)}\n`)
   console.log(`已把母舰地址预置进成员插件包：${preset}`)
+}
+// 每个 .tgz 都检查（公开包也一样）：有 AppleDouble 条目或 xattr 就直接失败
+for (const f of readdirSync(stage).filter(f => f.endsWith('.tgz'))) {
+  const { problems } = inspectTgz(join(stage, f))
+  if (problems.length > 0) throw new Error(`${f} 里有 macOS 附加属性，装出来会有 ._* 文件、DSH 会报插件元数据错误：\n  ${problems.slice(0, 8).join('\n  ')}${problems.length > 8 ? `\n  …共 ${problems.length} 处` : ''}`)
 }
 copyFileSync(join(ROOT, 'release', 'install.sh'), join(stage, 'install.sh'))
 chmodSync(join(stage, 'install.sh'), 0o755)
@@ -64,7 +63,10 @@ if (tgz.length !== PLUGINS.length) throw new Error(`应该有 ${PLUGINS.length} 
 writeFileSync(join(stage, 'SHA256SUMS'), tgz.map(f => `${sha(join(stage, f))}  ${f}`).join('\n') + '\n')
 
 const zip = join(out, `mothership-plugins-${version}.zip`)
-execFileSync('zip', ['-r', '-q', zip, `mothership-plugins-${version}`], { cwd: out })
+// -X：不存文件的附加属性；COPYFILE_DISABLE：macOS 不另外生成 AppleDouble
+execFileSync('zip', ['-r', '-q', '-X', zip, `mothership-plugins-${version}`], { cwd: out, env: { ...process.env, COPYFILE_DISABLE: '1' } })
+const zipList = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).split('\n')
+if (zipList.some(n => n.includes('__MACOSX') || n.split('/').at(-1).startsWith('._'))) throw new Error('zip 里有 macOS 的 AppleDouble 条目（__MACOSX 或 ._*）')
 for (const f of tgz) copyFileSync(join(stage, f), join(out, f)) // 单独的 .tgz 也一起附到 Release
 writeFileSync(join(out, 'SHA256SUMS'), [...tgz.map(f => `${sha(join(stage, f))}  ${f}`), `${sha(zip)}  mothership-plugins-${version}.zip`].join('\n') + '\n')
 rmSync(stage, { recursive: true, force: true })
