@@ -1,4 +1,6 @@
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
+import { join } from 'node:path'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -95,11 +97,11 @@ describe('apply()：路由和待接入状态', () => {
     env = await makeEnv({ login: false })
     host = fakeHost()
     apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false })
-    expect([...host.routes.keys()].sort()).toEqual(['check', 'connect', 'finish', 'status'].map(n => `${ROUTE_PREFIX}/${n}`))
+    expect([...host.routes.keys()].sort()).toEqual(['apply', 'cancel', 'connect', 'disconnect', 'finish', 'info', 'status'].map(n => `${ROUTE_PREFIX}/${n}`))
     const port = await host.listen()
     const r = await send(port, 'GET', `${ROUTE_PREFIX}/status`)
     expect(r.status).toBe(200)
-    expect(JSON.parse(r.text)).toMatchObject({ mode: 'pending', bindings: [], hasApiToken: false })
+    expect(JSON.parse(r.text)).toMatchObject({ mode: 'pending', bindings: [], needsApiToken: true, disconnecting: false })
     expect(r.headers['cache-control']).toBe('no-store')
     expect(env.ms.pushConnections(BOT.mother)).toBe(0)
     for (const d of host.disposers) d()
@@ -113,27 +115,35 @@ describe('apply()：路由和待接入状态', () => {
 })
 
 describe('路由：整条接入流程（假 DSH + 假母舰 + 假 DS Bot）', () => {
-  it('status → check → connect → 运行时自动连上母舰（不用重启）→ status 显示在线', async () => {
+  it('status → connect（不用填 DS Bot 令牌）→ 重开 App（插件启动时补齐）→ 运行时连上母舰、status 显示在线', async () => {
     env = await makeEnv({ login: false, extraBots: [{ id: 'bot-main', name: '主助手', role: '我的主 bot', isMain: true }] })
     env.ms.addInvite('msi_abcdef123456', { botId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三' })
+    // ds-bot 0.4.3 装在 DS Bot 数据目录旁边的 profile 里（插件靠它认版本，才会自动建令牌）
+    mkdirSync(join(env.dsHome, '..', 'profiles', 'desktop', 'node_modules', 'ds-bot'), { recursive: true })
+    writeFileSync(join(env.dsHome, '..', 'profiles', 'desktop', 'node_modules', 'ds-bot', 'package.json'), JSON.stringify({ name: 'ds-bot', version: '0.4.3' }))
     host = fakeHost()
-    apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, memory: { team: false } })
+    const config = { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, memory: { team: false } }
+    apply(host.ctx, config)
     const port = await host.listen()
     const post = (name: string, body: unknown) => send(port, 'POST', `${ROUTE_PREFIX}/${name}`, { headers: JSON_HEADERS, body: JSON.stringify(body) }).then(r => ({ ...r, json: JSON.parse(r.text) }))
+    const status = async () => JSON.parse((await send(port, 'GET', `${ROUTE_PREFIX}/status`)).text)
 
-    const c = await post('check', { apiToken: env.ds.token })
-    expect(c.json.ok).toBe(true)
-    expect(c.json.bots.find((b: { isMain: boolean }) => b.isMain).id).toBe('bot-main')
+    const st0 = await status()
+    expect(st0.bots.find((b: { isMain: boolean }) => b.isMain).id).toBe('bot-main')
 
-    const r = await post('connect', { invite: `${env.ms.url}/join/msi_abcdef123456`, apiToken: env.ds.token, botId: 'bot-main' })
+    const r = await post('connect', { invite: `${env.ms.url}/join/msi_abcdef123456`, botId: 'bot-main' })
     expect(r.status).toBe(200)
     expect(r.json).toMatchObject({ ok: true, status: { mode: 'connected', bindings: [{ motherBotId: 'zhang-san-bot', ownerName: '张三', capability: 'pending-restart' }] } })
-    expect(r.text).not.toContain(env.ds.token)
     expect(r.text).not.toMatch(/mst_fake_/)
+    expect(env.ms.pushConnections('zhang-san-bot')).toBe(0) // 本机 API 令牌还没建：先不连
 
-    // 运行时用新的接入结果自己起来：母舰那边看到推送连接
-    await waitFor(() => env!.ms.pushConnections('zhang-san-bot') === 1, '接入后插件自动连上母舰')
-    await waitFor(async () => (await post('check', {})).json.ok && JSON.parse((await send(port, 'GET', `${ROUTE_PREFIX}/status`)).text).bindings[0].phase === 'online', '状态变成在线')
+    // 重开 App：插件重新启动，DS Bot 还没拿 state.lock —— 补齐能力和本机 API 令牌，运行时连上母舰
+    for (const d of host.disposers) d()
+    host.disposers.length = 0
+    apply(host.ctx, config)
+    await waitFor(() => env!.ms.pushConnections('zhang-san-bot') === 1, '重开后插件连上母舰')
+    await waitFor(async () => (await status()).bindings[0].phase === 'online', '状态变成在线')
+    expect((await status()).bindings[0]).toMatchObject({ capability: 'ready' })
   })
 
   it('跨站请求、非 JSON、坏请求体、过大请求体、不对的方法：都被挡，且回答里没有细节', async () => {

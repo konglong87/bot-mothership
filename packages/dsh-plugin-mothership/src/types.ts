@@ -101,12 +101,13 @@ export interface DeviceStartResult {
 
 export type DeviceTokenResult =
   | { kind: 'pending' }
-  | { kind: 'denied' }
+  /** reason：管理员拒绝时写的理由（母舰带了才有）。 */
+  | { kind: 'denied'; reason?: string }
   /** 410：deviceCode 过期，或者令牌已经被领走过（令牌只返回一次）。 */
   | { kind: 'expired' }
   /** 429：被限速，等一会儿再轮询。 */
   | { kind: 'rate-limited'; retryAfterMs?: number }
-  | { kind: 'approved'; token: string; botId: string; owner: string; role: string; trust: string; expiresAt: string | null }
+  | { kind: 'approved'; token: string; botId: string; owner: string; ownerName?: string; role: string; trust: string; expiresAt: string | null }
 
 /** `POST /v1/invites/redeem` 成功时的返回：和设备码领令牌成功时一样，多一个主人显示名。 */
 export interface InviteRedeemResult {
@@ -118,6 +119,24 @@ export interface InviteRedeemResult {
   trust: string
   expiresAt: string | null
 }
+
+/** `GET /v1/public/info`：不用令牌就能看的母舰公开信息（申请加入页用它列角色）。 */
+export interface PublicInfo {
+  name?: string
+  roles: Array<{ key: string; label: string }>
+}
+
+/** 申请加入 / 群邀请要管理员审核时，母舰给的设备码（照设备码逻辑轮询 /v1/device/token）。 */
+export interface ReviewTicket {
+  deviceCode: string
+  /** 轮询间隔（秒）。 */
+  interval: number
+  /** 多久后过期（秒）。 */
+  expiresIn: number
+  userCode?: string
+}
+
+export type RedeemOutcome = ({ kind: 'approved' } & InviteRedeemResult) | ({ kind: 'review' } & ReviewTicket)
 
 export interface TeamEntry {
   seq: number

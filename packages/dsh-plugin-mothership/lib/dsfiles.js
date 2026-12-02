@@ -234,3 +234,52 @@ export function listBotsInState(home) {
         return undefined;
     }
 }
+/** 只读：state.json 里所有 bot（id、名字、是不是主 bot）；读不出来返回 undefined。「接入母舰」页面让成员选 bot 用，不用问 DS Bot 本机 API。 */
+export function listLocalBots(home) {
+    try {
+        const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'));
+        const mains = new Set(Array.isArray(state.mainBotIds) ? state.mainBotIds.filter((x) => typeof x === 'string') : []);
+        return Object.entries(state.bots ?? {}).map(([k, v]) => ({ id: v.id ?? k, name: v.name ?? v.id ?? k, isMain: mains.has(v.id ?? k) }));
+    }
+    catch {
+        return undefined;
+    }
+}
+/**
+ * 断开：在 DSH 停着时（DS Bot 还没拿 state.lock）去掉我们加的能力——只删「地址是 <母舰>/mcp、令牌引用是我们那个 Secret」的同名条目，
+ * 并从所有 bot 的能力列表里摘掉。别人建的同名能力（地址不同）不动。返回有没有改。
+ */
+export function removeMcpCapability(home, input, now = Date.now) {
+    if (dsHostRunning(home, now))
+        return { ok: false, reason: 'DS Bot 还在运行' };
+    const path = join(home, 'state.json');
+    let state;
+    try {
+        state = JSON.parse(readFileSync(path, 'utf8'));
+    }
+    catch (error) {
+        return { ok: false, reason: `读不了 ${path}：${error.message}` };
+    }
+    const item = state.capabilities?.items?.[input.name];
+    const ours = item && Object.values(item.headers ?? {}).some(v => typeof v === 'string' && v.includes(`DSH_SECRET_${input.secretName}`));
+    if (!item || !ours)
+        return { ok: true, changed: false };
+    delete state.capabilities.items[input.name];
+    for (const b of Object.values(state.bots ?? {}))
+        if (b.capabilities?.includes(input.name))
+            b.capabilities = b.capabilities.filter(c => c !== input.name);
+    state.revision = (state.revision ?? 0) + 1;
+    writeAtomic(path, JSON.stringify(state), statSync(path).mode & 0o777);
+    return { ok: true, changed: true };
+}
+/** 删掉 Secrets 里我们写的那条（加密 / 读不了就不动）。返回有没有删。 */
+export function deleteSecret(home, name) {
+    const r = readSecretsFile(home);
+    if (!r.ok)
+        return false;
+    const rest = r.file.secrets.filter(s => s.name !== name);
+    if (rest.length === r.file.secrets.length)
+        return false;
+    writeAtomic(join(home, 'secrets.json'), `${JSON.stringify({ ...r.file, secrets: rest }, null, 2)}\n`, 0o600);
+    return true;
+}

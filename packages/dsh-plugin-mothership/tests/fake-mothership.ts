@@ -34,7 +34,11 @@ export interface FakeMothership {
   tokenOf: (botId: string) => string | undefined
   /** 设备码登录：批准 / 拒绝。 */
   approveDevice: (userCode: string, opts: { botId: string; owner: string; role?: string; trust?: string; ttlMs?: number | null }) => void
-  denyDevice: (userCode: string) => void
+  denyDevice: (userCode: string, reason?: string) => void
+  /** 收到的 POST /v1/device/start 请求体（申请加入带 mode: 'apply' 和 applicant）。 */
+  deviceStarts: Array<Record<string, unknown>>
+  /** GET /v1/public/info 的返回（不设 = 404）。 */
+  setPublicInfo: (value?: Record<string, unknown>) => void
   pendingDevices: () => Array<{ userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }>
   /** 角色清单（GET /v1/roles）：测试里直接改。 */
   roles: Array<{ key: string; label: string; description?: string }>
@@ -54,9 +58,9 @@ export interface FakeMothership {
   /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母舰太旧 404 / 出错 500）；不传 = 恢复。 */
   failInboxStatus: (status?: number) => void
   /** 邀请码（POST /v1/invites/redeem）：addInvite 加一个能用的；之后兑换 404 无效 / 410 已用；failInvite 让某个 code 返回指定状态。redeemed = 收到的兑换请求。 */
-  addInvite: (code: string, info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }) => void
+  addInvite: (code: string, info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null; /** 群邀请：兑换要带 personName，没带返回 400 person_name_required */ group?: boolean; /** 兑换后要管理员审核：返回 202 + 设备码，之后用 approveDevice / denyDevice */ review?: boolean }) => void
   failInvite: (code: string, status: number) => void
-  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string }>
+  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string; personName?: string }>
   /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母舰没有这个接口）。brandingRequests = 收到几次请求。 */
   setBranding: (value?: Record<string, unknown> | number) => void
   brandingRequests: () => number
@@ -90,7 +94,7 @@ export interface FakeMothership {
 export async function startFakeMothership(): Promise<FakeMothership> {
   const tokens = new Map<string, TokenInfo>()
   const botToken = new Map<string, string>()
-  const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown>; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string } }>()
+  const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown>; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string; reason?: string } }>()
   /** 续过期的旧令牌：宽限期内别的调用还能用，但再拿它 refresh 回 409。 */
   const superseded = new Set<string>()
   const liveKeys = new Set<string>()
@@ -111,7 +115,9 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   let seq = 0
   let counter = 0
   const messageStatuses = new Map<string, { status: string; open: boolean }>()
-  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }; used: boolean; fail?: number }>()
+  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null; group?: boolean; review?: boolean }; used: boolean; fail?: number }>()
+  const deviceStarts: Array<Record<string, unknown>> = []
+  let publicInfo: Record<string, unknown> | undefined
   const redeemed: FakeMothership['redeemed'] = []
   let inboxStatusFailure: number | undefined
   let brandingValue: Record<string, unknown> | number | undefined
@@ -176,13 +182,19 @@ export async function startFakeMothership(): Promise<FakeMothership> {
 
         // ---- 设备码（无令牌）----
         if (path === '/v1/invites/redeem' && req.method === 'POST') {
-          const b = body as { code?: string; name?: string; description?: string; avatar?: string }
+          const b = body as { code?: string; name?: string; description?: string; avatar?: string; personName?: string }
           const inv = typeof b.code === 'string' ? invites.get(b.code) : undefined
           if (!inv) return json(res, 404, { error: 'not_found' })
           if (inv.fail) return json(res, inv.fail, { error: 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})
           if (inv.used) return json(res, 410, { error: 'gone' })
-          inv.used = true
-          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}) })
+          if (inv.info.group && !b.personName) return json(res, 400, { error: 'person_name_required' })
+          inv.used = !inv.info.group // 群邀请可以多人用
+          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}), ...(b.personName ? { personName: b.personName } : {}) })
+          if (inv.info.review) {
+            const deviceCode = `dc_${++counter}`
+            devices.set(deviceCode, { userCode: `REVW-${1000 + counter}`, localBotId: inv.info.botId, displayName: String(b.name) })
+            return json(res, 202, { deviceCode, userCode: `REVW-${1000 + counter}`, interval: 1, expiresIn: 600 })
+          }
           const token = issue(inv.info.botId, { owner: inv.info.owner ?? 'alice', ttlMs: inv.info.ttlMs === undefined ? 30 * 86_400_000 : inv.info.ttlMs, role: inv.info.role ?? 'dev', trust: inv.info.trust ?? 'local' })
           const t = tokens.get(token)!
           return json(res, 200, { token, botId: inv.info.botId, owner: t.owner, ownerName: inv.info.ownerName ?? '孔', role: t.role, trust: t.trust, expiresAt: t.expiresAt })
@@ -190,6 +202,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
 
         if (path === '/v1/device/start' && req.method === 'POST') {
           const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
+          deviceStarts.push(body as Record<string, unknown>)
           if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
           if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母舰一样
           const deviceCode = `dc_${++counter}`
@@ -201,13 +214,14 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           const d = devices.get((body as { deviceCode: string }).deviceCode)
           if (!d) return json(res, 410, { error: 'expired' })
           if (!d.result) return json(res, 428, { error: 'authorization_pending' })
-          if (d.result.status === 'denied') return json(res, 403, { error: 'access_denied' })
+          if (d.result.status === 'denied') return json(res, 403, { error: 'access_denied', ...(d.result.reason ? { reason: d.result.reason } : {}) })
           if (d.claimed) return json(res, 410, { error: 'gone', message: '令牌已经领过了（只返回一次）' })
           d.claimed = true
           const info = d.result.info!
           return json(res, 200, { token: d.result.token, botId: info.botId, owner: info.owner, role: info.role, trust: info.trust, expiresAt: info.expiresAt })
         }
 
+        if (path === '/v1/public/info' && req.method === 'GET') return publicInfo ? json(res, 200, publicInfo) : json(res, 404, { error: 'not found' })
         if (path === '/v1/roles' && req.method === 'GET') return json(res, 200, api.roles)
 
         // ---- 以下都要令牌；401 一律不说原因 ----
@@ -380,9 +394,13 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       botToken.set(o.botId, token)
       d.result = { status: 'approved', info, token }
     },
-    denyDevice: userCode => {
+    denyDevice: (userCode, reason) => {
       const d = [...devices.values()].find(x => x.userCode === userCode)
-      if (d) d.result = { status: 'denied' }
+      if (d) d.result = { status: 'denied', ...(reason ? { reason } : {}) }
+    },
+    deviceStarts,
+    setPublicInfo: value => {
+      publicInfo = value
     },
     pendingDevices: () => [...devices.values()].filter(d => !d.result).map(({ userCode, localBotId, displayName, wantBotId, description, profile }) => ({ userCode, localBotId, displayName, ...(wantBotId ? { wantBotId } : {}), ...(description ? { description } : {}), ...(profile ? { profile } : {}) })),
     roles: [{ key: 'dev', label: '开发', description: '写代码' }, { key: 'ui-design', label: 'UI 设计' }],

@@ -65,6 +65,48 @@ export interface PendingCapability {
   at: string
 }
 
+/**
+ * 等管理员审核的接入（申请加入，或要审核的群邀请）：存在 stateDir 里，页面关了、App 重开了插件也接着等。
+ * waiting = 还在等；denied / expired = 有结果了，等成员看了点「重新申请」再清掉。
+ */
+export interface PendingApproval {
+  version: 1
+  kind: 'apply' | 'invite'
+  mothershipUrl: string
+  deviceCode: string
+  /** 轮询间隔（秒）。 */
+  interval: number
+  /** 过期时刻（毫秒时间戳）。 */
+  expiresAt: number
+  submittedAt: string
+  /** DS Bot 里选的 bot。 */
+  localBotId: string
+  localBotName: string
+  personName?: string
+  role?: string
+  status: 'waiting' | 'denied' | 'expired'
+  /** 管理员拒绝时写的理由。 */
+  reason?: string
+}
+
+/** 「断开母舰」：下次启动时（DS Bot 还没读配置）清掉我们加的东西。 */
+export interface PendingDisconnect {
+  version: 1
+  botId: string
+  capability: string
+  tokenSecret: string
+  at: string
+}
+
+/** 插件自己在 DS Bot 里建的本机 API 令牌（只记 keyId，明文在 ds-bot-api.token 里）：断开时只删自己建的。 */
+export interface ProvisionedToken {
+  version: 1
+  keyId: string
+  /** 建令牌时 api-config.json 里 API 是不是本来就开着。 */
+  apiWasEnabled: boolean
+  at: string
+}
+
 export interface ProfileSnapshot {
   name: string
   description: string
@@ -221,6 +263,86 @@ export class PluginStore {
       unlinkSync(this.pendingPath())
     } catch {
       /* 本来就没有 */
+    }
+  }
+
+  // ---- 等管理员审核的接入 ----
+  private approvalPath = () => join(this.dir, 'pending-approval.json')
+  private disconnectPath = () => join(this.dir, 'pending-disconnect.json')
+  private provisionedPath = () => join(this.dir, 'provisioned-token.json')
+
+  loadApproval(): PendingApproval | undefined {
+    try {
+      const a = readJson<Partial<PendingApproval>>(this.approvalPath())
+      return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired') ? (a as PendingApproval) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  saveApproval(a: PendingApproval): void {
+    writeAtomic(this.approvalPath(), `${JSON.stringify(a, null, 2)}\n`)
+  }
+
+  clearApproval(): void {
+    try {
+      unlinkSync(this.approvalPath())
+    } catch {
+      /* 本来就没有 */
+    }
+  }
+
+  // ---- 断开 ----
+  loadDisconnect(): PendingDisconnect | undefined {
+    try {
+      const d = readJson<Partial<PendingDisconnect>>(this.disconnectPath())
+      return d && typeof d.botId === 'string' && typeof d.capability === 'string' && typeof d.tokenSecret === 'string' ? (d as PendingDisconnect) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  saveDisconnect(d: PendingDisconnect): void {
+    writeAtomic(this.disconnectPath(), `${JSON.stringify(d, null, 2)}\n`)
+  }
+
+  clearDisconnect(): void {
+    try {
+      unlinkSync(this.disconnectPath())
+    } catch {
+      /* 本来就没有 */
+    }
+  }
+
+  loadProvisioned(): ProvisionedToken | undefined {
+    try {
+      const p = readJson<Partial<ProvisionedToken>>(this.provisionedPath())
+      return p && typeof p.keyId === 'string' ? (p as ProvisionedToken) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  saveProvisioned(p: ProvisionedToken): void {
+    writeAtomic(this.provisionedPath(), `${JSON.stringify(p, null, 2)}\n`)
+  }
+
+  clearProvisioned(): void {
+    try {
+      unlinkSync(this.provisionedPath())
+    } catch {
+      /* 本来就没有 */
+    }
+  }
+
+  /** 断开：删掉本机的接入结果和凭据（令牌在母舰那边仍然有效，要作废请管理员吊销）。 */
+  clearConnection(): void {
+    for (const f of [this.connectionPath()]) {
+      try {
+        unlinkSync(f)
+      } catch {
+        /* 本来就没有 */
+      }
     }
   }
 

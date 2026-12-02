@@ -30,7 +30,7 @@ export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(res
 /** DS Bot 数据目录的最小 state.json（setup、status、Secret 作用域会读它）。 */
 export function makeDsState(dsHome: string, bots: Array<{ id: string; name: string; role?: string; isMain?: boolean }>): void {
   mkdirSync(dsHome, { recursive: true })
-  writeFileSync(join(dsHome, 'state.json'), JSON.stringify({ version: 1, bots: Object.fromEntries(bots.map(b => [b.id, { ...b, capabilities: [] }])), capabilities: { items: {} }, revision: 1 }), { mode: 0o644 })
+  writeFileSync(join(dsHome, 'state.json'), JSON.stringify({ version: 1, mainBotIds: bots.filter(b => b.isMain).map(b => b.id), bots: Object.fromEntries(bots.map(b => [b.id, { ...b, capabilities: [] }])), capabilities: { items: {} }, revision: 1 }), { mode: 0o644 })
 }
 
 /** 测试用的快节奏设置：周期任务默认不自己跑（间隔很大），由测试调 tick() 或靠 ready 事件触发。 */

@@ -155,6 +155,82 @@ export class PluginStore {
             /* 本来就没有 */
         }
     }
+    // ---- 等管理员审核的接入 ----
+    approvalPath = () => join(this.dir, 'pending-approval.json');
+    disconnectPath = () => join(this.dir, 'pending-disconnect.json');
+    provisionedPath = () => join(this.dir, 'provisioned-token.json');
+    loadApproval() {
+        try {
+            const a = readJson(this.approvalPath());
+            return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired') ? a : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    saveApproval(a) {
+        writeAtomic(this.approvalPath(), `${JSON.stringify(a, null, 2)}\n`);
+    }
+    clearApproval() {
+        try {
+            unlinkSync(this.approvalPath());
+        }
+        catch {
+            /* 本来就没有 */
+        }
+    }
+    // ---- 断开 ----
+    loadDisconnect() {
+        try {
+            const d = readJson(this.disconnectPath());
+            return d && typeof d.botId === 'string' && typeof d.capability === 'string' && typeof d.tokenSecret === 'string' ? d : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    saveDisconnect(d) {
+        writeAtomic(this.disconnectPath(), `${JSON.stringify(d, null, 2)}\n`);
+    }
+    clearDisconnect() {
+        try {
+            unlinkSync(this.disconnectPath());
+        }
+        catch {
+            /* 本来就没有 */
+        }
+    }
+    loadProvisioned() {
+        try {
+            const p = readJson(this.provisionedPath());
+            return p && typeof p.keyId === 'string' ? p : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    saveProvisioned(p) {
+        writeAtomic(this.provisionedPath(), `${JSON.stringify(p, null, 2)}\n`);
+    }
+    clearProvisioned() {
+        try {
+            unlinkSync(this.provisionedPath());
+        }
+        catch {
+            /* 本来就没有 */
+        }
+    }
+    /** 断开：删掉本机的接入结果和凭据（令牌在母舰那边仍然有效，要作废请管理员吊销）。 */
+    clearConnection() {
+        for (const f of [this.connectionPath()]) {
+            try {
+                unlinkSync(f);
+            }
+            catch {
+                /* 本来就没有 */
+            }
+        }
+    }
     // ---- 同步状态 ----
     loadState(localBotId) {
         return { ...emptyState(), ...(readJson(this.statePath(localBotId)) ?? {}) };

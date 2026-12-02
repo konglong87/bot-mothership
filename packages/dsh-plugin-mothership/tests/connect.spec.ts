@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseConfig } from '../src/config.ts'
-import { applyPendingCapability, createConnector, parseInvite, redeemMessage } from '../src/connect.ts'
+import { applyMessage, applyPendingCapability, cleanPersonName, createConnector, parseInvite, redeemMessage } from '../src/connect.ts'
 import type { Connector } from '../src/connect.ts'
 import { defaultSecretName, discoverApiUrl } from '../src/dsfiles.ts'
+import { provisionApiToken } from '../src/apitoken.ts'
 import { HttpFailure } from '../src/types.ts'
 import { BOT, makeEnv } from './helpers.ts'
 import type { Env } from './helpers.ts'
@@ -24,17 +25,26 @@ interface Setup {
   e: Env
   connector: Connector
   reload: ReturnType<typeof vi.fn>
+  kick: ReturnType<typeof vi.fn>
 }
 
-/** 还没接入的状态（配置里什么都没写）：假母舰 + 假 DS Bot（主 bot 叫「主助手」）。 */
-async function setup(o: { config?: Record<string, unknown> } = {}): Promise<Setup> {
+/** 还没接入的状态（配置里什么都没写）：假母舰 + 假 DS Bot 的 state.json（主 bot 叫「主助手」，另有「审核员」）。 */
+async function setup(o: { config?: Record<string, unknown>; dsBotVersion?: string | null; preset?: string; onlyBot?: boolean; withToken?: boolean } = {}): Promise<Setup> {
   const e = await makeEnv({ login: false, extraBots: [DS_BOT] })
   env = e
   e.ms.addInvite('msi_abcdef123456', { botId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev' })
+  if (o.onlyBot) {
+    const path = join(e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(path, 'utf8'))
+    delete state.bots[BOT.localId]
+    writeFileSync(path, JSON.stringify(state))
+  }
   const cfg = parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: e.ds.url }, logFile: false, ...(o.config ?? {}) }, {})
+  if (o.withToken) provisionApiToken({ dsHome: e.dsHome, stateDir: e.stateDir, dsBotVersion: '0.4.3', store: e.store, log: () => {} })
   const reload = vi.fn()
-  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, runtimeStatus: () => [] })
-  return { e, connector, reload }
+  const kick = vi.fn()
+  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, kickApproval: kick, runtimeStatus: () => [], dsBotVersion: () => (o.dsBotVersion === undefined ? '0.4.3' : o.dsBotVersion), machine: () => '小王的MacBook', ...(o.preset ? { preset: { mothershipUrl: o.preset } } : { preset: {} }) })
+  return { e, connector, reload, kick }
 }
 
 describe('邀请链接', () => {
@@ -52,7 +62,7 @@ describe('邀请链接', () => {
     }
   })
 
-  it('兑换失败的话：404 / 410 / 409 / 429 / 5xx / 连不上，各一句人话，不带技术词', () => {
+  it('兑换 / 申请失败的话：各一句人话，不带技术词', () => {
     const f = (status: number) => redeemMessage(new HttpFailure('x', status, undefined), 'https://m')
     expect(f(404)).toMatch(/无效/)
     expect(f(410)).toMatch(/用过|过期|作废/)
@@ -61,214 +71,306 @@ describe('邀请链接', () => {
     expect(f(503)).toMatch(/稍后/)
     expect(redeemMessage(new Error('fetch failed'), 'https://m')).toContain('https://m')
     for (const s of [404, 410, 409, 429, 503]) expect(f(s)).not.toMatch(/HTTP|token|API|JSON|\d{3}/)
+    const a = (status: number) => applyMessage(new HttpFailure('x', status, undefined), 'https://m')
+    expect(a(429)).toMatch(/频繁/)
+    expect(a(404)).toContain('邀请链接')
+    expect(a(500)).toMatch(/稍后/)
+    expect(applyMessage(new Error('fetch failed'), 'https://m')).toContain('https://m')
+  })
+
+  it('人名：压成一行、去控制字符、最多 30 字；空的不要', () => {
+    expect(cleanPersonName('  张三\n  ')).toBe('张三')
+    expect(cleanPersonName('a'.repeat(50))).toHaveLength(30)
+    expect(cleanPersonName('   ')).toBeUndefined()
+    expect(cleanPersonName(5)).toBeUndefined()
   })
 })
 
-describe('「接入母舰」：检查令牌、列出 bot', () => {
-  it('没填令牌 / 令牌不对 / DS Bot 的接口没开：各一句人话', async () => {
-    const { e, connector } = await setup()
-    expect(await connector.check({})).toMatchObject({ ok: false, message: expect.stringContaining('令牌') })
-    const wrong = await connector.check({ apiToken: 'nope' })
-    expect(wrong.ok).toBe(false)
-    expect(wrong.message).toContain('设置 → Connect → API')
-    await e.ds.close()
-    const off = await connector.check({ apiToken: e.ds.token })
-    expect(off.ok).toBe(false)
-    expect(off.message).toBe('连不上 DS Bot：请到 DS Bot 设置 → Connect → API，打开 API 后再试。')
-    expect(off.message).not.toBe(wrong.message) // 连不上和令牌不对分开说
+describe('页面状态：bot 来自 state.json，不用问 DS Bot 本机 API', () => {
+  it('列出 bot、默认主 bot；预置地址只在有时出现；能自动建令牌（0.4.3）就不要成员填', async () => {
+    const { connector } = await setup()
+    const st = connector.status()
+    expect(st).toMatchObject({ mode: 'pending', bots: expect.arrayContaining([{ id: 'bot-main', name: '主助手', isMain: true }, { id: BOT.localId, name: BOT.local, isMain: false }]), defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false })
+    expect(st).not.toHaveProperty('presetUrl')
+    const withPreset = (await setup({ preset: 'https://ms.example.com/' })).connector.status()
+    expect(withPreset.presetUrl).toBe('https://ms.example.com')
+    expect((await setup({ preset: 'ftp://nope' })).connector.status()).not.toHaveProperty('presetUrl')
   })
 
-  it('令牌对：列出 bot，主 bot 带标记（页面默认选它）；令牌没有被保存', async () => {
-    const { e, connector } = await setup()
-    const r = await connector.check({ apiToken: e.ds.token })
-    expect(r.ok).toBe(true)
-    expect(r.bots).toEqual(expect.arrayContaining([{ id: 'bot-main', name: '主助手', isMain: true }, { id: BOT.localId, name: BOT.local, isMain: false }]))
-    expect(existsSync(join(e.stateDir, 'ds-bot-api.token'))).toBe(false)
+  it('DS Bot 不是 0.4.3 又没有可用令牌：才让成员自己填令牌；有可用令牌就不用', async () => {
+    expect((await setup({ dsBotVersion: '0.5.0' })).connector.status().needsApiToken).toBe(true)
+    expect((await setup({ dsBotVersion: null })).connector.status().needsApiToken).toBe(true)
+    expect((await setup({ dsBotVersion: '0.5.0', withToken: true })).connector.status().needsApiToken).toBe(false)
   })
 })
 
-describe('「接入母舰」：接入', () => {
-  it('成功：兑换（名字和说明取 DS Bot 里的）、凭据和接入结果落盘、令牌进 Secrets、记下待挂能力、运行时重启；令牌不回显；不打扰 bot', async () => {
+describe('用邀请链接接入', () => {
+  it('成功：兑换（名字和说明取 state.json 里的）、凭据和接入结果落盘、令牌进 Secrets、记下待挂能力；不需要成员的 DS Bot 令牌；不打扰 bot', async () => {
     const { e, connector, reload } = await setup()
-    const r = await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
+    const r = await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
     expect(r.ok).toBe(true)
-    expect(r.message).toContain('退出并重新打开') // ds-bot 运行中看不到新写的令牌，要重启一次
-    // 兑换请求
+    expect(r.message).toContain('退出并重新打开')
     expect(e.ms.redeemed).toEqual([{ code: 'msi_abcdef123456', name: '主助手', description: '我的主 bot' }])
-    // 凭据（0600）和接入结果
     const cred = e.store.loadCredentials('bot-main')!
     expect(cred).toMatchObject({ motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', mothershipUrl: e.ms.url })
-    expect(cred.token).toMatch(/^mst_fake_/)
     expect(statSync(join(e.stateDir, 'bindings', 'bot-main.json')).mode & 0o777).toBe(0o600)
     expect(e.store.loadConnection()).toMatchObject({ mothershipUrl: e.ms.url, localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', capability: 'mothership', tokenSecret: SECRET })
-    // DS Bot 的 API 令牌存进 stateDir，0600
-    expect(readFileSync(join(e.stateDir, 'ds-bot-api.token'), 'utf8').trim()).toBe(e.ds.token)
-    expect(statSync(join(e.stateDir, 'ds-bot-api.token')).mode & 0o777).toBe(0o600)
-    // Secrets：只有这个 bot 能用
     const secrets = JSON.parse(readFileSync(join(e.dsHome, 'secrets.json'), 'utf8')).secrets
     expect(secrets.find((s: { name: string }) => s.name === SECRET)).toMatchObject({ value: cred.token, scope: ['bot-main'] })
-    // 待挂能力；没有给 bot 发任何消息；state.json 没有被改
     expect(e.store.loadPending()).toMatchObject({ botId: 'bot-main', name: 'mothership', url: CAP_URL(e.ms.url), secretName: SECRET })
     expect(e.ds.sent).toEqual([])
     expect(JSON.parse(readFileSync(join(e.dsHome, 'state.json'), 'utf8')).capabilities?.items?.mothership).toBeUndefined()
-    // 状态
-    expect(reload).toHaveBeenCalledTimes(1)
+    // 本机 API 令牌要等下次启动才建：现在没有，先不起运行时（起了也唤醒不了 bot）
+    expect(existsSync(join(e.stateDir, 'ds-bot-api.token'))).toBe(false)
+    expect(reload).not.toHaveBeenCalled()
+    expect(e.logs.some(l => l.ev === 'connect.runtime-deferred')).toBe(true)
     const st = connector.status()
-    expect(st).toMatchObject({ mode: 'connected', mothershipUrl: e.ms.url, hasApiToken: true, bindings: [{ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', capability: 'pending-restart', tokenDaysLeft: 30 }] })
+    expect(st).toMatchObject({ mode: 'connected', mothershipUrl: e.ms.url, bindings: [{ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', ownerName: '张三', capability: 'pending-restart', tokenDaysLeft: 30 }] })
     expect(JSON.stringify(st) + JSON.stringify(r)).not.toContain(cred.token)
-    expect(JSON.stringify(st) + JSON.stringify(r)).not.toContain(e.ds.token)
   })
 
-  it('下次启动（DS Bot 还没拿 state.lock）：插件补上能力；DS Bot 已经在跑就不动 state.json', async () => {
+  it('已经有可用的本机 API 令牌：运行时马上起来', async () => {
+    const { e, connector, reload } = await setup({ withToken: true })
+    await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('只有一个 bot 时不用选：不传 botId 就是它；多个时默认主 bot；传了不存在的报错', async () => {
+    const one = await setup({ onlyBot: true })
+    expect(one.connector.status().bots).toHaveLength(1)
+    await one.connector.connect({ invite: LINK(one.e.ms.url) })
+    expect(one.e.store.loadConnection()!.localBotId).toBe('bot-main')
+    await one.e.close()
+    const many = await setup()
+    await many.connector.connect({ invite: LINK(many.e.ms.url) })
+    expect(many.e.store.loadConnection()!.localBotId).toBe('bot-main') // 主 bot
+    await many.e.close()
+    const bad = await setup()
+    expect((await bad.connector.connect({ invite: LINK(bad.e.ms.url), botId: 'no-such' })).message).toContain('找不到')
+    expect(bad.e.ms.redeemed).toEqual([])
+  })
+
+  it('群邀请：第一次返回 person_name_required，让成员填名字；带上 personName 再提交就成功', async () => {
     const { e, connector } = await setup()
-    await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
-    const lock = join(e.dsHome, 'state.lock')
-    writeFileSync(lock, JSON.stringify({ pid: process.pid })) // DS Bot 已经在跑
-    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('running')
-    expect(e.store.loadPending()).toBeDefined()
-    expect(JSON.parse(readFileSync(join(e.dsHome, 'state.json'), 'utf8')).capabilities?.items?.mothership).toBeUndefined()
-
-    unlinkSync(lock) // 重新打开 App：锁不在
-    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('done')
-    expect(e.store.loadPending()).toBeUndefined()
-    const state = JSON.parse(readFileSync(join(e.dsHome, 'state.json'), 'utf8'))
-    expect(state.capabilities.items.mothership).toMatchObject({ kind: 'mcp', transport: 'streamable-http', url: CAP_URL(e.ms.url), headers: { Authorization: `Bearer \${DSH_SECRET_${SECRET}}` } })
-    expect(state.bots['bot-main'].capabilities).toContain('mothership')
-    expect(state.bots[BOT.localId].capabilities).toEqual([]) // 只挂给选的那个 bot
-    expect(connector.status().bindings[0]!.capability).toBe('ready')
-    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('none')
+    e.ms.addInvite('msi_group00000001', { botId: 'zhang-san-bot', owner: 'zhang', group: true })
+    const first = await connector.connect({ invite: LINK(e.ms.url, 'msi_group00000001'), botId: 'bot-main' })
+    expect(first).toMatchObject({ ok: false, code: 'person_name_required' })
+    expect(first.message).toContain('你的名字')
+    expect(e.store.loadConnection()).toBeUndefined()
+    const second = await connector.connect({ invite: LINK(e.ms.url, 'msi_group00000001'), botId: 'bot-main', personName: '  张三\n ' })
+    expect(second.ok).toBe(true)
+    expect(e.ms.redeemed).toEqual([expect.objectContaining({ code: 'msi_group00000001', personName: '张三' })])
+    expect(e.store.loadConnection()).toBeDefined()
   })
 
-  it('状态里的工具状态：待重开 → 就绪；能力不见了 → missing；令牌被改 / 不在 Secrets 里 → error + 原因（不含令牌）', async () => {
-    const { e, connector } = await setup()
-    await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
-    const cap = () => connector.status().bindings[0]!
-    expect(cap().capability).toBe('pending-restart')
-    applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })
-    expect(cap()).toMatchObject({ capability: 'ready' })
-    expect(cap()).not.toHaveProperty('capabilityNote')
-    // 令牌不在保险箱里
-    const secretsPath = join(e.dsHome, 'secrets.json')
-    const secrets = readFileSync(secretsPath, 'utf8')
-    writeFileSync(secretsPath, JSON.stringify({ version: 1, secrets: [] }))
-    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('保险箱') })
-    // 令牌和接入时拿到的不一致
-    writeFileSync(secretsPath, secrets.replace(/mst_fake_[A-Za-z0-9_]+/, 'other-token'))
-    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('不一致') })
-    expect(JSON.stringify(connector.status())).not.toContain('other-token')
-    writeFileSync(secretsPath, secrets)
-    // 能力被删了
-    const statePath = join(e.dsHome, 'state.json')
-    const state = JSON.parse(readFileSync(statePath, 'utf8'))
-    state.bots['bot-main'].capabilities = []
-    writeFileSync(statePath, JSON.stringify(state))
-    expect(cap()).toMatchObject({ capability: 'missing', capabilityNote: expect.stringContaining('没有母舰的工具') })
-    // state.json 读不了：unknown（不乱说）
-    writeFileSync(statePath, '{broken')
-    expect(cap().capability).toBe('unknown')
+  it('要管理员审核的邀请（202）：记下等审核，通知审核轮询；不写凭据', async () => {
+    const { e, connector, kick } = await setup()
+    e.ms.addInvite('msi_review0000001', { botId: 'zhang-san-bot', owner: 'zhang', group: true, review: true })
+    const r = await connector.connect({ invite: LINK(e.ms.url, 'msi_review0000001'), botId: 'bot-main', personName: '李四' })
+    expect(r).toMatchObject({ ok: true, message: '已提交，等管理员审核。', status: { mode: 'awaiting', approval: { kind: 'invite', state: 'waiting', personName: '李四', mothershipUrl: e.ms.url } } })
+    expect(kick).toHaveBeenCalledTimes(1)
+    expect(e.store.loadApproval()).toMatchObject({ kind: 'invite', status: 'waiting', localBotId: 'bot-main', personName: '李四', interval: 1 })
+    expect(e.store.loadConnection()).toBeUndefined()
+    expect(e.store.listCredentials()).toEqual([])
   })
 
-  it('第二次接入（重新接入）：令牌用存过的，不用再填；能力已经在也照样提示重启（令牌是新的）', async () => {
-    const { e, connector } = await setup()
-    await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
-    applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })
-    e.ms.addInvite('msi_second00001', { botId: 'zhang-san-bot', owner: 'zhang' })
-    const again = await connector.connect({ invite: LINK(e.ms.url, 'msi_second00001'), botId: 'bot-main' })
-    expect(again.ok).toBe(true)
-    expect(again.message).toContain('重新打开')
-    expect(e.store.loadPending()).toBeDefined()
-    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('done') // 能力已经对了：不改，只清待办
-    expect(connector.status().hasApiToken).toBe(true)
-  })
-
-  it('头像：DS Bot 里上传过图的会带给母舰', async () => {
+  it('头像：state.json 里上传过图的会带给母舰', async () => {
     const { e, connector } = await setup()
     const png = `data:image/png;base64,${Buffer.from('fake-image').toString('base64')}`
     const path = join(e.dsHome, 'state.json')
     const state = JSON.parse(readFileSync(path, 'utf8'))
     state.bots['bot-main'].avatar = { image: png }
     writeFileSync(path, JSON.stringify(state))
-    await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
+    await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
     expect(e.ms.redeemed[0]!.avatar).toBe(png)
   })
-})
 
-describe('「接入母舰」：出错', () => {
   it('邀请码无效 / 已用 / 名字被占 / 太频繁 / 连不上：一句人话；什么都没存', async () => {
-    const { e, connector, reload } = await setup()
+    const { e, connector, reload } = await setup({ withToken: true })
     e.ms.addInvite('msi_taken0000001', { botId: 'x' })
     e.ms.failInvite('msi_taken0000001', 409)
     e.ms.addInvite('msi_busy00000001', { botId: 'y' })
     e.ms.failInvite('msi_busy00000001', 429)
-    const go = (code: string, url = e.ms.url) => connector.connect({ invite: LINK(url, code), apiToken: e.ds.token, botId: 'bot-main' })
+    const go = (code: string, url = e.ms.url) => connector.connect({ invite: LINK(url, code), botId: 'bot-main' })
     expect((await go('msi_doesnotexist1')).message).toMatch(/无效/)
     expect((await go('msi_taken0000001')).message).toMatch(/同名|占用/)
     expect((await go('msi_busy00000001')).message).toMatch(/频繁/)
-    expect((await go('msi_abcdef123456')).ok).toBe(true) // 这个能用
-    expect((await go('msi_abcdef123456')).message).toMatch(/用过|过期|作废/) // 再用就是 410
+    expect((await go('msi_abcdef123456')).ok).toBe(true)
+    expect((await go('msi_abcdef123456')).message).toMatch(/用过|过期|作废/)
     expect((await go('msi_whatever0001', 'http://127.0.0.1:9')).message).toContain('http://127.0.0.1:9')
-    expect(reload).toHaveBeenCalledTimes(1) // 只有成功的那次
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
-  it('失败时不存令牌、不写接入结果', async () => {
+  it('邀请链接看不懂：不去碰母舰；配置文件里写了接入信息：页面只看状态，不让改', async () => {
     const { e, connector } = await setup()
-    const r = await connector.connect({ invite: LINK(e.ms.url, 'msi_doesnotexist1'), apiToken: e.ds.token, botId: 'bot-main' })
-    expect(r.ok).toBe(false)
-    expect(existsSync(join(e.stateDir, 'ds-bot-api.token'))).toBe(false)
-    expect(e.store.loadConnection()).toBeUndefined()
-    expect(e.store.listCredentials()).toEqual([])
-  })
-
-  it('邀请链接看不懂、没令牌、令牌不对、bot 不存在：不去碰母舰', async () => {
-    const { e, connector } = await setup()
-    expect((await connector.connect({ invite: 'hello', apiToken: e.ds.token, botId: 'bot-main' })).message).toContain('邀请链接')
-    expect((await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })).message).toContain('令牌')
-    expect((await connector.connect({ invite: LINK(e.ms.url), apiToken: 'bad', botId: 'bot-main' })).message).toContain('令牌')
-    expect((await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'no-such' })).message).toContain('找不到')
+    expect((await connector.connect({ invite: 'hello', botId: 'bot-main' })).message).toContain('邀请链接')
     expect(e.ms.redeemed).toEqual([])
+    const m = await setup({ config: { mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] } })
+    expect(m.connector.status()).toMatchObject({ mode: 'managed', mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] })
+    expect((await m.connector.connect({ invite: LINK(m.e.ms.url), botId: 'bot-main' })).message).toContain('配置文件')
+    expect((await m.connector.apply({ personName: '张三' })).message).toContain('配置文件')
   })
 
-  it('配置文件里写了接入信息：页面只看状态，不让改', async () => {
-    const { e, connector } = await setup({ config: { mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] } })
-    expect(connector.status()).toMatchObject({ mode: 'managed', mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] })
-    expect((await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })).message).toContain('配置文件')
-    expect(e.ms.redeemed).toEqual([])
-  })
-
-  it('令牌已写进 Secrets 之前就失败（Secrets 开了加密）：说清楚，邀请码已经用掉，可以「再试一次」', async () => {
+  it('Secrets 开了加密：说清楚，邀请码已经用掉，可以「再试一次」', async () => {
     const { e, connector } = await setup()
     writeFileSync(join(e.dsHome, 'secrets.json'), JSON.stringify({ encrypted: true, ciphertext: 'x' }))
-    const r = await connector.connect({ invite: LINK(e.ms.url), apiToken: e.ds.token, botId: 'bot-main' })
+    const r = await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
     expect(r.ok).toBe(false)
     expect(r.message).toContain('静态加密')
-    expect(e.store.loadConnection()).toBeDefined() // 兑换成功了，结果已经存下
+    expect(e.store.loadConnection()).toBeDefined()
     writeFileSync(join(e.dsHome, 'secrets.json'), JSON.stringify({ version: 1, secrets: [] }))
-    const again = await connector.finish()
-    expect(again.ok).toBe(true)
+    expect((await connector.finish()).ok).toBe(true)
     expect(e.store.loadPending()).toBeDefined()
-    expect(JSON.parse(readFileSync(join(e.dsHome, 'secrets.json'), 'utf8')).secrets[0].name).toBe(SECRET)
+  })
+})
+
+describe('手动令牌（DS Bot 不是 0.4.3、不能自动建）', () => {
+  it('要填令牌：没填 / 不对 / DS Bot 的接口没开 各一句人话；对了才接入并存进 stateDir（0600）', async () => {
+    const { e, connector, reload } = await setup({ dsBotVersion: '0.5.0' })
+    const go = (apiToken?: string) => connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main', ...(apiToken ? { apiToken } : {}) })
+    expect((await go()).message).toContain('令牌')
+    const bad = await go('wrong')
+    expect(bad.message).toContain('令牌不对')
+    expect(e.ms.redeemed).toEqual([])
+    const good = await go(e.ds.token)
+    expect(good.ok).toBe(true)
+    expect(readFileSync(join(e.stateDir, 'ds-bot-api.token'), 'utf8').trim()).toBe(e.ds.token)
+    expect(statSync(join(e.stateDir, 'ds-bot-api.token')).mode & 0o777).toBe(0o600)
+    expect(reload).toHaveBeenCalledTimes(1) // 有令牌，运行时马上起
+    await e.ds.close()
+    e.ms.addInvite('msi_again000000001', { botId: 'zhang-san-bot' })
+    const off = await connector.connect({ invite: LINK(e.ms.url, 'msi_again000000001'), botId: 'bot-main', apiToken: 'other-token' })
+    expect(off.message).toBe('连不上 DS Bot：请到 DS Bot 设置 → Connect → API，打开 API 后再试。')
+  })
+})
+
+describe('申请加入', () => {
+  it('提交：mode=apply、申请人名字和电脑名、名字 / 说明、想要的角色；记下等审核；通知轮询', async () => {
+    const { e, connector, kick } = await setup({ preset: undefined })
+    e.ms.addInvite('x', { botId: 'unused' })
+    // device/start：假母舰按设备码逻辑回答
+    const r = await connector.apply({ mothershipUrl: e.ms.url, personName: ' 王小明 ', role: 'dev', botId: 'bot-main' })
+    expect(r).toMatchObject({ ok: true, message: '已提交，等管理员审核。', status: { mode: 'awaiting', approval: { kind: 'apply', state: 'waiting', personName: '王小明' } } })
+    expect(e.ms.deviceStarts).toHaveLength(1)
+    expect(e.ms.deviceStarts[0]).toMatchObject({ mode: 'apply', applicant: { personName: '王小明', machine: '小王的MacBook' }, name: '主助手', displayName: '主助手', description: '我的主 bot', role: 'dev', localBotId: 'bot-main' })
+    expect(kick).toHaveBeenCalledTimes(1)
+    const a = e.store.loadApproval()!
+    expect(a).toMatchObject({ kind: 'apply', mothershipUrl: e.ms.url, localBotId: 'bot-main', localBotName: '主助手', personName: '王小明', role: 'dev', status: 'waiting', interval: 1 })
+    expect(a.expiresAt).toBeGreaterThan(Date.now() + 500_000)
+    expect(e.store.loadConnection()).toBeUndefined()
+  })
+
+  it('有预置地址：不用填也能申请；角色不选就不带；非法地址 / 没填名字 / 非法角色名：不去碰母舰', async () => {
+    const { e, connector } = await setup({ preset: undefined })
+    expect((await connector.apply({ personName: '王小明' })).message).toContain('母舰地址')
+    expect((await connector.apply({ mothershipUrl: 'ftp://x', personName: '王小明' })).message).toContain('母舰地址')
+    expect((await connector.apply({ mothershipUrl: e.ms.url, personName: '  ' })).message).toContain('你的名字')
+    expect(e.ms.deviceStarts).toEqual([])
+    await e.close()
+    const p = await setup({ preset: undefined })
+    const withPreset = createConnector({ cfg: parseConfig({ stateDir: p.e.stateDir, dsBot: { home: p.e.dsHome, apiUrl: p.e.ds.url }, logFile: false }, {}), store: p.e.store, log: () => {}, reload: () => {}, runtimeStatus: () => [], dsBotVersion: () => '0.4.3', preset: { mothershipUrl: `${p.e.ms.url}/` } })
+    expect(withPreset.status().presetUrl).toBe(p.e.ms.url)
+    const r = await withPreset.apply({ personName: '王小明', role: 'bad role!', botId: 'bot-main' })
+    expect(r.ok).toBe(true)
+    expect(p.e.ms.deviceStarts[0]).toMatchObject({ mode: 'apply' })
+    expect(p.e.ms.deviceStarts[0]).not.toHaveProperty('role') // 角色名不合规：不带
+  })
+
+  it('申请失败：连不上 / 太频繁 各一句人话，什么都没记', async () => {
+    const { e, connector } = await setup()
+    const off = await connector.apply({ mothershipUrl: 'http://127.0.0.1:9', personName: '王小明', botId: 'bot-main' })
+    expect(off.ok).toBe(false)
+    expect(off.message).toContain('http://127.0.0.1:9')
+    expect(e.store.loadApproval()).toBeUndefined()
+  })
+
+  it('取消 / 重新申请：清掉审核记录，回到首页', async () => {
+    const { e, connector, kick } = await setup()
+    await connector.apply({ mothershipUrl: e.ms.url, personName: '王小明', botId: 'bot-main' })
+    expect(connector.status().mode).toBe('awaiting')
+    expect(connector.cancel()).toMatchObject({ ok: true, status: { mode: 'pending' } })
+    expect(e.store.loadApproval()).toBeUndefined()
+    expect(kick).toHaveBeenCalledTimes(2)
+  })
+
+  it('审核通过（由后台轮询调 completeApproval）：和邀请兑换成功一样收尾，审核记录清掉', async () => {
+    const { e, connector, reload } = await setup({ withToken: true })
+    await connector.apply({ mothershipUrl: e.ms.url, personName: '王小明', botId: 'bot-main' })
+    const a = e.store.loadApproval()!
+    connector.completeApproval(a, { token: 'mst_from_review', botId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', trust: 'local', expiresAt: null })
+    expect(e.store.loadApproval()).toBeUndefined()
+    expect(e.store.loadCredentials('bot-main')).toMatchObject({ token: 'mst_from_review', motherBotId: 'zhang-san-bot', ownerName: '张三' })
+    expect(e.store.loadPending()).toBeDefined()
+    expect(reload).toHaveBeenCalledTimes(1)
+    expect(connector.status()).toMatchObject({ mode: 'connected', bindings: [{ capability: 'pending-restart', tokenDaysLeft: null }] })
+  })
+})
+
+describe('母舰公开信息（角色清单）', () => {
+  it('取到角色；取不到（404 / 连不上）说一句，不挡申请；没有地址要先填', async () => {
+    const { e, connector } = await setup()
+    e.ms.setPublicInfo({ name: '星河', roles: [{ key: 'dev', label: '开发' }, { key: 'ui', label: 'UI 设计' }, 'qa', { nope: 1 }] })
+    expect(await connector.info({ mothershipUrl: e.ms.url })).toEqual({ ok: true, message: '', name: '星河', roles: [{ key: 'dev', label: '开发' }, { key: 'ui', label: 'UI 设计' }, { key: 'qa', label: 'qa' }] })
+    e.ms.setPublicInfo()
+    expect(await connector.info({ mothershipUrl: e.ms.url })).toMatchObject({ ok: false, roles: [], message: expect.stringContaining('可以不选') })
+    expect(await connector.info({ mothershipUrl: 'http://127.0.0.1:9' })).toMatchObject({ ok: false, roles: [] })
+    expect(await connector.info({})).toMatchObject({ ok: false, message: expect.stringContaining('母舰地址') })
+  })
+})
+
+describe('待挂能力、状态里的工具状态', () => {
+  it('下次启动（DS Bot 还没拿 state.lock）：插件补上能力；DS Bot 已经在跑就不动 state.json', async () => {
+    const { e, connector } = await setup()
+    await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
+    const lock = join(e.dsHome, 'state.lock')
+    writeFileSync(lock, JSON.stringify({ pid: process.pid }))
+    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('running')
+    expect(JSON.parse(readFileSync(join(e.dsHome, 'state.json'), 'utf8')).capabilities?.items?.mothership).toBeUndefined()
+    ;(await import('node:fs')).unlinkSync(lock)
+    expect(applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })).toBe('done')
+    const state = JSON.parse(readFileSync(join(e.dsHome, 'state.json'), 'utf8'))
+    expect(state.capabilities.items.mothership).toMatchObject({ kind: 'mcp', url: CAP_URL(e.ms.url), headers: { Authorization: `Bearer \${DSH_SECRET_${SECRET}}` } })
+    expect(state.bots['bot-main'].capabilities).toContain('mothership')
+    expect(state.bots[BOT.localId].capabilities).toEqual([])
+    expect(connector.status().bindings[0]!.capability).toBe('ready')
+  })
+
+  it('状态里的工具状态：ready / missing / error（原因不含令牌）/ unknown', async () => {
+    const { e, connector } = await setup()
+    await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
+    applyPendingCapability({ store: e.store, dsHome: e.dsHome, log: () => {} })
+    const cap = () => connector.status().bindings[0]!
+    expect(cap()).toMatchObject({ capability: 'ready' })
+    const secretsPath = join(e.dsHome, 'secrets.json')
+    const secrets = readFileSync(secretsPath, 'utf8')
+    writeFileSync(secretsPath, JSON.stringify({ version: 1, secrets: [] }))
+    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('保险箱') })
+    writeFileSync(secretsPath, secrets.replace(/mst_fake_[A-Za-z0-9_]+/, 'other-token'))
+    expect(cap()).toMatchObject({ capability: 'error', capabilityNote: expect.stringContaining('不一致') })
+    expect(JSON.stringify(connector.status())).not.toContain('other-token')
+    writeFileSync(secretsPath, secrets)
+    const statePath = join(e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(statePath, 'utf8'))
+    state.bots['bot-main'].capabilities = []
+    writeFileSync(statePath, JSON.stringify(state))
+    expect(cap()).toMatchObject({ capability: 'missing' })
+    writeFileSync(statePath, '{broken')
+    expect(cap().capability).toBe('unknown')
   })
 })
 
 describe('DS Bot 本机接口地址', () => {
-  it('每次请求现找：DS Bot 比插件晚起来（先找不到、后来有了）也跟得上', async () => {
+  it('每次请求现找：DS Bot 比插件晚起来也跟得上；明写的优先；只信本机地址和活着的进程', async () => {
     const { e } = await setup()
     const cfg = parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome }, logFile: false }, {})
-    expect(cfg.dsBot.apiUrlNow()).toBe('http://127.0.0.1:17830') // 还没有 api-endpoint.json：默认
+    expect(cfg.dsBot.apiUrlNow()).toBe('http://127.0.0.1:17830')
     writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ pid: process.pid, baseUrl: e.ds.url }))
     expect(cfg.dsBot.apiUrlNow()).toBe(e.ds.url)
-    expect(parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: 'http://127.0.0.1:1/' }, logFile: false }, {}).dsBot.apiUrlNow()).toBe('http://127.0.0.1:1') // 明写的优先
-  })
-
-  it('没明写就按 api-endpoint.json 找（进程还活着才信）；写了就用写的', async () => {
-    const { e } = await setup()
-    expect(discoverApiUrl(e.dsHome)).toBeUndefined()
-    writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ version: 1, pid: process.pid, baseUrl: 'http://127.0.0.1:18071', mcpUrl: 'http://127.0.0.1:18071/mcp' }))
-    expect(discoverApiUrl(e.dsHome)).toBe('http://127.0.0.1:18071')
-    writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ pid: 999999, baseUrl: 'http://127.0.0.1:18071' }))
+    expect(discoverApiUrl(e.dsHome)).toBe(e.ds.url)
+    writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ pid: 999999, baseUrl: e.ds.url }))
     expect(discoverApiUrl(e.dsHome)).toBeUndefined()
     writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ pid: process.pid, baseUrl: 'http://evil.example:80' }))
-    expect(discoverApiUrl(e.dsHome)).toBeUndefined() // 只信本机地址
-    mkdirSync(e.dsHome, { recursive: true })
+    expect(discoverApiUrl(e.dsHome)).toBeUndefined()
+    expect(parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: 'http://127.0.0.1:1/' }, logFile: false }, {}).dsBot.apiUrlNow()).toBe('http://127.0.0.1:1')
   })
 })

@@ -1,12 +1,18 @@
 import { HttpFailure, RevokedError } from './types.ts'
 import type { Brand } from './branding.ts'
-import type { InviteRedeemResult, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
+import type { InviteRedeemResult, PublicInfo, RedeemOutcome, ReviewTicket, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母舰的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
 
 export interface MothershipClientOptions {
   url: string
   fetch?: typeof fetch
+}
+
+function ticketOf(r: Partial<ReviewTicket> | undefined, what: string): ReviewTicket {
+  if (!r || typeof r.deviceCode !== 'string' || !r.deviceCode) throw new HttpFailure(what, 502, '母舰的回答里没有设备码')
+  const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback)
+  return { deviceCode: r.deviceCode, interval: num(r.interval, 5), expiresIn: num(r.expiresIn, 600), ...(typeof r.userCode === 'string' && r.userCode ? { userCode: r.userCode } : {}) }
 }
 
 const retryAfter = (res: Response): number | undefined => {
@@ -78,22 +84,52 @@ export class MothershipClient {
   async deviceToken(deviceCode: string): Promise<DeviceTokenResult> {
     const res = await this.doFetch(`${this.url}/v1/device/token`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceCode }) })
     if (res.status === 428) return { kind: 'pending' }
-    if (res.status === 403) return { kind: 'denied' }
+    if (res.status === 403) {
+      const b = await body(res)
+      const reason = b && typeof b === 'object' ? (b as { reason?: unknown }).reason : undefined
+      return { kind: 'denied', ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim().slice(0, 200) } : {}) }
+    }
     if (res.status === 410) return { kind: 'expired' }
     if (res.status === 429) return { kind: 'rate-limited', ...(retryAfter(res) ? { retryAfterMs: retryAfter(res)! } : {}) }
     if (!res.ok) throw new HttpFailure('device/token', res.status, await body(res), retryAfter(res))
-    const b = (await body(res)) as { token: string; botId: string; owner: string; role: string; trust: string; expiresAt?: string | null }
-    return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null }
+    const b = (await body(res)) as { token: string; botId: string; owner: string; ownerName?: string; role: string; trust: string; expiresAt?: string | null }
+    return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, ...(typeof b.ownerName === 'string' && b.ownerName ? { ownerName: b.ownerName } : {}), role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null }
+  }
+
+  /** 不用令牌就能看的母舰公开信息：申请加入页用它列角色。5 秒没回就放弃；格式不对当作没有角色。 */
+  async publicInfo(): Promise<PublicInfo> {
+    const r = await this.call<{ name?: unknown; roles?: unknown } | undefined>('public/info', '/v1/public/info', { signal: AbortSignal.timeout(5000) })
+    const roles = (Array.isArray(r?.roles) ? r!.roles : []).flatMap((x: unknown): Array<{ key: string; label: string }> => {
+      if (typeof x === 'string') return x ? [{ key: x, label: x }] : []
+      const o = x as { key?: unknown; label?: unknown } | null
+      return o && typeof o.key === 'string' && o.key ? [{ key: o.key, label: typeof o.label === 'string' && o.label ? o.label : o.key }] : []
+    })
+    return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles }
+  }
+
+  /**
+   * 申请加入（POST /v1/device/start，mode=apply）：不需要邀请码，管理员在后台审核。返回的设备码照现有逻辑轮询 deviceToken。
+   * 错误：400 请求不对、429 太频繁（抛 HttpFailure，调用方翻成人话）。
+   */
+  async applyStart(input: { applicant: { personName: string; machine: string }; name: string; description?: string; avatar?: string; role?: string; client: { name: string; version: string }; localBotId: string }): Promise<ReviewTicket> {
+    const { client, localBotId, ...rest } = input
+    const r = await this.call<Partial<ReviewTicket> | undefined>('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify({ mode: 'apply', client, localBotId, displayName: input.name, ...rest }) })
+    return ticketOf(r, 'device/start')
   }
 
   /**
    * 用邀请码接入（POST /v1/invites/redeem，不需要令牌）：名字、说明、头像和设备码登录带的一样。
-   * 错误：404 邀请码无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁（都抛 HttpFailure，调用方翻成人话）。
+   * 群邀请：缺 personName 时母舰返回 400 person_name_required（抛 HttpFailure，调用方让成员填名字再来）；
+   * 要管理员审核的返回 202 {deviceCode, interval, expiresIn}（kind: 'review'，照设备码逻辑轮询）。
+   * 其它错误：404 邀请码无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁。
    */
-  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string }): Promise<InviteRedeemResult> {
-    const r = await this.call<Partial<InviteRedeemResult> | undefined>('invites/redeem', '/v1/invites/redeem', { method: 'POST', body: JSON.stringify(input) })
-    if (!r || typeof r.token !== 'string' || typeof r.botId !== 'string') throw new HttpFailure('invites/redeem', 502, '母舰的回答里没有令牌')
-    return { token: r.token, botId: r.botId, owner: String(r.owner ?? ''), ...(typeof r.ownerName === 'string' && r.ownerName ? { ownerName: r.ownerName } : {}), role: String(r.role ?? ''), trust: String(r.trust ?? ''), expiresAt: r.expiresAt ?? null }
+  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string; personName?: string }): Promise<RedeemOutcome> {
+    const res = await this.doFetch(`${this.url}/v1/invites/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
+    const b = (await body(res)) as (Partial<InviteRedeemResult> & Partial<ReviewTicket>) | undefined
+    if (res.status === 202) return { kind: 'review', ...ticketOf(b, 'invites/redeem') }
+    if (!res.ok) throw new HttpFailure('invites/redeem', res.status, b, retryAfter(res))
+    if (!b || typeof b.token !== 'string' || typeof b.botId !== 'string') throw new HttpFailure('invites/redeem', 502, '母舰的回答里没有令牌')
+    return { kind: 'approved', token: b.token, botId: b.botId, owner: String(b.owner ?? ''), ...(typeof b.ownerName === 'string' && b.ownerName ? { ownerName: b.ownerName } : {}), role: String(b.role ?? ''), trust: String(b.trust ?? ''), expiresAt: b.expiresAt ?? null }
   }
 
   refresh(token: string): Promise<{ token: string; expiresAt: string | null }> {
