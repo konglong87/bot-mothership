@@ -90,7 +90,7 @@
 插件  POST /v1/device/start { client:{name,version}, localBotId, wantBotId?, profile:{ displayName, avatar?, description?, role? } }
       （老写法：顶层 displayName / description 也认；两种都给时 profile 优先）
       ← 200 { deviceCode（只有插件知道）, userCode（形如 ABCD-1234，给管理员看）, expiresIn: 600, interval: 3 }
-管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei [--role frontend] [--trust local]
+管理员 bot-mothership device approve ABCD-1234 --bot li-dev --owner lilei [--owner-name 李雷] [--role frontend] [--trust local]
 插件  POST /v1/device/token { deviceCode }（每 interval 秒一次）
       ← 428 { error: "authorization_pending" }   还没批准
       ← 403 { error: "access_denied" }           被拒绝
@@ -111,7 +111,7 @@
 
 ### 名录
 
-`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, avatar, owner, role: { key, label }, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串，`avatar` 没设是 `null`；`role` 是对象（清单里的 key 和显示名），`role=` 筛选传 key；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
+`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, avatar, owner, ownerName, role: { key, label }, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串，`avatar` 没设是 `null`；`role` 是对象（清单里的 key 和显示名），`role=` 筛选传 key；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
 
 **收发设置会影响名录**（见下）：`directory: hidden` 的 bot 只有它主人名下的 bot 和自己看得到，`role` 的只有同角色和主人名下的看得到；`presence: invisible` 的 `online` 对别人永远是 `false`、`lastSeenAt` 是 `null`。管理员后台看到的是真实情况。
 

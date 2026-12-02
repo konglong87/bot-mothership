@@ -1,6 +1,7 @@
 import { reasonField, runAction } from '../actions.js'
 import { fmtTime, h } from '../dom.js'
 import { asyncPanel, badge, button, section } from '../ui.js'
+import { peopleTable } from './people.js'
 
 const GROUPS = [
   { key: 'breaker', title: '来回熔断', intro: v => `同一对 bot 在同一个工作项上，${v['breaker.windowMinutes']} 分钟内互发超过 ${v['breaker.maxMessages']} 条消息就熔断（暂停它们在这个工作项上的往来，通知双方的主人，等人处理）。目的是拦住失控的来回刷屏，不拦正常的讨论。` },
@@ -171,8 +172,14 @@ export default {
     }
 
     reload = asyncPanel(host, async () => {
-      const [limits, newBot] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot')])
-      return h('div', { class: 'settings-page' }, section('限流与熔断', {}, form(limits)), section('新 bot 默认值', {}, newBotForm(newBot)))
+      const [limits, newBot, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('people')])
+      return h(
+        'div',
+        { class: 'settings-page' },
+        section('限流与熔断', {}, form(limits)),
+        section('新 bot 默认值', {}, newBotForm(newBot)),
+        section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))
+      )
     })
     return { refresh: opts => reload(opts) }
   }

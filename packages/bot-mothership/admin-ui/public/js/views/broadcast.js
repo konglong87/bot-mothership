@@ -1,6 +1,6 @@
 import { runAction } from '../actions.js'
 import { fmtTime, h, timeEl } from '../dom.js'
-import { priorityLabel, recipientStatusLabel, targetLabel } from '../labels.js'
+import { personLabel, priorityLabel, recipientStatusLabel, targetLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
 import { STAT_TONE, statsLine } from './broadcasts.js'
 import { botTag } from './shared.js'
@@ -55,7 +55,7 @@ export default {
           { intro: '排队中：还没被领取（门铃会按退避重发）；已送达：bot 的插件领取了；已读：插件确认了；因紧急停止跳过：发的时候这个 bot 被停了，恢复后点「重发」。' },
           dataTable(
             [
-              { label: 'bot', render: r => h('div', null, botTag(ctx, r.botId), r.owner ? h('div', { class: 'muted small-text' }, `主人 ${r.owner}`) : null) },
+              { label: 'bot', render: r => h('div', null, botTag(ctx, r.botId), r.owner ? h('div', { class: 'muted small-text' }, `主人 ${personLabel(r.owner, r.ownerName)}`) : null) },
               { label: '状态', render: r => badge(recipientStatusLabel(r.status), STAT_TONE[r.status] ?? 'muted', r.skippedReason ? '发的时候被紧急停止' : undefined) },
               { label: '送达', render: r => timeEl(r.deliveredAt, ctx.now()), cls: 'nowrap' },
               { label: '已读', render: r => timeEl(r.ackedAt, ctx.now()), cls: 'nowrap' },

@@ -58,6 +58,25 @@ export async function startFakeAdmin(options = {}) {
     if (k.global) return { scope: 'global', reason: k.global.reason, by: k.global.by, at: k.global.at }
     return null
   }
+  // ---------- 人（bot 的主人）：编号 = bot 上的 owner，显示名默认等于编号 ----------
+  const peopleStore = new Map()
+  const ensurePerson = (id, displayName) => {
+    const at = iso()
+    const cur = peopleStore.get(id)
+    if (!cur) peopleStore.set(id, { id, displayName: displayName ?? id, createdAt: at, updatedAt: at })
+    else if (displayName !== undefined && displayName !== cur.displayName) Object.assign(cur, { displayName, updatedAt: at })
+    return peopleStore.get(id)
+  }
+  for (const b of [...state.bots].sort((x, y) => x.createdAt.localeCompare(y.createdAt))) if (!peopleStore.has(b.owner)) peopleStore.set(b.owner, { id: b.owner, displayName: b.owner, createdAt: b.createdAt, updatedAt: b.createdAt })
+  const nameOf = id => peopleStore.get(id)?.displayName ?? id
+  const personName = raw => {
+    if (typeof raw !== 'string') throw bad('显示名要是文字')
+    const name = raw.trim()
+    const n = [...name].length
+    if (n < 1 || n > 32) throw bad(`显示名要 1～32 个字（去掉首尾空格后），现在是 ${n} 个`)
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) throw bad('显示名里不能有控制字符')
+    return name
+  }
   const view = bot => {
     const online = bot.status === 'active' && bot.lease !== null
     const open = (state.presence[bot.id] ?? []).find(x => x.to === null)
@@ -66,7 +85,7 @@ export async function startFakeAdmin(options = {}) {
       roleRequests: state.roleRequests.filter(r => r.status === 'pending' && r.botId === bot.id).length,
       proposals: state.proposals.filter(p => p.status === 'pending' && p.via === bot.id).length
     }
-    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending }
+    return { ...bot, ownerName: nameOf(bot.owner), avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending }
   }
   const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
@@ -92,7 +111,7 @@ export async function startFakeAdmin(options = {}) {
     const d = now()
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString()
   }
-  const killView = () => ({ global: state.kill.global, owners: [...state.kill.owners], bots: [...state.kill.bots] })
+  const killView = () => ({ global: state.kill.global, owners: state.kill.owners.map(o => ({ ...o, targetName: nameOf(o.target) })), bots: [...state.kill.bots] })
   const botOrThrow = id => state.bots.find(b => b.id === id) ?? (() => { throw notFound(`没有这个 bot：${id}`) })()
   const reasonOf = body => (typeof body?.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {})
 
@@ -190,7 +209,7 @@ export async function startFakeAdmin(options = {}) {
   }
   route('POST', '/broadcasts/preview', ({ body }) => {
     const bots = resolveTarget(parseTarget(body?.target))
-    const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName, owner: b.owner, role: b.role, paused: pausedOf(b) !== null }))
+    const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName, owner: b.owner, ownerName: nameOf(b.owner), role: b.role, paused: pausedOf(b) !== null }))
     return { count: recipients.length, willSkip: recipients.filter(r => r.paused).length, recipients }
   })
   route('POST', '/broadcasts', ({ body }) => {
@@ -220,7 +239,7 @@ export async function startFakeAdmin(options = {}) {
   const detailOf = b => ({
     broadcast: { ...bcHead(b), body: b.body },
     stats: statsOf(b),
-    recipients: b.recipients.map(r => ({ ...r, displayName: state.bots.find(x => x.id === r.botId)?.displayName ?? '', owner: state.bots.find(x => x.id === r.botId)?.owner ?? '', status: stateTone(r) })).sort((x, y) => x.botId.localeCompare(y.botId))
+    recipients: b.recipients.map(r => ({ ...r, displayName: state.bots.find(x => x.id === r.botId)?.displayName ?? '', owner: state.bots.find(x => x.id === r.botId)?.owner ?? '', ownerName: nameOf(state.bots.find(x => x.id === r.botId)?.owner ?? ''), status: stateTone(r) })).sort((x, y) => x.botId.localeCompare(y.botId))
   })
   route('GET', '/broadcasts/:id', ({ params }) => detailOf(broadcastOrThrow(params.id)))
   route('POST', '/broadcasts/:id/resend', ({ params }) => {
@@ -251,7 +270,7 @@ export async function startFakeAdmin(options = {}) {
     const rows = [...state.inbox].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).filter(m => (!person || m.person === person) && (!unread || !m.read))
     const tally = new Map()
     for (const m of state.inbox) {
-      const t = tally.get(m.person) ?? { person: m.person, unread: 0, total: 0 }
+      const t = tally.get(m.person) ?? { person: m.person, personName: nameOf(m.person), unread: 0, total: 0 }
       t.total += 1
       if (!m.read) t.unread += 1
       tally.set(m.person, t)
@@ -320,7 +339,7 @@ export async function startFakeAdmin(options = {}) {
   })
   const requestView = r => {
     const bot = state.bots.find(b => b.id === r.botId)
-    return { id: r.id, botId: r.botId, displayName: bot?.displayName ?? '', owner: bot?.owner ?? '', trust: bot?.trust ?? null, fromRole: bot?.role ?? '', toRole: r.toRole, toRoleLabel: roleLabelOf(r.toRole), reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }
+    return { id: r.id, botId: r.botId, displayName: bot?.displayName ?? '', owner: bot?.owner ?? '', ownerName: nameOf(bot?.owner ?? ''), trust: bot?.trust ?? null, fromRole: bot?.role ?? '', toRole: r.toRole, toRoleLabel: roleLabelOf(r.toRole), reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }
   }
   route('GET', '/role-requests', ({ query }) => {
     const status = query.get('status') || 'pending'
@@ -403,6 +422,7 @@ export async function startFakeAdmin(options = {}) {
     if (status !== 'pending') throw conflict(`这个申请已经是「${status}」，不能再批准`)
     const botId = String(body?.botId ?? '').trim()
     const owner = String(body?.owner ?? '').trim()
+    const ownerNameGiven = typeof body?.ownerName === 'string' && body.ownerName.trim() !== '' ? personName(body.ownerName) : undefined
     const existingBot = state.bots.find(b => b.id === String(body?.botId ?? '').trim())
     const role = String(body?.role ?? '') || (existingBot ? existingBot.role : (device.role ?? ''))
     const trust = String(body?.trust ?? 'local')
@@ -416,6 +436,9 @@ export async function startFakeAdmin(options = {}) {
     if (existing?.status === 'revoked') throw bad(`${botId} 吊销过，id 不能复用`)
     if (existing && (existing.owner !== owner || existing.role !== role || existing.trust !== trust))
       throw bad(`${botId} 已经存在：设备码只换令牌，主人、角色、信任等级必须和现有的一致（${existing.owner} / ${existing.role} / ${existing.trust}）`)
+    const before = peopleStore.get(owner)?.displayName
+    ensurePerson(owner, ownerNameGiven) // 新的人：显示名 = 给的名字或编号；已存在又给了不同的名字 = 改名
+    if (before !== undefined && ownerNameGiven !== undefined && before !== ownerNameGiven) writeAudit('admin.person.renamed', { person: owner, before, after: ownerNameGiven, via: 'device-approve' })
     if (!existing) {
       state.bots.push({
         id: botId, displayName: device.displayName, description: device.description ?? '', avatar: device.avatar ?? null, owner, role, trust, status: 'active',
@@ -428,7 +451,7 @@ export async function startFakeAdmin(options = {}) {
     device.decidedBy = adminName
     device.decidedAt = iso()
     device.botId = botId
-    writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, role, ...(device.role && device.role !== role ? { requestedRole: device.role } : {}), trust, replaced: Boolean(existing) })
+    writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, ...(ownerNameGiven !== undefined ? { ownerName: ownerNameGiven } : {}), role, ...(device.role && device.role !== role ? { requestedRole: device.role } : {}), trust, replaced: Boolean(existing) })
     return { ok: true, botId, replaced: Boolean(existing) }
   })
   route('POST', '/devices/:code/deny', ({ params, body }) => {
@@ -548,7 +571,7 @@ export async function startFakeAdmin(options = {}) {
 
   // ---------- 文件（共享空间）、bot 详情、对话（方案 16.5） ----------
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
-  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
   // ---------- 设置：限流与熔断（和母体一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [
@@ -671,6 +694,20 @@ export async function startFakeAdmin(options = {}) {
     writeAudit('admin.bot.role_changed', { botId: bot.id, from, to: role, ...(reason ? { reason } : {}), ...(pending ? { closedRequest: pending.id } : {}) })
     state.inbox.push({ id: `P-r${state.inbox.length + 1}`, person: bot.owner, from: 'system', kind: 'notify', workItem: null, body: `你名下的 bot ${bot.id} 的角色已由管理员 ${adminName} 从「${roleLabelOf(from)}」改为「${roleLabelOf(role)}」${reason ? `：${reason}` : ''}。${pending ? `你的申请（想改成「${roleLabelOf(pending.toRole)}」）已由管理员直接处理。` : ''}`, createdAt: iso(), read: false, readAt: null })
     return { ok: true, bot: view(bot) }
+  })
+
+  // ---------- 人 ----------
+  const personView = p => ({ id: p.id, displayName: p.displayName, createdAt: p.createdAt, updatedAt: p.updatedAt, bots: state.bots.filter(b => b.status === 'active' && b.owner === p.id).length })
+  route('GET', '/people', () => ({ people: [...peopleStore.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map(personView) }))
+  route('PATCH', '/people/:id', ({ params, body }) => {
+    const p = peopleStore.get(params.id) ?? (() => { throw notFound(`没有这个人：${params.id}`) })()
+    const name = personName(body?.displayName)
+    const changed = name !== p.displayName
+    if (changed) {
+      writeAudit('admin.person.renamed', { person: p.id, before: p.displayName, after: name })
+      Object.assign(p, { displayName: name, updatedAt: iso() })
+    }
+    return { ok: true, changed, person: personView(p) }
   })
 
   route('GET', '/artifacts', ({ query }) => {

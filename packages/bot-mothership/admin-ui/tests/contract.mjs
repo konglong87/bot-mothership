@@ -8,7 +8,7 @@
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'people']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -306,6 +306,46 @@ export function describeAdminContract(vt, name, factory) {
         expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, botId: bot.id, from: bot.role, to: target.key })
         const back = await ok('POST', path, { role: bot.role })
         expect(back.bot.role).toBe(bot.role)
+      })
+    })
+
+    describe('人（bot 的主人）和显示名', () => {
+      it('GET people：编号、显示名、名下的 bot 数；每个 bot 都带 ownerName（owner 还是编号）', async () => {
+        const { people } = await ok('GET', 'people')
+        expect(people.length).toBeGreaterThan(0)
+        for (const p of people) {
+          expect(typeof p.id, 'id').toBe('string')
+          expect(typeof p.displayName, `${p.id}.displayName`).toBe('string')
+          expect([...p.displayName.trim()].length).toBeGreaterThanOrEqual(1)
+          expect(isIso(p.createdAt) && isIso(p.updatedAt)).toBe(true)
+          expect(Number.isInteger(p.bots) && p.bots >= 0).toBe(true)
+        }
+        const { bots } = await ok('GET', 'bots')
+        const names = new Map(people.map(p => [p.id, p.displayName]))
+        for (const b of bots) {
+          expect(typeof b.ownerName, `${b.id}.ownerName`).toBe('string')
+          expect(b.ownerName).toBe(names.get(b.owner) ?? b.owner)
+        }
+      })
+
+      it('PATCH people/:id：改名（去掉首尾空格）马上读得到并写审计，再改回去；空 / 太长 / 不是文字 400，不存在 404，没有令牌 401', async () => {
+        const { people } = await ok('GET', 'people')
+        const person = people[0]
+        const path = `people/${encodeURIComponent(person.id)}`
+        for (const displayName of ['', '   ', '长'.repeat(33), 123, null]) expectError(await call('PATCH', path, { body: { displayName } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'people/no-such-person', { body: { displayName: '某人' } }), 404, 'not_found')
+        expectError(await call('PATCH', path, { token: null, body: { displayName: '某人' } }), 401, 'unauthorized')
+        expect((await ok('GET', 'people')).people.find(p => p.id === person.id).displayName).toBe(person.displayName)
+        const stamp = `契约${Date.now() % 100000}`
+        const renamed = await ok('PATCH', path, { displayName: `  ${stamp}  ` })
+        expect(renamed).toMatchObject({ ok: true, changed: true, person: { id: person.id, displayName: stamp } })
+        expect((await ok('GET', 'bots')).bots.filter(b => b.owner === person.id).every(b => b.ownerName === stamp)).toBe(true)
+        const { entries } = await ok('GET', 'audit?kind=admin.person.renamed&limit=20')
+        expect(entries.find(x => x.after === stamp)).toMatchObject({ admin: h.adminName, person: person.id, before: person.displayName })
+        const same = await ok('PATCH', path, { displayName: stamp })
+        expect(same.changed).toBe(false)
+        const back = await ok('PATCH', path, { displayName: person.displayName })
+        expect(back.person.displayName).toBe(person.displayName)
       })
     })
 

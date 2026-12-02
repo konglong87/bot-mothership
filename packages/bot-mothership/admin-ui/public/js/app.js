@@ -1,7 +1,7 @@
 /** 管理后台的外壳：登录、顶栏、导航、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
 import { createApi } from './api.js'
 import { append, clear, fmtClock, h } from './dom.js'
-import { setRoleCatalog } from './labels.js'
+import { personLabel, setOwnerNames, setRoleCatalog } from './labels.js'
 import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
 import { views } from './views/index.js'
 
@@ -230,6 +230,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     void loadRoles()
     try {
       const { bots } = await api.get('bots')
+      setOwnerNames(new Map(bots.filter(b => b.ownerName).map(b => [b.owner, b.ownerName])))
       const next = new Map(bots.filter(b => b.displayName).map(b => [b.id, b.displayName]))
       const changed = next.size !== botNames.size || [...next].some(([id, name]) => botNames.get(id) !== name)
       botNames.clear()
@@ -251,7 +252,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     if (hasKill(k)) {
       const parts = []
       if (k.global) parts.push('全局停止（所有 bot 之间的消息都已暂停）')
-      if (k.owners?.length) parts.push(`按人停止 ${k.owners.length} 个：${k.owners.map(x => x.target).join('、')}`)
+      if (k.owners?.length) parts.push(`按人停止 ${k.owners.length} 个：${k.owners.map(x => personLabel(x.target, x.targetName)).join('、')}`)
       if (k.bots?.length) parts.push(`按 bot 停止 ${k.bots.length} 个：${k.bots.map(x => x.target).join('、')}`)
       shell.banner.append(h('div', { class: 'kill-banner', role: 'status' }, h('strong', null, '⚠ 紧急停止生效中：'), parts.join('；'), ' ', h('a', { href: '#/kill' }, '去处理')))
     }

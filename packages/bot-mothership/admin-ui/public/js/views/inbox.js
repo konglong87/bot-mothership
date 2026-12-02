@@ -1,6 +1,6 @@
 import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { kindLabel } from '../labels.js'
+import { kindLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { botTag } from './shared.js'
 
@@ -20,7 +20,8 @@ export default {
       if (person) q.set('person', person)
       if (unreadOnly) q.set('unread', '1')
       const d = await ctx.api.get(`inbox${q.size ? `?${q}` : ''}`)
-      const personSelect = h('select', { name: 'person', 'aria-label': '看谁的', onchange: e => { person = e.target.value; reload() } }, [h('option', { value: '' }, `全部（${d.people.length} 人）`), ...d.people.map(p => h('option', { value: p.person, selected: p.person === person }, `${p.person}${p.unread ? `（未读 ${p.unread}）` : ''}`))])
+      const names = new Map(d.people.map(p => [p.person, p.personName]))
+      const personSelect = h('select', { name: 'person', 'aria-label': '看谁的', onchange: e => { person = e.target.value; reload() } }, [h('option', { value: '' }, `全部（${d.people.length} 人）`), ...d.people.map(p => h('option', { value: p.person, selected: p.person === person }, `${personLabel(p.person, p.personName)}${p.unread ? `（未读 ${p.unread}）` : ''}`))])
       if (person && !d.people.some(p => p.person === person)) personSelect.append(h('option', { value: person, selected: true }, person))
       personSelect.value = person
       const only = h('input', { type: 'checkbox', name: 'unread', onchange: e => { unreadOnly = e.target.checked; reload() } })
@@ -28,9 +29,9 @@ export default {
       const unreadHere = d.messages.filter(m => !m.read)
       const markAll =
         person && unreadHere.length
-          ? button(`把 ${person} 的未读全部标为已读…`, {
+          ? button(`把 ${personLabel(person, names.get(person))} 的未读全部标为已读…`, {
               onclick: async () => {
-                const done = await runAction(ctx, { title: `把 ${person} 的未读全部标为已读`, intro: `${person} 一共有 ${d.people.find(p => p.person === person)?.unread ?? unreadHere.length} 条未读。标记已读只是记一下「已经有人看过了」，不会删除消息。`, confirmLabel: '全部标为已读', path: 'inbox/read', buildBody: () => ({ person }), success: r => `已标记 ${r.marked} 条` })
+                const done = await runAction(ctx, { title: `把 ${personLabel(person, names.get(person))} 的未读全部标为已读`, intro: `${personLabel(person, names.get(person))} 一共有 ${d.people.find(p => p.person === person)?.unread ?? unreadHere.length} 条未读。标记已读只是记一下「已经有人看过了」，不会删除消息。`, confirmLabel: '全部标为已读', path: 'inbox/read', buildBody: () => ({ person }), success: r => `已标记 ${r.marked} 条` })
                 if (done) reload({ silent: true })
               }
             })
@@ -46,7 +47,7 @@ export default {
               h(
                 'article',
                 { class: `card item${m.read ? '' : ' unread'}` },
-                h('div', { class: 'item-head' }, badge(`给 ${m.person}`, 'info'), h('span', null, '来自 ', botTag(ctx, m.from)), badge(kindLabel(m.kind), 'muted'), m.workItem ? h('code', null, m.workItem) : null, m.read ? badge('已读', 'ok') : badge('未读', 'warn'), h('span', { class: 'muted' }, timeEl(m.createdAt, ctx.now()))),
+                h('div', { class: 'item-head' }, badge(`给 ${personLabel(m.person, names.get(m.person))}`, 'info'), h('span', null, '来自 ', botTag(ctx, m.from)), badge(kindLabel(m.kind), 'muted'), m.workItem ? h('code', null, m.workItem) : null, m.read ? badge('已读', 'ok') : badge('未读', 'warn'), h('span', { class: 'muted' }, timeEl(m.createdAt, ctx.now()))),
                 h('pre', { class: 'body-text' }, m.body),
                 m.read ? h('p', { class: 'muted small-text' }, '标记已读于 ', timeEl(m.readAt, ctx.now())) : h('div', { class: 'row-actions' }, button('标记已读', {
                   onclick: async e => {

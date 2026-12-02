@@ -38,9 +38,22 @@ export function targetLabel(t) {
   if (!t) return '—'
   if (t.all) return '全部 bot'
   if (t.roles) return `角色：${t.roles.map(roleLabel).join('、')}`
-  if (t.owners) return `主人：${t.owners.join('、')}`
+  if (t.owners) return `主人：${t.owners.map(o => personLabel(o)).join('、')}`
   if (t.bots) return t.bots.length === 1 ? `指定 bot：${t.bots[0]}` : `指定 ${t.bots.length} 个 bot`
   return '—'
+}
+
+/** 主人（人）的显示名：从名录里读进来（每个 bot 带 ownerName）；页面上到处只有编号的地方用它补上。没设过 = 等于编号。 */
+let ownerNames = new Map()
+export const setOwnerNames = map => {
+  ownerNames = map instanceof Map ? map : new Map()
+}
+export const setOwnerName = (id, name) => ownerNames.set(id, name)
+/** 「显示名（编号）」；显示名和编号相同、或不知道显示名，只显示一个（编号）。name 不给就用读进来的缓存。 */
+export function personLabel(id, name) {
+  if (id === undefined || id === null || id === '') return '—'
+  const shown = name ?? ownerNames.get(id)
+  return shown && shown !== id ? `${shown}（${id}）` : String(id)
 }
 
 export const TRUSTS = ['hosted', 'local', 'external']

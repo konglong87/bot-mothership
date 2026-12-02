@@ -1,6 +1,6 @@
 import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { priorityLabel, roleOptions, targetLabel } from '../labels.js'
+import { personLabel, priorityLabel, roleOptions, targetLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
 import { botTag } from './shared.js'
 
@@ -81,7 +81,8 @@ function composer(ctx, { presetBot, onSent }) {
     if (mode.value === 'roles') picker = checkGroup('role', roleOptions(), new Set(), refreshPreview)
     else if (mode.value === 'owners') {
       const owners = [...new Set(botsCache.map(b => b.owner))].sort()
-      picker = checkGroup('owner', owners.map(o => [o, o, `${botsCache.filter(b => b.owner === o).length} 个 bot`]), new Set(), refreshPreview)
+      const nameOf = o => botsCache.find(b => b.owner === o)?.ownerName
+      picker = checkGroup('owner', owners.map(o => [o, personLabel(o, nameOf(o)), `${botsCache.filter(b => b.owner === o).length} 个 bot`]), new Set(), refreshPreview)
     } else if (mode.value === 'bots') picker = checkGroup('bot', botsCache.map(b => [b.id, b.displayName || b.id, b.displayName ? b.id : '']), new Set(presetBot ? [presetBot] : []), refreshPreview)
     else picker = { values: () => [] }
     if (mode.value !== 'all') pickHost.append(picker.el)

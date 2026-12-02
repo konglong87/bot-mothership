@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { TRUSTS, authorLabel, deviceStatusLabel, opLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, trustLabel } from '../labels.js'
+import { TRUSTS, authorLabel, deviceStatusLabel, opLabel, personLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, setOwnerName, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, section } from '../ui.js'
 import { avatarEl } from './shared.js'
 
@@ -38,20 +38,45 @@ export default {
       const existing = botsById.get(device.wantBotId ?? device.localBotId)
       const roles = roleOptions()
       if (existing && !roles.some(([k]) => k === existing.role)) roles.push([existing.role, roleLabel(existing.role)]) // 旧版写死的角色不在清单里，但已有的 bot 还在用
-      return runAction(ctx, {
+      // 已经存在的人（编号 → 显示名）：填的主人是他们时预填显示名；读不到就不预填
+      const peopleNames = new Map()
+      try {
+        for (const p of (await ctx.api.get('people')).people) peopleNames.set(p.id, p.displayName)
+      } catch {
+        /* 读不到就不预填 */
+      }
+      const done = runAction(ctx, {
         title: `批准设备码登录 ${device.userCode}`,
         intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母体。',
         fields: [
           { name: 'botId', label: 'bot id', value: device.wantBotId ?? device.localBotId, required: true, hint: '小写字母、数字、短横线。由你决定，设备想要的 id 只是建议。' },
-          { name: 'owner', label: '主人', value: existing?.owner ?? '', required: true, hint: 'bot 的责任人，必须填。' },
+          { name: 'owner', label: '主人（编号）', value: existing?.owner ?? '', required: true, hint: 'bot 的责任人，必须填；编号是唯一标识，建好以后不会变。' },
+          { name: 'ownerName', label: '主人显示名（可不填）', value: existing ? (peopleNames.get(existing.owner) ?? '') : '', maxLength: 32, hint: '给人看的名字，1～32 个字，后台各处显示「显示名（编号）」。这个人已经存在时会预填现有的显示名；留空 = 不改（新的人就和编号一样）。' },
           { name: 'role', label: '角色', type: 'select', options: roles, value: existing?.role ?? device.role ?? roles.find(([k]) => k === DEFAULT_ROLE)?.[0] ?? roles[0]?.[0], hint: device.role ? `成员申请的是「${roleLabel(device.role)}」；你可以改。` : '成员没有选角色，由你定。' },
           { name: 'trust', label: '信任等级', type: 'select', options: TRUSTS.map(t => [t, trustLabel(t)]), value: existing?.trust ?? 'local', hint: '审核（review）角色只能选「托管」。外部接入方选「外部」。' }
         ],
         confirmLabel: existing ? '批准并换发令牌' : '批准',
         path: `devices/${encodeURIComponent(device.userCode)}/approve`,
-        buildBody: v => ({ botId: v.botId, owner: v.owner, role: v.role, trust: v.trust }),
+        buildBody: v => ({ botId: v.botId, owner: v.owner, ...(v.ownerName ? { ownerName: v.ownerName } : {}), role: v.role, trust: v.trust }),
         success: r => (r.replaced ? `已批准，${r.botId} 的令牌已换发，旧令牌作废` : `已批准，${r.botId} 已注册`)
       })
+      // 填的主人编号是已经存在的人，就把他现有的显示名预填进「主人显示名」（你自己改过就不覆盖）
+      const dlg = document.querySelector('.overlay .dialog')
+      const ownerInput = dlg?.querySelector('input[name="owner"]')
+      const nameInput = dlg?.querySelector('input[name="ownerName"]')
+      if (ownerInput && nameInput) {
+        let touched = false
+        nameInput.addEventListener('input', () => { touched = true })
+        ownerInput.addEventListener('input', () => {
+          const known = peopleNames.get(ownerInput.value.trim())
+          if (!touched && known !== undefined) {
+            nameInput.value = known
+            nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+            touched = false
+          }
+        })
+      }
+      return done
     }
 
     function deviceCard(device, botsById) {
@@ -150,7 +175,7 @@ export default {
       return h(
         'article',
         { class: 'card item' },
-        h('div', { class: 'item-head' }, h('code', null, r.id), badge(roleRequestStatusLabel(r.status), statusTone(r.status)), h('span', { class: 'muted' }, `${r.displayName || r.botId} · 主人 ${r.owner} · `), timeEl(r.createdAt, ctx.now())),
+        h('div', { class: 'item-head' }, h('code', null, r.id), badge(roleRequestStatusLabel(r.status), statusTone(r.status)), h('span', { class: 'muted' }, `${r.displayName || r.botId} · 主人 ${personLabel(r.owner, r.ownerName)} · `), timeEl(r.createdAt, ctx.now())),
         h('p', null, h('strong', null, roleLabel(r.fromRole)), ' → ', h('strong', null, r.toRoleLabel), ' ', h('code', null, r.botId), r.trust && r.trust !== 'hosted' && r.toRole === 'review' ? badge('审核只能由托管 bot 担任', 'warn') : null),
         r.reason ? h('p', { class: 'muted' }, `理由：${r.reason}`) : null,
         r.decidedBy ? h('p', { class: 'muted' }, `处理：${r.decidedBy} · `, timeEl(r.decidedAt, ctx.now()), r.decisionReason ? ` · ${r.decisionReason}` : '') : null,

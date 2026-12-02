@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, qs, timeAbs } from '../dom.js'
-import { ARTIFACT_STATUSES, ARTIFACT_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactTypeLabel } from '../labels.js'
+import { ARTIFACT_STATUSES, ARTIFACT_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
 import { avatarEl, linkEl } from './shared.js'
 
@@ -31,7 +31,7 @@ export function titleOf(a) {
   return { title: a.ref, fromSummary: false }
 }
 
-const authorCell = a => h('div', null, a.author.kind === 'bot' ? ['bot ', h('code', null, a.author.id)] : actorLabel(a.author), a.authorOwner && a.author.kind === 'bot' ? h('div', { class: 'muted small-text' }, `主人 ${a.authorOwner}`) : null)
+const authorCell = a => h('div', null, a.author.kind === 'bot' ? ['bot ', h('code', null, a.author.id)] : actorLabel(a.author), a.authorOwner && a.author.kind === 'bot' ? h('div', { class: 'muted small-text' }, `主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)
 
 export default {
   id: 'artifacts',
@@ -160,7 +160,7 @@ export default {
         { class: `artifact-card${confirmable(a) ? ' needs-confirm' : ''}`, 'data-ref': a.ref },
         h('h3', { class: 'ac-title' }, title),
         h('div', { class: 'ac-badges' }, badge(artifactTypeLabel(a.type), 'info'), stateBadge(a)),
-        h('div', { class: 'ac-author' }, avatarEl(bot?.avatar, authorName), h('span', null, h('strong', null, authorName), a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · ${a.author.id}`) : null, a.authorOwner && a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · 主人 ${a.authorOwner}`) : null)),
+        h('div', { class: 'ac-author' }, avatarEl(bot?.avatar, authorName), h('span', null, h('strong', null, authorName), a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · ${a.author.id}`) : null, a.authorOwner && a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · 主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)),
         summaryEl,
         toggle,
         metaItems.length ? h('div', { class: 'ac-meta' }, metaItems) : null,

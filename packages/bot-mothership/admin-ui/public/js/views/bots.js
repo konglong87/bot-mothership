@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { fmtSpan, fmtTime, h, timeEl } from '../dom.js'
-import { TRUSTS, bindingLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
+import { TRUSTS, bindingLabel, personLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
 import { filterMatcher, renderSeats } from './bots-seats.js'
@@ -184,7 +184,7 @@ export default {
     }
     const filters = filterBar(
       [
-        { name: 'owner', label: '主人', placeholder: '主人的名字' },
+        { name: 'owner', label: '主人', placeholder: '主人的编号' },
         { name: 'role', label: '角色', type: 'select', options: [['', '全部'], ...roleOptions()] },
         { name: 'trust', label: '信任等级', type: 'select', options: [['', '全部'], ...TRUSTS.map(t => [t, trustLabel(t)])] },
         { name: 'status', label: '状态', type: 'select', options: [['', '全部'], ['active', '正常'], ['disabled', '已停用'], ['revoked', '已吊销']] }
@@ -246,7 +246,7 @@ export default {
     }
     const listColumns = () => [
       { label: 'bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
-      { label: '主人 / 角色', render: b => h('div', null, b.owner, h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
+      { label: '主人 / 角色', render: b => h('div', null, personLabel(b.owner, b.ownerName), h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
       { label: '状态', render: b => statusCell(ctx, b) },
       { label: '租约', render: b => leaseCell(ctx, b) },
       { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },

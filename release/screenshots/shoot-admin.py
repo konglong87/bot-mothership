@@ -18,7 +18,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 # 页面 -> (文件名, 要先做的事)。每页拍浅色和深色两张：<名字>.png、<名字>-dark.png
 def seats_flat(page):  page.get_by_role('button', name='平铺').click()
 def seats_group(page): page.get_by_role('button', name='按职能').click()
-def settings_scroll(page): page.evaluate("document.querySelector('.settings-page > section:last-child').scrollIntoView({block: 'end'})")  # 拉到底，带上「新 bot 默认值」
+def settings_scroll(page): page.evaluate("document.querySelector('.settings-page > section:last-child').scrollIntoView({block: 'start'})")  # 拉到「主人的显示名」那一块
 SEAT_SHOTS = [
     ('admin-seats-flat',    'bots',                seats_flat),
     ('admin-seats-grouped', 'bots',                seats_group),
@@ -63,6 +63,9 @@ try:
                     page.screenshot(path=str(OUT / f'{name}{suffix}.png'))
                     print('✓', f'{name}{suffix}.png')
                 ctx.close()
+
+        for pid, name in (('lilei', '李雷'), ('zhangsan', '张三'), ('wangwu', '王五'), ('acme', 'ACME 合作方')):  # 演示用的主人显示名：页面上显示「显示名（编号）」
+            api('PATCH', f'people/{pid}', {'displayName': name})
 
         run(SEAT_SHOTS)  # 演示数据里有两个被紧急停止的 bot：座位视图要拍到它们的状态
         for k in api('GET', 'overview')['kill']['bots']:

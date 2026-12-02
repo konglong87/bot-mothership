@@ -1632,3 +1632,8 @@ h1.brand-title {
     min-width: 0;
   }
 }
+
+/* 详情页「主人 / 角色」那一行里的小按钮（改显示名…、改角色…）和文字隔开一点 */
+.facts dd > .btn.small {
+  margin: 0 6px;
+}

@@ -1,11 +1,11 @@
 import { reasonField, runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { scopeLabel } from '../labels.js'
+import { personLabel, scopeLabel } from '../labels.js'
 import { asyncPanel, badge, button, section } from '../ui.js'
 
 const INTRO = {
   global: '全局停止会暂停所有 bot 之间的消息：任何 bot 都发不出、也收不到（返回 PAUSED）。管理后台不受影响；bot 在成员电脑上和主人的对话、本地做的事也不受影响。',
-  owner: target => `会暂停「${target}」名下全部 bot 的收发：它们发不出、也收不到（返回 PAUSED）。`,
+  owner: target => `会暂停「${personLabel(target)}」名下全部 bot 的收发：它们发不出、也收不到（返回 PAUSED）。`,
   bot: target => `会暂停 bot「${target}」的收发：它发不出、也收不到（返回 PAUSED）。`
 }
 
@@ -14,7 +14,7 @@ const INTRO = {
  * scope: global / owner / bot；on: true 停止，false 恢复。全局停止要输入「全部停止」才能确认。
  */
 export function openKillDialog(ctx, { scope, target, on }) {
-  const who = scope === 'global' ? '全部 bot 之间的消息' : scope === 'owner' ? `${target} 名下的全部 bot` : `bot ${target}`
+  const who = scope === 'global' ? '全部 bot 之间的消息' : scope === 'owner' ? `${personLabel(target)} 名下的全部 bot` : `bot ${target}`
   return runAction(ctx, {
     title: on ? `紧急停止：${who}` : `恢复：${who}`,
     intro: on ? (scope === 'global' ? INTRO.global : INTRO[scope](target)) : `恢复后 ${who} 重新可以收发消息。`,
@@ -49,7 +49,8 @@ export default {
       const [{ kill }, { bots }] = await Promise.all([ctx.api.get('overview'), ctx.api.get('bots')])
       const rows = activeRows(kill)
       const live = bots.filter(b => b.status !== 'revoked')
-      const owners = [...new Set(live.map(b => b.owner))].sort()
+      const ownerNames = new Map(live.map(b => [b.owner, b.ownerName]))
+      const owners = [...ownerNames.keys()].sort()
 
       const statusPanel = rows.length
         ? h(
@@ -63,7 +64,7 @@ export default {
                 h(
                   'li',
                   null,
-                  h('div', null, badge(scopeLabel(r.scope), 'bad'), ' ', r.by === 'system' ? badge('系统自动隔离', 'bad', '限速 / 刷屏 / 群发命中，系统按暂停处理') : null, ' ', h('strong', null, r.scope === 'global' ? '全部 bot 之间的消息' : r.target), ' ', h('span', { class: 'muted' }, r.by === 'system' ? '· 系统于 ' : `· ${r.by} 于 `), timeEl(r.at, ctx.now())),
+                  h('div', null, badge(scopeLabel(r.scope), 'bad'), ' ', r.by === 'system' ? badge('系统自动隔离', 'bad', '限速 / 刷屏 / 群发命中，系统按暂停处理') : null, ' ', h('strong', null, r.scope === 'global' ? '全部 bot 之间的消息' : r.scope === 'owner' ? personLabel(r.target, r.targetName) : r.target), ' ', h('span', { class: 'muted' }, r.by === 'system' ? '· 系统于 ' : `· ${r.by} 于 `), timeEl(r.at, ctx.now())),
                   h('div', { class: 'muted' }, `理由：${r.reason}`),
                   button('恢复', { tone: 'primary', onclick: async () => (await openKillDialog(ctx, { scope: r.scope, target: r.target, on: false })) && afterAction() })
                 )
@@ -72,7 +73,7 @@ export default {
           )
         : h('div', { class: 'kill-status off', role: 'status' }, h('h2', null, '✓ 没有任何紧急停止'), h('p', null, '所有 bot 之间的消息正常收发。'))
 
-      const ownerSelect = h('select', { id: 'kill-owner', 'aria-label': '选择主人' }, owners.map(o => h('option', { value: o }, o)))
+      const ownerSelect = h('select', { id: 'kill-owner', 'aria-label': '选择主人' }, owners.map(o => h('option', { value: o }, personLabel(o, ownerNames.get(o)))))
       const botSelect = h('select', { id: 'kill-bot', 'aria-label': '选择 bot' }, live.map(b => h('option', { value: b.id }, `${b.displayName || b.id}（${b.id}）`)))
 
       const controls = h(

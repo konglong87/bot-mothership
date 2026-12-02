@@ -52,7 +52,7 @@
 ```json
 { "bots": [{
   "id": "li-dev", "displayName": "李雷的开发 bot", "description": "写代码",
-  "owner": "lilei", "role": "backend", "roleLabel": "后端", "avatar": null, "trust": "local",
+  "owner": "lilei", "ownerName": "李雷", "role": "backend", "roleLabel": "后端", "avatar": null, "trust": "local",
   "status": "active",
   "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
@@ -244,7 +244,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `wantBotExists`：想要的 id 已经有 active bot —— 批准 = 换发令牌，旧令牌立即作废（页面要提醒）。
 - 过期的 `pending` 显示为 `expired`。
 
-`POST /admin/v1/devices/:userCode/approve`，请求 `{ "botId", "owner", "role"?, "trust" }`（`trust` 默认 `local`；**`role` 可以不填**：用申请里带来的角色，管理员填了 = 改角色；两边都没有 → 400；已有 bot 换令牌时沿用它现在的角色）→ `{ "ok": true, "botId": "wang-dev", "replaced": false }`。规则和命令行 `device approve` 一样（必须有主人、`review` 只能 `hosted`、id 不能复用等），违反 → 400 `bad_request` + 说明。
+`POST /admin/v1/devices/:userCode/approve`，请求 `{ "botId", "owner", "ownerName"?, "role"?, "trust" }`（`ownerName` = 主人的显示名，**可不填**：1～32 个字、去掉首尾空格；这个人还不存在就用它建人（不填 = 和编号一样），已经存在又给了不同的名字 = 改名，写审计 `admin.person.renamed`（`via: "device-approve"`），空白当作没给；太长 400；`trust` 默认 `local`；**`role` 可以不填**：用申请里带来的角色，管理员填了 = 改角色；两边都没有 → 400；已有 bot 换令牌时沿用它现在的角色）→ `{ "ok": true, "botId": "wang-dev", "replaced": false }`。规则和命令行 `device approve` 一样（必须有主人、`review` 只能 `hosted`、id 不能复用等），违反 → 400 `bad_request` + 说明。
 
 `POST /admin/v1/devices/:userCode/deny`，请求可带 `{ "reason" }` → `{ "ok": true }`。
 
@@ -518,3 +518,22 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都有；只能给自己申请）：**不给 `role`** = 只看，返回 `{ current, roles: [{ key, label, description }], pending, message }`（现在的角色、角色清单、有没有在等批准的申请），方便 bot 把选项列给主人选；**给 `role`**（必须是清单里的 key）= 提交申请，和 `POST /v1/me/role-request` 是同一条流程（待批准、已经有一条在等的会被替换、写审计 `role.request`），返回 `{ ok, requestId, status, role, label, current, roles, message }`。工具说明里写明「只在主人明确要求时使用；需要管理员批准」。角色清单里没有的 role → `BAD_ROLE`；就是现在的角色 → `BAD_INPUT`；审核角色给非托管 bot → `TRUST_ROLE_MISMATCH`。管理员在后台「待批准」页批准 / 拒绝（和以前一样），批准后通知主人。已有的 REST 接口 `POST /v1/me/role-request` 和插件命令行不变。
 
 (English) MCP tool `my_role_request { role?, reason? }` lets a bot ask for a role change on behalf of itself — only when its owner explicitly asks; an admin must approve. Without `role` it only returns the current role and the role catalog (so the bot can list the options for its owner); with `role` it submits the same request as `POST /v1/me/role-request`. Admins can also change a bot's role directly: `POST /admin/v1/bots/:id/role` (audited as `admin.bot.role_changed`, the owner is notified).
+
+
+## 人（bot 的主人）和显示名
+
+母体里 bot 的主人只有一个**编号**（`owner`，批准时填的字符串，唯一标识，不会变）。「人」这张表给每个编号配一个**显示名**，后台各处统一显示成「显示名（编号）」，两者相同只显示一个。bot 注册（命令行 `register`、设备码批准）时这个人还不存在就自动建一条，显示名默认等于编号；升级时（迁移 v12）现有 bot 的主人一次补齐，老数据不用手动处理。
+
+- `GET /admin/v1/people` → `{ "people": [{ "id": "lilei", "displayName": "李雷", "createdAt": "…", "updatedAt": "…", "bots": 2 }] }`（`bots` = 名下没吊销的 bot 数；按创建时间排）。
+- `PATCH /admin/v1/people/:id`，请求 `{ "displayName": "李雷" }` → `{ "ok": true, "changed": true, "person": <同上单个> }`。显示名去掉首尾空格，**1～32 个字**（汉字算 1 个），不能有控制字符，不是文字 / 空 / 太长 → 400；没有这个人 → 404；没有管理员令牌 → 401。有变化才写审计 `admin.person.renamed`：`{ admin, person, before, after }`。
+- 命令行：`device approve <短码> --bot … --owner <编号> [--owner-name <显示名>]`。
+- **只增字段，编号字段不变**：下面这些地方多了显示名，原来的 `owner` 还是编号——
+  - bot（`GET /bots`、`/bots/:id`、操作返回的单个 bot）：`ownerName`；
+  - 改角色申请（`GET /role-requests`）：`ownerName`；
+  - 周知收件人（`POST /broadcasts/preview` 的 `recipients`、`GET /broadcasts/:id` 的 `recipients`）：`ownerName`；
+  - 产物（文件）：`authorOwnerName`（`authorOwner` 的显示名；没有主人是 `null`）；
+  - 收件箱按人的统计（`GET /inbox` 的 `people`）：`personName`；
+  - 紧急停止状态里按人停止的每一项（`overview.kill.owners`、`POST /kill` 返回的 `kill.owners`）：`targetName`。
+- bot 能看到主人的地方也带显示名：名录（MCP `bot_directory`、`GET /v1/directory`）每一项有 `ownerName`（`q` 也能按主人的显示名搜）；`GET /v1/me` 有 `ownerName`；设备码领令牌（`POST /v1/device/token`）的返回里有 `ownerName`。
+
+(English) A bot's owner is only an id (the `owner` string given at approval). The new `people` table gives each id a display name; the admin pages show "display name (id)", or just the id when they are equal. People are created automatically when a bot is registered (display name = id) and backfilled by migration v12. `GET /admin/v1/people` lists them, `PATCH /admin/v1/people/:id { displayName }` renames (1–32 characters after trimming, audited as `admin.person.renamed`), and `device approve --owner-name` / the approval form's `ownerName` set it at approval time. Existing fields are unchanged; `ownerName` / `authorOwnerName` / `personName` / `targetName` were added, and `ownerName` also appears in the bot directory, `GET /v1/me` and the device-login token response.

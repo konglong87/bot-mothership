@@ -1,9 +1,10 @@
 import { reasonField, runAction } from '../actions.js'
 import { h, fmtTime, timeAbs, timeEl } from '../dom.js'
-import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, presenceLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
+import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, personLabel, presenceLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui.js'
 import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
+import { openRenamePersonDialog } from './people.js'
 import { avatarEl, viewMessageBody } from './shared.js'
 
 /** 管理员直接改 bot 的角色：从角色清单里选，理由可不填；写审计 admin.bot.role_changed，通知这个 bot 的主人。 */
@@ -115,7 +116,7 @@ export default {
           h(
             'dl',
             { class: 'facts' },
-            h('dt', null, '主人 / 角色'), h('dd', null, `${b.owner} · ${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`, b.status === 'revoked' ? null : [' ', button('改角色…', { title: '管理员直接改它的角色（从角色清单选）', onclick: async () => (await openRoleDialog(ctx, b)) && reloadAll({ silent: true }) })]),
+            h('dt', null, '主人 / 角色'), h('dd', null, personLabel(b.owner, b.ownerName), ' ', button('改显示名…', { title: '改主人的显示名（编号不变）', onclick: async () => (await openRenamePersonDialog(ctx, { id: b.owner, displayName: b.ownerName || b.owner })) && reloadAll({ silent: true }) }), ` · ${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`, b.status === 'revoked' ? null : [' ', button('改角色…', { title: '管理员直接改它的角色（从角色清单选）', onclick: async () => (await openRoleDialog(ctx, b)) && reloadAll({ silent: true }) })]),
             h('dt', null, '令牌'), h('dd', null, `创建 ${fmtTime(d.token.createdAt)} · `, d.token.expiresAt ? ['到期 ', tokenCell(ctx, d.token.expiresAt)] : '长期有效', ` · ${d.token.status === 'active' ? '有效' : d.token.status === 'disabled' ? '已停用' : '已吊销'}`),
             h('dt', null, '租约'), h('dd', null, b.lease ? `${Date.parse(b.lease.expiresAt) < ctx.now() ? '已过期' : '有效（自动续期）'} · 实例 ${b.lease.instance}` : '无'),
             h('dt', null, '客户端'), h('dd', null, b.client ? `${b.client.name} ${b.client.version}` : '—'),
