@@ -16,7 +16,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const maintain = (rig: Rig) => rig.m.mailbox.maintain(SYSTEM)
 
 describe('先落库再投递：重启不丢，领取状态也在', () => {
-  it('消息写进数据库以后母体重启，新实例照样能领取；领取中的状态也保留（期限内不会重复投递给别人）', async () => {
+  it('消息写进数据库以后母舰重启，新实例照样能领取；领取中的状态也保留（期限内不会重复投递给别人）', async () => {
     const rig = await startRig()
     const b = await bots(rig, [['dev-a', 'dev'], ['dev-b', 'dev']])
     const inFlight = await b['dev-a']!.call('notify', { to: 'dev-b', body: '重启之前被领走但没确认的' })
@@ -169,7 +169,7 @@ describe('同一条消息不处理两次：幂等', () => {
     expect((await b['dev-a']!.call('notify', { to: 'dev-b', body: 'x', idempotencyKey: '含 空格' })).data.code).toBe('BAD_INPUT')
   })
 
-  it('同一个键发给两个不同的人是两条消息（各自重试仍然去重）；不带键时母体自动生成，连发两条相同内容也是两条', async () => {
+  it('同一个键发给两个不同的人是两条消息（各自重试仍然去重）；不带键时母舰自动生成，连发两条相同内容也是两条', async () => {
     const rig = await startRig()
     const b = await bots(rig, [['dev-a', 'dev'], ['dev-b', 'dev']])
     const one = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '通知', idempotencyKey: 'same' })
@@ -181,7 +181,7 @@ describe('同一条消息不处理两次：幂等', () => {
     expect((await b['dev-a']!.call('notify', { to: 'person:lilei', body: '通知', idempotencyKey: 'same' })).data).toMatchObject({ id: one.data.id, duplicate: true })
     expect(await rig.m.mailbox.personInbox('lilei')).toHaveLength(1)
     expect(await rig.m.mailbox.personInbox('wangwu')).toHaveLength(1)
-    // 没带键：每条都带一个母体生成的键，不会互相当成重复
+    // 没带键：每条都带一个母舰生成的键，不会互相当成重复
     const x = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '一样' })
     const y = await b['dev-a']!.call('notify', { to: 'person:lilei', body: '一样' })
     expect(y.data.id).not.toBe(x.data.id)

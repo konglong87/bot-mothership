@@ -2,7 +2,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import type { Ctx } from './types.ts'
 
-/** 协作层自己写的事件类型。AuditKind 是开放的：上层（母体、业务）可以写自己的类型，不用强转。 */
+/** 协作层自己写的事件类型。AuditKind 是开放的：上层（母舰、业务）可以写自己的类型，不用强转。 */
 export type CollabAuditKind =
   | 'artifact.put'
   | 'artifact.put.denied'

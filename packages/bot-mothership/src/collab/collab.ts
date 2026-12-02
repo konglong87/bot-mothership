@@ -6,7 +6,7 @@ import { HandoffService } from './handoffs.ts'
 import { CollabError, formatRef } from './types.ts'
 import type { ArtifactType, Ctx, Manifest } from './types.ts'
 
-/** 内容副本读权限要问母体的两件事（协作层自己不知道注册表和邮箱）；单机用法（没有母体）不设，见 canReadSnapshot。 */
+/** 内容副本读权限要问母舰的两件事（协作层自己不知道注册表和邮箱）；单机用法（没有母舰）不设，见 canReadSnapshot。 */
 export interface SnapshotAccess {
   /** bot 的主人（人）；不存在返回 undefined。 */
   ownerOf(botId: string): Promise<string | undefined>
@@ -16,7 +16,7 @@ export interface SnapshotAccess {
 
 export interface Collab {
   config: CollabConfig
-  /** 母体启动时装上；没有就是单机用法。 */
+  /** 母舰启动时装上；没有就是单机用法。 */
   access?: SnapshotAccess
   audit: AuditLog
   store: ArtifactStore
@@ -47,7 +47,7 @@ export async function canRead(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean
 /**
  * 内容副本的读权限：作者、作者的主人、被交接授权的 bot、作者发过带这个引用的消息给它的 bot。
  * 草稿 / 已确认都一样（内容副本是来源文档的副本，不因为确认就对全队公开）。管理员走后台（要理由，记审计），不在这里。
- * 没有母体的单机用法：人和服务身份都能读；bot 仍然只有作者和被交接授权的。
+ * 没有母舰的单机用法：人和服务身份都能读；bot 仍然只有作者和被交接授权的。
  */
 export async function canReadSnapshot(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean> {
   if (!m.snapshot) return false

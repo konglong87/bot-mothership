@@ -212,7 +212,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const pushConns = new Map<string, { instance: string; res: ServerResponse }>()
   /** 推送连接结束的原因（记在上线历史里）；没特别说明的就是对方自己关了。 */
   const endReasons = new WeakMap<ServerResponse, string>()
-  // 母体上一次是不是正常停的不知道：没有记「断开」的连接，在这里补一条，免得上线历史里一直「在线」
+  // 母舰上一次是不是正常停的不知道：没有记「断开」的连接，在这里补一条，免得上线历史里一直「在线」
   for (const last of await store.admin.lastPresencePerBot()) {
     if (last.event === 'connect') await store.admin.addPresence({ botId: last.botId, instance: last.instance, event: 'disconnect', at: now().toISOString(), reason: 'mothership-restart' })
   }
@@ -325,7 +325,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       bellChain = bellChain.then(() => ring(e)).catch(() => {})
     }
     res.write(`event: ready\ndata: ${JSON.stringify({ bot: bot.id, instance, serverTime: now().toISOString() })}\n\n`)
-    // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母体重启后也是）
+    // 紧急停止：被停的 bot 不推消息门铃，只推 paused / resumed（连上时先告诉它现在的状态，母舰重启后也是）
     if (paused) res.write(`event: paused\ndata: ${JSON.stringify({ scope: paused.scope, reason: paused.reason, by: paused.by })}\n\n`)
     // 先订阅再补推：两者之间到达的消息不会漏（可能重复，桥接按消息 id 去重）
     mailbox.events.on(`to:${bot.id}`, send)

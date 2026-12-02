@@ -5,8 +5,8 @@ import type { JournalRow } from './journal-store.ts'
 
 /**
  * 记忆同步（单向）：DS Bot 的记忆是本机 Markdown 文件，另有 memory/journal.jsonl 记录每次改动前后的整行。
- * push：把 journal 里属于这个 bot 自己的新行推给母体（母体按收到顺序存进 SQLite）。
- * restore：从母体按顺序取回，通过 DS Bot 自己的本机 API（POST/PATCH/DELETE /v1/bots/:id/memory）回放到另一个 bot，
+ * push：把 journal 里属于这个 bot 自己的新行推给母舰（母舰按收到顺序存进 SQLite）。
+ * restore：从母舰按顺序取回，通过 DS Bot 自己的本机 API（POST/PATCH/DELETE /v1/bots/:id/memory）回放到另一个 bot，
  *          这样条目格式、索引（MEMORY.md 的 [[topic]]）都由 DS Bot 自己维护，不直接写它的文件。
  * 推送只有持有租约的实例才能做（同一个 bot 同一时间一个写入方）。
  */
@@ -38,7 +38,7 @@ export interface PushOptions {
   journalPaths: string[]
   /** 只同步这个 DS Bot bot 自己的记忆（scope = bot:<id>）。 */
   dsBotId: string
-  /** 记住推到哪一行了，下次只推新的。不给就每次从头推（母体按 row id 去重，所以也是对的）。 */
+  /** 记住推到哪一行了，下次只推新的。不给就每次从头推（母舰按 row id 去重，所以也是对的）。 */
   statePath?: string
   batch?: number
   fetch?: typeof fetch

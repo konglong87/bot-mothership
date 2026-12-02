@@ -24,7 +24,7 @@ describe('快照：artifact_put 的 snapshot', () => {
     expect(r.data.manifest).toMatchObject({ sha256: sha(LINK.url), link: { url: LINK.url }, snapshot: { format: 'markdown', sha256: sha(md), bytes: Buffer.byteLength(md, 'utf8'), capturedAt: '2026-11-30T08:00:00.000Z', sourceTitle: '登录改版（在线文档）' } })
     expect(await rig.m.collab.store.snapshotContent(r.data.manifest)).toBe(md)
     expect((await rig.m.audit.read()).find(e => e.kind === 'artifact.put')).toMatchObject({ snapshotSha256: sha(md), snapshotBytes: Buffer.byteLength(md, 'utf8') })
-    // 不给 capturedAt = 母体收到的时间
+    // 不给 capturedAt = 母舰收到的时间
     const r2 = await author.call('artifact_put', { project: 'proj', workItem: 'REQ-S001', type: 'design', link: LINK, snapshot: { content: 'x' } })
     expect(r2.data.manifest.snapshot.capturedAt).toBe(new Date(rig.clock.ms).toISOString())
   })
@@ -93,7 +93,7 @@ describe('快照：谁能读正文', () => {
     expect((await dev.call('artifact_get', { ref })).data.snapshot.available).toBe(true)
   })
 
-  it('作者的主人（人）能读，别的人和服务不能；母体里的管理员走后台：要理由、记审计、不记正文', async () => {
+  it('作者的主人（人）能读，别的人和服务不能；母舰里的管理员走后台：要理由、记审计、不记正文', async () => {
     const { rig, author } = await setup()
     await put(author)
     const m = await rig.m.collab.store.findByRef(ref)

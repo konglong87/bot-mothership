@@ -2,7 +2,7 @@
 
 中文 · [English](#english)
 
-`index.json` 是 DSH 插件市场的索引（format 1），登记了两个插件：`dsh-plugin-mothership`、`dsh-plugin-mothership-admin`（母体服务不是 DSH 插件，不在里面）。每个版本固定到一个提交，并带子目录路径，DSH 用 `git+https://…#<提交>&path:/packages/<包>` 安装。
+`index.json` 是 DSH 插件市场的索引（format 1），登记了两个插件：`dsh-plugin-mothership`、`dsh-plugin-mothership-admin`（母舰服务不是 DSH 插件，不在里面）。每个版本固定到一个提交，并带子目录路径，DSH 用 `git+https://…#<提交>&path:/packages/<包>` 安装。
 
 ## 用户怎么装
 

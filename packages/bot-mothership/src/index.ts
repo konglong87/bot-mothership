@@ -1,4 +1,4 @@
-// 作为库使用时的入口：在自己的进程里启动母体、读写协作层。大多数人直接用命令行（bin/bot-mothership.js）。
+// 作为库使用时的入口：在自己的进程里启动母舰、读写协作层。大多数人直接用命令行（bin/bot-mothership.js）。
 export { startMothership } from './server.ts'
 export type { Mothership, MothershipOptions } from './server.ts'
 export { SqliteStore } from './store/sqlite.ts'

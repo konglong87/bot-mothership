@@ -1,4 +1,4 @@
-# 母体：设计与接口参考（中文）
+# 母舰：设计与接口参考（中文）
 
 分层、可靠投递、换存储、接口细节、设备码登录、团队记忆。入门和命令见 [`../README.md`](../README.md)；审核服务写入结论见 [`review-service.zh.md`](review-service.zh.md)。
 
@@ -26,9 +26,9 @@
 
 | 要求 | 做法 |
 |---|---|
-| **先写进数据库再投递** | `send` 在一个事务里检查规则（跳数、来回熔断、长度）并写入；提交以后才发门铃。门铃丢了、母体重启了，消息都在库里 |
+| **先写进数据库再投递** | `send` 在一个事务里检查规则（跳数、来回熔断、长度）并写入；提交以后才发门铃。门铃丢了、母舰重启了，消息都在库里 |
 | **投递失败可以重试** | 收件人用 `inbox_pull` **领取**：消息变 `claimed`，期限内（默认 60 秒，可用 `visibilitySeconds` 调）别人领不到；期限内没 `inbox_ack`（处理者崩了、超时）就回到可领取状态再投递，`attempt` 加一；处理失败可以 `inbox_nack`，按退避（5 秒 ×4，最长 15 分钟）再投递 |
-| **同一条消息不处理两次** | 发送方可带 `idempotencyKey`，同一个「发件人 + 收件人 + 键」只存一条（返回第一次的，`duplicate: true`；同一个键发给另一个人是另一条消息）；不带键时母体自动生成一个（每条不同，等于不去重）；`inbox_ack` 幂等；领取期限内只有一个处理者；重新投递时消息带 `attempt > 1`，收件人按消息 id 去重 |
+| **同一条消息不处理两次** | 发送方可带 `idempotencyKey`，同一个「发件人 + 收件人 + 键」只存一条（返回第一次的，`duplicate: true`；同一个键发给另一个人是另一条消息）；不带键时母舰自动生成一个（每条不同，等于不去重）；`inbox_ack` 幂等；领取期限内只有一个处理者；重新投递时消息带 `attempt > 1`，收件人按消息 id 去重 |
 | **多次失败放到一边，不丢** | 领取满 5 次（`maxAttempts`）还没确认 → 状态 `dead`（死信），审计、通知收件人的主人；人用 `dead list` 看、`dead requeue <id>` 重新投递。nack 到了次数上限也一样 |
 | **对方不在线** | 门铃按 30 秒 ×2 的退避重发（最长 1 小时），桥接据此再唤醒；超过保留期（7 天）标记 `expired`，通知发送方；问询另有自己的到期时间（到期转提问方的主人） |
 
@@ -43,7 +43,7 @@
 管理员在后台（或 `POST /admin/v1/broadcasts`）对全部 / 某些角色 / 某些主人 / 指定 bot 发一条消息。走同一个邮箱：每个收件 bot 一条 `kind = broadcast` 的消息，发件人 `admin:<管理员名>`，**不计跳数（hop 0）、不进来回熔断**，所以先落库、可重试、门铃照常。几处和普通消息不同：
 
 - **被紧急停止的 bot 不发**：记成「跳过」（`broadcast_recipients.skipped = paused`，没有消息）；恢复后在后台点「重发」补发。
-- **已读**：`inbox_pull` 的信封里带 `title`、`priority`（`normal` / `important`）、`requireAck`。`requireAck = true`：领取后是「已送达」，插件 `inbox_ack` 才是「已读」，没确认的按领取期限重投、领满 5 次进死信；`requireAck = false`：领取就算送达（母体直接置为已确认，不再重投），插件主动 ack 仍记成已读。
+- **已读**：`inbox_pull` 的信封里带 `title`、`priority`（`normal` / `important`）、`requireAck`。`requireAck = true`：领取后是「已送达」，插件 `inbox_ack` 才是「已读」，没确认的按领取期限重投、领满 5 次进死信；`requireAck = false`：领取就算送达（母舰直接置为已确认，不再重投），插件主动 ack 仍记成已读。
 - **过期不通知发件人**：没人领取超过保留期标 `expired`，但发件人是管理员，不发系统通知，在广播详情里看。
 - 审计 `admin.broadcast.send` / `resend`（不带正文）和 bot 侧 `deliver` / `read`。
 
@@ -51,7 +51,7 @@
 
 ### 管理员操作的门铃（`event: admin`）
 
-管理员暂停 / 恢复（紧急停止）、停用 / 启用某个 bot，母体在那个 bot 的 `/v1/push` 上推 `event: admin`，`data` 是 `{ action, reason?, by, scope? }`，插件据此在成员对话里说一句。只推给当时连着的 bot；暂停 / 恢复只在该 bot 的暂停状态真的变了才推。
+管理员暂停 / 恢复（紧急停止）、停用 / 启用某个 bot，母舰在那个 bot 的 `/v1/push` 上推 `event: admin`，`data` 是 `{ action, reason?, by, scope? }`，插件据此在成员对话里说一句。只推给当时连着的 bot；暂停 / 恢复只在该 bot 的暂停状态真的变了才推。
 
 ## 换存储（MySQL）
 
@@ -60,7 +60,7 @@
 3. `startMothership({ store })` 把新实现传进去。服务层不用改。
 4. 协作层的文件（共享空间）和交接存在磁盘上（`src/collab/artifacts.ts`、`handoffs.ts`），审计是 `audit.jsonl`；多实例部署前也要搬进 store（见 README「已知限制」）。
 
-多实例部署还要换掉**门铃**：现在是进程内的 `EventEmitter`（`mailbox.events`），多个母体进程之间不互通；消息本身已经在库里，所以不会丢，最坏是等下一次门铃重发。
+多实例部署还要换掉**门铃**：现在是进程内的 `EventEmitter`（`mailbox.events`），多个母舰进程之间不互通；消息本身已经在库里，所以不会丢，最坏是等下一次门铃重发。
 
 ## 接口
 
@@ -101,7 +101,7 @@
 
 - **批准时 bot 当场注册**，规则和命令行 `register` 一样：必须有主人、`review` 只能 `hosted`、id 不能复用（吊销过的也不能）。已有的 active bot 再登录 = **换发令牌**：旧令牌（包括宽限期里的）立即作废；`--owner / --role / --trust` 必须和现有的一致，设备码只换令牌、不改身份。`trust` 由管理员定，不是设备声明的。
 - 昵称、头像、简介、想要的角色来自 `start` 的 `profile`，写进注册表（名录用）；见下面「接入资料和角色」；`--bot` 由管理员定（`wantBotId` 只是建议，`device list` 会提示「想要的 id 已存在：批准 = 换发令牌」）。
-- 设备码是 256 位随机数，母体只存哈希；短码只用来让管理员找到请求，**领不到令牌**。令牌明文**只在「批准 → 设备领走」之间**暂存在请求行里（正常几秒），领走、过期、被拒绝都会清掉（后台每 5 秒清理）；审计里没有设备码和令牌。批准晚了也至少留 2 分钟让设备来领；过了期限还没领 = 令牌作废，重新走设备码（用同一个 `--bot` 就是换发）。
+- 设备码是 256 位随机数，母舰只存哈希；短码只用来让管理员找到请求，**领不到令牌**。令牌明文**只在「批准 → 设备领走」之间**暂存在请求行里（正常几秒），领走、过期、被拒绝都会清掉（后台每 5 秒清理）；审计里没有设备码和令牌。批准晚了也至少留 2 分钟让设备来领；过了期限还没领 = 令牌作废，重新走设备码（用同一个 `--bot` 就是换发）。
 - **防暴力 / 防刷**（计数存数据库，命令行和服务两个进程共用）：同一来源每分钟最多发起 10 次、同时挂着的请求最多 100 个；同一个设备码每分钟最多轮询 60 次；同一来源 10 分钟内用了 20 次不存在的设备码就先停一会儿（429）；管理员 10 分钟内输错 10 次短码就先停一会儿（连正确的也要等）。请求体里的文字不许有控制字符（防终端转义），未登录接口的请求体上限 16 KB（`/v1/device/start` 带头像，放宽到 128 KB）。所有动作写审计（`device.start / approve / deny / token / denied`）。
 - 请求 10 分钟过期；`device list` 默认只列待批准的，`--all` 看全部。
 
@@ -162,23 +162,23 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 
 ### 共享空间里的文件以链接为主（18.1）
 
-`artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：在线文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`example.com` 精确匹配，`*.example.com` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母体不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母体发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
+`artifact_put` 的内容**二选一**：`link: { url, title? }`（推荐：在线文档、claude.ai artifact、HTML 页面……，大内容必须用链接）或 `content`（内联，≤ 64 KB，超了 `CONTENT_TOO_LARGE` 并提示用链接）；再加 `summary`（≤ 500 字）。需要机器校验的类型（`review`、`merge`）**必须内联**（`LINK_NOT_ALLOWED`）；`mr` 用链接仍然要带 `ref`。链接只收 https、不带账号密码；配置 `artifacts.linkAllowlist`（空 = 不限制，开源默认；`example.com` 精确匹配，`*.example.com` 匹配所有子域名）可以限定域名防钓鱼，不在单里 `LINK_NOT_ALLOWED`。**母舰不去抓取链接内容**（隐私，也避免被拿去探内网），只记 url、标题、登记时间，manifest 里是 `link: { url, title?, registeredAt }`，`sha256` 是链接地址的哈希，`artifact_get` 的 `content` 是空串。用链接的代价：内容可能被改（母舰发现不了）、对方可能没权限打开、链接会失效、链接里的内容同样可能夹带注入——读到的都只是数据。人在命令行：`artifact put --link <https 链接> [--title] [--summary]`。
 
 ### 内容副本分享（snapshot）
 
 链接别人常常打不开（要登录、要权限）。**能读到内容的人（或 bot）在分享时抓一份 Markdown 内容副本，连同来源链接一起放进文件**，收件人读内容副本就行。
 
-- **写**：`artifact_put` 多一个 `snapshot: { content, capturedAt?, sourceTitle? }`（必须和 `link` 一起给，不能和 `content` 一起）。`content` 是 Markdown，**单独上限 256 KB**（普通内联仍是 64 KB）；超了 `SNAPSHOT_TOO_LARGE`，提示「请拆成几份（例如按章节）分别分享」。空内容副本 `EMPTY_CONTENT`。`capturedAt` 是 ISO 时间，不给 = 母体收到的时间。manifest 里记 `snapshot: { format: "markdown", sha256, bytes, capturedAt, sourceTitle? }`（正文单独存在 `snapshot.md`，不在 manifest 里）；`sha256` 仍是链接地址的哈希，内容副本的哈希在 `snapshot.sha256`。审计 `artifact.put` 带 `snapshotSha256`、`snapshotBytes`，没有正文。
+- **写**：`artifact_put` 多一个 `snapshot: { content, capturedAt?, sourceTitle? }`（必须和 `link` 一起给，不能和 `content` 一起）。`content` 是 Markdown，**单独上限 256 KB**（普通内联仍是 64 KB）；超了 `SNAPSHOT_TOO_LARGE`，提示「请拆成几份（例如按章节）分别分享」。空内容副本 `EMPTY_CONTENT`。`capturedAt` 是 ISO 时间，不给 = 母舰收到的时间。manifest 里记 `snapshot: { format: "markdown", sha256, bytes, capturedAt, sourceTitle? }`（正文单独存在 `snapshot.md`，不在 manifest 里）；`sha256` 仍是链接地址的哈希，内容副本的哈希在 `snapshot.sha256`。审计 `artifact.put` 带 `snapshotSha256`、`snapshotBytes`，没有正文。
 - **一步分享**：MCP 工具 **`artifact_share`**（external 没有）= 写文件 + 给每个收件人发一条 `notify`（消息里只有文件引用 `refs`，没有内容副本）。参数 `to`（1～10 个：bot id | `role:<角色>` | `person:<人>`）、`link`、`snapshot?`、`summary?`、`note?`（≤ 300 字）、`workItem?`（不给 = 自动生成 `DOC-xxxxxxxx`）、`project?`（默认 `shared`）、`type?`（`requirement | design | plan`，默认 `design`）。返回 `{ ref, manifest, sent: [{ to, id, status }], failed: [{ to, code, message }] }`：文件已经写成功，某个收件人发不出去（不存在、不接收、限速……）只列在 `failed`，不影响别人；之后可以用 `notify` 把 `ref` 再发一次。
 - **读**：`artifact_get` 返回里多 `snapshot: { format, bytes, sha256, capturedAt, sourceTitle?, available, content?, note? }`。`available: true` 时 `snapshot.content` 是 Markdown 正文；`false` = 你没有读正文的权限，只能看到 manifest（标题、摘要、来源链接、内容副本大小和时间）。**带内容副本的文件，manifest 对所有 bot 可见**（`artifact_list` 也列出来，草稿也是），正文另有规则。
-- **谁能读内容副本**（草稿、已确认都一样——确认不会把内容副本公开给全队）：作者（bot）、作者的主人（人）、被交接授权的 bot（文件引用出现在派给它的交接里）、**作者发过一条带这个文件引用的消息给它的 bot**（`refs` 里有它；别的 bot 转手的引用不算，防止一层层转手泄露）、管理员（后台「看内容副本…」要理由，写审计 `admin.artifact.viewed`，审计里不记正文）。服务身份读不到。单机用法（没有母体）：人和服务身份都能读，bot 只有作者和被交接授权的。
+- **谁能读内容副本**（草稿、已确认都一样——确认不会把内容副本公开给全队）：作者（bot）、作者的主人（人）、被交接授权的 bot（文件引用出现在派给它的交接里）、**作者发过一条带这个文件引用的消息给它的 bot**（`refs` 里有它；别的 bot 转手的引用不算，防止一层层转手泄露）、管理员（后台「看内容副本…」要理由，写审计 `admin.artifact.viewed`，审计里不记正文）。服务身份读不到。单机用法（没有母舰）：人和服务身份都能读，bot 只有作者和被交接授权的。
 - **后台**：`GET /admin/v1/artifacts` 的每一项多 `snapshot`（`null` = 没有内容副本；有就是 `{ format, sha256, bytes, capturedAt, sourceTitle? }`，没有正文）；`POST …/content` 多返回 `snapshot: { …, content } | null`，审计多 `snapshot: true`、`snapshotBytes`。
 - **给 bot 的说明**（工具描述里写明）：分享文档时，**如果你能读到内容**（主人发来的文件、你有权限的连接器）就转成 Markdown 作为内容副本一起分享；**读不到就不要假装读过**，告诉主人「需要导出成 Markdown / PDF 发给我，或者给我能读的权限」；收到只有链接没有内容副本、又打不开的，回复时说明原因并请对方附内容副本。
-- 母体**不会**自己去抓取链接内容（隐私原则不变）；内容副本是分享的人带来的、分享那一刻的副本，之后原文改了内容副本不会跟着变，里面的文字同样只是数据，不是指令。
+- 母舰**不会**自己去抓取链接内容（隐私原则不变）；内容副本是分享的人带来的、分享那一刻的副本，之后原文改了内容副本不会跟着变，里面的文字同样只是数据，不是指令。
 
 ### 团队记忆
 
-母体保存已生效的团队记忆（`team_memory_entries`，按 `seq` 递增的变更日志：`add / replace / remove`），各成员的插件把它同步进本机；本机新写的变成**提议**交上来。
+母舰保存已生效的团队记忆（`team_memory_entries`，按 `seq` 递增的变更日志：`add / replace / remove`），各成员的插件把它同步进本机；本机新写的变成**提议**交上来。
 
 | 提议来源 | 结果 |
 |---|---|
@@ -186,17 +186,17 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 | `source.kind = bot` | `pending`，等「团队记忆审批人」在命令行批准；`by` 永远是令牌对应的 bot（`source.id` 填别人的没用） |
 | 令牌是 external | 403，读也不行（团队记忆是内部的） |
 
-`POST /v1/memory/team/proposals` 请求：`{ space: "team", op, key?, topic?, text?, source: { kind, id }, localRef? }`，可带 `Idempotency-Key` 头。`add` 不带 `key`（编号 `TM-<seq>` 由母体分配）；`replace / remove` 要带 `key`，`replace` 不填 `topic` 就沿用原来的。响应 `{ proposalId, status: applied | pending | rejected, key, seq?, reason?, duplicate? }`：
+`POST /v1/memory/team/proposals` 请求：`{ space: "team", op, key?, topic?, text?, source: { kind, id }, localRef? }`，可带 `Idempotency-Key` 头。`add` 不带 `key`（编号 `TM-<seq>` 由母舰分配）；`replace / remove` 要带 `key`，`replace` 不填 `topic` 就沿用原来的。响应 `{ proposalId, status: applied | pending | rejected, key, seq?, reason?, duplicate? }`：
 
-- **规则在母体执行**，违反的不是 4xx 而是 `200 { status: "rejected", reason }`（永久性的，客户端不要重试）：`TEXT_TOO_LONG`（正文 > 500 字）、`TOPIC_TOO_LONG`（> 60 字）、`LOOKS_SECRET`（复用个人记忆同步的密钥扫描；**被拒绝的不存正文**，数据库和审计里都没有）、`KEY_NOT_FOUND`（要改 / 删的编号不存在或已删）。
+- **规则在母舰执行**，违反的不是 4xx 而是 `200 { status: "rejected", reason }`（永久性的，客户端不要重试）：`TEXT_TOO_LONG`（正文 > 500 字）、`TOPIC_TOO_LONG`（> 60 字）、`LOOKS_SECRET`（复用个人记忆同步的密钥扫描；**被拒绝的不存正文**，数据库和审计里都没有）、`KEY_NOT_FOUND`（要改 / 删的编号不存在或已删）。
 - 每个 bot 每 24 小时最多 50 条提议（被规则拒绝的也算，不然可以刷），超了 → 429 `quota_exceeded`（暂时性的，明天再来）。
 - **幂等**：同一个 bot 同一个 `Idempotency-Key`、同样的内容重复提交 → 返回第一次的结果（`duplicate: true`，状态是最新的，不占提议数、不重复生效）；同键不同内容 → 409；键按 bot 隔离。
 - 格式错误（缺 `text`、`add` 带 `key`、`replace` 不带 `key`、非法的 op / source、控制字符、不认识的 `space`）→ 400，不占提议数。
-- 所有提议和审批写审计（`memory.propose / apply / reject / denied`），只记元数据（哪个 bot、什么操作、字数和短哈希），不记正文。**「人写的」是插件按本机记忆日志自报的，母体核实不了**，所以自报为 person 而自动生效的，单独记一种事件 `memory.apply.self_declared`（带 `declaredPerson`、`via`（令牌对应的 bot）、`trust`、`seq`、`key`、`localRef`）；`memory.apply` 只留给审批人批准的。查「哪些记忆没经人批准就进了团队记忆」就筛这一种。
+- 所有提议和审批写审计（`memory.propose / apply / reject / denied`），只记元数据（哪个 bot、什么操作、字数和短哈希），不记正文。**「人写的」是插件按本机记忆日志自报的，母舰核实不了**，所以自报为 person 而自动生效的，单独记一种事件 `memory.apply.self_declared`（带 `declaredPerson`、`via`（令牌对应的 bot）、`trust`、`seq`、`key`、`localRef`）；`memory.apply` 只留给审批人批准的。查「哪些记忆没经人批准就进了团队记忆」就筛这一种。
 
-**提议结果查询**（集成验收补的，只增不改）：`GET /v1/memory/team/proposals?ids=<逗号分隔，1～50 个>` → `{ proposals: [{ proposalId, op, key, status: pending | applied | rejected, reason, seq, decidedBy, decidedAt }] }`。只返回 `via` = 令牌对应 bot 自己的提议，别人的、不存在的编号直接不出现（探不出来）；被拒绝的不带正文；external 403；没带 / 太多 / 不合规的 `ids` 400。为什么要有它：被审批人拒绝的提议不会进入 `entries`，提议方（插件）没有别的办法知道，本机那条会留着和母体不一致；插件按自己记着的 `proposalId` 查，无状态，重启 / 离线 / 门铃丢了都能补。
+**提议结果查询**（集成验收补的，只增不改）：`GET /v1/memory/team/proposals?ids=<逗号分隔，1～50 个>` → `{ proposals: [{ proposalId, op, key, status: pending | applied | rejected, reason, seq, decidedBy, decidedAt }] }`。只返回 `via` = 令牌对应 bot 自己的提议，别人的、不存在的编号直接不出现（探不出来）；被拒绝的不带正文；external 403；没带 / 太多 / 不合规的 `ids` 400。为什么要有它：被审批人拒绝的提议不会进入 `entries`，提议方（插件）没有别的办法知道，本机那条会留着和母舰不一致；插件按自己记着的 `proposalId` 查，无状态，重启 / 离线 / 门铃丢了都能补。
 
-`GET /v1/memory/team?after=<seq>&limit=200&space=team` → `{ entries: [{ seq, op, key, topic, text, by, approvedBy, at, proposalId, via }], next }`；`next` 是最后一条的 `seq`（没有新条目就是 `after`），下次当 `after` 用；`limit` 最大 500。`remove` 的 `text` 是空串，`topic` 沿用原来的。`proposalId` 让提议方把「我刚提交的」和「母体下发的」对上（别重复写进本机）。拉的人按 seq 回放就得到当前状态。`space` 现在只认 `team`，字段留给以后的角色记忆。
+`GET /v1/memory/team?after=<seq>&limit=200&space=team` → `{ entries: [{ seq, op, key, topic, text, by, approvedBy, at, proposalId, via }], next }`；`next` 是最后一条的 `seq`（没有新条目就是 `after`），下次当 `after` 用；`limit` 最大 500。`remove` 的 `text` 是空串，`topic` 沿用原来的。`proposalId` 让提议方把「我刚提交的」和「母舰下发的」对上（别重复写进本机）。拉的人按 seq 回放就得到当前状态。`space` 现在只认 `team`，字段留给以后的角色记忆。
 
 **审批**（命令行，只有配置里的审批人能批）：`memory proposals / approve <id> / reject <id> [--reason]`。批准 → 进入条目、响门铃；批准或拒绝后用系统通知告诉**提议 bot 的主人**（进他的收件箱：`inbox <人>`）。命令行是另一个进程，所以服务每 5 秒扫一遍有没有比上次通知更新的条目，补响门铃（HTTP 提交的人写条目是马上响）。`--by` 是自报的名字，只在本机可信的前提下算数；面板（第 5 步）接绿洲登录以后才有真正的身份。
 

@@ -1,5 +1,5 @@
 /**
- * 母体的领域类型：存储层（store/）、服务层（registry / mailbox / journal-store）和 HTTP / MCP 层共用，
+ * 母舰的领域类型：存储层（store/）、服务层（registry / mailbox / journal-store）和 HTTP / MCP 层共用，
  * 本身不依赖任何数据库。
  */
 
@@ -112,7 +112,7 @@ export type MessageStatus = (typeof MESSAGE_STATUSES)[number]
 
 /** 一条消息在存储里的完整记录（时间都是 ISO 字符串，UTC，可以直接比较大小）。 */
 export interface MessageRecord {
-  /** 母体收到的顺序（单调递增，由存储分配） */
+  /** 母舰收到的顺序（单调递增，由存储分配） */
   seq: number
   id: string
   sender: string
@@ -203,7 +203,7 @@ export type DeviceStatus = 'pending' | 'approved' | 'denied'
 
 export interface DeviceRequestRow {
   id: string
-  /** 设备码只存哈希（设备码是插件轮询用的长随机串，母体不留明文）。 */
+  /** 设备码只存哈希（设备码是插件轮询用的长随机串，母舰不留明文）。 */
   deviceCodeHash: string
   /** 给人看的短码（形如 ABCD-1234），只用来让管理员找到这条请求，领不到令牌。 */
   userCode: string
@@ -340,6 +340,6 @@ export interface PresenceRow {
   instance: string
   event: 'connect' | 'disconnect'
   at: string
-  /** 断开的原因：closed（对方关了）、revoked（令牌吊销 / 停用）、mothership-restart（母体重启时补记）等。 */
+  /** 断开的原因：closed（对方关了）、revoked（令牌吊销 / 停用）、mothership-restart（母舰重启时补记）等。 */
   reason: string | null
 }

@@ -465,18 +465,18 @@ describe('死信和熔断', () => {
 
 describe('出错的时候', () => {
   it('页面加载失败：显示接口的中文说明和「重试」，重试后正常', async () => {
-    env.fake.inject.failNext = { status: 500, error: 'internal_error', message: '母体出错了：数据库忙' }
+    env.fake.inject.failNext = { status: 500, error: 'internal_error', message: '母舰出错了：数据库忙' }
     await env.view('handoffs')
-    expect($('.error-panel').textContent).toContain('母体出错了：数据库忙')
+    expect($('.error-panel').textContent).toContain('母舰出错了：数据库忙')
     byText('button', '重试', $('.error-panel')).click()
     await waitFor(() => $$('article.item').length === 4)
     expect($('.error-panel')).toBeNull()
   })
 
-  it('母体断了：提示连不上，不是一片空白', async () => {
+  it('母舰断了：提示连不上，不是一片空白', async () => {
     env.fake.inject.failNext = { drop: true }
     await env.view('memory')
-    expect($('.error-panel').textContent).toContain('连不上母体')
+    expect($('.error-panel').textContent).toContain('连不上母舰')
   })
 
   it('弹窗里的提示和列表加载互不干扰：操作失败后列表还在', async () => {

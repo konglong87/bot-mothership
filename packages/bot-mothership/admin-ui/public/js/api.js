@@ -18,9 +18,9 @@ const FALLBACK = {
   409: '现在的状态不允许这个操作（可能刚被别人处理过，请刷新）',
   413: '请求太大',
   429: '操作太频繁，请稍后再试',
-  500: '母体出错了',
-  502: '母体暂时连不上',
-  503: '母体暂时不可用'
+  500: '母舰出错了',
+  502: '母舰暂时连不上',
+  503: '母舰暂时不可用'
 }
 
 /**
@@ -40,8 +40,8 @@ export function createApi({ base, getToken, onUnauthorized, fetchImpl, timeoutMs
     try {
       res = await (fetchImpl ?? fetch)(url.href, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: controller.signal, cache: 'no-store' })
     } catch (error) {
-      if (error?.name === 'AbortError') throw new ApiError(0, 'timeout', '母体半天没有回应（超时），请稍后再试')
-      throw new ApiError(0, 'network', '连不上母体：网络断了，或者母体没有启动')
+      if (error?.name === 'AbortError') throw new ApiError(0, 'timeout', '母舰半天没有回应（超时），请稍后再试')
+      throw new ApiError(0, 'network', '连不上母舰：网络断了，或者母舰没有启动')
     } finally {
       clearTimeout(timer)
     }
@@ -55,7 +55,7 @@ export function createApi({ base, getToken, onUnauthorized, fetchImpl, timeoutMs
       }
     }
     if (res.ok) {
-      if (payload === null) throw new ApiError(res.status, 'bad_response', '母体返回了看不懂的内容')
+      if (payload === null) throw new ApiError(res.status, 'bad_response', '母舰返回了看不懂的内容')
       return payload
     }
     const message = typeof payload?.message === 'string' && payload.message ? payload.message : `${FALLBACK[res.status] ?? '出错了'}（HTTP ${res.status}）`

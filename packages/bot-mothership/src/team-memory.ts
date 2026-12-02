@@ -82,9 +82,9 @@ const ProposalSchema = z.object({
 const view = (e: TeamEntry): EntryView => ({ seq: e.seq, op: e.op, key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, at: e.at, proposalId: e.proposalId, via: e.via })
 
 /**
- * 团队记忆：母体保存「已生效」的团队记忆，按 seq 递增下发；各成员的插件把它同步进本机 DS Bot 的团队记忆。
+ * 团队记忆：母舰保存「已生效」的团队记忆，按 seq 递增下发；各成员的插件把它同步进本机 DS Bot 的团队记忆。
  * 本机新写的团队记忆以「提议」交上来：人写的（source.kind = person，令牌是 local / hosted）直接生效，bot 写的进入 pending，等配置里的审批人批准。
- * 规则都在这里：正文长度、密钥扫描、每个 bot 每天的提议数、编号由母体分配；所有提议和审批写审计，决定以后通知提议 bot 的主人。
+ * 规则都在这里：正文长度、密钥扫描、每个 bot 每天的提议数、编号由母舰分配；所有提议和审批写审计，决定以后通知提议 bot 的主人。
  */
 export class TeamMemory {
   readonly limits: TeamMemoryLimits
@@ -160,7 +160,7 @@ export class TeamMemory {
     if (!parsed.success) throw new CollabError('BAD_INPUT', parsed.error.issues.map(i => `${i.path.join('.') || '请求体'}：${i.message}`).join('；'))
     const input = parsed.data
     const space = this.checkSpace(input.space)
-    if (input.op === 'add' && input.key) throw new CollabError('BAD_INPUT', 'add 不能带 key：编号由母体分配')
+    if (input.op === 'add' && input.key) throw new CollabError('BAD_INPUT', 'add 不能带 key：编号由母舰分配')
     if (input.op !== 'add' && !input.key) throw new CollabError('BAD_INPUT', `${input.op} 要带 key（要改的那条的编号）`)
     if (input.op !== 'remove' && !input.text?.trim()) throw new CollabError('BAD_INPUT', `${input.op} 要带 text`)
 
@@ -221,7 +221,7 @@ export class TeamMemory {
     if (outcome.kind === 'duplicate') return result
     void this.audit.append('memory.propose', ctx, { proposal: row.id, op: row.op, key: row.key, via: bot.id, by, status: row.status, reason: row.reason, localRef: row.localRef, textChars: text ? [...text].length : 0, textSha: text ? sha8(text) : null })
     if (outcome.entry) {
-      // 「人写的」是插件按本机记忆日志自报的，母体没法核实；自动生效的单独记一种事件（memory.apply 只留给审批人批准的），以后好查
+      // 「人写的」是插件按本机记忆日志自报的，母舰没法核实；自动生效的单独记一种事件（memory.apply 只留给审批人批准的），以后好查
       void this.audit.append('memory.apply.self_declared', ctx, { proposal: row.id, seq: outcome.entry.seq, key: outcome.entry.key, declaredPerson: input.source.id, via: bot.id, trust: bot.trust, by, localRef: row.localRef })
       await this.announce()
     }

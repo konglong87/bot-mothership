@@ -26,8 +26,8 @@ const adm = (rig: Rig, token: string | undefined, method: 'GET' | 'POST', path: 
 
 // ---------- 约定检查（真接口） ----------
 
-describeAdminContract(vt, '真接口（母体）', async () => {
-  // 契约检查要在整组用例之间共用一个母体，所以这里自己起（helpers 的 startRig 每个用例结束就关）
+describeAdminContract(vt, '真接口（母舰）', async () => {
+  // 契约检查要在整组用例之间共用一个母舰，所以这里自己起（helpers 的 startRig 每个用例结束就关）
   const dir = mkdtempSync(join(tmpdir(), 'mothership-contract-'))
   const parsed = ConfigSchema.parse({ root: join(dir, 'artifacts'), owners: { 'REQ-M001': 'lilei' }, mergers: ['lilei'], defaultPerson: 'lead' })
   const m = await startMothership({ dbPath: join(dir, 'mothership.db'), collab: { ...parsed, auditPath: join(dir, 'audit.jsonl') }, memoryApprovers: ['lilei'] })
@@ -93,7 +93,7 @@ describe('管理员令牌', () => {
     const page = await fetch(`${rig.url}/admin/`)
     expect(page.status).toBe(200)
     expect(page.headers.get('content-type')).toContain('text/html')
-    expect(await page.text()).toContain('母体管理后台')
+    expect(await page.text()).toContain('母舰管理后台')
     expect((await fetch(`${rig.url}/admin/js/app.js`)).status).toBe(200)
     expect([401, 404]).toContain((await fetch(`${rig.url}/admin/%2e%2e/dev/fake-admin.mjs`)).status)
     expect((await fetch(`${rig.url}/admin/nope.js`)).status).toBe(404)
@@ -315,7 +315,7 @@ describe('紧急停止', () => {
     expect((await send(a, 'zhang-design')).isError).toBe(false)
   })
 
-  it('状态持久化：母体重启后仍然有效，恢复也持久', async () => {
+  it('状态持久化：母舰重启后仍然有效，恢复也持久', async () => {
     const { rig, dev, design, admin } = await setup()
     await adm(rig, admin, 'POST', 'kill', { scope: 'global', on: true, reason: '重启测试' })
     await rig.m.close()
@@ -481,7 +481,7 @@ describe('产物页', () => {
 })
 
 describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
-  it('推送连上 / 断开都记成历史；每天活跃时长按本地零点切开；母体重启补记断开', async () => {
+  it('推送连上 / 断开都记成历史；每天活跃时长按本地零点切开；母舰重启补记断开', async () => {
     const { rig, dev, admin } = await setup()
     rig.clock.ms = Date.parse('2026-12-01T03:00:00.000Z')
     const c1 = await openPush(rig, dev, 'mac-1')
@@ -502,7 +502,7 @@ describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
     expect(detail.stats).toEqual({ sent: 0, received: 0, dead: 0 })
     expect((await adm(rig, admin, 'GET', 'bots/nobody')).status).toBe(404)
 
-    // 母体崩了（没有记断开）→ 重启时补记
+    // 母舰崩了（没有记断开）→ 重启时补记
     const c2 = await openPush(rig, dev, 'mac-2')
     await rig.m.store.admin.addPresence({ botId: 'zhang-design', instance: 'x', event: 'connect', at: new Date(rig.clock.ms).toISOString(), reason: null }) // 孤立的连接
     await rig.m.close()

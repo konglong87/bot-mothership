@@ -56,7 +56,7 @@ describe('接口客户端', () => {
 
   it('非 401 的错误不会触发「登录失效」', async () => {
     const onUnauthorized = vi.fn()
-    await make(async () => json(500, { error: 'internal_error', message: '母体出错了' }), { onUnauthorized }).get('x').catch(() => {})
+    await make(async () => json(500, { error: 'internal_error', message: '母舰出错了' }), { onUnauthorized }).get('x').catch(() => {})
     expect(onUnauthorized).not.toHaveBeenCalled()
   })
 
@@ -66,7 +66,7 @@ describe('接口客户端', () => {
     }).get('overview').catch(e => e)
     expect(err.status).toBe(0)
     expect(err.code).toBe('network')
-    expect(err.message).toContain('连不上母体')
+    expect(err.message).toContain('连不上母舰')
   })
 
   it('返回的不是 JSON（比如网关的 502 页面）：不崩，给默认说明', async () => {

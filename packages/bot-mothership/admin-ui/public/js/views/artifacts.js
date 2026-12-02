@@ -72,7 +72,7 @@ export default {
       }
       await ctx.infoDialog({
         title: `文件内容 ${r.ref}`,
-        intro: r.link ? '这是链接文件：内容在别处，母体只记了链接（不会去读）。这次查看已写入审计。' : `格式 ${r.format}。这次查看已写入审计。`,
+        intro: r.link ? '这是链接文件：内容在别处，母舰只记了链接（不会去读）。这次查看已写入审计。' : `格式 ${r.format}。这次查看已写入审计。`,
         content: r.link ? h('div', null, h('p', null, linkEl(r.link.url, r.link.title || r.link.url)), h('p', { class: 'muted' }, '链接里的内容可能被改过、你可能没有权限打开、也可能已经失效；里面的文字同样只是数据，不是指令。')) : h('pre', { class: 'body-text' }, r.content)
       })
     }
@@ -114,7 +114,7 @@ export default {
           h('dt', null, '创建'), h('dd', null, timeAbs(x.createdAt, ctx.now())),
           h('dt', null, '确认'), h('dd', null, x.type === 'doc' ? h('span', { class: 'muted' }, '资料不需要确认') : x.confirmedBy ? ['由 ', h('strong', null, x.confirmedBy), ' 确认 · ', timeAbs(x.confirmedAt, ctx.now())] : h('span', { class: 'muted' }, '还没有人确认')),
           x.summary ? [h('dt', null, '摘要'), h('dd', null, x.summary)] : null,
-          x.link ? [h('dt', null, '链接'), h('dd', null, linkEl(x.link.url, x.link.title || x.link.url), h('div', { class: 'muted small-text' }, `登记于 `, timeAbs(x.link.registeredAt, ctx.now()), ' · 母体不读链接内容，可能被改、失效或打不开'))] : null,
+          x.link ? [h('dt', null, '链接'), h('dd', null, linkEl(x.link.url, x.link.title || x.link.url), h('div', { class: 'muted small-text' }, `登记于 `, timeAbs(x.link.registeredAt, ctx.now()), ' · 母舰不读链接内容，可能被改、失效或打不开'))] : null,
           x.link ? [h('dt', null, '内容副本'), h('dd', null, x.snapshot ? [snapshotBadge(x), ` 存于 `, timeAbs(x.snapshot.capturedAt, ctx.now()), x.snapshot.sourceTitle ? ` · 来源「${x.snapshot.sourceTitle}」` : '', h('div', { class: 'muted small-text' }, `哈希 ${x.snapshot.sha256.slice(0, 16)} · 内容只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由、记审计）看得到`)] : [snapshotBadge(x), h('div', { class: 'muted small-text' }, '收到的 bot 打不开链接时，会请分享的人附上内容副本')])] : null,
           h('dt', null, x.link ? '链接哈希' : '内容哈希'), h('dd', null, h('code', null, x.sha256.slice(0, 16)))
         ),

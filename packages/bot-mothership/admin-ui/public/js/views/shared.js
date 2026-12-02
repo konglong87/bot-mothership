@@ -2,7 +2,7 @@ import { reasonField } from '../actions.js'
 import { h } from '../dom.js'
 import { kindLabel, personLabel } from '../labels.js'
 
-/** 看一条消息的正文：先填理由（至少 2 个字），母体写审计 admin.body.viewed，再把正文显示在弹窗里。消息页、对话页、bot 详情页共用。 */
+/** 看一条消息的正文：先填理由（至少 2 个字），母舰写审计 admin.body.viewed，再把正文显示在弹窗里。消息页、对话页、bot 详情页共用。 */
 export async function viewMessageBody(ctx, m) {
   const done = await ctx.openDialog({
     title: `查看消息正文 ${m.id}`,
@@ -23,7 +23,7 @@ export async function viewMessageBody(ctx, m) {
 /** bot 的名字：显示名为主、id 为辅（小字）；没有显示名就只显示 id。 */
 export function botTag(ctx, id) {
   if (!id) return h('span', { class: 'muted' }, '—')
-  if (id === 'system') return h('span', { class: 'muted' }, '母体（系统）')
+  if (id === 'system') return h('span', { class: 'muted' }, '母舰（系统）')
   if (id.startsWith('admin:')) return h('span', null, '管理员 ', h('strong', null, id.slice(6)))
   if (id.startsWith('person:')) return h('span', null, '人 ', h('strong', null, personLabel(id.slice(7))))
   if (!ctx.hasBotName(id)) return h('code', { class: 'bot-id' }, id)

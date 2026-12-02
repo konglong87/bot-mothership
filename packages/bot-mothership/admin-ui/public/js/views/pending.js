@@ -47,7 +47,7 @@ export default {
       }
       const done = runAction(ctx, {
         title: `批准设备码登录 ${device.userCode}`,
-        intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母体。',
+        intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母舰。',
         fields: [
           { name: 'botId', label: 'bot id', value: device.wantBotId ?? device.localBotId, required: true, hint: '小写字母、数字、短横线。由你决定，设备想要的 id 只是建议。' },
           { name: 'owner', label: '主人（编号）', value: existing?.owner ?? '', required: true, hint: 'bot 的责任人，必须填；编号是唯一标识，建好以后不会变。' },
@@ -113,7 +113,7 @@ export default {
     const devicesPanel = asyncPanel(devHost, async () => {
       const [{ devices }, { bots }] = await Promise.all([ctx.api.get(`devices?status=${devStatus}`), ctx.api.get('bots')])
       const botsById = new Map(bots.map(b => [b.id, b]))
-      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的设备码登录' : '没有设备码登录记录', '成员在自己的 DS Bot 里装好母体插件并发起登录后，申请会出现在这里。')
+      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的设备码登录' : '没有设备码登录记录', '成员在自己的 DS Bot 里装好母舰插件并发起登录后，申请会出现在这里。')
     })
     reloadDevices = devicesPanel
 

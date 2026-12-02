@@ -63,11 +63,11 @@ export default {
           }
         ],
         breakers,
-        { empty: '没有熔断 ✓', hint: '两个 bot 在同一个工作项上来回太多次，母体会自动熔断并出现在这里。' }
+        { empty: '没有熔断 ✓', hint: '两个 bot 在同一个工作项上来回太多次，母舰会自动熔断并出现在这里。' }
       )
     })
 
-    host.append(section('死信', { intro: '重试多次仍然没人处理成功的消息，放在这里不会丢。' }, deadHost), section('熔断', { intro: '两个 bot 在同一个工作项上来回太多次，母体自动停掉了它们之间的消息。' }, breakerHost))
+    host.append(section('死信', { intro: '重试多次仍然没人处理成功的消息，放在这里不会丢。' }, deadHost), section('熔断', { intro: '两个 bot 在同一个工作项上来回太多次，母舰自动停掉了它们之间的消息。' }, breakerHost))
     return { refresh: opts => { reloadDead(opts); reloadBreakers(opts) } }
   }
 }

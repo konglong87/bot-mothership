@@ -18,7 +18,7 @@ export interface CliIo {
   ask: (prompt: string) => Promise<string>
 }
 
-export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层命令；母体自己的命令见 bot-mothership --help）
+export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层命令；母舰自己的命令见 bot-mothership --help）
 
 全局参数：--config <文件>  --root <共享空间目录>  --by <你的名字>
 

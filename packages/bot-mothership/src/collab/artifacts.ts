@@ -19,7 +19,7 @@ import {
 } from './types.ts'
 import type { ArtifactFormat, ArtifactStatus, ArtifactType, Ctx, Manifest, MrRef } from './types.ts'
 
-/** 内联内容（存在母体的）最大 64 KB：大内容请用链接（link）。 */
+/** 内联内容（存在母舰的）最大 64 KB：大内容请用链接（link）。 */
 export const MAX_CONTENT_BYTES = 64 * 1024
 /** 内容副本（link 的 Markdown 内容副本）单独的上限 256 KB；超过请拆成几份分别分享。 */
 export const MAX_SNAPSHOT_BYTES = 256 * 1024
@@ -30,7 +30,7 @@ const MAX_SOURCE_TITLE = 100
 /** 内容副本：读得到文档的人在分享时抓下来的 Markdown。必须和 link（来源）一起给。 */
 export interface SnapshotInput {
   content: string
-  /** 抓取时间（ISO）；不给 = 母体收到的时间。 */
+  /** 抓取时间（ISO）；不给 = 母舰收到的时间。 */
   capturedAt?: string
   sourceTitle?: string
   format?: 'markdown'
@@ -42,7 +42,7 @@ export interface PutInput {
   type: ArtifactType
   /** 内联内容（≤ 64 KB）。和 link 二选一。 */
   content?: string
-  /** 链接：内容在别处，母体只记 url 和登记时间，不会去抓取。review 和 merge 要机器校验，必须内联。 */
+  /** 链接：内容在别处，母舰只记 url 和登记时间，不会去抓取。review 和 merge 要机器校验，必须内联。 */
   link?: ArtifactLink
   /** 内容副本：和 link 配套的 Markdown 内容副本（≤ 256 KB）。读不到内容就不要给。 */
   snapshot?: SnapshotInput
@@ -212,7 +212,7 @@ export class ArtifactStore {
         format,
         author: ctx.actor,
         createdAt: this.now().toISOString(),
-        // 链接文件的 sha256 是链接地址的哈希（母体看不到链接那头的内容）
+        // 链接文件的 sha256 是链接地址的哈希（母舰看不到链接那头的内容）
         sha256: createHash('sha256').update(content ?? link!.url, 'utf8').digest('hex'),
         ...(parentVersion ? { parentVersion } : {}),
         ...(ref ? { ref } : {}),

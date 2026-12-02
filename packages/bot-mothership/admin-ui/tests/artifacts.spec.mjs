@@ -212,16 +212,16 @@ describe('品牌：名字、logo、主色调', () => {
 
   it('没配置：和以前一样（名字、标题、没有 logo、不改主色）', async () => {
     env = await startEnv()
-    expect((await login()).textContent).toBe('母体管理后台')
-    expect(document.title).toBe('登录 · 母体管理后台')
+    expect((await login()).textContent).toBe('母舰管理后台')
+    expect(document.title).toBe('登录 · 母舰管理后台')
     expect($('.brand-logo')).toBeNull()
     expect(document.documentElement.hasAttribute('data-brand')).toBe(false)
     type($('input[name="token"]'), env.fake.token)
     $('.login-card button[type="submit"]').click()
     await waitFor(() => $('.topbar'))
-    expect($('.topbar .brand strong').textContent).toBe('母体管理后台')
+    expect($('.topbar .brand strong').textContent).toBe('母舰管理后台')
     await env.view('bots')
-    expect(document.title).toBe('bot 名录 · 母体管理后台')
+    expect(document.title).toBe('bot 名录 · 母舰管理后台')
   })
 
   it('配置了：登录页、左上角、浏览器标题都用它的名字；logo 显示在名字前面；主色调生效', async () => {
@@ -271,13 +271,13 @@ describe('品牌：名字、logo、主色调', () => {
 
   it('读不到品牌（接口出错、返回的不是对象）：用默认，不挡登录', async () => {
     env = await startEnv({ app: { fetchImpl: (url, init) => (String(url).endsWith('/branding.json') ? Promise.resolve(new Response('boom', { status: 500 })) : fetch(url, { ...init, signal: undefined })) } })
-    expect((await login()).textContent).toBe('母体管理后台')
+    expect((await login()).textContent).toBe('母舰管理后台')
     await env.close()
     env = await startEnv({ app: { fetchImpl: (url, init) => (String(url).endsWith('/branding.json') ? Promise.resolve(new Response('[1,2]', { status: 200 })) : fetch(url, { ...init, signal: undefined })) } })
-    expect((await login()).textContent).toBe('母体管理后台')
+    expect((await login()).textContent).toBe('母舰管理后台')
   })
 
-  it('logo 是 https 链接时，假接口和母体一样把它的来源加进内容安全策略（页面里的 meta 和响应头）', async () => {
+  it('logo 是 https 链接时，假接口和母舰一样把它的来源加进内容安全策略（页面里的 meta 和响应头）', async () => {
     env = await startEnv({ fake: { branding: { logoUrl: 'https://cdn.example.com/logo.png' } } })
     const res = await fetch(`${env.fake.url}/admin/`)
     expect(res.headers.get('content-security-policy')).toContain("img-src 'self' data: https://cdn.example.com;")

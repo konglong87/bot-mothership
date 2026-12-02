@@ -45,7 +45,7 @@ describe('静态页面', () => {
     expect(res.headers.get('x-content-type-options')).toBe('nosniff')
     const html = await res.text()
     expect(html).toContain('lang="zh-CN"')
-    expect(html).toContain('母体管理后台')
+    expect(html).toContain('母舰管理后台')
     expect(html).toContain('name="viewport"')
     expect(html).toContain('href="style.css"')
     expect(html).toContain('src="js/main.js"')

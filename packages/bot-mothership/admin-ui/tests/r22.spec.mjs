@@ -90,7 +90,7 @@ describe('设置页：新 bot 默认值（名录可见范围）', () => {
     await closed()
     expect(env.fake.requests.some(r => r.path.endsWith('/settings/new-bot/reset'))).toBe(false)
     choose('hidden')
-    env.fake.inject.failNext = { status: 500, error: 'internal_error', message: '母体出错了：数据库忙' }
+    env.fake.inject.failNext = { status: 500, error: 'internal_error', message: '母舰出错了：数据库忙' }
     saveButton().click()
     await waitFor(() => $('.form-error', form()).textContent)
     expect($('.form-error', form()).textContent).toContain('数据库忙')

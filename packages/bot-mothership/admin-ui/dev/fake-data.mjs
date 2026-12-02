@@ -319,7 +319,7 @@ export function buildSampleState(nowMs) {
 
   // ---------- 管理员收件箱（发给「人」的消息） ----------
   const inbox = [
-    { id: 'P-0001', person: 'lilei', from: 'system', kind: 'notify', workItem: 'REQ-0009', body: '熔断：bot:li-dev 和 bot:zhang-design 在工作项 REQ-0009 上已互发 6 条消息（上限 6），母体已暂停这两个 bot 在该工作项上的往来，请你介入。', createdAt: at(83 * MIN), read: false, readAt: null },
+    { id: 'P-0001', person: 'lilei', from: 'system', kind: 'notify', workItem: 'REQ-0009', body: '熔断：bot:li-dev 和 bot:zhang-design 在工作项 REQ-0009 上已互发 6 条消息（上限 6），母舰已暂停这两个 bot 在该工作项上的往来，请你介入。', createdAt: at(83 * MIN), read: false, readAt: null },
     { id: 'P-0002', person: 'lilei', from: 'li-dev', kind: 'notify', workItem: null, body: '今天的联调环境重启了，下午三点前不要往上部署。', createdAt: at(50 * MIN), read: false, readAt: null },
     { id: 'P-0003', person: 'zhangsan', from: 'system', kind: 'notify', workItem: 'BUG-3454', body: '问询 M-0009（发给 bot:wang-req）到期没有回答，已转给你处理。', createdAt: at(2 * HOUR), read: true, readAt: at(HOUR) }
   ]

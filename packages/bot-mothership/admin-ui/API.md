@@ -1,6 +1,6 @@
 # 管理接口：响应的具体形状
 
-方案 `docs/plans/2026-12-01-bot-mothership.md` 第 16.3 节只定了「有哪些接口」。这里把每个接口的**请求参数和 JSON 形状**写死：页面（`public/`）按它写，假接口（`dev/fake-admin.mjs`）按它写，第二段母体里的真接口也按它实现；`tests/contract.mjs` 是同一份约定的自动检查，真接口做好以后直接拿它跑。
+方案 `docs/plans/2026-12-01-bot-mothership.md` 第 16.3 节只定了「有哪些接口」。这里把每个接口的**请求参数和 JSON 形状**写死：页面（`public/`）按它写，假接口（`dev/fake-admin.mjs`）按它写，第二段母舰里的真接口也按它实现；`tests/contract.mjs` 是同一份约定的自动检查，真接口做好以后直接拿它跑。
 
 约定里只增不改：以后加字段可以，改名、删字段要先商量。
 
@@ -41,7 +41,7 @@
 }
 ```
 
-- `today.since` 是「今天」的起点（母体所在时区的零点）；`messages` = 今天进入母体的消息数，`wakeups` = 今天投递（唤醒）次数。
+- `today.since` 是「今天」的起点（母舰所在时区的零点）；`messages` = 今天进入母舰的消息数，`wakeups` = 今天投递（唤醒）次数。
 - `inbox.unread` = 发给「人」的消息里还没标已读的条数（见下面「管理员收件箱」）。
 - `kill` 就是紧急停止的当前状态，形状见下面「紧急停止」。
 
@@ -70,7 +70,7 @@
 ```
 
 - `role` 是角色清单里的 key（旧版的 requirement / design / dev 也还认），`roleLabel` 是它的显示名；`avatar` 是 https 链接或 `data:image/…`（没设是 `null`）。
-- `paused.by` 是管理员名字；**`by: "system"` = 母体自动隔离**（限速、刷屏、群发命中，`reason` 写了原因），在「紧急停止」页恢复。
+- `paused.by` 是管理员名字；**`by: "system"` = 母舰自动隔离**（限速、刷屏、群发命中，`reason` 写了原因），在「紧急停止」页恢复。
 - `status`：`active` 正常；`disabled` 被管理员停用（令牌暂时不认，可以再启用）；`revoked` 令牌已吊销（不可恢复）。
 - `connectedSince`：推送通道这一次连上的时间（名录里显示「已连接 N 分钟」）；没连着（离线、停用）就是 `null`。
 - `lease` 没有人连着就是 `null`；`paused` 没被紧急停止就是 `null`（`scope` 是 `global / owner / bot`，说明它是被哪一档停的）；`health` 没上报过就是 `null`；`health.usage` 不一定有。
@@ -185,7 +185,7 @@
 
 `POST /admin/v1/broadcasts/:id/resend`：只动还没送达的——排队的重新响铃，过期 / 死信的放回队列，原来被紧急停止、现在已恢复的补发；已送达、已读的不动。返回 `{ "ok": true, "resent": 3, "stillPaused": 1, …同 GET /broadcasts/:id }`。
 
-审计：`admin.broadcast.send`（对象、人数、重要程度、标题，**不带正文**）、`admin.broadcast.resend`；bot 领取 / 确认时母体另写 `admin.broadcast.deliver` / `admin.broadcast.read`（带 `botId`，出现在那个 bot 的活动轨迹里）。
+审计：`admin.broadcast.send`（对象、人数、重要程度、标题，**不带正文**）、`admin.broadcast.resend`；bot 领取 / 确认时母舰另写 `admin.broadcast.deliver` / `admin.broadcast.read`（带 `botId`，出现在那个 bot 的活动轨迹里）。
 
 ## 管理员收件箱
 
@@ -211,7 +211,7 @@
 
 ## 管理员操作怎么通知 bot
 
-管理员对某个 bot 做的操作，母体会通过那个 bot 的门铃通道（`GET /v1/push`，SSE）推一条 `event: admin` 给它的插件，插件据此在成员对话里说一句：
+管理员对某个 bot 做的操作，母舰会通过那个 bot 的门铃通道（`GET /v1/push`，SSE）推一条 `event: admin` 给它的插件，插件据此在成员对话里说一句：
 
 ```
 event: admin
@@ -220,7 +220,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 - `action`：`pause` / `resume`（紧急停止 / 恢复，带 `scope`：`global` / `owner` / `bot`；只在这个 bot 的暂停状态**真的变了**时才推，原有的 `event: paused` / `resumed` 照常推）、`disable` / `enable`（停用 / 启用）。`reason` 是管理员写的理由（没写就没有这个字段），`by` 是管理员名字。
 - 暂停 / 恢复时，`event: admin` **先推**，旧的 `event: paused` / `resumed` 紧随其后，它们的 `data` 也带 `by`（和 `reason`），所以按状态变化去重、只显示第一条的插件也能显示管理员名字。
-- 只有当时连着门铃通道的 bot 才收得到（不补推）。停用之后连接最迟在下一次心跳（约 15 秒）被母体关掉。
+- 只有当时连着门铃通道的 bot 才收得到（不补推）。停用之后连接最迟在下一次心跳（约 15 秒）被母舰关掉。
 
 ## 待批准：设备码登录
 
@@ -332,7 +332,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 `GET /admin/v1/breakers` → `{ "breakers": [{ "id": "li-dev~zhang-design~REQ-0008", "pairKey": "li-dev|zhang-design", "workItem": "REQ-0008", "openedAt": "…" }] }`
 
-`id` 是母体给的不透明字符串，页面原样传回。`POST /admin/v1/breakers/:id/reset` → `{ "ok": true }`。
+`id` 是母舰给的不透明字符串，页面原样传回。`POST /admin/v1/breakers/:id/reset` → `{ "ok": true }`。
 
 ## 审计
 
@@ -366,7 +366,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 **类型和确认**：`doc` = **资料**（分享出来的文档，来源链接 + 可选内容副本；`artifact_share` 不指定类型时就是它），**不需要确认**，状态一直是 `draft`，页面显示「资料 · 无需确认」；`requirement / design / plan` 要人确认才算数，`needsConfirm: true`（`draft` + `needsConfirm` = 页面的「待确认」）；`mr / review / merge` 是机器产出，也不用确认。`needsConfirm` 是只增的字段，由类型决定。
 
-从新到旧。**列表和详情都没有内容。** 文件以**链接**为主：`link` 不是 `null` = 链接文件，内容在别处（在线文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联文件（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
+从新到旧。**列表和详情都没有内容。** 文件以**链接**为主：`link` 不是 `null` = 链接文件，内容在别处（在线文档、claude.ai artifact……），母舰只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联文件（≤ 64 KB，存在母舰里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
 **内容副本**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 内容副本（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是内容副本内容的哈希）；`null` = 没有内容副本（只有链接，或内联）。**列表和详情只给这些元数据，没有内容副本。** 页面据此显示「有内容副本 · 大小」/「只有链接」。
 
@@ -407,7 +407,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 对话（方案 16.5）
 
-只包括 **bot 和 bot 之间**经过母体的消息；发给人的、系统通知不算。成员和自己 bot 的私人聊天不上传母体，这里没有。
+只包括 **bot 和 bot 之间**经过母舰的消息；发给人的、系统通知不算。成员和自己 bot 的私人聊天不上传母舰，这里没有。
 
 `GET /admin/v1/conversations?group=workItem|pair&bot=&workItem=`（`group` 默认 `workItem`）
 
@@ -434,7 +434,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `scope`：`global`（全部 bot 之间的消息）、`owner`（某个人名下全部 bot）、`bot`（某一个 bot）；`global` 不带 `target`，另外两个必须带。
 - `on: true` 停止，`on: false` 恢复；`reason` 必填。
 - 被停的 bot 发不出也收不到（`PAUSED`）；全局停止**不停管理接口**。
-- **系统自动隔离**也在这里：母体发现某个 bot 刷屏（同样正文 10 分钟内第 3 条）或群发（1 分钟内发给第 5 个不同的对象）时，自动写一条 `scope: "bot"`、`by: "system"` 的暂停，通知它的主人和管理员收件箱（人名默认 `admin`，配置 `mothership.adminInbox`），并给它的插件推 `event: paused` 和 `event: admin {"action":"pause","by":"system","reason":…}`。管理员确认没问题后，用 `on: false` 恢复（和普通的按 bot 恢复是同一个接口）。
+- **系统自动隔离**也在这里：母舰发现某个 bot 刷屏（同样正文 10 分钟内第 3 条）或群发（1 分钟内发给第 5 个不同的对象）时，自动写一条 `scope: "bot"`、`by: "system"` 的暂停，通知它的主人和管理员收件箱（人名默认 `admin`，配置 `mothership.adminInbox`），并给它的插件推 `event: paused` 和 `event: admin {"action":"pause","by":"system","reason":…}`。管理员确认没问题后，用 `on: false` 恢复（和普通的按 bot 恢复是同一个接口）。
 - 返回 `{ "ok": true, "kill": <状态> }`。
 
 状态的形状（`overview.kill` 也是它）：
@@ -451,12 +451,12 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 插件健康上报（不是管理接口，页面不调）
 
-`POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage? }`，母体记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
+`POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage? }`，母舰记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
 
 
 ## 品牌（页面的名字、logo、主色调）
 
-母体配置文件里 `mothership.branding`（四项都可以不填）：`{ "name": "星河协作台", "botTerm": "数字员工", "logoUrl": "https://example.com/logo.png", "color": "#7a5cc9" }`。`name` ≤ 40 字；`botTerm`（插件对话里「bot」的叫法）≤ 20 字；`logoUrl` 是 https 链接或 ≤ 64 KB 的 `data:image`（png / jpeg / webp / svg）；`color` 是 `#rgb` / `#rrggbb`；不合法启动时就报错。
+母舰配置文件里 `mothership.branding`（四项都可以不填）：`{ "name": "星河协作台", "botTerm": "数字员工", "logoUrl": "https://example.com/logo.png", "color": "#7a5cc9" }`。`name` ≤ 40 字；`botTerm`（插件对话里「bot」的叫法）≤ 20 字；`logoUrl` 是 https 链接或 ≤ 64 KB 的 `data:image`（png / jpeg / webp / svg）；`color` 是 `#rgb` / `#rrggbb`；不合法启动时就报错。
 
 - bot：`GET /v1/branding`（bot 令牌）→ `{ "name"?, "botTerm"?, "logoUrl"?, "color"? }`；没配置返回 `{}`。
 - 管理页面：`GET /admin/branding.json`（**不用登录**，只有这四项公开信息，没配置也是 `{}`）。页面启动时读它：浏览器标签和左上角显示 `name`，`logoUrl` 显示在名字前面，`color` 作为主色调（深色模式自动提亮）；读不到或没配置就是原来的样子。`logoUrl` 是 https 时，页面的内容安全策略（响应头和 `<meta>`）会额外放行它的来源（`img-src`），其余仍然只放行自己和 `data:`。
@@ -492,7 +492,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 设置：新 bot 默认值（名录可见范围）
 
-后台「设置」页的第二块：**新 bot 刚注册时**的初始设置，现在只有一项——名录可见范围（`directory`）。改动存进数据库、马上生效、可以恢复默认、写审计；配置文件 `mothership.newBotDirectory`（`team` / `role` / `hidden`，默认 `team`）只是默认值。**只影响之后新注册的 bot**：母体注册新 bot（命令行 `register`、设备码批准）那一刻，按这个值写进那个 bot 自己的收发设置；已有的 bot 不变，它们的主人 / 管理员照常能改。默认的「团队可见」不用存。
+后台「设置」页的第二块：**新 bot 刚注册时**的初始设置，现在只有一项——名录可见范围（`directory`）。改动存进数据库、马上生效、可以恢复默认、写审计；配置文件 `mothership.newBotDirectory`（`team` / `role` / `hidden`，默认 `team`）只是默认值。**只影响之后新注册的 bot**：母舰注册新 bot（命令行 `register`、设备码批准）那一刻，按这个值写进那个 bot 自己的收发设置；已有的 bot 不变，它们的主人 / 管理员照常能改。默认的「团队可见」不用存。
 
 `GET /admin/v1/settings/new-bot` →
 
@@ -522,7 +522,7 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 
 ## 人（bot 的主人）和显示名
 
-母体里 bot 的主人只有一个**编号**（`owner`，批准时填的字符串，唯一标识，不会变）。「人」这张表给每个编号配一个**显示名**，后台各处统一显示成「显示名（编号）」，两者相同只显示一个。bot 注册（命令行 `register`、设备码批准）时这个人还不存在就自动建一条，显示名默认等于编号；升级时（迁移 v12）现有 bot 的主人一次补齐，老数据不用手动处理。
+母舰里 bot 的主人只有一个**编号**（`owner`，批准时填的字符串，唯一标识，不会变）。「人」这张表给每个编号配一个**显示名**，后台各处统一显示成「显示名（编号）」，两者相同只显示一个。bot 注册（命令行 `register`、设备码批准）时这个人还不存在就自动建一条，显示名默认等于编号；升级时（迁移 v12）现有 bot 的主人一次补齐，老数据不用手动处理。
 
 - `GET /admin/v1/people` → `{ "people": [{ "id": "lilei", "displayName": "李雷", "createdAt": "…", "updatedAt": "…", "bots": 2 }] }`（`bots` = 名下没吊销的 bot 数；按创建时间排）。
 - `PATCH /admin/v1/people/:id`，请求 `{ "displayName": "李雷" }` → `{ "ok": true, "changed": true, "person": <同上单个> }`。显示名去掉首尾空格，**1～32 个字**（汉字算 1 个），不能有控制字符，不是文字 / 空 / 太长 → 400；没有这个人 → 404；没有管理员令牌 → 401。有变化才写审计 `admin.person.renamed`：`{ admin, person, before, after }`。

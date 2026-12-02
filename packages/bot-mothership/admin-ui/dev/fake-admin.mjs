@@ -573,7 +573,7 @@ export async function startFakeAdmin(options = {}) {
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
   const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
-  // ---------- 设置：限流与熔断（和母体一样：只存改过的，改了马上生效，改动写审计） ----------
+  // ---------- 设置：限流与熔断（和母舰一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [
     ['breaker.windowMinutes', 'breaker', '熔断窗口', '分钟', 1, 1440, 10],
     ['breaker.maxMessages', 'breaker', '窗口内最多互发', '条', 2, 1000, 20],
@@ -796,8 +796,8 @@ export async function startFakeAdmin(options = {}) {
     for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写文件 ${a.ref}`, data: { ref: a.ref } })
     for (const p of state.proposals) if (p.via === id) ev.push({ at: p.createdAt, type: 'memory.propose', summary: `提议团队记忆（${p.op}）`, data: { proposalId: p.id } })
     for (const s of state.presence[id] ?? []) {
-      ev.push({ at: s.from, type: 'presence.connect', summary: `连上母体（实例 ${s.instance}）`, data: { instance: s.instance } })
-      if (s.to) ev.push({ at: s.to, type: 'presence.disconnect', summary: `断开（${({ closed: '对方关闭连接', 'mothership-restart': '母体重启', 'revoked-or-disabled': '令牌被吊销或停用' })[s.endReason] ?? s.endReason}）`, data: { instance: s.instance } })
+      ev.push({ at: s.from, type: 'presence.connect', summary: `连上母舰（实例 ${s.instance}）`, data: { instance: s.instance } })
+      if (s.to) ev.push({ at: s.to, type: 'presence.disconnect', summary: `断开（${({ closed: '对方关闭连接', 'mothership-restart': '母舰重启', 'revoked-or-disabled': '令牌被吊销或停用' })[s.endReason] ?? s.endReason}）`, data: { instance: s.instance } })
     }
     for (const e of state.audit) if (e.kind.startsWith('admin.') && e.botId === id) ev.push({ at: e.at, type: e.kind, summary: `管理员 ${e.admin}：${e.kind}${e.reason ? `（${e.reason}）` : ''}`, data: {} })
     let list = ev.sort((a, b) => b.at.localeCompare(a.at))
@@ -898,7 +898,7 @@ export async function startFakeAdmin(options = {}) {
     return m !== null && timingSafeEqual(hash(m[1]), tokenHash)
   }
 
-  /** 品牌：和母体一样，管理页面启动时从 /admin/branding.json 读（不用登录）；logo 是 https 时，页面的内容安全策略放行它的来源。 */
+  /** 品牌：和母舰一样，管理页面启动时从 /admin/branding.json 读（不用登录）；logo 是 https 时，页面的内容安全策略放行它的来源。 */
   const branding = options.branding ?? {}
   const logoOrigin = /^https:/i.test(branding.logoUrl ?? '') ? new URL(branding.logoUrl).origin : undefined
   async function serveStatic(res, pathname) {
@@ -943,7 +943,7 @@ export async function startFakeAdmin(options = {}) {
         const f = inject.failNext
         inject.failNext = null
         if (f.drop) return void req.socket.destroy()
-        return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母体出错了' })
+        return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母舰出错了' })
       }
       const path = url.pathname.slice('/admin/v1'.length)
       for (const r of routes) {

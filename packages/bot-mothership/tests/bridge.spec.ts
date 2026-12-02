@@ -109,7 +109,7 @@ describe('桥接：推送门铃 → 通过 DS Bot 本机 API 唤醒', () => {
     expect(second.some(e => e.ev === 'bell')).toBe(false)
   })
 
-  it('唤醒了但 bot 一直没来领取：母体重发门铃，桥接再唤醒一次（幂等键不同，不会被当成重复请求）', async () => {
+  it('唤醒了但 bot 一直没来领取：母舰重发门铃，桥接再唤醒一次（幂等键不同，不会被当成重复请求）', async () => {
     const rig = await startRig({ limits: { ringBaseMs: 120 } })
     const b = await bots(rig, [['dev-a', 'dev']])
     const token = await rig.add('rev-1', 'review', 'hosted')
@@ -120,7 +120,7 @@ describe('桥接：推送门铃 → 通过 DS Bot 本机 API 唤醒', () => {
     await until(() => events.some(e => e.ev === 'ready'))
     await b['dev-a']!.call('notify', { to: 'rev-1', body: '没人领取' })
     await until(() => ds.wakes.length === 1)
-    rig.clock.ms += 200 // 母体的时钟是测试里可控的：过了重发间隔，后台维护就会重发门铃
+    rig.clock.ms += 200 // 母舰的时钟是测试里可控的：过了重发间隔，后台维护就会重发门铃
     await until(() => ds.wakes.length >= 2, 6000)
     expect(ds.wakes[0]!.key).not.toBe(ds.wakes[1]!.key)
     expect(ds.wakes[0]!.key).toMatch(/-1$/)

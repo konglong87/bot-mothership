@@ -5,7 +5,7 @@
  * 不能让两个包各 import 一份 vitest）：
  *   describeAdminContract(vt, '名字', async () => ({ base: 'http://127.0.0.1:端口', token: '管理员令牌', adminName: '管理员名字', close: async () => {} }))
  *
- * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
+ * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
 const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'people']

@@ -1,7 +1,7 @@
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
- * 存储接口：母体的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
+ * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
  * 先有 SQLite 实现（store/sqlite.ts）；以后换 MySQL，只需要再写一个实现，并跑通同一套契约测试（tests/store-contract.ts）。
  *
  * 约定：
@@ -200,7 +200,7 @@ export interface AdminRepo {
   addPresence(row: PresenceRow): Promise<void>
   /** 某个 bot 的连上 / 断开记录，按时间从旧到新；since 之后的（含）。 */
   listPresence(botId: string, sinceIso?: string): Promise<PresenceRow[]>
-  /** 每个 bot 最近的一条记录（母体启动时补记「母体重启」断开用）。 */
+  /** 每个 bot 最近的一条记录（母舰启动时补记「母舰重启」断开用）。 */
   lastPresencePerBot(): Promise<PresenceRow[]>
 
   putHealth(row: HealthRow): Promise<void>
@@ -236,7 +236,7 @@ export interface SettingsRepo {
   all(): Promise<Array<{ botId: string; settings: Partial<BotSettings> }>>
 }
 
-/** 管理员在后台改的母体设置（按键存一份 JSON，只存改过的；没有 = 用配置 / 内置默认）。 */
+/** 管理员在后台改的母舰设置（按键存一份 JSON，只存改过的；没有 = 用配置 / 内置默认）。 */
 export interface SystemSettingRow {
   key: string
   value: unknown

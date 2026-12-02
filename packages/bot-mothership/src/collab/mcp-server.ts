@@ -12,7 +12,7 @@ import { SAFE_ID } from './types.ts'
  * 启动 stdio MCP 服务：node src/collab/mcp-server.ts --actor review-bot [--config 文件] [--root 目录]
  * 每个 bot 单独起一个进程，用 --actor（或环境变量 MOTHERSHIP_ACTOR）告诉服务「你是谁」，审计日志据此记录。
  * stdout 只给 MCP 协议用，日志一律写 stderr。
- * 这是不经过母体的单机用法（身份靠启动参数声明，没有认证）；有母体时 bot 走母体的 HTTP MCP，身份来自令牌。
+ * 这是不经过母舰的单机用法（身份靠启动参数声明，没有认证）；有母舰时 bot 走母舰的 HTTP MCP，身份来自令牌。
  */
 export async function runMcpServer(opts: { argv?: string[]; env?: NodeJS.ProcessEnv; loadConfig?: (base: LoadConfigOptions, values: Record<string, string | undefined>) => CollabConfig; extraOptions?: ParseArgsOptionsConfig } = {}): Promise<void> {
   const env = opts.env ?? process.env

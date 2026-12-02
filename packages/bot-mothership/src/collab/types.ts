@@ -15,7 +15,7 @@ export class CollabError extends Error {
 export const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
 const SafeId = z.string().regex(SAFE_ID, '只能包含字母、数字、点、下划线、连字符，且以字母或数字开头')
 
-/** bot：母体里的 bot；person：真人（命令行）；service：服务身份（用 `service token create` 发的令牌，例如审核服务）。 */
+/** bot：母舰里的 bot；person：真人（命令行）；service：服务身份（用 `service token create` 发的令牌，例如审核服务）。 */
 export const ActorSchema = z.object({ kind: z.enum(['bot', 'person', 'service']), id: SafeId })
 export type Actor = z.infer<typeof ActorSchema>
 
@@ -67,10 +67,10 @@ export const ManifestSchema = z.object({
   ref: MrRefSchema.optional(),
   /** ≤500 字的摘要（给人和 bot 一眼看出这份文件是什么）。 */
   summary: z.string().max(500).optional(),
-  /** 链接文件：内容在别处（在线文档、claude.ai artifact……），母体只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母体（内联）。 */
+  /** 链接文件：内容在别处（在线文档、claude.ai artifact……），母舰只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母舰（内联）。 */
   link: z.object({ url: z.string(), title: z.string().optional(), registeredAt: z.string() }).optional(),
   /**
-   * 内容副本：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 内容，和 link（来源）配套。母体只记哈希和大小，内容副本单独存（snapshot.md），
+   * 内容副本：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 内容，和 link（来源）配套。母舰只记哈希和大小，内容副本单独存（snapshot.md），
    * 只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由 + 审计）读得到；别人只看到这份 manifest（标题、摘要、来源链接、内容副本大小和时间）。
    */
   snapshot: z.object({ format: z.literal('markdown'), sha256: z.string().length(64), bytes: z.number().int().min(1), capturedAt: z.string(), sourceTitle: z.string().optional() }).optional()

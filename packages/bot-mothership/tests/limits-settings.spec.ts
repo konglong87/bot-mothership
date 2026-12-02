@@ -175,7 +175,7 @@ describe('后台「设置 → 限流与熔断」', () => {
     for (let i = 1; i <= 20; i += 1) expect((await send(i)).isError).toBe(false) // 回到默认的 20 条
   })
 
-  it('改动存在数据库里：母体重启以后还在；配置里的默认值变了，没改过的跟着变，改过的不变', async () => {
+  it('改动存在数据库里：母舰重启以后还在；配置里的默认值变了，没改过的跟着变，改过的不变', async () => {
     const rig = await startRig()
     const token = await admin(rig)
     await patch(rig, token, { 'breaker.maxMessages': 7, 'rate.perDay': 123 })

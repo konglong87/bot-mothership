@@ -32,7 +32,7 @@ export class BotSettingsService {
     this.now = now
   }
 
-  /** 母体启动时把库里改过的设置读进缓存。 */
+  /** 母舰启动时把库里改过的设置读进缓存。 */
   async load(): Promise<void> {
     for (const r of await this.store.settings.all()) this.cache.set(r.botId, { ...DEFAULT_SETTINGS, ...r.settings })
   }

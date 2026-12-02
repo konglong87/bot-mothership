@@ -1,10 +1,10 @@
 # 审核服务怎么写入结论（I1：审核结论只有一个写入方）
 
-目的：「这个 MR 审核通过了吗」这类结论，不能由会被提示词注入、会被人诱导的 bot 自己写，只能由一个受信的**审核服务**写进档案。母体用**服务身份**做到这一点。
+目的：「这个 MR 审核通过了吗」这类结论，不能由会被提示词注入、会被人诱导的 bot 自己写，只能由一个受信的**审核服务**写进档案。母舰用**服务身份**做到这一点。
 
 ```
- 审核服务（你的后端）──  POST /v1/service/artifacts  Bearer mss_…  ──►  母体  ──►  档案里的 review 文件（作者 = service:review-gate）
- 审核 bot ───────────  artifact_put(type=review)  Bearer mst_…   ──►  母体  ──►  403 SERVICE_ONLY + 审计 artifact.put.denied
+ 审核服务（你的后端）──  POST /v1/service/artifacts  Bearer mss_…  ──►  母舰  ──►  档案里的 review 文件（作者 = service:review-gate）
+ 审核 bot ───────────  artifact_put(type=review)  Bearer mst_…   ──►  母舰  ──►  403 SERVICE_ONLY + 审计 artifact.put.denied
 ```
 
 ## 一次性设置
@@ -15,7 +15,7 @@
    { "serviceWriters": { "review": ["review-gate"] } }
    ```
 
-   写在这里的类型，bot 和人（命令行）都不能写；不在名单里的服务也不能写。没写 = 不限制（旧行为）。改了配置要重启母体。
+   写在这里的类型，bot 和人（命令行）都不能写；不在名单里的服务也不能写。没写 = 不限制（旧行为）。改了配置要重启母舰。
 
 2. 给审核服务发令牌（和 bot 令牌、管理员令牌分开，只存哈希，明文只显示一次）：
 
@@ -102,4 +102,4 @@ bot 通过 MCP 写 `review`（或命令行里的人写）被拒时的错误是�
 
 - 写入不带幂等键：服务超时重试会多出一个版本（后一个是最新）。规则表和合并检查都取最新版本，所以不会错，只是多一条记录。
 - 服务身份只有「写 / 读文件」两个接口，不能推进交接（交接仍由被派的 bot 或人推进）。
-- 令牌是明文 Bearer，母体前面要有 TLS（见 README 的安全说明）。
+- 令牌是明文 Bearer，母舰前面要有 TLS（见 README 的安全说明）。

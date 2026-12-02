@@ -240,7 +240,7 @@ describe('共享空间：链接和摘要', () => {
     byText('button', '详情', link).click()
     await waitFor(() => dialog() && dialog().textContent.includes('版本历史'))
     expect(dialog().textContent).toContain('摘要')
-    expect(dialog().textContent).toContain('母体不读链接内容')
+    expect(dialog().textContent).toContain('母舰不读链接内容')
     expect(dialog().textContent).toContain('链接哈希')
     byText('button', '关闭', dialog()).click()
     await closed()

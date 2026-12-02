@@ -188,7 +188,7 @@ describe('九个页面都能加载并显示示例数据', () => {
     search()
     await waitFor(() => rows().length === 3)
     expect(rows().every(tr => tr.textContent.includes('device.start'))).toBe(true)
-    expect(rows()[0].textContent).toContain('母体（系统）')
+    expect(rows()[0].textContent).toContain('母舰（系统）')
   })
 
   it('紧急停止：没有停止时是绿色提示，三个入口都在', async () => {

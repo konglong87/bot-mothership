@@ -75,7 +75,7 @@ function generate(commit) {
   })
   return {
     format: 1,
-    title: { en: 'Mothership plugins', zh: '母体插件' },
+    title: { en: 'Mothership plugins', zh: '母舰插件' },
     description: {
       en: 'DSH plugins for bot-mothership: connect your own DS Bot to a team hub, and open the hub admin page from the sidebar.',
       zh: 'bot-mothership 的 DSH 插件：让自己的 DS Bot 接入团队中枢，以及在侧栏打开中枢的管理后台。'

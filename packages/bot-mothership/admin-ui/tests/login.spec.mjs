@@ -8,9 +8,9 @@ beforeEach(async () => {
 afterEach(() => env.close())
 
 describe('登录', () => {
-  it('没有令牌：显示登录页，还没有向母体发任何请求', async () => {
+  it('没有令牌：显示登录页，还没有向母舰发任何请求', async () => {
     await env.app.start()
-    expect($('.login-card h1').textContent).toBe('母体管理后台')
+    expect($('.login-card h1').textContent).toBe('母舰管理后台')
     expect($('input[name="token"]').type).toBe('password')
     expect(env.fake.requests).toHaveLength(0)
   })
@@ -53,7 +53,7 @@ describe('登录', () => {
     again.stop()
   })
 
-  it('存着的令牌已经失效（被吊销 / 母体换了）：回登录页并说明原因，清掉令牌', async () => {
+  it('存着的令牌已经失效（被吊销 / 母舰换了）：回登录页并说明原因，清掉令牌', async () => {
     window.sessionStorage.setItem('mothership-admin-token', 'stale-token')
     await env.app.start()
     await waitFor(() => $('.login-card'))
@@ -78,12 +78,12 @@ describe('登录', () => {
     expect(pageText()).not.toContain('bot 名录')
   })
 
-  it('母体连不上：显示错误和「重试」，不当成令牌错', async () => {
+  it('母舰连不上：显示错误和「重试」，不当成令牌错', async () => {
     window.sessionStorage.setItem('mothership-admin-token', env.fake.token)
     env.fake.inject.failNext = { drop: true }
     await env.app.start()
     await waitFor(() => $('.form-error'))
-    expect($('.form-error').textContent).toContain('连不上母体')
+    expect($('.form-error').textContent).toContain('连不上母舰')
     expect(window.sessionStorage.getItem('mothership-admin-token')).toBe(env.fake.token)
     byText('button', '重试').click()
     await waitFor(() => $('.topbar'))

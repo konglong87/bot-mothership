@@ -21,7 +21,7 @@ const rig2 = async (over: Parameters<typeof startRig>[0] = {}) => {
 }
 
 describe('团队记忆：人写的直接生效', () => {
-  it('source.kind=person → applied，返回 seq 和母体分配的编号；所有成员按 seq 拉到同样的条目；审计只记元数据（没有正文）', async () => {
+  it('source.kind=person → applied，返回 seq 和母舰分配的编号；所有成员按 seq 拉到同样的条目；审计只记元数据（没有正文）', async () => {
     const { rig, a, b } = await rig2()
     const r = await propose(rig, a, byPerson('提交前先跑 pnpm test'))
     expect(r.status).toBe(200)
@@ -164,7 +164,7 @@ describe('团队记忆：改和删', () => {
   })
 })
 
-describe('团队记忆：规则在母体执行', () => {
+describe('团队记忆：规则在母舰执行', () => {
   it('正文超长 → rejected / TEXT_TOO_LONG；话题超长 → TOPIC_TOO_LONG；刚好在上限的可以；被拒绝的不存正文', async () => {
     const { rig, a } = await rig2()
     expect((await propose(rig, a, byPerson('长'.repeat(500)))).body.status).toBe('applied')

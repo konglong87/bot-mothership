@@ -387,7 +387,7 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
     `
   },
   {
-    // 管理员在后台「设置」页改的母体设置（限流与熔断）：按键存 JSON，只存改过的；熔断改成滑动窗口，按时间数条数要有索引
+    // 管理员在后台「设置」页改的母舰设置（限流与熔断）：按键存 JSON，只存改过的；熔断改成滑动窗口，按时间数条数要有索引
     version: 11,
     sql: `
       CREATE TABLE system_settings (
@@ -1486,7 +1486,7 @@ export class SqliteStore implements MothershipStore {
   private migrate(): void {
     const version = Number((this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)
     const latest = MIGRATIONS[MIGRATIONS.length - 1]!.version
-    if (version > latest) throw new Error(`数据库版本 ${version} 比这份代码认识的（${latest}）新，请升级母体`)
+    if (version > latest) throw new Error(`数据库版本 ${version} 比这份代码认识的（${latest}）新，请升级母舰`)
     if (version === 0 && this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bots'").get()) {
       throw new Error('这是旧版试验留下的数据库（没有版本号）。试验数据可以丢：删掉这个文件再重新注册 bot')
     }

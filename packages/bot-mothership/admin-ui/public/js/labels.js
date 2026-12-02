@@ -65,7 +65,7 @@ export const HANDOFF_STATES = ['new', 'routed', 'in_progress', 'needs_review', '
 export function actorLabel(actor) {
   if (!actor) return '—'
   if (typeof actor === 'string') return actor
-  if (actor.id === '-') return '母体（系统）'
+  if (actor.id === '-') return '母舰（系统）'
   return `${actor.kind === 'person' ? '人' : actor.kind === 'bot' ? 'bot' : actor.kind} ${actor.id}`
 }
 
@@ -82,7 +82,7 @@ export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 're
 export const NEEDS_CONFIRM_TYPES = ['requirement', 'design', 'plan']
 export const ARTIFACT_STATUSES = ['draft', 'confirmed', 'superseded']
 export const endReasonLabel = table({
-  closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母体重启', 'mothership-stop': '母体停止', superseded: '被新连接取代'
+  closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母舰重启', 'mothership-stop': '母舰停止', superseded: '被新连接取代'
 })
 
 /** 秒数 → 「3 小时 20 分」。 */

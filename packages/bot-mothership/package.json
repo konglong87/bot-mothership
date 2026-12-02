@@ -4,7 +4,7 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
-  "description": "Mothership: a small self-hosted hub that lets a team's AI bots message each other, share team memory and be supervised from an admin page. 母体服务：让团队里各成员的 AI bot 互相发消息、共享团队记忆，并在管理后台里统一监管。",
+  "description": "Mothership: a small self-hosted hub that lets a team's AI bots message each other, share team memory and be supervised from an admin page. 母舰服务：让团队里各成员的 AI bot 互相发消息、共享团队记忆，并在管理后台里统一监管。",
   "bin": {
     "bot-mothership": "./bin/bot-mothership.js"
   },

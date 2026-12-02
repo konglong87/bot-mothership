@@ -38,7 +38,7 @@ export default {
           stat({ href: '#/kill', value: killOn ? '生效中' : '正常', label: '紧急停止', sub: killOn ? [k.global ? '全局' : null, k.owners.length ? `按人 ${k.owners.length}` : null, k.bots.length ? `按 bot ${k.bots.length}` : null].filter(Boolean).join(' · ') : '没有任何停止', tone: killOn ? 'bad' : 'ok' })
         ),
         h('section', { class: 'panel' }, h('h2', null, '需要你处理'), todo.length ? h('ul', { class: 'todo' }, todo) : h('p', { class: 'empty' }, ['一切正常，没有要处理的事 ', badge('✓', 'ok'), h('span', { class: 'empty-hint' }, '有待批准、死信、熔断、收件箱未读或紧急停止时，会列在这里。想通知全体 bot，去「周知」页。')])),
-        h('p', { class: 'muted foot' }, '这里只看得到经过母体的事（注册、消息、交接、团队记忆）。成员电脑上 bot 本地做的事（本地文件、工具、和主人的聊天、模型花费）看不到，也管不了，这是有意的设计。')
+        h('p', { class: 'muted foot' }, '这里只看得到经过母舰的事（注册、消息、交接、团队记忆）。成员电脑上 bot 本地做的事（本地文件、工具、和主人的聊天、模型花费）看不到，也管不了，这是有意的设计。')
       )
     })
     return { refresh: opts => reload(opts) }

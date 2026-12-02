@@ -29,7 +29,7 @@ describe('链接白名单规则（checkLink / hostAllowed）', () => {
 })
 
 describe('产物以链接为主（artifact_put 的 link / summary）', () => {
-  it('链接产物：只记 url、标题、登记时间和摘要，sha256 是链接的哈希；不存正文；读出来 content 是空串；母体不去抓取链接', async () => {
+  it('链接产物：只记 url、标题、登记时间和摘要，sha256 是链接的哈希；不存正文；读出来 content 是空串；母舰不去抓取链接', async () => {
     const rig = await startRig()
     const c = await connect(rig, await rig.add('wang-pm', 'product'))
     const url = 'https://no-such-host.invalid/doc/123' // 抓取会失败：能登记成功说明没有去抓

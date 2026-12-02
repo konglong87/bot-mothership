@@ -364,7 +364,7 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
     expect($('.seat-layout-flat')).toBeTruthy()
   })
 
-  it('顺序按加入母体的先后（注册时间，最早的在前排靠左），同一个 bot 位置固定，不随状态变', async () => {
+  it('顺序按加入母舰的先后（注册时间，最早的在前排靠左），同一个 bot 位置固定，不随状态变', async () => {
     await open({ layout: null, seats: true })
     const expected = byJoin(env.fake.state.bots)
     expect(seatIds()).toEqual(expected)
@@ -387,19 +387,19 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
     await waitFor(() => seatIds().join() === [...env.fake.state.bots.map(b => b.id)].sort().join())
   })
 
-  it('银幕：母体 · 在线 N / 共 M；状态变了跟着变', async () => {
+  it('银幕：母舰 · 在线 N / 共 M；状态变了跟着变', async () => {
     await open({ layout: null })
-    expect($('.seat-screen').textContent).toBe('母体 · 在线 3 / 共 7')
+    expect($('.seat-screen').textContent).toBe('母舰 · 在线 3 / 共 7')
     await env.close()
     env = undefined
     await open({ layout: null, seats: true })
-    expect($('.seat-screen').textContent).toBe('母体 · 在线 11 / 共 21')
+    expect($('.seat-screen').textContent).toBe('母舰 · 在线 11 / 共 21')
     // 紧急停止的不算在线
     const wang = env.fake.state.bots.find(b => b.id === 'wang-req')
     wang.lease = { instance: 'x', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
     env.fake.state.kill.bots.push({ target: 'chen-fe', reason: '测试', by: 'lilei', at: new Date().toISOString() })
     $('.filter-bar button.btn:not(.primary)').click()
-    await waitFor(() => $('.seat-screen').textContent === '母体 · 在线 11 / 共 21') // +1（wang-req 上线）-1（chen-fe 被停）
+    await waitFor(() => $('.seat-screen').textContent === '母舰 · 在线 11 / 共 21') // +1（wang-req 上线）-1（chen-fe 被停）
     expect(seat('chen-fe').dataset.state).toBe('killed')
     expect(seat('wang-req').dataset.state).toBe('online')
   })
@@ -429,9 +429,9 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
       expect(s.getAttribute('aria-hidden')).toBe('true')
     }
     for (const id of lit) expect(seat(id).getAttribute('tabindex')).toBeNull()
-    // 图例的计数跟着筛选走；银幕还是整个母体
+    // 图例的计数跟着筛选走；银幕还是整个母舰
     expect(legend()).toBe('● 在线 2 · ○ 离线 1 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
-    expect($('.seat-screen').textContent).toBe('母体 · 在线 11 / 共 21')
+    expect($('.seat-screen').textContent).toBe('母舰 · 在线 11 / 共 21')
     // 平铺不用再向接口查（手上有全部 bot）
     expect(env.fake.requests.length).toBe(requestsBefore)
     // 主人和状态也一样

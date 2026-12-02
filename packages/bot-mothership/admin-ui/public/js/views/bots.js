@@ -127,7 +127,7 @@ export default {
           button('启用', {
             tone: 'primary',
             onclick: async () => {
-              const done = await runAction(ctx, { title: `启用 ${label}（${bot.id}）`, intro: '启用后它可以重新连接母体。', fields: [reasonField()], confirmLabel: '启用', path: `bots/${encodeURIComponent(bot.id)}/enable`, buildBody: reasonBody, success: `已启用 ${bot.id}` })
+              const done = await runAction(ctx, { title: `启用 ${label}（${bot.id}）`, intro: '启用后它可以重新连接母舰。', fields: [reasonField()], confirmLabel: '启用', path: `bots/${encodeURIComponent(bot.id)}/enable`, buildBody: reasonBody, success: `已启用 ${bot.id}` })
               if (done) afterAction()
             }
           })
@@ -205,7 +205,7 @@ export default {
       if (!wantAll()) for (const [k, val] of Object.entries(filters.values())) if (val) params.set(k, val)
       return params.toString()
     }
-    const empty = { empty: '没有符合条件的 bot', hint: '成员在自己的 DS Bot 里装好母体插件、发起设备码登录后，到「待批准」页批准，bot 就会出现在这里。' }
+    const empty = { empty: '没有符合条件的 bot', hint: '成员在自己的 DS Bot 里装好母舰插件、发起设备码登录后，到「待批准」页批准，bot 就会出现在这里。' }
     const toggle = (label, items, get, set) => {
       const buttons = items.map(([key, text, title]) => h('button', { type: 'button', class: 'btn small', 'data-mode': key, title, onclick: () => set(key) }, text))
       const sync = () => {
@@ -219,7 +219,7 @@ export default {
       return { el: h('div', { class: 'view-switch', role: 'group', 'aria-label': label }, buttons), sync }
     }
     const modeSwitch = toggle('名录显示方式', [['seats', '座位', '像电影院座位一样，一个 bot 一个方格'], ['list', '列表', '详细的列表，带操作按钮']], () => mode, next => change(() => (mode = next), VIEW_KEY, next))
-    const layoutSwitch = toggle('座位排列方式', [['flat', '平铺', '所有 bot 连成一片，按加入母体的先后排'], ['grouped', '按职能', '按角色分排']], () => layout, next => change(() => (layout = next), LAYOUT_KEY, next))
+    const layoutSwitch = toggle('座位排列方式', [['flat', '平铺', '所有 bot 连成一片，按加入母舰的先后排'], ['grouped', '按职能', '按角色分排']], () => layout, next => change(() => (layout = next), LAYOUT_KEY, next))
     const render = bots => {
       if (mode === 'list') return dataTable(listColumns(), bots, empty)
       return renderSeats(ctx, bots, { layout, matches: filterMatcher(applied), ...empty })

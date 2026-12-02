@@ -77,8 +77,8 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
   const to = z.string().describe('收件人：bot id | role:<角色，如 review> | person:<人>')
   const body = z.string().describe('正文，最多 1000 字；长内容请写成文件，只在消息里放引用')
   const refs = z.array(z.string()).max(10).optional().describe('文件引用，如 REQ-P001/mr@v1（附件只能是文件引用）')
-  const idempotencyKey = z.string().max(100).optional().describe('幂等键：超时重试时用同一个键，母体只会存一条（返回第一次的）')
-  const causedBy = z.string().optional().describe('你正在处理的那条消息 id。母体据此算跳数（上限 3 跳）；不填 = 新链路')
+  const idempotencyKey = z.string().max(100).optional().describe('幂等键：超时重试时用同一个键，母舰只会存一条（返回第一次的）')
+  const causedBy = z.string().optional().describe('你正在处理的那条消息 id。母舰据此算跳数（上限 3 跳）；不填 = 新链路')
 
   tool(
     'inbox_pull',
@@ -166,7 +166,7 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
 
   tool(
     'bot_directory',
-    '名录：列出母体里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
+    '名录：列出母舰里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
     { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
     async a => deps.directory.list(bot, a)
   )

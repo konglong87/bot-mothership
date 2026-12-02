@@ -14,7 +14,7 @@ export interface AppendResult {
 export const MAX_ROWS_PER_PUSH = 500
 const MAX_ROW_BYTES = 8 * 1024
 
-/** 母体这一端再扫一遍密钥形状（DS Bot 自己也拒绝保存像密钥的内容，这是第二道）。 */
+/** 母舰这一端再扫一遍密钥形状（DS Bot 自己也拒绝保存像密钥的内容，这是第二道）。 */
 const SECRET_SHAPES = [
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /\bsk-[A-Za-z0-9_-]{20,}/,
@@ -23,7 +23,7 @@ const SECRET_SHAPES = [
 ]
 export const looksSecret = (text: string): boolean => SECRET_SHAPES.some(re => re.test(text))
 
-/** 每个 bot 自己的记忆日志，按母体收到的顺序存（seq）。只有主人和这个 bot 自己能读（见 server.ts 的路由：按令牌取 bot）。 */
+/** 每个 bot 自己的记忆日志，按母舰收到的顺序存（seq）。只有主人和这个 bot 自己能读（见 server.ts 的路由：按令牌取 bot）。 */
 export class JournalStore {
   private readonly store: MothershipStore
   private readonly audit: MothershipAudit

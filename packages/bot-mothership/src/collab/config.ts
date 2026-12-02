@@ -23,7 +23,7 @@ export const ConfigSchema = z.looseObject({
   root: z.string().default(() => join(homedir(), '.bot-mothership', 'artifacts')),
   /** 审计日志；默认放在 root 的上一级，避免 root 下出现「项目」之外的东西。 */
   auditPath: z.string().optional(),
-  /** 每个角色可派的 bot，按顺序挑；改派时挑下一个。母体运行时由注册表覆盖。 */
+  /** 每个角色可派的 bot，按顺序挑；改派时挑下一个。母舰运行时由注册表覆盖。 */
   bots: BotsSchema.default(() => BotsSchema.parse({})),
   /** 工作项负责人：工作项编号 → 人。转人工时找他。 */
   owners: z.record(z.string(), z.string().regex(SAFE_ID)).default({}),

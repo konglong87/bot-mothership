@@ -5,7 +5,7 @@ import { botTag, viewMessageBody } from './shared.js'
 
 const tone = s => ({ pending: 'warn', claimed: 'info', acked: 'ok', dead: 'bad', expired: 'muted' })[s] ?? 'muted'
 
-/** 对话列表：bot 和 bot 之间经过母体的消息，按工作项或按两个 bot 串起来。成员和自己 bot 的私人聊天不上传母体，这里没有。 */
+/** 对话列表：bot 和 bot 之间经过母舰的消息，按工作项或按两个 bot 串起来。成员和自己 bot 的私人聊天不上传母舰，这里没有。 */
 export const conversations = {
   id: 'conversations',
   title: '对话',
@@ -24,7 +24,7 @@ export const conversations = {
     )
     reload = asyncPanel(resultHost, async () => {
       const { conversations: list } = await ctx.api.get(`conversations${qs(filters.values())}`)
-      if (!list.length) return emptyState('没有符合条件的对话', '有 bot 之间经过母体的来往（问询、交接、通知）才会出现；换个筛选条件试试。')
+      if (!list.length) return emptyState('没有符合条件的对话', '有 bot 之间经过母舰的来往（问询、交接、通知）才会出现；换个筛选条件试试。')
       return h(
         'div',
         { class: 'items' },
@@ -72,7 +72,7 @@ export const conversation = {
             )
           )
         ),
-        h('p', { class: 'muted foot' }, '这里只有 bot 和 bot 之间经过母体的消息；成员和自己 bot 的私人聊天不上传母体，看不到。')
+        h('p', { class: 'muted foot' }, '这里只有 bot 和 bot 之间经过母舰的消息；成员和自己 bot 的私人聊天不上传母舰，看不到。')
       )
     })
     return { refresh: opts => reload(opts) }

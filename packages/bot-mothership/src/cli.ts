@@ -25,8 +25,8 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
 
 全局参数：--db <SQLite 文件>（默认 $MOTHERSHIP_DB 或 ~/.bot-mothership/mothership.db）  --config <配置文件>（默认 $MOTHERSHIP_CONFIG 或 ~/.bot-mothership/config.json）  --by <你的名字>（默认 $MOTHERSHIP_USER 或系统用户名）
 
-母体：
-  serve [--port 18700] [--host 127.0.0.1] [--trace]             启动母体（默认只监听 127.0.0.1；端点 /mcp、/v1/*、/admin/ 管理页面）
+母舰：
+  serve [--port 18700] [--host 127.0.0.1] [--trace]             启动母舰（默认只监听 127.0.0.1；端点 /mcp、/v1/*、/admin/ 管理页面）
   register --id <bot id> --owner <主人> --role <角色> --trust hosted|local|external [--ttl-days n] [--token-file <文件>] [--display-name <名字>] [--description <说明>]
                                                         注册一个 bot，令牌只打印一次（或写进 0600 文件）；external 默认 30 天有效；名字和说明显示在名录里
   revoke <bot id>                                       吊销（立即生效，也释放租约）
@@ -110,7 +110,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
       const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
-      out(`母体已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
+      out(`母舰已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()
         process.exit(0)
@@ -147,9 +147,9 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         if (values['token-file']) {
           writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
           chmodSync(values['token-file'], 0o600)
-          out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销重注册。`)
+          out(`令牌已写入 ${values['token-file']}（0600）。母舰里只存哈希，丢了只能吊销重注册。`)
         } else {
-          out('令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+          out('令牌（只显示这一次，请立刻保存；母舰里只存哈希）：')
           out(token)
         }
         return 0
@@ -228,9 +228,9 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           if (values['token-file']) {
             writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
             chmodSync(values['token-file'], 0o600)
-            out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销后换个名字重建。`)
+            out(`令牌已写入 ${values['token-file']}（0600）。母舰里只存哈希，丢了只能吊销后换个名字重建。`)
           } else {
-            out('管理员令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+            out('管理员令牌（只显示这一次，请立刻保存；母舰里只存哈希）：')
             out(token)
           }
           return 0
@@ -266,9 +266,9 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           if (values['token-file']) {
             writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
             chmodSync(values['token-file'], 0o600)
-            out(`令牌已写入 ${values['token-file']}（0600）。母体里只存哈希，丢了只能吊销后换个名字重建。`)
+            out(`令牌已写入 ${values['token-file']}（0600）。母舰里只存哈希，丢了只能吊销后换个名字重建。`)
           } else {
-            out('服务令牌（只显示这一次，请立刻保存；母体里只存哈希）：')
+            out('服务令牌（只显示这一次，请立刻保存；母舰里只存哈希）：')
             out(token)
           }
           return 0

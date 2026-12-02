@@ -74,7 +74,7 @@ describe('日志解析', () => {
   })
 })
 
-describe('母体这一端：按令牌存各自的记忆日志', () => {
+describe('母舰这一端：按令牌存各自的记忆日志', () => {
   it('只有持有租约的实例能推；重复推送幂等；团队和群的记忆、疑似密钥、不认识的操作都被拒；只能读自己的', async () => {
     const rig = await startRig()
     const token = await rig.add('dev-a', 'dev')

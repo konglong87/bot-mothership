@@ -106,7 +106,7 @@ describe('bot 详情', () => {
     expect($$('table.daily tr')).toHaveLength(14)
     expect($$('table.daily meter').some(m => Number(m.getAttribute('value')) > 0)).toBe(true)
     expect(t).toContain('还连着')
-    expect(t).toContain('母体重启')
+    expect(t).toContain('母舰重启')
     expect($('a[data-view="bots"]').classList.contains('active')).toBe(true)
     // 活动轨迹：多种类型、从新到旧
     const types = $$('.timeline .badge').map(b => b.textContent)

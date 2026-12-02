@@ -20,7 +20,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   let loggingIn = false
   /** 品牌（名字、logo、主色调）：启动时从 /admin/branding.json 读（不用登录）；没配置、读不到就是原来的样子。 */
   let brand = {}
-  const brandName = () => brand.name || '母体管理后台'
+  const brandName = () => brand.name || '母舰管理后台'
   /** bot id → 显示名（名录里的）；页面里到处「显示名为主、id 为辅」靠它。 */
   const botNames = new Map()
 
@@ -298,7 +298,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     pollTimer = setInterval(() => void tick(), pollMs)
   }
 
-  /** 定时刷新一次：页面看不见（切到别的标签页）时不打扰母体；看得见了立刻补一次。 */
+  /** 定时刷新一次：页面看不见（切到别的标签页）时不打扰母舰；看得见了立刻补一次。 */
   async function tick() {
     if (!shell || document.hidden) return
     await Promise.all([refreshOverview(), refreshNames()])
@@ -374,7 +374,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
       await loadBranding()
       token = store.get()
       if (!token) return showLogin()
-      clear(root).append(h('p', { class: 'loading boot', role: 'status' }, '正在连接母体…'))
+      clear(root).append(h('p', { class: 'loading boot', role: 'status' }, '正在连接母舰…'))
       loggingIn = true
       try {
         overview = await api.get('overview')

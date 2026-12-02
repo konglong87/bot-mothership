@@ -8,7 +8,7 @@ import type { Limits } from './mailbox.ts'
 import type { TeamMemoryLimits } from './team-memory.ts'
 
 /**
- * 母体自己的设置，放在配置文件（同一个 JSON）的 `mothership` 键下——协作层的配置模式会原样保留不认识的键，所以不用动它。
+ * 母舰自己的设置，放在配置文件（同一个 JSON）的 `mothership` 键下——协作层的配置模式会原样保留不认识的键，所以不用动它。
  *
  *   { "root": "...", "mothership": { "memoryApprovers": ["lilei"], "teamMemory": { "maxTextChars": 500, "maxProposalsPerDay": 50 } } }
  */

@@ -35,7 +35,7 @@ export interface KillChange {
   affected: string[]
 }
 
-/** 紧急停止开关：状态放数据库里（母体重启后仍然有效，命令行 / 另一个进程也看得到）；停止和恢复都写审计。 */
+/** 紧急停止开关：状态放数据库里（母舰重启后仍然有效，命令行 / 另一个进程也看得到）；停止和恢复都写审计。 */
 export class KillSwitch {
   /** `change`：KillChange。服务据此给对应 bot 的推送通道发 paused / resumed 门铃。 */
   readonly events = new EventEmitter()

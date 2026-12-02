@@ -84,7 +84,7 @@ export const DEFAULT_LIMITS: Limits = {
   adminInbox: 'admin'
 }
 
-/** 谁发的：`from` 永远由母体按令牌填写，调用方的参数里没有这个字段。 */
+/** 谁发的：`from` 永远由母舰按令牌填写，调用方的参数里没有这个字段。 */
 export type Addr = { kind: 'bot' | 'person'; id: string } | { kind: 'system' }
 export const fmtAddr = (a: Addr): string => (a.kind === 'system' ? 'system' : `${a.kind}:${a.id}`)
 export const parseAddr = (text: string): Addr => {
@@ -129,12 +129,12 @@ export interface SendInput {
   body: string
   workItem?: string
   refs?: string[]
-  /** 你正在处理的那条消息（要求它是发给你的）。母体据此算跳数；不填 = 新链路，从第 1 跳开始。 */
+  /** 你正在处理的那条消息（要求它是发给你的）。母舰据此算跳数；不填 = 新链路，从第 1 跳开始。 */
   causedBy?: string
   /** answer：回答哪条 ask。 */
   replyTo?: string
   deadlineSeconds?: number
-  /** 幂等键：同一个发送方发给同一个收件人时用同一个键重复发送（例如超时后重试），只会存一条，返回第一次的；发给别人是另一条。不给就由母体自动生成（每条都不同，等于不去重）。 */
+  /** 幂等键：同一个发送方发给同一个收件人时用同一个键重复发送（例如超时后重试），只会存一条，返回第一次的；发给别人是另一条。不给就由母舰自动生成（每条都不同，等于不去重）。 */
   idempotencyKey?: string
 }
 
@@ -171,7 +171,7 @@ type SendOutcome =
 
 /**
  * 邮箱：每个 bot 一个收件箱。可靠投递的做法（队列语义，存储在 store 后面）：
- *  1. **先落库再投递**：send 在一个事务里检查规则并写入消息，提交以后才发门铃。门铃丢了、母体重启了，消息都在库里。
+ *  1. **先落库再投递**：send 在一个事务里检查规则并写入消息，提交以后才发门铃。门铃丢了、母舰重启了，消息都在库里。
  *  2. **领取（pull）而不是推正文**：领取把消息标成 claimed 并设一个期限（visibilityMs）；期限内别人领不到，所以同一时间只有一个处理者。
  *  3. **投递失败会重试**：领取后期限内没确认（处理者崩了、超时），消息回到可领取状态再投递；收件人也可以主动 nack（带退避）。
  *  4. **不处理两次**：发送方的幂等键去重；确认（ack）幂等；每次投递带 attempt，重新投递时收件人能看出来、按 id 去重。
@@ -419,9 +419,9 @@ export class Mailbox {
             if (owner) owners.add(owner)
           }
           for (const owner of owners) {
-            await this.notifyTx(tx, { kind: 'person', id: owner }, `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条），母体已暂停这两个 bot 在该工作项上的往来，请你介入。`, wiKey === '-' ? undefined : wiKey, ctx, after)
+            await this.notifyTx(tx, { kind: 'person', id: owner }, `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条），母舰已暂停这两个 bot 在该工作项上的往来，请你介入。`, wiKey === '-' ? undefined : wiKey, ctx, after)
           }
-          return no('PING_PONG_BREAKER', `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条）。母体已通知双方的主人；你不要再继续，等人处理`, { pairKey, workItem: wiKey, messages: count })
+          return no('PING_PONG_BREAKER', `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条）。母舰已通知双方的主人；你不要再继续，等人处理`, { pairKey, workItem: wiKey, messages: count })
         }
       }
 

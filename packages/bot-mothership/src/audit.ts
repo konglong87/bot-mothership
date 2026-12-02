@@ -1,7 +1,7 @@
 import type { AuditEntry, AuditKind, AuditLog, CollabAuditKind } from './collab/audit.ts'
 import type { Ctx } from './collab/types.ts'
 
-/** 母体自己的审计类型（已知的一份清单，方便补全；AuditKind 本身是开放的）。和协作层写进同一个 audit.jsonl（一条时间线）。 */
+/** 母舰自己的审计类型（已知的一份清单，方便补全；AuditKind 本身是开放的）。和协作层写进同一个 audit.jsonl（一条时间线）。 */
 export type MothershipAuditKind =
   | CollabAuditKind
   | 'service.token.create'

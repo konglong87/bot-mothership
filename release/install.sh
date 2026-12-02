@@ -4,7 +4,7 @@
 #
 #   ./install.sh <profile> [--admin]
 #     <profile>  你的 DSH profile 名，例如 web / team   (your DSH profile, e.g. web)
-#     --admin    同时装「母体管理面板」插件（给管理员）  (also install the admin-panel plugin)
+#     --admin    同时装「母舰管理面板」插件（给管理员）  (also install the admin-panel plugin)
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,7 +46,7 @@ fi
 cat <<TXT
 
 ✅ 装好了 / done。下一步 / next:
-  1. 编辑 profile 的 cordis.patch.yml，打开并配置 mothership 插件（母体地址、绑定的 bot），再设备码登录
+  1. 编辑 profile 的 cordis.patch.yml，打开并配置 mothership 插件（母舰地址、绑定的 bot），再设备码登录
      Enable and configure the plugin in the profile's cordis.patch.yml, then log in with a device code.
   2. 详细步骤见 INSTALL.md / see INSTALL.md
 TXT

@@ -1,6 +1,6 @@
 import { CollabError } from './types.ts'
 
-/** 链接产物（18.1）：只记 url、标题和登记时间；母体不会去抓取链接的内容（隐私，也避免被拿去探内网）。 */
+/** 链接产物（18.1）：只记 url、标题和登记时间；母舰不会去抓取链接的内容（隐私，也避免被拿去探内网）。 */
 export interface ArtifactLink {
   url: string
   title?: string
@@ -36,7 +36,7 @@ export function checkLink(input: unknown, allowlist: readonly string[] = []): Ar
   }
   if (parsed.protocol !== 'https:') throw new CollabError('BAD_LINK', 'link.url 只收 https 链接')
   if (parsed.username || parsed.password) throw new CollabError('BAD_LINK', 'link.url 不能带账号密码')
-  if (!hostAllowed(parsed.hostname, allowlist)) throw new CollabError('LINK_NOT_ALLOWED', `域名 ${parsed.hostname} 不在允许的链接域名里（配置 artifacts.linkAllowlist：${allowlist.join('、')}）。母体不会抓取链接内容，只防止把大家引到不认识的网站`)
+  if (!hostAllowed(parsed.hostname, allowlist)) throw new CollabError('LINK_NOT_ALLOWED', `域名 ${parsed.hostname} 不在允许的链接域名里（配置 artifacts.linkAllowlist：${allowlist.join('、')}）。母舰不会抓取链接内容，只防止把大家引到不认识的网站`)
   const out: ArtifactLink = { url: parsed.href }
   if (title !== undefined) {
     if (typeof title !== 'string' || [...title.trim()].length > MAX_TITLE || /[\u0000-\u001f\u007f-\u009f]/.test(title)) throw new CollabError('BAD_LINK', `link.title 最多 ${MAX_TITLE} 个字`)

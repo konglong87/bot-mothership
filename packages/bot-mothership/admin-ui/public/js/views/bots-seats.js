@@ -115,7 +115,7 @@ function groupByRole(bots) {
 /** 和接口一样的「全部相等」筛选（主人、角色、信任等级、状态），平铺视图在本地用它决定哪些座位变淡。 */
 export const filterMatcher = (v = {}) => b => (!v.owner || b.owner === v.owner) && (!v.role || b.role === v.role) && (!v.trust || b.trust === v.trust) && (!v.status || b.status === v.status)
 
-/** 加入母体的先后：注册时间早的在前（同一时刻按 id），所以同一个 bot 的位置固定。 */
+/** 加入母舰的先后：注册时间早的在前（同一时刻按 id），所以同一个 bot 的位置固定。 */
 export const byJoinOrder = (a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || a.id.localeCompare(b.id)
 
 /**
@@ -146,8 +146,8 @@ export function renderSeats(ctx, bots, { layout = 'flat', matches = () => true, 
 
   // 平铺：银幕 + 一整片座位（每排居中、按宽度换行）
   const online = bots.filter(b => seatState(b) === 'online').length
-  const screen = h('div', { class: 'seat-screen', 'data-online': online, 'data-total': bots.length }, `母体 · 在线 ${online} / 共 ${bots.length}`)
-  const flatRows = [h('section', { class: 'seat-row seat-flat', 'aria-label': '全部 bot，按加入母体的先后排' }, h('ul', { class: 'seat-list' }, [...bots].sort(byJoinOrder).map(seatOf)))]
+  const screen = h('div', { class: 'seat-screen', 'data-online': online, 'data-total': bots.length }, `母舰 · 在线 ${online} / 共 ${bots.length}`)
+  const flatRows = [h('section', { class: 'seat-row seat-flat', 'aria-label': '全部 bot，按加入母舰的先后排' }, h('ul', { class: 'seat-list' }, [...bots].sort(byJoinOrder).map(seatOf)))]
 
   const groupedRows = groupByRole(bots).map((row, i) => {
     const headId = `seat-row-${i}`

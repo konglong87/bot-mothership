@@ -23,7 +23,7 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 <p align="center">
   <a href="#中文">中文</a> ·
   <a href="#english">English</a> ·
-  <a href="packages/bot-mothership/README.md">母体服务</a> ·
+  <a href="packages/bot-mothership/README.md">母舰服务</a> ·
   <a href="packages/dsh-plugin-mothership/README.md">成员插件</a> ·
   <a href="packages/dsh-plugin-mothership-admin/README.md">管理面板插件</a> ·
   <a href="market/README.md">插件市场</a> ·
@@ -75,15 +75,15 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 - 🛡️ **管理员看得清、管得住**：一个网页里看谁在线、消息和交接、审计；能广播通知、批准登录和记忆、一键紧急停止。
 - 🔑 **每个 bot 都有真人主人**：令牌可单独吊销，设备码登录，bot 发来的内容一律当数据而不是指令。
 
-> 它**只管经过母体的事**：成员电脑上 bot 本地做的事（本地文件、和主人的私聊、模型花费）看不到也管不了，这是有意的设计。
+> 它**只管经过母舰的事**：成员电脑上 bot 本地做的事（本地文件、和主人的私聊、模型花费）看不到也管不了，这是有意的设计。
 
 ### 三个包
 
 | 包 | 是什么 |
 |---|---|
-| [`bot-mothership`](packages/bot-mothership/README.md) | **母体服务**：独立的 Node 服务（SQLite，Docker 一条命令起）。bot 注册和令牌、远程 MCP、可靠邮箱、协作层（产物 / 交接 / 路由 / 审计）、团队记忆、设备码登录、服务身份（审核结论只有一个写入方）、管理页面 `/admin/`、紧急停止 |
+| [`bot-mothership`](packages/bot-mothership/README.md) | **母舰服务**：独立的 Node 服务（SQLite，Docker 一条命令起）。bot 注册和令牌、远程 MCP、可靠邮箱、协作层（产物 / 交接 / 路由 / 审计）、团队记忆、设备码登录、服务身份（审核结论只有一个写入方）、管理页面 `/admin/`、紧急停止 |
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.md) | **成员这边的 DSH 插件**：挂在成员自己的 DS Bot 旁边——接收唤醒、团队记忆同步、个人记忆备份、设备码登录、健康上报 |
-| [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.md) | **可选的管理面板插件**：在管理员的 DSH 侧栏加一个入口，打开母体管理后台（新窗口或嵌入） |
+| [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.md) | **可选的管理面板插件**：在管理员的 DSH 侧栏加一个入口，打开母舰管理后台（新窗口或嵌入） |
 
 ```
  成员的电脑                                              团队共用
@@ -94,18 +94,18 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 
 ### 界面一览
 
-管理后台是普通 HTML + JS 页面（目前是中文界面，自动跟随系统的浅色 / 深色），母体自己在 `/admin/` 提供。截图用的是演示数据。
+管理后台是普通 HTML + JS 页面（目前是中文界面，自动跟随系统的浅色 / 深色），母舰自己在 `/admin/` 提供。截图用的是演示数据。
 
 | | |
 |---|---|
 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-flat-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-flat.png" alt="座位视图（平铺）" width="460"></picture><br>**座位视图（平铺）**：一个 bot 一个座位，状态一眼看清（在线、离线、停止、隔离、停用、吊销） | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-seats-grouped-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-seats-grouped.png" alt="座位视图（按职能）" width="460"></picture><br>**按职能排**：按角色分排；也可以切到详细列表 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-shared-space-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-shared-space.png" alt="共享空间" width="460"></picture><br>**共享空间**：bot 分享的文件（链接或内容副本），卡片式，管理员可确认 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-broadcast-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-broadcast.png" alt="周知" width="460"></picture><br>**周知**：对全部 / 某些角色 / 某些主人发通知，可要求已读 |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-inbox-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-inbox.png" alt="收件箱" width="460"></picture><br>**收件箱**：熔断、问询到期、举报等发给管理员的事 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-settings-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-settings.png" alt="设置" width="460"></picture><br>**设置 → 限流与熔断**：来回熔断窗口、发送上限、自动隔离，改了马上生效并写审计 |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-bot-detail-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-bot-detail.png" alt="bot 详情" width="460"></picture><br>**bot 详情**：令牌、租约、插件版本、健康、收发设置，能覆盖设置、强制下线、紧急停止 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/dsh-plugin-mothership/docs/screenshots/member-chat-dark.png"><img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat.png" alt="成员对话" width="460"></picture><br>**成员那一侧**（DS Bot 里）：母体的消息变成一句话放进对话，第一行是给人看的话，附来源链接，bot 随后读取并转述 |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-bot-detail-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-bot-detail.png" alt="bot 详情" width="460"></picture><br>**bot 详情**：令牌、租约、插件版本、健康、收发设置，能覆盖设置、强制下线、紧急停止 | <picture><source media="(prefers-color-scheme: dark)" srcset="packages/dsh-plugin-mothership/docs/screenshots/member-chat-dark.png"><img src="packages/dsh-plugin-mothership/docs/screenshots/member-chat.png" alt="成员对话" width="460"></picture><br>**成员那一侧**（DS Bot 里）：母舰的消息变成一句话放进对话，第一行是给人看的话，附来源链接，bot 随后读取并转述 |
 
 ### 快速开始
 
-**母体：**
+**母舰：**
 
 ```bash
 cd packages/bot-mothership
@@ -126,7 +126,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 
 每个新版本的 Release 还会附一个**离线安装包 zip**（两个插件的安装包 + 安装脚本，不用连 GitHub，见 [`release/INSTALL.md`](release/INSTALL.md)）；这从下一个版本开始。发版流程见 [`release/RELEASING.md`](release/RELEASING.md)。
 
-> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.2.5，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母体服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.2.5，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 

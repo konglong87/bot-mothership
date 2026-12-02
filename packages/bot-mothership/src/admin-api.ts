@@ -239,7 +239,7 @@ export function createAdminHandler(d: AdminDeps) {
       parentVersion: m.parentVersion ?? null,
       sha256: m.sha256,
       summary: m.summary ?? null,
-      /** 链接文件：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
+      /** 链接文件：内容在别处，母舰只记了链接（不会去读）；null = 内容存在母舰里。 */
       link: m.link ?? null,
       /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */
       snapshot: m.snapshot ?? null
@@ -349,7 +349,7 @@ export function createAdminHandler(d: AdminDeps) {
       if (x) events.push({ at: e.at, ...x })
     }
     for (const p of await d.store.admin.listPresence(id)) {
-      events.push({ at: p.at, type: `presence.${p.event}`, summary: p.event === 'connect' ? `连上母体（实例 ${p.instance}）` : `断开（${({ closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母体重启', 'mothership-stop': '母体停止' } as Record<string, string>)[p.reason ?? ''] ?? p.reason ?? '未知'}）`, data: { instance: p.instance } })
+      events.push({ at: p.at, type: `presence.${p.event}`, summary: p.event === 'connect' ? `连上母舰（实例 ${p.instance}）` : `断开（${({ closed: '对方关闭连接', replaced: '同一实例重连', 'revoked-or-disabled': '令牌被吊销或停用', 'mothership-restart': '母舰重启', 'mothership-stop': '母舰停止' } as Record<string, string>)[p.reason ?? ''] ?? p.reason ?? '未知'}）`, data: { instance: p.instance } })
     }
     let list = events.sort((a, b) => b.at.localeCompare(a.at))
     if (type) list = list.filter(e => e.type === type || e.type.startsWith(`${type}.`))
@@ -929,7 +929,7 @@ export function createAdminHandler(d: AdminDeps) {
         send(res, status, { error: code, message: error.message })
       } else {
         console.error(`[mothership] 管理接口：${(error as Error).stack}`)
-        send(res, 500, { error: 'internal_error', message: '母体出错了' })
+        send(res, 500, { error: 'internal_error', message: '母舰出错了' })
       }
     }
     return true
