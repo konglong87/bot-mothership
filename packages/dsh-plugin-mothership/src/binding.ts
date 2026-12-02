@@ -1,3 +1,5 @@
+import { brandResolver } from './branding.ts'
+import type { Brand } from './branding.ts'
 import type { BindingConfig, Settings } from './config.ts'
 import { writeSecret } from './dsfiles.ts'
 import type { DsBotClient } from './dsbot.ts'
@@ -48,6 +50,8 @@ export interface BindingDeps {
   settings: Settings
   /** 这个绑定负责团队记忆同步吗。 */
   teamCarrier: boolean
+  /** 配置里写的品牌文字（产品名、对 bot 的称呼）；没写的项取母体的 GET /v1/branding，再没有用默认。 */
+  branding?: Brand
   log: Log
   now?: () => number
 }
@@ -248,8 +252,13 @@ export function startBinding(deps: BindingDeps): Binding {
       healthTimer.unref?.()
     }
 
+    /** 品牌文字：配置优先，其次母体（连上后取一次，缓存）；取不到用默认，不影响别的功能。 */
+    const brand = brandResolver({ configured: deps.branding ?? {}, fetch: () => mothership.branding(getToken()), log, now })
+    void brand.get().catch(() => {})
+
     const waker = startWaker({
       motherBotId: binding.motherBotId,
+      brand: brand.get,
       capability: binding.capability,
       dsBot,
       resolveLocalBot: resolveLocal,
@@ -443,7 +452,7 @@ export function startBinding(deps: BindingDeps): Binding {
       log({ ev: `bell.${a.action}`, ...(a.reason ? { reason: a.reason } : {}), ...(a.by ? { by: a.by } : {}) })
       if (a.action === adminSaid || (adminSaid === undefined && !paused)) return
       adminSaid = a.action
-      waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText(a))
+      waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText({ ...a, brand: brand.peek() }))
       // 强制下线：母体已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
       if (a.action === 'disabled') {
         forcedFlush = waker
