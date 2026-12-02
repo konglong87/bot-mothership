@@ -106,6 +106,22 @@ export class MothershipClient {
     directory(token) {
         return this.call('directory', '/v1/directory', { token });
     }
+    // ---- 品牌 ----
+    /**
+     * 团队给产品起的名字和对 bot 的叫法（GET /v1/branding）。母体没配置（返回空对象）或太旧（404 / 405）= undefined。
+     * 其它错误（网络、5xx、401）照常抛，调用方决定要不要重试。5 秒没回就放弃。
+     */
+    async branding(token) {
+        try {
+            const r = await this.call('branding', '/v1/branding', { token, signal: AbortSignal.timeout(5000) });
+            return r && typeof r === 'object' ? r : undefined;
+        }
+        catch (error) {
+            if (error instanceof HttpFailure && (error.status === 404 || error.status === 405))
+                return undefined;
+            throw error;
+        }
+    }
     // ---- 收件箱状态 ----
     /**
      * 这些消息还要不要提醒（GET /v1/inbox/status）。返回还要提醒的 id；母体太旧（404）或接口不认（405）= 不知道，返回 undefined（调用方照常提醒）。

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseBranding } from "./branding.js";
 import { SECRET_NAME, defaultSecretName } from "./dsfiles.js";
 export const DEFAULT_SETTINGS = {
     wake: { coalesceMs: 80, maxPerMinute: 6, waitSeconds: 60, rewakeCooldownMs: 45_000, maxWakesPerMessage: 5, maxNoticeWakesPerMessage: 1, notice: 'chat', broadcast: 'chat' },
@@ -114,6 +115,7 @@ export function parseConfig(raw, env = process.env) {
         dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
         bindings,
         teamBinding,
+        branding: parseBranding(raw.branding),
         logFile: raw.logFile === false ? null : expandHome(typeof raw.logFile === 'string' ? raw.logFile : join(dirs.stateDir, 'plugin.log')),
         settings
     };

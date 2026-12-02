@@ -14,7 +14,7 @@ export function startRuntime(cfg, opts) {
     const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now()) : undefined);
     const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrl, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
+    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
     return {
         bindings,
         status: () => bindings.map(b => b.status()),

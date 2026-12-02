@@ -1,5 +1,6 @@
 import { HttpFailure } from './types.ts'
 import type { Doorbell, Log } from './types.ts'
+import type { Brand } from './branding.ts'
 import type { DsBotClient, DsRun } from './dsbot.ts'
 import { bareId, broadcastText, clean, noticeText, oneLine, taskTitle, taskWakeText } from './texts.ts'
 import type { TextEnv } from './texts.ts'
@@ -54,6 +55,8 @@ export interface WakerOptions {
   stillOpen?: (ids: string[]) => Promise<ReadonlySet<string> | undefined>
   /** 发件人 id → 显示名（名录里的）；取不到返回 undefined，文字里就用 id。 */
   nameOf?: (id: string) => Promise<string | undefined>
+  /** 品牌文字（产品名、对 bot 的称呼）：配置 → 母体 → 默认；取不到就是空对象。每次组文字前取一次（有缓存）。 */
+  brand?: () => Promise<Brand>
   /** 每次唤醒 / 通知发出之后（不论成败）调用：健康上报借它在 30 秒内补报一次。 */
   onActivity?: () => void
   /** 唤醒失败重试几次。 */
@@ -192,7 +195,13 @@ export function startWaker(opts: WakerOptions): Waker {
         })
       )
     }
-    return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)) }
+    let brand: Brand | undefined
+    try {
+      brand = await opts.brand?.()
+    } catch {
+      // 取不到品牌不影响投递：用默认文字
+    }
+    return { capability: opts.capability, name: from => names.get(from) ?? clean(bareId(from)), ...(brand ? { brand } : {}) }
   }
 
   /** 去掉母体说「不用再提醒」的（已确认、正被领取处理、已死信 / 过期 / 撤回）。查不到就原样返回。 */

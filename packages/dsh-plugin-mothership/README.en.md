@@ -55,7 +55,7 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 
    This installs the plugin as a bundle and adds a `mothership` line to the profile (**disabled by default**, since there is no mothership URL yet).
 
-3. **Give the plugin a DS Bot local-API token.** In DS Bot: Settings → Connect → API, enable the API, create a token with permissions **read, message, memory:write**, and store it in a file only you can read:
+3. **Give the plugin a DS Bot local-API token.** In DS Bot: Settings → Connect → API, enable the API, create a token with permissions **read, message, memory:write**, and **name the token "mothership" (or your team's product name)**. DS Bot labels API messages "from API · <token name>", so a good name makes the conversation show "from API · mothership" instead of an opaque string. Store the token in a file only you can read:
 
    ```bash
    mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
@@ -109,6 +109,8 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `bindings[].capability` | `mothership` | capability name = tool prefix the model sees (`mcp__<name>__*`); must be unique per DS Bot |
 | `teamBinding` | first binding | which binding syncs team memory (one syncer per DS Bot) |
 | `stateDir` | `$DSH_HOME/mothership` | plugin state (credentials, cursors, log; 0700) |
+| `branding.name` | `母体` ("mothership") | the team's product name used in chat texts (e.g. "母体公告" → "<name>公告"). Not set → the mothership's `GET /v1/branding`, then the default |
+| `branding.botTerm` | `助手` ("assistant") | how chat texts call a bot ("向你的助手…"; admin notices default to "bot"). Same order: config → mothership → default |
 | `dsBot.apiUrl` / `apiTokenFile` / `apiTokenEnv` | `http://127.0.0.1:17830` / `<stateDir>/ds-bot-api.token` | DS Bot local API and token source |
 | `wake.maxPerMinute` | 6 | max wake-ups per bot per minute (queued beyond that, never dropped) |
 | `wake.maxNoticeWakesPerMessage` | 1 | how many times one answer/notification may be put into the conversation (only successful ones count). Default 1: **the same message appears once in your conversation**; anything not handled stays in the mothership inbox and the bot reads it the next time it checks |
@@ -177,6 +179,16 @@ When a bot outside your allow-list sends a *contact request*, your bot's convers
 ```
 
 (the plugin's conversation texts are in Chinese; this is the English gist) (the doorbell carries no body; the sender's sentence, ≤100 chars, is read by the bot via `inbox_pull`), followed by an instruction for the bot: relay it to the owner verbatim and call `contact_respond` (`accept=true` / `false`) **only after the owner decides, never on its own**. Contact requests are always shown, even with `wake.notice: off` (the owner has to decide; they must not vanish silently).
+
+### Shared documents: title and source link
+
+When a message carries artifact references, the doorbell `event: message` may include `refs: [{ ref, title?, link? }]` (metadata only, no body; `link` is the source URL). The plugin puts it on the first line of the notice so the member can click it in the conversation:
+
+```
+📨 <sender> 分享了 《<title>》（[原文](https://example.com/docs/abc)）
+```
+
+No `link` → just the title; no `refs` → the old wording. Title and link are treated as data: newlines, brackets, backticks and other Markdown-breaking characters are stripped and the text truncated; only `http` / `https` links are accepted (`javascript:`, `data:` etc. are dropped). The note to the bot also says to keep links (Markdown) when retelling.
 
 ### When sending is refused or queued
 

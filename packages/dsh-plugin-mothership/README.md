@@ -57,7 +57,7 @@ dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.2.2.tgz
 
 **4. 给插件一个 DS Bot 本机 API 令牌**
 
-插件通过 DS Bot 的本机 API 唤醒 bot、读写记忆。在 DS Bot 里：设置 → Connect → API，打开 API，新建一个令牌，权限勾 **read、message、memory:write**，把令牌存进一个只有你自己能读的文件：
+插件通过 DS Bot 的本机 API 唤醒 bot、读写记忆。在 DS Bot 里：设置 → Connect → API，打开 API，新建一个令牌，权限勾 **read、message、memory:write**，**令牌的名字填「母体」（或你们团队的品牌名）**。DS Bot 会把 API 来的消息标成「来自 API · <令牌名>」，名字填对了，对话里显示的就是「来自 API · 母体」，而不是一串看不懂的名字。把令牌存进一个只有你自己能读的文件：
 
 ```bash
 mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
@@ -122,6 +122,8 @@ tail -f ~/.dsh/mothership/plugin.log
 | `dsBot.home` | `$DSH_HOME/bot` | DS Bot 数据目录（journal、secrets.json、state.json 在这里） |
 | `dsBot.apiUrl` | `http://127.0.0.1:17830` | DS Bot 本机 API |
 | `dsBot.apiTokenFile` / `apiTokenEnv` | `<stateDir>/ds-bot-api.token` | 本机 API 令牌来源，二选一 |
+| `branding.name` | `母体` | 团队给产品起的名字，放进对话文字里（如「母体公告」→「星河公告」）。不写就取母体的 `GET /v1/branding`，再没有用默认 |
+| `branding.botTerm` | `助手` | 对 bot 的称呼（如「向你的助手提了一个问题」→「向你的小伙伴…」；管理员提示里默认叫「bot」）。取值顺序同上：配置 → 母体 → 默认 |
 | `logFile` | `<stateDir>/plugin.log` | 插件日志（JSON 行，超过 2 MB 轮转成 `.1`）；`false` = 不写文件。日志里没有令牌 |
 | `wake.coalesceMs` | 80 | 攒一小会儿，一次唤醒处理这一批 |
 | `wake.maxPerMinute` | 6 | 每个 bot 每分钟最多唤醒几次（任务和通知合计）；超了排队，不丢 |
@@ -201,6 +203,16 @@ tail -f ~/.dsh/mothership/plugin.log
 ```
 
 门铃不带正文，对方那句话（≤100 字）由 bot 读邮箱（`inbox_pull`）后转述。后面跟给 bot 的说明：**请原样转述给主人，等主人决定后再调用 `contact_respond`（同意 `accept=true`，拒绝 `accept=false`），不能自己决定**。同意后对方进你的白名单；结果会通知对方。联系请求总是放进对话，即使配置了 `wake.notice: off`（要你拍板，不能悄悄丢）。
+
+### 分享的文档：标题和原文链接
+
+门铃 `event: message` 在消息带产物引用时，可以多带 `refs: [{ ref, title?, link? }]`（只是元数据，不含正文；`link` 是来源链接）。插件把它写进通知的第一行，成员在对话里直接点开：
+
+```
+📨 丙的助手 分享了 《v1.16.1 测试与发布检查清单》（[原文](https://example.com/docs/abc)）
+```
+
+没有 `link` 就只写《标题》，没有 `refs` 就是原来的写法。标题和链接都当数据处理：去掉换行、方括号、反引号等会破坏 Markdown 的字符并截断；链接只收 `http` / `https`，其它（`javascript:`、`data:` 等）一律不放。给 bot 的说明里还会加一句「转述时保留文中的链接（Markdown 格式）」。
 
 ### 发消息被拒绝或排队时
 

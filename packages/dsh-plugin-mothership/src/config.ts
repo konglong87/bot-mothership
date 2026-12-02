@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { parseBranding } from './branding.ts'
+import type { Brand } from './branding.ts'
 import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
 
 /**
@@ -19,6 +21,9 @@ import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
  *       tokenSecret: MOTHERSHIP_TOKEN_REVIEW_ALICE   # 可选。令牌在 DS Bot Secrets 里的名字（能力里写 ${DSH_SECRET_<名字>}）；默认 MOTHERSHIP_TOKEN_<母体 bot id 大写>，和 login 命令的默认值一致
  *       capability: mothership             # 可选，默认 mothership。能力名 = 模型看到的工具前缀 mcp__mothership__*；多个绑定要不同
  *   teamBinding: 审核员                    # 哪个绑定负责团队记忆同步（默认第一个）
+ *   branding:                              # 可选：放进成员对话里的产品名和对 bot 的叫法。不写就取母体的 GET /v1/branding，再没有就用默认（母体 / 助手）
+ *     name: 星河                           # 「母体公告」里的「母体」
+ *     botTerm: 小伙伴                      # 「向你的助手提了一个问题」里的「助手」
  *   logFile: ~/.dsh/mothership/plugin.log  # 插件日志（JSON 行，超过 2 MB 轮转成 .1）；false = 不写文件
  *   wake / memory / token / janitor / push  见 DEFAULT_SETTINGS
  */
@@ -71,6 +76,8 @@ export interface ResolvedConfig {
   dsBot: { apiUrl: string; apiToken: () => string }
   bindings: BindingConfig[]
   teamBinding: string | undefined
+  /** 配置里写的品牌文字（可以是空对象）。 */
+  branding: Brand
   /** 插件自己的日志文件（JSON 行）；null = 不写文件。 */
   logFile: string | null
   settings: Settings
@@ -165,6 +172,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
     bindings,
     teamBinding,
+    branding: parseBranding(raw.branding),
     logFile: raw.logFile === false ? null : expandHome(typeof raw.logFile === 'string' ? raw.logFile : join(dirs.stateDir, 'plugin.log')),
     settings
   }
