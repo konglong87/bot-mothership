@@ -31,7 +31,24 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 
 `mothership-plugin` below means `bin/mothership-plugin.js` in the plugin directory (after installation: `<profile>/node_modules/dsh-plugin-mothership/bin/`; an alias helps).
 
-## Install (one member's steps)
+## Connect from the app (recommended — no terminal)
+
+For colleagues who only use the DSH desktop app / DS Bot. Your admin sends you an **invite link** (like `https://mothership.example.com/join/msi_…`); everything else happens in the app:
+
+1. Install the plugin from DSH's Plugins page (package name, or the `.tgz` file from the offline package — see [release/INSTALL.md](../../release/INSTALL.md)). A **"Connect to Mothership"** entry appears in the sidebar; no configuration needed.
+2. In DS Bot create a local token: Settings → Connect → API, turn the API on, create a token **named "Mothership"** with permissions **read, message, memory:write**, and copy it.
+3. Open the sidebar entry and fill in: ① the invite link; ② the DS Bot token (password field, stored on this computer, never shown again); ③ the bot to connect (your main bot by default; appears after "Check token"). Press "Connect".
+4. The page says **"one last step: quit and reopen the app once"** — do that. The page then shows: connected, online, mothership address, the bot's name there, owner, days left on the token. "Connect again" takes a new invite link.
+
+Name, description and avatar come from the bot in DS Bot (same as `login`). The token lives only in the plugin directory (`~/.dsh/mothership/`, 0600) and DS Bot's Secrets.
+
+**Why one restart** (measured with DSH 0.2.3-alpha.2 + ds-bot 0.4.3): ds-bot reads Secrets and capability settings once at start and does not re-read them while running, so a token written now is invisible to it. The plugin therefore writes the token to Secrets, queues "attach the mothership capability to the bot", and applies it **at the next start, before ds-bot reads its settings** (`state.lock` does not exist yet, so editing is safe). Having the bot attach the capability itself via `save_capability` / `attach_capability` was tried too: it works, but the token is equally invisible, so a restart is needed anyway — not used.
+
+**Security of the page's routes** (`/plugins-config/mothership-connect/{status,check,connect,finish}`): DSH 0.2.3's web server requires a logged-in client by default; 0.2.1-rc.3's has no such layer (measured: reachable without a cookie), so the plugin checks again itself — local connections only, loopback Host (DNS rebinding), same-origin Origin when present, JSON-only POST, body ≤ 64 KB, no tokens in responses. The desktop app strips `Origin` when forwarding, so a missing Origin is accepted.
+
+**The patch file is no longer required**: without `mothershipUrl` and `bindings` the plugin waits, and the page stores the result in `~/.dsh/mothership/connection.json`; if the patch has them, the patch wins (the page only shows status). The `login` / `setup` commands still work, see below.
+
+## Install from the command line (technical members)
 
 **Fastest**: add the index `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json` in DSH's Discover page, or run `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'`. The steps below build and install from source.
 
@@ -53,7 +70,7 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
-   This installs the plugin as a bundle and adds a `mothership` line to the profile (**disabled by default**, since there is no mothership URL yet).
+   This installs the plugin as a bundle and adds a `mothership` line to the profile (enabled by default; without configuration the plugin just waits for someone to connect it on the "Connect to Mothership" page).
 
 3. **Give the plugin a DS Bot local-API token.** In DS Bot: Settings → Connect → API, enable the API, create a token with permissions **read, message, memory:write**, and **name the token "mothership" (or your team's product name)**. DS Bot labels API messages "from API · <token name>", so a good name makes the conversation show "from API · mothership" instead of an opaque string. Store the token in a file only you can read:
 
@@ -68,7 +85,6 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 
    ```yaml
    - id: mothership
-     disabled: false
      config:
        mothershipUrl: https://mothership.example.com   # from your admin
        bindings:

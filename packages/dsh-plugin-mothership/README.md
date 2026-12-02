@@ -31,7 +31,24 @@
 
 下文的 `mothership-plugin` 指插件目录里的 `bin/mothership-plugin.js`（装进 profile 后在 `<profile>/node_modules/dsh-plugin-mothership/bin/`；可以设个别名：`alias mothership-plugin='node /path/to/bin/mothership-plugin.js'`）。
 
-## 从零装好（一个成员的步骤）
+## 接入母舰（推荐：在页面里点几下，不用终端）
+
+适合只用 DSH 桌面版 / DS Bot 的同事。管理员给你一个**邀请链接**（形如 `https://母舰地址/join/msi_…`），其余在 App 里完成：
+
+1. 装插件：DSH 的「插件」页 → 安装（填插件名，或选离线安装包里的 `.tgz` 文件，见 [release/INSTALL.md](../../release/INSTALL.md)）。装好后侧栏多一个「**接入母舰**」入口，不用改任何配置。
+2. 在 DS Bot 里建一个本机令牌：设置 → Connect → API，打开 API，新建令牌，**名字填「母舰」**，权限勾 **read、message、memory:write**，把令牌复制下来。
+3. 打开侧栏「接入母舰」，三样东西：① 母舰邀请链接；② 刚才的 DS Bot 令牌（密码框，保存在这台电脑上，以后不回显）；③ 选要接入的 bot（默认你的主 bot；点「检查令牌」后出现）。点「接入」。
+4. 页面提示「**还差最后一步：请退出并重新打开一次 App**」，照做。再打开「接入母舰」页就会显示：已接入、在线、母舰地址、bot 在母舰里的名字、主人、令牌还剩几天。想换一个邀请码接入，点「重新接入」。
+
+名字、说明、头像取 DS Bot 里这个 bot 的（和命令行 `login` 一样）。令牌只保存在这台电脑的插件目录（`~/.dsh/mothership/`，0600）和 DS Bot 的 Secrets 里，页面和日志里都不会再出现。
+
+**为什么要重启一次 App**（实测，DSH 0.2.3-alpha.2 + ds-bot 0.4.3）：ds-bot 启动时读一次 Secrets 和能力配置，运行中不再重读，所以刚写进去的令牌它看不见。插件的做法是：接入时把令牌写进 Secrets、把「给 bot 挂母舰能力」记成待办；**下次启动时、ds-bot 读配置之前**，插件把能力补上（`state.lock` 还不存在，改它是安全的），之后一切自动。让 bot 自己用 `save_capability` / `attach_capability` 挂能力也试过：能挂上，但令牌同样看不见，MCP 连不上，照样要重启，所以没有采用。
+
+**页面接口的安全**：Host 一半在 `/plugins-config/mothership-connect/{status,check,connect,finish}` 注册了四条小路由。DSH 0.2.3 的 webServer 默认要求已登录（桌面版靠私有 cookie，网页版靠启动令牌）；0.2.1-rc.3 的 webServer 没有这一层（实测：不带 cookie 也能访问路由），所以插件自己再把关一遍：只收本机连接、Host 必须是回环地址（防 DNS 重绑定）、有 Origin 必须同源（防别的网页偷偷提交）、POST 必须是 `application/json`、请求体 ≤ 64 KB、回答不带令牌。桌面版转发请求时会去掉 Origin，所以「没有 Origin」放行。
+
+**配置文件（cordis.patch.yml）不再必须**：没有写 `mothershipUrl` 和 `bindings` 时插件待命，接入结果存在 `~/.dsh/mothership/connection.json`；写了就以配置文件为准（页面只显示状态，不让改）。命令行 `login` / `setup` 照常可用，见下面。
+
+## 命令行装法（技术人员，一个成员的步骤）
 
 **最快的装法**：在 DSH「发现」页添加索引 `https://raw.githubusercontent.com/konglong87/bot-mothership/main/market/index.json`，或者 `dsh plugin --profile <profile> add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'`。下面是从源码构建安装的步骤。
 
@@ -53,7 +70,7 @@ dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.2.5.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 
-这一步把插件作为 bundle 装进 profile，并在 profile 里加了一行 `mothership`（**默认关闭**，因为还没有母舰地址）。
+这一步把插件作为 bundle 装进 profile，并在 profile 里加了一行 `mothership`（默认打开；没有配置时只是待命，等人在「接入母舰」页面里接入）。
 
 **4. 给插件一个 DS Bot 本机 API 令牌**
 
@@ -67,11 +84,10 @@ mkdir -p ~/.dsh/mothership && chmod 700 ~/.dsh/mothership
 
 也可以用环境变量：配置里写 `dsBot.apiTokenEnv: DS_BOT_API_TOKEN`，启动 DSH 的 shell 里设好。
 
-**5. 打开并配置插件**：编辑 profile 的 `cordis.patch.yml`（`~/.dsh/profiles/<profile>/cordis.patch.yml`），加一段（不是 `insert`：bundle 已经 insert 过一行，这里是覆盖它）：
+**5. 用配置文件接入（和页面接入二选一）**：编辑 profile 的 `cordis.patch.yml`（`~/.dsh/profiles/<profile>/cordis.patch.yml`），加一段（不是 `insert`：bundle 已经 insert 过一行，这里是覆盖它）：
 
 ```yaml
 - id: mothership
-  disabled: false
   config:
     mothershipUrl: https://mothership.example.com   # 管理员给你的
     bindings:
