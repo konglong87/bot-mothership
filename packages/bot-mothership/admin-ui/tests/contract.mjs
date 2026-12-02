@@ -129,6 +129,17 @@ export function describeAdminContract(vt, name, factory) {
           expect(isNullOr(d.avatar, v => typeof v === 'string')).toBe(true)
           expect(isNullOr(d.role, v => typeof v === 'string')).toBe(true)
           expect(JSON.stringify(d)).not.toMatch(/deviceCode|tokenPending/) // 设备码和令牌不出现
+          // 加入申请（mode: apply）：申请人、电脑名、来自哪个群邀请、拒绝理由、批准时的预填
+          expect(['cli', 'apply']).toContain(d.mode)
+          for (const k of ['applicantName', 'machine', 'inviteId', 'inviteNote', 'denyReason', 'defaultRole']) expect(isNullOr(d[k], v => typeof v === 'string'), `${d.userCode}.${k}`).toBe(true)
+          if (d.mode === 'apply') expect(typeof d.applicantName).toBe('string')
+          if (d.suggested !== null) {
+            expect(d.mode).toBe('apply')
+            expect(d.status).toBe('pending')
+            for (const k of ['owner', 'ownerName', 'botId']) expect(typeof d.suggested[k], k).toBe('string')
+            expect(isNullOr(d.suggested.role, v => typeof v === 'string')).toBe(true)
+            expect(Array.isArray(d.suggested.sameNameOwners)).toBe(true)
+          }
         }
         const { proposals } = await ok('GET', 'memory/proposals?status=all')
         for (const p of proposals) {
@@ -369,7 +380,7 @@ export function describeAdminContract(vt, name, factory) {
         expect(isIso(created.json.expiresAt)).toBe(true)
         const { invites } = await ok('GET', 'invites')
         const mine = invites.find(i => i.id === created.json.id)
-        expect(mine).toMatchObject({ status: 'pending', owner, botId: `${owner}-bot`, role: role.key, trust: 'local', note: '契约检查', createdBy: h.adminName, usedAt: null, usedBotId: null, revokedAt: null })
+        expect(mine).toMatchObject({ status: 'pending', owner, botId: `${owner}-bot`, role: role.key, trust: 'local', note: '契约检查', createdBy: h.adminName, usedAt: null, usedBotId: null, revokedAt: null, maxUses: 1, useCount: 0, requireApproval: false, uses: [] })
         for (const k of ['ownerName', 'roleLabel', 'createdAt', 'expiresAt']) expect(typeof mine[k], k).toBe('string')
         expect(JSON.stringify(invites)).not.toContain(created.json.code)
         const { entries } = await ok('GET', 'audit?kind=admin.invite.created&limit=20')
@@ -380,6 +391,27 @@ export function describeAdminContract(vt, name, factory) {
         expectError(await call('DELETE', `invites/${created.json.id}`), 409, 'conflict')
         expectError(await call('DELETE', 'invites/INV-nope'), 404, 'not_found')
         expect(JSON.stringify((await ok('GET', 'audit?kind=admin.invite.created&limit=50')).entries)).not.toContain(created.json.code)
+      })
+    })
+
+    describe('多人邀请（群邀请）', () => {
+      it('POST invites 带 maxUses / requireApproval：不用填主人和 bot 编号（填了 400）；列表里 owner / ownerName / botId 是 null，有 maxUses / useCount / requireApproval / uses；不合法 400；可以作废', async () => {
+        const { roles } = await ok('GET', 'roles')
+        const role = roles.find(r => r.step !== 'review') ?? roles[0]
+        const body = { role: role.key, maxUses: 3, requireApproval: true, ttlHours: 1, note: '群邀请契约检查' }
+        for (const maxUses of [0, 101, 1.5, '3', -1]) expectError(await call('POST', 'invites', { body: { ...body, maxUses } }), 400, 'bad_request')
+        for (const extra of [{ owner: 'someone' }, { ownerName: '某人' }, { botId: 'some-bot' }]) expectError(await call('POST', 'invites', { body: { ...body, ...extra } }), 400, 'bad_request')
+        expectError(await call('POST', 'invites', { body: { ...body, requireApproval: 'yes' } }), 400, 'bad_request')
+        expectError(await call('POST', 'invites', { body: { role: role.key } }), 400, 'bad_request') // 一次性邀请还是要主人编号
+        const created = await call('POST', 'invites', { body })
+        expect(created.status, JSON.stringify(created.json)).toBe(201)
+        expect(Object.keys(created.json).sort()).toEqual(['code', 'expiresAt', 'id', 'link'])
+        const mine = (await ok('GET', 'invites')).invites.find(i => i.id === created.json.id)
+        expect(mine).toMatchObject({ status: 'pending', owner: null, ownerName: null, botId: null, role: role.key, maxUses: 3, useCount: 0, requireApproval: true, uses: [], note: '群邀请契约检查', usedAt: null })
+        const { entries } = await ok('GET', 'audit?kind=admin.invite.created&limit=20')
+        expect(entries.find(e => e.invite === created.json.id)).toMatchObject({ admin: h.adminName, maxUses: 3 })
+        expect((await ok('DELETE', `invites/${created.json.id}`)).ok).toBe(true)
+        expect((await ok('GET', 'invites')).invites.find(i => i.id === created.json.id).status).toBe('revoked')
       })
     })
 

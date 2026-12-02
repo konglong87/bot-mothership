@@ -25,11 +25,14 @@ export async function copyText(text, fallbackEl) {
 }
 
 /** 给同事的话：能直接贴进聊天工具。 */
-export const inviteMessage = (link, hours) => `邀请你的 DS Bot 接入母舰：${link}（${hours} 小时内有效，只能用一次）`
+export const inviteMessage = (link, hours, { maxUses = 1, approval = false } = {}) =>
+  maxUses > 1
+    ? `邀请你的 DS Bot 接入母舰：${link}（${hours} 小时内有效，最多 ${maxUses} 人可以用${approval ? '，用了以后要管理员批准' : ''}）`
+    : `邀请你的 DS Bot 接入母舰：${link}（${hours} 小时内有效，只能用一次${approval ? '，接入前要管理员批准' : ''}）`
 
 /** 链接生成后的弹窗：链接和那段话都带「复制」；链接只显示这一次。 */
-async function showLink(ctx, result, { hours, who }) {
-  const message = inviteMessage(result.link, hours)
+async function showLink(ctx, result, { hours, who, maxUses = 1, approval = false }) {
+  const message = inviteMessage(result.link, hours, { maxUses, approval })
   const linkBox = h('input', { class: 'invite-link', type: 'text', readonly: true, value: result.link, 'aria-label': '邀请链接', onfocus: e => e.target.select() })
   const msgBox = h('textarea', { class: 'invite-text', readonly: true, rows: 3, 'aria-label': '可以直接贴进聊天工具的话' }, message)
   const copyBtn = (label, text, box) =>
@@ -44,7 +47,7 @@ async function showLink(ctx, result, { hours, who }) {
     })
   await ctx.infoDialog({
     title: '邀请已生成',
-    intro: `把下面这段话发给${who}。链接只显示这一次，关掉就看不到了；${hours} 小时内有效，只能用一次。`,
+    intro: `把下面这段话发给${who}。链接只显示这一次，关掉就看不到了；${hours} 小时内有效，${maxUses > 1 ? `最多 ${maxUses} 个人可以用` : '只能用一次'}。`,
     closeLabel: '我复制好了，关闭',
     content: h(
       'div',
@@ -54,7 +57,7 @@ async function showLink(ctx, result, { hours, who }) {
       h('label', { class: 'field-label' }, '直接贴进聊天工具的话'),
       msgBox,
       h('div', { class: 'invite-row' }, copyBtn('复制这段话', message, msgBox)),
-      h('p', { class: 'muted small-text' }, `到期：${fmtTime(result.expiresAt)}。对方打开 DS Bot →「接入母舰」页面，粘贴链接就接入了，不用你再批准。`)
+      h('p', { class: 'muted small-text' }, `到期：${fmtTime(result.expiresAt)}。${approval ? '对方打开链接按提示接入以后，申请会出现在「待批准」里，你批准了他才接入。' : '对方打开链接，按页面上的三步做就接入了，不用你再批准。'}`)
     )
   })
 }
@@ -72,22 +75,37 @@ export async function openInviteDialog(ctx) {
     /* 读不到就不预填 */
   }
   let created = null
-  let submitted = { owner: '', ownerName: '', hours: 72 }
+  let submitted = { owner: '', ownerName: '', hours: 72, maxUses: 1, approval: false }
   const done = runAction(ctx, {
     title: '邀请同事',
-    intro: '生成一个一次性链接，发给同事；他把链接粘进自己的 DS Bot，bot 就自己接入了，不用你再逐个批准。',
+    intro: '生成一个链接，发给同事；他按链接页面上的三步做，bot 就自己接入了，不用你再逐个批准（想先看一眼的，下面可以选「要你批准」）。可以只邀请一个人（一次性链接），也可以一个链接邀请一群人（每个人自己填名字，编号自动生成）。',
     fields: [
-      { name: 'owner', label: '主人编号', required: true, maxLength: 64, hint: '这位同事的编号（字母、数字、点、下划线、连字符），以后他名下的 bot 都按它归属。例如 zhangsan。' },
-      { name: 'ownerName', label: '显示名（可不填）', maxLength: 32, hint: '给人看的名字，例如「张三」。已经有这个人时会预填现有的。' },
+      { name: 'kind', label: '邀请几个人', type: 'select', options: [['one', '一个人（一次性链接，默认）'], ['group', '一群人（多人邀请：同一个链接，最多 N 个人用）']], value: 'one' },
+      { name: 'maxUses', label: '最多几个人', value: '5', maxLength: 3, required: true, showWhen: v => v.kind === 'group', hint: '同一个链接最多几个人能用（2～100）。每个人接入时自己填名字，主人编号和 bot 编号自动生成。' },
+      { name: 'owner', label: '主人编号', required: true, maxLength: 64, showWhen: v => v.kind !== 'group', hint: '这位同事的编号（字母、数字、点、下划线、连字符），以后他名下的 bot 都按它归属。例如 zhangsan。' },
+      { name: 'ownerName', label: '显示名（可不填）', maxLength: 32, showWhen: v => v.kind !== 'group', hint: '给人看的名字，例如「张三」。已经有这个人时会预填现有的。' },
       { name: 'role', label: '角色', type: 'select', options: roleOptions(), required: true },
       { name: 'ttlHours', label: '有效期', type: 'select', options: TTL_OPTIONS, value: '72' },
-      { name: 'botId', label: 'bot 编号（可不填）', maxLength: 64, hint: '不填就是「主人编号-bot」。' },
+      { name: 'botId', label: 'bot 编号（可不填）', maxLength: 64, showWhen: v => v.kind !== 'group', hint: '不填就是「主人编号-bot」。' },
       { name: 'trust', label: '信任等级', type: 'select', options: TRUSTS.map(t => [t, trustLabel(t)]), value: 'local', hint: '一般选「本地」；审核角色必须选「托管」。' },
+      { name: 'requireApproval', label: '要不要你批准', type: 'select', options: [['no', '不用：同事粘贴链接就直接接入（默认）'], ['yes', '要：同事粘贴链接后，申请出现在「待批准」里，你批准了才接入']], value: 'no' },
       { name: 'note', label: '备注（可不填）', maxLength: 100 }
     ],
     confirmLabel: '生成邀请',
     path: 'invites',
-    buildBody: v => (submitted = { owner: v.owner.trim(), ownerName: v.ownerName ?? '', hours: Number(v.ttlHours) }) && ({ owner: v.owner, ...(v.ownerName ? { ownerName: v.ownerName } : {}), role: v.role, ttlHours: Number(v.ttlHours), ...(v.botId ? { botId: v.botId } : {}), trust: v.trust, ...(v.note ? { note: v.note } : {}) }),
+    buildBody: v => {
+      const group = v.kind === 'group'
+      const approval = v.requireApproval === 'yes'
+      submitted = { owner: group ? '' : v.owner.trim(), ownerName: v.ownerName ?? '', hours: Number(v.ttlHours), maxUses: group ? Number(v.maxUses) : 1, approval }
+      return {
+        ...(group ? { maxUses: Number(v.maxUses) } : { owner: v.owner, ...(v.ownerName ? { ownerName: v.ownerName } : {}), ...(v.botId ? { botId: v.botId } : {}) }),
+        role: v.role,
+        ttlHours: Number(v.ttlHours),
+        trust: v.trust,
+        ...(approval ? { requireApproval: true } : {}),
+        ...(v.note ? { note: v.note } : {})
+      }
+    },
     success: () => '邀请已生成'
   }).then(r => {
     created = r
@@ -114,21 +132,36 @@ export async function openInviteDialog(ctx) {
   await done
   if (!created) return false
   const body = created.result
-  await showLink(ctx, body, { hours: submitted.hours, who: submitted.owner ? `「${personLabel(submitted.owner, submitted.ownerName || undefined)}」` : '同事' })
+  await showLink(ctx, body, { hours: submitted.hours, who: submitted.maxUses > 1 ? '要邀请的同事们（贴到群里就行）' : submitted.owner ? `「${personLabel(submitted.owner, submitted.ownerName || undefined)}」` : '同事', maxUses: submitted.maxUses, approval: submitted.approval })
   return true
 }
 
 /** 邀请列表：谁、哪个 bot、状态、有效期 / 使用时间；还没用的可以作废。 */
 export function invitesTable(ctx, invites, afterChange) {
+  const group = i => i.owner === null
+  const who = i => (group(i) ? `多人邀请（最多 ${i.maxUses} 人）` : personLabel(i.owner, i.ownerName))
   return dataTable(
     [
-      { label: '邀请的人', render: i => h('div', null, h('strong', null, personLabel(i.owner, i.ownerName)), i.note ? h('div', { class: 'muted small-text' }, i.note) : null) },
-      { label: 'bot / 角色', render: i => h('div', null, h('code', null, i.botId), h('div', { class: 'muted small-text' }, `${i.roleLabel || roleLabel(i.role)} · ${trustLabel(i.trust)}`)) },
+      { label: '邀请的人', render: i => h('div', null, h('strong', null, who(i)), i.note ? h('div', { class: 'muted small-text' }, i.note) : null) },
+      {
+        label: 'bot / 角色',
+        render: i =>
+          h(
+            'div',
+            null,
+            group(i) ? h('span', null, `已用 ${i.useCount} / ${i.maxUses}`) : h('code', null, i.botId),
+            i.requireApproval ? [' ', badge('要批准', 'warn')] : null,
+            h('div', { class: 'muted small-text' }, `${i.roleLabel || roleLabel(i.role)} · ${trustLabel(i.trust)}`),
+            group(i) && i.uses?.length
+              ? h('ul', { class: 'invite-uses' }, i.uses.map(u => h('li', null, u.personName ?? '?', ' · ', u.botId ? h('code', null, u.botId) : badge('等你批准', 'warn'))))
+              : null
+          )
+      },
       { label: '状态', render: i => badge(INVITE_STATUS[i.status]?.[0] ?? i.status, INVITE_STATUS[i.status]?.[1] ?? 'muted'), cls: 'nowrap' },
       {
         label: '时间',
         render: i => {
-          if (i.status === 'used') return h('span', null, '使用于 ', timeEl(i.usedAt, ctx.now()), i.usedBotId ? ` · ${i.usedBotId}` : '')
+          if (i.status === 'used') return h('span', null, group(i) ? '用满于 ' : '使用于 ', timeEl(i.usedAt, ctx.now()), i.usedBotId ? ` · ${i.usedBotId}` : '')
           if (i.status === 'revoked') return h('span', null, `${i.revokedBy ?? '管理员'} 作废于 `, timeEl(i.revokedAt, ctx.now()))
           if (i.status === 'expired') return h('span', null, '过期于 ', timeEl(i.expiresAt, ctx.now()))
           return h('span', null, '到期 ', timeEl(i.expiresAt, ctx.now()))
@@ -142,8 +175,8 @@ export function invitesTable(ctx, invites, afterChange) {
                 tone: 'danger-outline',
                 onclick: async () => {
                   const done = await runAction(ctx, {
-                    title: `作废邀请：${personLabel(i.owner, i.ownerName)}`,
-                    intro: '作废后这个链接立刻不能用了（已经发出去的也一样）。要重新邀请就再生成一个。',
+                    title: `作废邀请：${who(i)}`,
+                    intro: group(i) ? `作废后这个链接立刻不能用了（已经用掉的 ${i.useCount} 个名额不受影响，接入的 bot 还在）。要重新邀请就再生成一个。` : '作废后这个链接立刻不能用了（已经发出去的也一样）。要重新邀请就再生成一个。',
                     confirmLabel: '作废',
                     danger: true,
                     path: `invites/${encodeURIComponent(i.id)}`,

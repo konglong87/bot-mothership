@@ -35,7 +35,10 @@ export default {
     // ---------- 设备码登录 ----------
     async function approveDevice(device, botsById) {
       await ctx.loadRoles()
-      const existing = botsById.get(device.wantBotId ?? device.localBotId)
+      const apply = device.mode === 'apply'
+      const sug = device.suggested
+      // 加入申请的 localBotId 只是对方电脑上的编号，不拿它去找母舰里的 bot
+      const existing = botsById.get(apply ? (device.wantBotId ?? '') : (device.wantBotId ?? device.localBotId))
       const roles = roleOptions()
       if (existing && !roles.some(([k]) => k === existing.role)) roles.push([existing.role, roleLabel(existing.role)]) // 旧版写死的角色不在清单里，但已有的 bot 还在用
       // 已经存在的人（编号 → 显示名）：填的主人是他们时预填显示名；读不到就不预填
@@ -46,13 +49,13 @@ export default {
         /* 读不到就不预填 */
       }
       const done = runAction(ctx, {
-        title: `批准设备码登录 ${device.userCode}`,
-        intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母舰。',
+        title: apply ? `批准加入申请 ${device.userCode}` : `批准设备码登录 ${device.userCode}`,
+        intro: existing ? `「${existing.id}」已经存在：批准 = 给它换发新令牌，旧令牌立即作废；主人、角色、信任等级必须和现有的一致。` : apply ? '批准后这个 bot 当场注册，申请人的插件几秒钟内就会自动收到令牌，不用他再做什么。下面都是按申请人的名字自动填好的，可以改。' : '批准后这个 bot 当场注册，设备拿到令牌后就能接入母舰。',
         fields: [
-          { name: 'botId', label: 'bot id', value: device.wantBotId ?? device.localBotId, required: true, hint: '小写字母、数字、短横线。由你决定，设备想要的 id 只是建议。' },
-          { name: 'owner', label: '主人（编号）', value: existing?.owner ?? '', required: true, hint: 'bot 的责任人，必须填；编号是唯一标识，建好以后不会变。' },
-          { name: 'ownerName', label: '主人显示名（可不填）', value: existing ? (peopleNames.get(existing.owner) ?? '') : '', maxLength: 32, hint: '给人看的名字，1～32 个字，后台各处显示「显示名（编号）」。这个人已经存在时会预填现有的显示名；留空 = 不改（新的人就和编号一样）。' },
-          { name: 'role', label: '角色', type: 'select', options: roles, value: existing?.role ?? device.role ?? roles.find(([k]) => k === DEFAULT_ROLE)?.[0] ?? roles[0]?.[0], hint: device.role ? `成员申请的是「${roleLabel(device.role)}」；你可以改。` : '成员没有选角色，由你定。' },
+          { name: 'botId', label: 'bot id', value: sug?.botId ?? device.wantBotId ?? device.localBotId, required: true, hint: '小写字母、数字、短横线。由你决定，设备想要的 id 只是建议。' },
+          { name: 'owner', label: '主人（编号）', value: existing?.owner ?? sug?.owner ?? '', required: true, hint: apply ? 'bot 的责任人。已按申请人的名字自动取好（英文名转小写，中文名给一个短编号）；编号是唯一标识，建好以后不会变。如果这位同事已经有编号（换电脑），改成他原来的编号。' : 'bot 的责任人，必须填；编号是唯一标识，建好以后不会变。' },
+          { name: 'ownerName', label: '主人显示名（可不填）', value: existing ? (peopleNames.get(existing.owner) ?? '') : (sug?.ownerName ?? ''), maxLength: 32, hint: '给人看的名字，1～32 个字，后台各处显示「显示名（编号）」。这个人已经存在时会预填现有的显示名；留空 = 不改（新的人就和编号一样）。' },
+          { name: 'role', label: '角色', type: 'select', options: roles, value: existing?.role ?? sug?.role ?? device.role ?? (device.defaultRole && roles.some(([k]) => k === device.defaultRole) ? device.defaultRole : null) ?? roles.find(([k]) => k === DEFAULT_ROLE)?.[0] ?? roles[0]?.[0], hint: device.role ? `成员申请的是「${roleLabel(device.role)}」；你可以改。` : apply ? '申请里没选角色，先填了默认角色；你可以改。' : '成员没有选角色，由你定。' },
           { name: 'trust', label: '信任等级', type: 'select', options: TRUSTS.map(t => [t, trustLabel(t)]), value: existing?.trust ?? 'local', hint: '审核（review）角色只能选「托管」。外部接入方选「外部」。' }
         ],
         confirmLabel: existing ? '批准并换发令牌' : '批准',
@@ -79,7 +82,71 @@ export default {
       return done
     }
 
+    /** 加入申请一键批准：按建议的编号、显示名、角色直接批准（卡片上写明会建什么）；不满意点「改一改再批准…」。 */
+    async function quickApprove(device) {
+      const s = device.suggested
+      const role = s.role ?? device.defaultRole
+      try {
+        const r = await ctx.api.post(`devices/${encodeURIComponent(device.userCode)}/approve`, { botId: s.botId, owner: s.owner, ownerName: s.ownerName, role, trust: 'local' })
+        ctx.toast(`已批准，${r.botId} 已注册，对方的插件几秒钟内会自动接入`)
+        ctx.refreshOverview()
+        return true
+      } catch (err) {
+        ctx.toast(err?.message ?? String(err), 'bad')
+        return false
+      }
+    }
+
+    function denyDevice(device) {
+      const apply = device.mode === 'apply'
+      return runAction(ctx, { title: apply ? `拒绝加入申请 ${device.userCode}` : `拒绝设备码登录 ${device.userCode}`, intro: apply ? '拒绝后申请人的插件会提示「被拒绝」，并显示你写的理由（可不填）。他可以重新申请。' : '拒绝后设备会收到「被拒绝」，要登录得重新发起。', fields: [reasonField()], confirmLabel: '拒绝', danger: true, path: `devices/${encodeURIComponent(device.userCode)}/deny`, buildBody: reasonBody, success: '已拒绝' })
+    }
+
+    /** 加入申请卡片：申请人、电脑、bot 名字、想要的角色、来源（直接申请 / 哪个群邀请）、时间；批准后会建什么写在卡片上。 */
+    function applyCard(device, botsById) {
+      const isPending = device.status === 'pending'
+      const s = device.suggested
+      const role = s ? (s.role ?? device.defaultRole) : null
+      return h(
+        'article',
+        { class: 'card item apply-card' },
+        h('div', { class: 'item-head' }, avatarEl(device.avatar, device.displayName), h('strong', { class: 'applicant' }, device.applicantName), badge(device.inviteId ? '群邀请' : '申请加入', 'info'), h('span', { class: 'user-code' }, device.userCode), badge(deviceStatusLabel(device.status), statusTone(device.status)), h('span', { class: 'muted' }, '申请于 ', timeEl(device.createdAt, ctx.now()), isPending ? [' · 过期 ', timeEl(device.expiresAt, ctx.now())] : '')),
+        h(
+          'dl',
+          { class: 'facts' },
+          h('dt', null, '申请人'),
+          h('dd', null, device.applicantName),
+          h('dt', null, '电脑'),
+          h('dd', null, device.machine ?? h('span', { class: 'muted' }, '没填')),
+          h('dt', null, 'bot 名字'),
+          h('dd', null, device.displayName),
+          device.description ? [h('dt', null, '说明'), h('dd', null, device.description)] : null,
+          h('dt', null, '想要的角色'),
+          h('dd', null, device.role ? roleLabel(device.role) : h('span', { class: 'muted' }, '没选（先按默认角色）')),
+          h('dt', null, '来自'),
+          h('dd', null, device.inviteId ? ['群邀请 ', h('code', null, device.inviteId), device.inviteNote ? `（${device.inviteNote}）` : ''] : '直接申请（没有邀请）'),
+          h('dt', null, '来源'),
+          h('dd', null, `${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
+          device.status === 'denied' && device.denyReason ? [h('dt', null, '拒绝理由'), h('dd', null, device.denyReason)] : null,
+          device.decidedBy ? [h('dt', null, '处理'), h('dd', null, `${device.decidedBy} · `, timeEl(device.decidedAt, ctx.now()), device.botId ? ` · bot ${device.botId}` : '')] : null
+        ),
+        isPending && s
+          ? h('p', { class: 'apply-plan' }, '批准后会建：', h('strong', null, personLabel(s.owner, s.ownerName)), ' 的 bot ', h('code', null, s.botId), `，角色「${roleLabel(role)}」。`, s.sameNameOwners.length ? h('span', { class: 'warn-text' }, ` 已经有同名的人（编号 ${s.sameNameOwners.join('、')}）；如果是同一位同事换电脑，请点「改一改再批准…」，把主人编号改成他原来的。`) : null)
+          : null,
+        isPending
+          ? h(
+              'div',
+              { class: 'row-actions' },
+              button('批准', { tone: 'primary', onclick: async () => (await quickApprove(device)) && refreshAll() }),
+              button('改一改再批准…', { onclick: async () => (await approveDevice(device, botsById)) && refreshAll() }),
+              button('拒绝…', { onclick: async () => (await denyDevice(device)) && refreshAll() })
+            )
+          : null
+      )
+    }
+
     function deviceCard(device, botsById) {
+      if (device.mode === 'apply' && device.applicantName) return applyCard(device, botsById)
       const isPending = device.status === 'pending'
       return h(
         'article',
@@ -100,12 +167,7 @@ export default {
           device.decidedBy ? [h('dt', null, '处理'), h('dd', null, `${device.decidedBy} · `, timeEl(device.decidedAt, ctx.now()), device.botId ? ` · bot ${device.botId}` : '')] : null
         ),
         isPending
-          ? h('div', { class: 'row-actions' }, button('批准…', { tone: 'primary', onclick: async () => (await approveDevice(device, botsById)) && refreshAll() }), button('拒绝…', {
-              onclick: async () => {
-                const done = await runAction(ctx, { title: `拒绝设备码登录 ${device.userCode}`, intro: '拒绝后设备会收到「被拒绝」，要登录得重新发起。', fields: [reasonField()], confirmLabel: '拒绝', danger: true, path: `devices/${encodeURIComponent(device.userCode)}/deny`, buildBody: reasonBody, success: '已拒绝' })
-                if (done) refreshAll()
-              }
-            }))
+          ? h('div', { class: 'row-actions' }, button('批准…', { tone: 'primary', onclick: async () => (await approveDevice(device, botsById)) && refreshAll() }), button('拒绝…', { onclick: async () => (await denyDevice(device)) && refreshAll() }))
           : null
       )
     }
@@ -113,7 +175,7 @@ export default {
     const devicesPanel = asyncPanel(devHost, async () => {
       const [{ devices }, { bots }] = await Promise.all([ctx.api.get(`devices?status=${devStatus}`), ctx.api.get('bots')])
       const botsById = new Map(bots.map(b => [b.id, b]))
-      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的设备码登录' : '没有设备码登录记录', '成员在自己的 DS Bot 里装好母舰插件并发起登录后，申请会出现在这里。')
+      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的加入申请' : '没有加入申请和设备码登录的记录', '同事在自己的 DS Bot 里装好母舰插件，点「申请加入」（或用群邀请链接并要你批准）后，申请会出现在这里。')
     })
     reloadDevices = devicesPanel
 
@@ -195,7 +257,7 @@ export default {
     })
 
     host.append(
-      section('设备码登录', { actions: statusSelect(devStatus, v => { devStatus = v; reloadDevices() }), intro: '成员的 DS Bot 插件第一次接入（或换电脑）时发起。核对短码和显示名是不是你认识的人，再批准。' }, devHost),
+      section('加入申请', { actions: statusSelect(devStatus, v => { devStatus = v; reloadDevices() }), intro: '同事在自己的 DS Bot 里申请加入（或用要你批准的群邀请链接）。看一眼申请人和电脑是不是你认识的人，认识就点「批准」，不认识就拒绝。老的设备码登录（成员第一次接入、换电脑）也在这里。' }, devHost),
       section('改角色申请', { actions: statusSelect(roleStatus, v => { roleStatus = v; reloadRoleRequests() }), intro: '成员想换角色。角色会影响「按角色交接给谁」，所以要你批准；昵称、头像、简介他们自己改，不用批准。' }, roleHost),
       section('团队记忆提议', { actions: statusSelect(propStatus, v => { propStatus = v; reloadProposals() }), intro: 'bot 想写进团队记忆的内容。批准后所有成员的 bot 都会同步到。' }, propHost)
     )

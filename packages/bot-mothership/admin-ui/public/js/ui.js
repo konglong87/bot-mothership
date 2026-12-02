@@ -135,7 +135,8 @@ function mount(dialogEl, { onCancel }) {
 
 /**
  * 表单弹窗。
- * fields: [{ name, label, type?: 'text'|'textarea'|'select', value?, required?, minLength?, options?: [[值, 文字]], hint? }]
+ * fields: [{ name, label, type?: 'text'|'textarea'|'select', value?, required?, minLength?, options?: [[值, 文字]], hint?, showWhen?: values => boolean }]
+ * showWhen：根据别的字段的值决定这一项显不显示；不显示的不检查必填，提交时是空字符串。
  * typeToConfirm: 要求管理员原样输入这段字才能点确认（危险操作的二次确认）。
  * submit(values)：确认后调用；抛错会把错误显示在弹窗里（弹窗不关，可以改了再试）。
  * 返回 Promise：成功是 `{ result }`（result 是 submit 的返回值），取消是 `null`。
@@ -157,9 +158,13 @@ export function openDialog({ title, intro, content, fields = [], confirmLabel = 
     const okButton = h('button', { type: 'submit', class: `btn ${danger ? 'danger' : 'primary'}` }, confirmLabel)
     const cancelButton = h('button', { type: 'button', class: 'btn' }, cancelLabel)
 
-    const values = () => Object.fromEntries(inputs.map(i => [i.f.name, i.input.value.trim()]))
+    const raw = () => Object.fromEntries(inputs.map(i => [i.f.name, i.input.value.trim()]))
+    const shown = i => !i.f.showWhen || i.f.showWhen(raw())
+    const values = () => Object.fromEntries(inputs.map(i => [i.f.name, shown(i) ? i.input.value.trim() : '']))
     const valid = () => {
-      for (const { f, input } of inputs) {
+      for (const i of inputs) {
+        if (!shown(i)) continue
+        const { f, input } = i
         const v = input.value.trim()
         if (f.required && v === '') return false
         if (f.minLength && [...v].length < f.minLength) return false
@@ -167,6 +172,7 @@ export function openDialog({ title, intro, content, fields = [], confirmLabel = 
       return !confirmInput || confirmInput.value.trim() === typeToConfirm
     }
     const refresh = () => {
+      for (const i of inputs) if (i.f.showWhen) i.el.hidden = !shown(i)
       okButton.disabled = !valid()
     }
 

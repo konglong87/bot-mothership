@@ -384,3 +384,32 @@ export function addSeatDemoBots(state, nowMs) {
   })
   for (const b of state.bots) if (b.avatar === 'data:image/svg+xml,') b.avatar = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#7a5cc9"/><circle cx="16" cy="13" r="6" fill="#fff"/><rect x="7" y="21" width="18" height="8" rx="4" fill="#fff"/></svg>`)}`
 }
+
+/**
+ * 「加入申请」演示数据：直接申请的（中文名 / 英文名）、来自要批准的群邀请的，和一条多人邀请（已用 2 个名额，其中一个等着批准）。
+ * 只在 `startFakeAdmin({ applications: true })`（命令行 `--applications`）时才加，默认的示例数据和测试不受影响。
+ */
+export function buildApplyDemo(nowMs) {
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const ahead = ms => new Date(nowMs + ms).toISOString()
+  const MIN = 60_000
+  const HOUR = 3_600_000
+  const base = { clientName: 'dsh-mothership-plugin', clientVersion: '0.4.0', description: null, avatar: null, wantBotId: null, remote: '192.168.1.23', status: 'pending', decidedBy: null, decidedAt: null, botId: null, mode: 'apply', denyReason: null }
+  const devices = [
+    { ...base, userCode: 'ZQ4R-7KMD', localBotId: 'local-1', displayName: '赵六的助手', applicantName: '赵六', machine: '赵六的 MacBook Pro', role: 'frontend', inviteId: null, createdAt: at(12 * MIN), expiresAt: ahead(23 * HOUR + 48 * MIN) },
+    { ...base, userCode: 'CJ9W-3NBX', localBotId: 'local-1', displayName: 'Alice 的 DS Bot', applicantName: 'Alice Smith', machine: 'alice-thinkpad', role: null, inviteId: null, createdAt: at(2 * HOUR), expiresAt: ahead(22 * HOUR) },
+    { ...base, userCode: 'MV6T-2PQE', localBotId: 'invite-INV-demo01', displayName: '孙七的助手', applicantName: '孙七', machine: null, role: 'backend', inviteId: 'INV-demo01', remote: '192.168.1.41', createdAt: at(25 * MIN), expiresAt: ahead(23 * HOUR + 35 * MIN) },
+    { ...base, userCode: 'HD8A-5RYU', localBotId: 'local-1', displayName: '路人的助手', applicantName: '路人甲', machine: '未知的电脑', role: null, inviteId: null, status: 'denied', decidedBy: 'lilei', decidedAt: at(3 * HOUR), denyReason: '不认识你，请先联系李雷', createdAt: at(4 * HOUR), expiresAt: ahead(20 * HOUR) }
+  ]
+  const invites = [
+    {
+      id: 'INV-demo01', codeHash: 'demo', owner: '', ownerName: null, botId: '', role: 'backend', trust: 'local', note: '后端组新同事', createdBy: 'lilei', createdAt: at(30 * MIN), expiresAt: ahead(71 * HOUR + 30 * MIN),
+      usedAt: at(25 * MIN), usedBotId: null, revokedAt: null, revokedBy: null, maxUses: 5, useCount: 2, requireApproval: true,
+      uses: [
+        { personName: '钱八', botId: 'qian-bot', usedAt: at(28 * MIN), deviceRequestId: 'ZZZZ-0001' },
+        { personName: '孙七', botId: null, usedAt: at(25 * MIN), deviceRequestId: 'MV6T-2PQE' }
+      ]
+    }
+  ]
+  return { devices, invites }
+}

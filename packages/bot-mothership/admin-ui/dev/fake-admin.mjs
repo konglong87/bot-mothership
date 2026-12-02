@@ -2,8 +2,9 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
+ *   --applications：多造几条「加入申请」和一条多人邀请，看「待批准」页和邀请列表用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
  */
@@ -12,7 +13,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildSampleState } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildSampleState } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -39,6 +40,8 @@ export async function startFakeAdmin(options = {}) {
   const now = options.now ?? (() => new Date())
   const state = buildSampleState(now().getTime())
   if (options.seats) addSeatDemoBots(state, now().getTime())
+  const applyDemo = options.applications ? buildApplyDemo(now().getTime()) : null
+  if (applyDemo) state.devices.push(...applyDemo.devices)
   const tokenHash = hash(token)
   /** 测试用：让下一个（或接下来 N 个）管理接口请求直接失败 / 变慢。 */
   const inject = { failNext: null, delayMs: 0 }
@@ -92,9 +95,38 @@ export async function startFakeAdmin(options = {}) {
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
   const isCritical = key => key === 'review' || state.roles.find(r => r.key === key)?.step === 'review'
   const effectiveDevice = d => (d.status === 'pending' && Date.parse(d.expiresAt) < now().getTime() ? { ...d, status: 'expired' } : d)
+  // 加入申请的建议编号：和母舰一样（ASCII 名字 → 小写连字符；有汉字 → m-xxxx；撞了加后缀）
+  const slugOwner = name => {
+    const t = name.trim()
+    if (!/^[\x20-\x7e]+$/.test(t)) return null
+    const slug = t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '')
+    return slug || null
+  }
+  const shortId = seed => `m-${(createHash('sha256').update(seed).digest().readUInt32BE(0) % 36 ** 4).toString(36).padStart(4, '0')}`
+  const ownerTaken = id => peopleStore.has(id) || state.bots.some(b => b.owner === id)
+  const suggestFor = d => {
+    const invite = d.inviteId ? state.invites.find(i => i.id === d.inviteId) : undefined
+    let owner = invite?.owner || ''
+    if (!owner) {
+      const slug = slugOwner(d.applicantName)
+      if (slug) owner = !ownerTaken(slug) ? slug : (Array.from({ length: 998 }, (_, n) => `${slug}-${n + 2}`).find(id => !ownerTaken(id)) ?? slug)
+      else owner = Array.from({ length: 1000 }, (_, n) => shortId(n === 0 ? d.userCode : `${d.userCode}#${n}`)).find(id => !ownerTaken(id))
+    }
+    let botId = invite?.botId || d.wantBotId || `${owner}-bot`
+    if (!invite?.botId && !d.wantBotId) for (let n = 2; state.bots.some(b => b.id === botId); n += 1) botId = `${owner}-bot-${n}`
+    return { owner, ownerName: d.applicantName, botId, role: d.role ?? invite?.role ?? null, sameNameOwners: [...peopleStore.values()].filter(p => p.displayName === d.applicantName).map(p => p.id) }
+  }
+  const defaultRoleKey = () => (state.roles.find(r => r.step !== 'review') ?? state.roles[0])?.key ?? null
   const deviceView = d => {
     const e = effectiveDevice(d)
-    return { ...e, wantBotExists: e.wantBotId ? state.bots.some(b => b.id === e.wantBotId && b.status !== 'revoked') : false }
+    const apply = e.mode === 'apply' && !!e.applicantName
+    return {
+      mode: 'cli', applicantName: null, machine: null, inviteId: null, denyReason: null, ...e,
+      inviteNote: e.inviteId ? (state.invites.find(i => i.id === e.inviteId)?.note ?? null) : null,
+      suggested: apply && e.status === 'pending' ? suggestFor(e) : null,
+      defaultRole: defaultRoleKey(),
+      wantBotExists: e.wantBotId ? state.bots.some(b => b.id === e.wantBotId && b.status !== 'revoked') : false
+    }
   }
   const currentEntries = () => {
     const map = new Map()
@@ -452,6 +484,12 @@ export async function startFakeAdmin(options = {}) {
     device.decidedBy = adminName
     device.decidedAt = iso()
     device.botId = botId
+    if (device.inviteId) {
+      const use = state.invites.flatMap(i => i.uses ?? []).find(u => u.deviceRequestId === device.userCode)
+      if (use) use.botId = botId
+      const invite = state.invites.find(i => i.id === device.inviteId)
+      if (invite && invite.maxUses === 1) invite.usedBotId = botId
+    }
     writeAudit('admin.device.approve', { userCode: device.userCode, botId, owner, ...(ownerNameGiven !== undefined ? { ownerName: ownerNameGiven } : {}), role, ...(device.role && device.role !== role ? { requestedRole: device.role } : {}), trust, replaced: Boolean(existing) })
     return { ok: true, botId, replaced: Boolean(existing) }
   })
@@ -459,10 +497,25 @@ export async function startFakeAdmin(options = {}) {
     const device = deviceOrThrow(params.code)
     const status = effectiveDevice(device).status
     if (status !== 'pending') throw conflict(`这个申请已经是「${status}」，不能再拒绝`)
+    const reason = typeof body?.reason === 'string' ? body.reason.trim() : ''
+    if ([...reason].length > 200) throw bad('拒绝理由最多 200 个字，不能有控制字符')
     device.status = 'denied'
     device.decidedBy = adminName
     device.decidedAt = iso()
-    writeAudit('admin.device.deny', { userCode: device.userCode, ...reasonOf(body) })
+    device.denyReason = reason || null
+    if (device.inviteId) {
+      const invite = state.invites.find(i => i.id === device.inviteId)
+      if (invite?.uses) {
+        const at = invite.uses.findIndex(u => u.deviceRequestId === device.userCode)
+        if (at >= 0) {
+          invite.uses.splice(at, 1)
+          invite.useCount = Math.max(0, invite.useCount - 1)
+          if (invite.useCount === 0) invite.usedAt = null
+          if (invite.maxUses === 1) invite.usedBotId = null
+        }
+      }
+    }
+    writeAudit('admin.device.deny', { userCode: device.userCode, ...(device.inviteId ? { invite: device.inviteId } : {}), ...reasonOf(body) })
     return { ok: true }
   })
 
@@ -698,18 +751,25 @@ export async function startFakeAdmin(options = {}) {
   })
 
   // ---------- 邀请码（一次性链接）：和母舰一样，库里只存哈希，code 只在创建时返回一次 ----------
-  state.invites = []
+  state.invites = applyDemo ? applyDemo.invites : []
   const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-  const inviteStatus = i => (i.usedAt ? 'used' : i.revokedAt ? 'revoked' : Date.parse(i.expiresAt) <= now().getTime() ? 'expired' : 'pending')
-  const inviteView = i => ({ id: i.id, status: inviteStatus(i), owner: i.owner, ownerName: ((n) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(peopleStore.get(i.owner)?.displayName), botId: i.botId, role: i.role, roleLabel: roleLabelOf(i.role), trust: i.trust, note: i.note, createdBy: i.createdBy, createdAt: i.createdAt, expiresAt: i.expiresAt, usedAt: i.usedAt, usedBotId: i.usedBotId, revokedAt: i.revokedAt, revokedBy: i.revokedBy })
+  // 一次性邀请（maxUses = 1）：usedAt 有值就是已使用；多人邀请：名额用满才是已使用（usedAt 是最近一次使用的时间）
+  const inviteStatus = i => ((i.maxUses > 1 ? (i.useCount ?? 0) >= i.maxUses : i.usedAt) ? 'used' : i.revokedAt ? 'revoked' : Date.parse(i.expiresAt) <= now().getTime() ? 'expired' : 'pending')
+  const inviteView = i => ({ id: i.id, status: inviteStatus(i), owner: i.owner || null, ownerName: i.owner ? ((n) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(peopleStore.get(i.owner)?.displayName) : null, botId: i.botId || null, maxUses: i.maxUses ?? 1, useCount: i.useCount ?? (i.usedAt ? 1 : 0), requireApproval: i.requireApproval === true, uses: (i.uses ?? []).map(u => ({ personName: u.personName ?? null, botId: u.botId ?? null, usedAt: u.usedAt, pending: u.deviceRequestId != null && u.botId == null })), role: i.role, roleLabel: roleLabelOf(i.role), trust: i.trust, note: i.note, createdBy: i.createdBy, createdAt: i.createdAt, expiresAt: i.expiresAt, usedAt: i.usedAt, usedBotId: i.usedBotId, revokedAt: i.revokedAt, revokedBy: i.revokedBy })
   route('GET', '/invites', () => ({ invites: [...state.invites].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).map(inviteView) }))
   route('POST', '/invites', ({ body }) => {
     const b = body ?? {}
-    const owner = typeof b.owner === 'string' ? b.owner.trim() : ''
-    if (!SAFE.test(owner) || owner.length > 64) throw bad('要填主人编号（字母、数字、点、下划线、连字符，最多 64 个）')
-    const ownerName = typeof b.ownerName === 'string' && b.ownerName.trim() !== '' ? personName(b.ownerName) : null
-    const botId = typeof b.botId === 'string' && b.botId.trim() !== '' ? b.botId.trim() : `${owner}-bot`
-    if (!SAFE.test(botId) || botId.length > 64) throw bad(`bot 编号不合法：${botId}`)
+    const blank = v => v === undefined || v === null || v === ''
+    const maxUses = blank(b.maxUses) ? 1 : b.maxUses
+    if (typeof maxUses !== 'number' || !Number.isInteger(maxUses) || maxUses < 1 || maxUses > 100) throw bad('最多几个人要是 1～100 的整数，默认 1（一次性邀请）')
+    if (!blank(b.requireApproval) && typeof b.requireApproval !== 'boolean') throw bad('requireApproval 要是 true 或 false')
+    const group = maxUses > 1
+    if (group && (!blank(b.owner) || !blank(b.ownerName) || !blank(b.botId))) throw bad('多人邀请不用填主人编号、显示名和 bot 编号：每个人兑换时自己填名字，编号自动生成')
+    const owner = group ? '' : typeof b.owner === 'string' ? b.owner.trim() : ''
+    if (!group && (!SAFE.test(owner) || owner.length > 64)) throw bad('要填主人编号（字母、数字、点、下划线、连字符，最多 64 个）')
+    const ownerName = !group && typeof b.ownerName === 'string' && b.ownerName.trim() !== '' ? personName(b.ownerName) : null
+    const botId = group ? '' : typeof b.botId === 'string' && b.botId.trim() !== '' ? b.botId.trim() : `${owner}-bot`
+    if (!group && (!SAFE.test(botId) || botId.length > 64)) throw bad(`bot 编号不合法：${botId}`)
     if (typeof b.role !== 'string' || !roleKnown(b.role)) throw bad(`角色必须是清单里的：${state.roles.map(r => r.key).join(' / ')}`)
     const trust = b.trust === undefined || b.trust === '' ? 'local' : b.trust
     if (!TRUSTS.includes(trust)) throw bad(`信任等级应为 ${TRUSTS.join(' | ')}`)
@@ -717,13 +777,13 @@ export async function startFakeAdmin(options = {}) {
     const ttl = b.ttlHours === undefined || b.ttlHours === null || b.ttlHours === '' ? 72 : b.ttlHours
     if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < 1 || ttl > 720) throw bad('有效期要是 1～720 小时的整数，默认 72')
     if (b.note !== undefined && b.note !== null && (typeof b.note !== 'string' || [...b.note.trim()].length > 100)) throw bad('备注最多 100 个字')
-    const existing = state.bots.find(x => x.id === botId)
+    const existing = group ? undefined : state.bots.find(x => x.id === botId)
     if (existing && (existing.status === 'revoked' || existing.owner !== owner)) throw conflict(`bot 编号 ${botId} 已经被占用，换一个`)
     const code = `msi_${randomBytes(24).toString('base64url')}`
     const at = now().getTime()
-    const invite = { id: `INV-${randomUUID().slice(0, 8)}`, codeHash: hash(code).toString('hex'), owner, ownerName, botId, role: b.role, trust, note: typeof b.note === 'string' && b.note.trim() ? b.note.trim() : null, createdBy: adminName, createdAt: new Date(at).toISOString(), expiresAt: new Date(at + ttl * 3_600_000).toISOString(), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null }
+    const invite = { id: `INV-${randomUUID().slice(0, 8)}`, codeHash: hash(code).toString('hex'), owner, ownerName, botId, role: b.role, trust, note: typeof b.note === 'string' && b.note.trim() ? b.note.trim() : null, createdBy: adminName, createdAt: new Date(at).toISOString(), expiresAt: new Date(at + ttl * 3_600_000).toISOString(), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null, maxUses, useCount: 0, requireApproval: b.requireApproval === true, uses: [] }
     state.invites.push(invite)
-    writeAudit('admin.invite.created', { invite: invite.id, owner, ...(ownerName ? { ownerName } : {}), botId, role: b.role, trust, ttlHours: ttl, expiresAt: invite.expiresAt })
+    writeAudit('admin.invite.created', { invite: invite.id, ...(group ? {} : { owner, botId }), ...(ownerName ? { ownerName } : {}), role: b.role, trust, ttlHours: ttl, expiresAt: invite.expiresAt, ...(group ? { maxUses } : {}), ...(b.requireApproval === true ? { requireApproval: true } : {}) })
     return { __created: { id: invite.id, link: `${publicBase()}/join/${code}`, code, expiresAt: invite.expiresAt } }
   })
   route('DELETE', '/invites/:id', ({ params }) => {
@@ -731,7 +791,7 @@ export async function startFakeAdmin(options = {}) {
     const status = inviteStatus(i)
     if (status !== 'pending') throw conflict(`这个邀请已经${status === 'used' ? '被使用了' : status === 'expired' ? '过期了' : '作废过了'}，不用再作废`)
     Object.assign(i, { revokedAt: iso(), revokedBy: adminName })
-    writeAudit('admin.invite.revoked', { invite: i.id, owner: i.owner, botId: i.botId })
+    writeAudit('admin.invite.revoked', { invite: i.id, ...(i.owner ? { owner: i.owner, botId: i.botId } : { maxUses: i.maxUses, useCount: i.useCount ?? 0 }) })
     return { ok: true }
   })
 
@@ -977,7 +1037,8 @@ export async function startFakeAdmin(options = {}) {
       }
       if (!url.pathname.startsWith('/admin/v1/')) return sendJson(res, 404, { error: 'not_found', message: '没有这个接口' })
 
-      requests.push({ method: req.method, path: url.pathname + url.search, authorized: authorized(req) })
+      const logged = { method: req.method, path: url.pathname + url.search, authorized: authorized(req) }
+      requests.push(logged)
       if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized', message: '管理员令牌不对，或者已经被吊销' })
       if (inject.delayMs) await new Promise(r => setTimeout(r, inject.delayMs))
       if (inject.failNext) {
@@ -992,6 +1053,7 @@ export async function startFakeAdmin(options = {}) {
         const match = r.re.exec(path)
         if (!match) continue
         const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE' ? await readBody(req) : undefined
+        if (body !== undefined) logged.body = JSON.stringify(body) // 测试里看「发出去的请求体是什么」
         const out = r.handler({ params: match.groups ?? {}, query: url.searchParams, body })
         return out && typeof out === 'object' && '__created' in out ? sendJson(res, 201, out.__created) : sendJson(res, 200, out)
       }
@@ -1035,6 +1097,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
     admin: arg('admin'),
     seats: process.argv.includes('--seats'),
+    applications: process.argv.includes('--applications'),
     ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })
