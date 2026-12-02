@@ -142,7 +142,7 @@ export class Profiles {
    * 管理员直接改 bot 的角色（不用 bot 申请）：角色要在清单里、不能和现在一样、关键链路角色只能 hosted 担任、已吊销的不能改；
    * 写审计 admin.bot.role_changed（由调用方写，带管理员名字），并通知这个 bot 的主人。
    */
-  async setRoleByAdmin(botId: string, role: unknown, admin: string, reason: string, ctx: Ctx): Promise<{ bot: BotRow; from: string }> {
+  async setRoleByAdmin(botId: string, role: unknown, admin: string, reason: string, ctx: Ctx): Promise<{ bot: BotRow; from: string; closedRequest: RoleRequestRow | null }> {
     if (typeof role !== 'string' || !ROLE_KEY.test(role)) throw new CollabError('BAD_INPUT', '要给 role（角色清单里的 key）')
     const done = await this.store.transaction(async tx => {
       const bot = await tx.bots.get(botId)
@@ -152,11 +152,28 @@ export class Profiles {
       if (role === bot.role) throw new CollabError('BAD_INPUT', `${botId} 现在就是 ${role}，没有变化`)
       if ((await this.registry.roles.isCritical(role, tx)) && bot.trust !== 'hosted') throw new CollabError('TRUST_ROLE_MISMATCH', `${role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${bot.trust}`)
       await tx.bots.setRole(bot.id, role)
-      return bot
+      // 这个 bot 正在等的改角色申请一起关掉（「待批准」里不再显示）：状态沿用现有的（表上有 CHECK，不加新状态、不加迁移）——
+      // 管理员改成的正好是它想要的角色 = approved，否则 = rejected；decisionReason 都写「已被管理员直接处理」。
+      const pending = await tx.roleRequests.findPendingByBot(bot.id)
+      let closed: RoleRequestRow | null = null
+      if (pending) {
+        const status = pending.role === role ? ('approved' as const) : ('rejected' as const)
+        const patch = { status, decidedBy: admin, decidedAt: this.now().toISOString(), decisionReason: `已被管理员直接处理（直接改成了 ${role}）` }
+        await tx.roleRequests.update(pending.id, patch)
+        closed = { ...pending, ...patch }
+      }
+      return { bot, closed }
     })
     const labels = new Map((await this.registry.roles.list()).map(r => [r.key, r.label]))
-    await this.mailbox.systemNotify({ kind: 'person', id: done.owner }, `你名下的 bot ${done.id} 的角色已由管理员 ${admin} 从「${labels.get(done.role) ?? done.role}」改为「${labels.get(role) ?? role}」${reason ? `：${reason}` : ''}。`, undefined, ctx)
-    return { bot: { ...done, role }, from: done.role }
+    const label = (key: string) => labels.get(key) ?? key
+    if (done.closed) void this.audit.append('role.request.closed', ctx, { request: done.closed.id, bot: botId, wanted: done.closed.role, status: done.closed.status, admin, via: 'admin-direct' })
+    await this.mailbox.systemNotify(
+      { kind: 'person', id: done.bot.owner },
+      `你名下的 bot ${done.bot.id} 的角色已由管理员 ${admin} 从「${label(done.bot.role)}」改为「${label(role)}」${reason ? `：${reason}` : ''}。${done.closed ? `你的申请（想改成「${label(done.closed.role)}」）已由管理员直接处理。` : ''}`,
+      undefined,
+      ctx
+    )
+    return { bot: { ...done.bot, role }, from: done.bot.role, closedRequest: done.closed }
   }
 
   approve(id: string, admin: string, ctx: Ctx, note = ''): ReturnType<Profiles['decide']> {

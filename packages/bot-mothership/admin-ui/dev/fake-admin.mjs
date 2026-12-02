@@ -662,8 +662,14 @@ export async function startFakeAdmin(options = {}) {
     if (isCritical(role) && bot.trust !== 'hosted') throw bad(`${role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${bot.trust}`)
     const from = bot.role
     bot.role = role
-    writeAudit('admin.bot.role_changed', { botId: bot.id, from, to: role, ...(reason ? { reason } : {}) })
-    state.inbox.push({ id: `P-r${state.inbox.length + 1}`, person: bot.owner, from: 'system', kind: 'notify', workItem: null, body: `你名下的 bot ${bot.id} 的角色已由管理员 ${adminName} 从「${roleLabelOf(from)}」改为「${roleLabelOf(role)}」${reason ? `：${reason}` : ''}。`, createdAt: iso(), read: false, readAt: null })
+    // 这个 bot 正在等的改角色申请一起关掉：改成的正好是它想要的 = approved，否则 = rejected；都写「已被管理员直接处理」
+    const pending = state.roleRequests.find(r => r.botId === bot.id && r.status === 'pending')
+    if (pending) {
+      Object.assign(pending, { status: pending.toRole === role ? 'approved' : 'rejected', decidedBy: adminName, decidedAt: iso(), decisionReason: `已被管理员直接处理（直接改成了 ${role}）` })
+      writeAudit('role.request.closed', { request: pending.id, bot: bot.id, wanted: pending.toRole, status: pending.status, via: 'admin-direct' })
+    }
+    writeAudit('admin.bot.role_changed', { botId: bot.id, from, to: role, ...(reason ? { reason } : {}), ...(pending ? { closedRequest: pending.id } : {}) })
+    state.inbox.push({ id: `P-r${state.inbox.length + 1}`, person: bot.owner, from: 'system', kind: 'notify', workItem: null, body: `你名下的 bot ${bot.id} 的角色已由管理员 ${adminName} 从「${roleLabelOf(from)}」改为「${roleLabelOf(role)}」${reason ? `：${reason}` : ''}。${pending ? `你的申请（想改成「${roleLabelOf(pending.toRole)}」）已由管理员直接处理。` : ''}`, createdAt: iso(), read: false, readAt: null })
     return { ok: true, bot: view(bot) }
   })
 

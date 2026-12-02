@@ -511,7 +511,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 管理员直接改 bot 的角色
 
-`POST /admin/v1/bots/:id/role`，请求 `{ "role": "frontend", "reason": "…" }`（`role` 必须在角色清单里；`reason` 可选 ≤300 字）→ `{ "ok": true, "bot": <单个 bot> }`。马上生效；写审计 `admin.bot.role_changed`（`{ admin, botId, from, to, reason? }`）；用系统消息**通知这个 bot 的主人**（进他的收件箱）。规则和批准「改角色申请」一样：关键链路角色（审核）只能由 `hosted` bot 担任 → 400；`role` 缺了 / 不在清单里 / 和现在一样 → 400；已吊销 → 409；没有这个 bot → 404；没有管理员令牌 401。后台 bot 详情页的「改角色…」就是它。
+`POST /admin/v1/bots/:id/role`，请求 `{ "role": "frontend", "reason": "…" }`（`role` 必须在角色清单里；`reason` 可选 ≤300 字）→ `{ "ok": true, "bot": <单个 bot> }`。马上生效；写审计 `admin.bot.role_changed`（`{ admin, botId, from, to, reason? }`）；用系统消息**通知这个 bot 的主人**（进他的收件箱）。**这个 bot 正在等的改角色申请一起关掉**：「待批准」里不再显示、待批准数减 1；状态沿用现有的（不加新状态、不加迁移）——改成的正好是它想要的角色 = `approved`，否则 = `rejected`，`decisionReason` 都以「已被管理员直接处理」开头，`decidedBy` 是这位管理员；另写一条审计 `role.request.closed`（`{ request, bot, wanted, status, admin, via: "admin-direct" }`），`admin.bot.role_changed` 里多一个 `closedRequest`（申请号）；主人收到的通知里多一句「你的申请（想改成「…」）已由管理员直接处理。」没有在等的申请就和以前一样。规则和批准「改角色申请」一样：关键链路角色（审核）只能由 `hosted` bot 担任 → 400；`role` 缺了 / 不在清单里 / 和现在一样 → 400；已吊销 → 409；没有这个 bot → 404；没有管理员令牌 401。后台 bot 详情页的「改角色…」就是它。
 
 ## 对 bot 说话就能申请改角色（MCP 工具 `my_role_request`）
 

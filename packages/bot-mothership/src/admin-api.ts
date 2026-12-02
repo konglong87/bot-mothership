@@ -412,7 +412,7 @@ export function createAdminHandler(d: AdminDeps) {
       const reason = str(b.reason)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       const r = await d.profiles.setRoleByAdmin(id, b.role, admin, reason, ctx)
-      audit(admin, 'bot.role_changed', { botId: id, from: r.from, to: r.bot.role, ...(reason ? { reason } : {}) })
+      audit(admin, 'bot.role_changed', { botId: id, from: r.from, to: r.bot.role, ...(reason ? { reason } : {}), ...(r.closedRequest ? { closedRequest: r.closedRequest.id } : {}) })
       return { ok: true, bot: (await botViews()).find(v => v.id === id) }
     }
     if (is('GET', 'bots', '*')) {

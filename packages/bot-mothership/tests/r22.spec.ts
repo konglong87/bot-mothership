@@ -298,3 +298,76 @@ describe('管理员直接改 bot 的角色（POST /admin/v1/bots/:id/role）', (
     expect(await count('qa')).toBe(before + 1)
   })
 })
+
+describe('管理员直接改角色时，bot 正在等的改角色申请一起关掉', () => {
+  async function setup() {
+    const rig = await startRig()
+    const dev = await connect(rig, await rig.add('li-dev', 'dev', 'local', 'lilei'))
+    await rig.add('other-dev', 'dev', 'local', 'zhao')
+    return { rig, dev, token: await admin(rig, 'boss') }
+  }
+  const pendingCount = async (rig: Rig, token: string) => (await api(rig, 'GET', '/admin/v1/overview', { token })).body.pending.roleRequests as number
+  const requests = async (rig: Rig, token: string, status = 'all') => (await api(rig, 'GET', `/admin/v1/role-requests?status=${status}`, { token })).body.requests as Array<{ id: string; status: string; decidedBy: string | null; decisionReason: string | null; toRole: string }>
+  const change = (rig: Rig, token: string, id: string, body: unknown) => api(rig, 'POST', `/admin/v1/bots/${id}/role`, { token, body })
+
+  it('先 my_role_request，再管理员改成别的角色：申请状态变了、待批准数减 1、不再出现在待批准里；审计和主人的通知里都说明', async () => {
+    const { rig, dev, token } = await setup()
+    const r = await dev.call('my_role_request', { role: 'frontend', reason: '想做页面' })
+    expect(r.isError).toBe(false)
+    expect(await pendingCount(rig, token)).toBe(1)
+    const botPending = async () => (await api(rig, 'GET', '/admin/v1/bots', { token })).body.bots.find((b: { id: string }) => b.id === 'li-dev').pending.roleRequests
+    expect(await botPending()).toBe(1)
+
+    expect((await change(rig, token, 'li-dev', { role: 'qa', reason: '先去做测试' })).status).toBe(200)
+    expect(await pendingCount(rig, token)).toBe(0) // 待批准数 -1
+    expect(await botPending()).toBe(0)
+    expect(await requests(rig, token, 'pending')).toHaveLength(0) // 待批准里不再显示
+    const closed = (await requests(rig, token)).find(x => x.id === r.data.requestId)!
+    expect(closed.status).toBe('rejected') // 管理员改成的不是它想要的 frontend
+    expect(closed.decidedBy).toBe('boss')
+    expect(closed.decisionReason).toContain('已被管理员直接处理')
+    // 之后这条不能再被批准 / 拒绝
+    expect((await api(rig, 'POST', `/admin/v1/role-requests/${r.data.requestId}/approve`, { token, body: {} })).status).toBe(409)
+    expect((await rig.m.registry.mustGet('li-dev')).role).toBe('qa') // 角色是管理员改的那个，不是申请里的
+    // 审计：改角色那条带着关掉的申请号；另有一条 role.request.closed
+    const audit = await rig.m.audit.read()
+    expect(audit.find(e => e.kind === 'admin.bot.role_changed')).toMatchObject({ botId: 'li-dev', to: 'qa', closedRequest: r.data.requestId })
+    expect(audit.find(e => e.kind === 'role.request.closed')).toMatchObject({ request: r.data.requestId, bot: 'li-dev', wanted: 'frontend', status: 'rejected', admin: 'boss', via: 'admin-direct' })
+    // 主人的通知里顺带说一句
+    const note = (await rig.m.mailbox.personInbox('lilei')).map(e => e.body).join('\n')
+    expect(note).toContain('你的申请（想改成「前端」）已由管理员直接处理')
+  })
+
+  it('管理员改成的正好是它想要的角色：申请记成已批准（也是「已被管理员直接处理」）', async () => {
+    const { rig, dev, token } = await setup()
+    const r = await dev.call('my_role_request', { role: 'frontend' })
+    await change(rig, token, 'li-dev', { role: 'frontend' })
+    const closed = (await requests(rig, token)).find(x => x.id === r.data.requestId)!
+    expect(closed.status).toBe('approved')
+    expect(closed.decisionReason).toContain('已被管理员直接处理')
+    expect(await pendingCount(rig, token)).toBe(0)
+    expect((await rig.m.audit.read()).find(e => e.kind === 'role.request.closed')).toMatchObject({ status: 'approved' })
+  })
+
+  it('没有在等的申请：和以前一样（不关任何东西，通知里没有那句话，审计里没有 closedRequest）；别的 bot 的申请不受影响', async () => {
+    const { rig, token } = await setup()
+    const other = await connect(rig, rig.tokens.get('other-dev')!)
+    const theirs = await other.call('my_role_request', { role: 'qa' })
+    expect((await change(rig, token, 'li-dev', { role: 'frontend' })).status).toBe(200)
+    const audit = await rig.m.audit.read()
+    expect('closedRequest' in audit.find(e => e.kind === 'admin.bot.role_changed')!).toBe(false)
+    expect(audit.some(e => e.kind === 'role.request.closed')).toBe(false)
+    expect((await rig.m.mailbox.personInbox('lilei')).map(e => e.body).join('\n')).not.toContain('已由管理员直接处理')
+    expect(await pendingCount(rig, token)).toBe(1) // 另一个 bot 的申请还在
+    expect((await requests(rig, token, 'pending'))[0]!.id).toBe(theirs.data.requestId)
+  })
+
+  it('改角色失败（不合法）时不动那条申请', async () => {
+    const { rig, dev, token } = await setup()
+    await dev.call('my_role_request', { role: 'frontend' })
+    expect((await change(rig, token, 'li-dev', { role: 'review' })).status).toBe(400) // 审核只能托管 bot
+    expect((await change(rig, token, 'li-dev', { role: 'dev' })).status).toBe(400) // 和现在一样
+    expect(await pendingCount(rig, token)).toBe(1)
+    expect((await rig.m.audit.read()).some(e => e.kind === 'role.request.closed')).toBe(false)
+  })
+})

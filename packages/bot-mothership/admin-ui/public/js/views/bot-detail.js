@@ -12,7 +12,7 @@ export function openRoleDialog(ctx, bot) {
   const current = bot.roleLabel || roleLabel(bot.role)
   return runAction(ctx, {
     title: `改角色 ${label}（${bot.id}）`,
-    intro: `现在是「${current}」。改完马上生效，会通知它的主人，并写进审计（admin.bot.role_changed）。审核这类关键链路角色只能由托管（hosted）bot 担任。`,
+    intro: `现在是「${current}」。改完马上生效，会通知它的主人，并写进审计（admin.bot.role_changed）；它正在等的改角色申请会一起关掉（记成「已被管理员直接处理」）。审核这类关键链路角色只能由托管（hosted）bot 担任。`,
     fields: [
       { name: 'role', label: '新角色', type: 'select', options: roleOptions().filter(([key]) => key !== bot.role), required: true },
       reasonField({ hint: '例如：转去做页面，改成前端' })
