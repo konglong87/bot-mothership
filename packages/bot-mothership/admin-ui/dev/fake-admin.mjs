@@ -548,6 +548,70 @@ export async function startFakeAdmin(options = {}) {
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
   const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
+  // ---------- 设置：限流与熔断（和母体一样：只存改过的，改了马上生效，改动写审计） ----------
+  const TUNABLES = [
+    ['breaker.windowMinutes', 'breaker', '熔断窗口', '分钟', 1, 1440, 10],
+    ['breaker.maxMessages', 'breaker', '窗口内最多互发', '条', 2, 1000, 20],
+    ['rate.perMinute', 'rate', '每个 bot 每分钟最多发', '条', 1, 1000, 20],
+    ['rate.perDay', 'rate', '每个 bot 每天最多发', '条', 1, 100000, 500],
+    ['quarantine.repeatCount', 'quarantine', '重复正文：达到几条就隔离', '条', 2, 100, 3],
+    ['quarantine.repeatWindowMinutes', 'quarantine', '重复正文：统计多长时间内的', '分钟', 1, 1440, 10],
+    ['quarantine.fanoutCount', 'quarantine', '群发：发给几个不同对象就隔离', '个', 2, 100, 5],
+    ['quarantine.fanoutWindowSeconds', 'quarantine', '群发：统计多长时间内的', '秒', 5, 3600, 60]
+  ].map(([key, group, label, unit, min, max, def]) => ({ key, group, label, unit, min, max, def }))
+  const limitOverrides = {}
+  let limitsMeta = { updatedAt: null, updatedBy: null }
+  const limitsView = () => ({
+    settings: TUNABLES.map(t => ({ key: t.key, group: t.group, label: t.label, unit: t.unit, min: t.min, max: t.max, value: limitOverrides[t.key] ?? t.def, default: t.def, overridden: limitOverrides[t.key] !== undefined })),
+    ...limitsMeta
+  })
+  const limitReason = body => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    return reason
+  }
+  function commitLimits(next, touched, reason) {
+    const eff = (o, t) => o[t.key] ?? t.def
+    const changed = [...new Set(touched)].filter(k => eff(limitOverrides, TUNABLES.find(t => t.key === k)) !== eff(next, TUNABLES.find(t => t.key === k)))
+    if (changed.length) {
+      const pick = o => Object.fromEntries(changed.map(k => [k, eff(o, TUNABLES.find(t => t.key === k))]))
+      const before = pick(limitOverrides)
+      const after = pick(next)
+      for (const k of Object.keys(limitOverrides)) delete limitOverrides[k]
+      Object.assign(limitOverrides, next)
+      limitsMeta = Object.keys(next).length ? { updatedAt: iso(), updatedBy: adminName } : { updatedAt: null, updatedBy: null }
+      writeAudit('admin.settings.updated', { section: 'limits', before, after, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...limitsView(), changed }
+  }
+  route('GET', '/settings/limits', () => limitsView())
+  route('PATCH', '/settings/limits', ({ body }) => {
+    const reason = limitReason(body)
+    const patch = body?.values
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw bad('values 要是对象：{ "breaker.maxMessages": 30, "rate.perDay": null }（null = 恢复默认）')
+    const entries = Object.entries(patch)
+    if (entries.length === 0) throw bad('没有要改的项')
+    const next = { ...limitOverrides }
+    for (const [key, raw] of entries) {
+      const t = TUNABLES.find(x => x.key === key) ?? (() => { throw bad(`不认识的设置项：${key}`) })()
+      if (raw === null) { delete next[key]; continue }
+      if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${t.label}要是整数（${t.min}～${t.max} ${t.unit}），收到：${JSON.stringify(raw)}`)
+      if (raw < t.min || raw > t.max) throw bad(`${t.label}要在 ${t.min}～${t.max} ${t.unit}之间，收到：${raw}`)
+      if (raw === t.def) delete next[key]
+      else next[key] = raw
+    }
+    return commitLimits(next, entries.map(([k]) => k), reason)
+  })
+  route('POST', '/settings/limits/reset', ({ body }) => {
+    const reason = limitReason(body)
+    if (body?.keys !== undefined && (!Array.isArray(body.keys) || body.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+    const keys = body?.keys ?? TUNABLES.map(t => t.key)
+    for (const k of keys) if (!TUNABLES.some(t => t.key === k)) throw bad(`不认识的设置项：${k}`)
+    const next = { ...limitOverrides }
+    for (const k of keys) delete next[k]
+    return commitLimits(next, keys, reason)
+  })
+
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
     for (const k of ['workItem', 'type', 'status']) if (query.get(k)) list = list.filter(a => a[k] === query.get(k))

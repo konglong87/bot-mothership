@@ -34,6 +34,8 @@
 
 状态：`pending → claimed → acked`；`claimed` 超时回到 `pending`（次数用完则 `dead`）；`pending` 超过保留期 → `expired`。限额都在 `mailbox.ts` 的 `DEFAULT_LIMITS`，可以按实例覆盖。
 
+**来回熔断是滑动窗口**：同一对 bot 在同一工作项上，`pairWindowMs`（默认 10 分钟）内已有 `maxPairMessages`（默认 20）条时，再发的这一条被拒（`PING_PONG_BREAKER`），并通知双方的主人；窗口滑过去，先发的不再计数。只给旧配置项 `maxPairMessages` 时，它就是窗口内的上限。熔断窗口、条数、每个 bot 每分钟 / 每天的发送上限、自动隔离的两条规则，管理员可以在后台「设置 → 限流与熔断」里改（存数据库、马上生效、写审计 `admin.settings.updated`），配置文件 `mothership.limits` 里的值只是默认值；接口见 `admin-ui/API.md`。
+
 后台每 5 秒跑一次 `mailbox.maintain`：领取超时转死信、问询到期、保留期到期、门铃重发——每一步只处理「到点了」的，可以重复调用。
 
 ### 周知（管理员广播）

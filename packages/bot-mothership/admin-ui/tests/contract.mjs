@@ -8,7 +8,7 @@
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -202,6 +202,53 @@ export function describeAdminContract(vt, name, factory) {
     describe('bot 操作：不存在的 bot', () => {
       it.each(['disable', 'enable', 'revoke', 'lease/release'])('%s → 404', async action => {
         expectError(await call('POST', `bots/no-such-bot/${action}`, { body: {} }), 404, 'not_found')
+      })
+    })
+
+    describe('设置：限流与熔断', () => {
+      it('GET：8 项，每项有当前值、默认值、是否改过、范围；PATCH 改了马上能读到并写审计，null / reset 恢复默认；不合法整批拒绝', async () => {
+        const read = async () => (await ok('GET', 'settings/limits')).settings
+        const list = await read()
+        expect(list.map(x => x.key)).toEqual(['breaker.windowMinutes', 'breaker.maxMessages', 'rate.perMinute', 'rate.perDay', 'quarantine.repeatCount', 'quarantine.repeatWindowMinutes', 'quarantine.fanoutCount', 'quarantine.fanoutWindowSeconds'])
+        for (const x of list) {
+          expect(['breaker', 'rate', 'quarantine']).toContain(x.group)
+          for (const k of ['value', 'default', 'min', 'max']) expect(Number.isInteger(x[k]), `${x.key}.${k}`).toBe(true)
+          expect(typeof x.overridden).toBe('boolean')
+          expect(typeof x.label).toBe('string')
+          expect(typeof x.unit).toBe('string')
+          expect(x.value).toBeGreaterThanOrEqual(x.min)
+          expect(x.value).toBeLessThanOrEqual(x.max)
+        }
+        // 不合法的值整批拒绝，什么都不改
+        const key = 'breaker.maxMessages'
+        const was = list.find(x => x.key === key)
+        for (const values of [{ [key]: 'x' }, { [key]: 1.5 }, { [key]: was.max + 1 }, { 'nope.x': 1 }, {}, null]) expectError(await call('PATCH', 'settings/limits', { body: { values } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/limits', { body: { values: { [key]: 5 }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('POST', 'settings/limits/reset', { body: { keys: ['nope'] } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/limits', { token: null, body: { values: { [key]: 5 } } }), 401, 'unauthorized')
+        expect((await read()).find(x => x.key === key).value).toBe(was.value)
+        // 改一下，读回来，写审计，再改回去（不留痕迹在设置里；审计里会有两条）
+        const target = was.value === was.max ? was.value - 1 : was.value + 1
+        const reason = `契约检查 ${Date.now()}`
+        const r = await ok('PATCH', 'settings/limits', { values: { [key]: target }, reason })
+        expect(r.ok).toBe(true)
+        expect(r.changed).toEqual([key])
+        const after = r.settings.find(x => x.key === key)
+        expect(after.value).toBe(target)
+        expect(after.overridden).toBe(target !== was.default)
+        expect(r.updatedBy).toBe(h.adminName)
+        expect(isIso(r.updatedAt)).toBe(true)
+        expect((await read()).find(x => x.key === key).value).toBe(target)
+        const { entries } = await ok('GET', 'audit?kind=admin.settings.updated&limit=20')
+        const e = entries.find(x => x.reason === reason)
+        expect(e).toMatchObject({ admin: h.adminName, section: 'limits', before: { [key]: was.value }, after: { [key]: target } })
+        const back = await ok('PATCH', 'settings/limits', { values: { [key]: was.overridden ? was.value : null } })
+        expect(back.settings.find(x => x.key === key)).toMatchObject({ value: was.value, overridden: was.overridden })
+        // 全部恢复默认只在本来就没有改过的服务上做（不动别人的设置）
+        if (!(await read()).some(x => x.overridden)) {
+          const none = await ok('POST', 'settings/limits/reset', {})
+          expect(none.changed).toEqual([])
+        }
       })
     })
 

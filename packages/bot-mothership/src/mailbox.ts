@@ -15,11 +15,18 @@ import type { MothershipStore, Tx } from './store/types.ts'
 export { KINDS } from './model.ts'
 export type { Kind } from './model.ts'
 
+/** 毫秒 → 「10 分钟」「90 秒」。 */
+const windowLabel = (ms: number): string => (ms % 60_000 === 0 ? `${ms / 60_000} 分钟` : `${Math.round(ms / 1000)} 秒`)
+
 export interface Limits {
   /** 一条问询链最多几跳：A 问 B 是第 1 跳，第 4 跳被拒绝。 */
   maxHop: number
-  /** 同一工作项里同一对 bot 最多互发几条，第 7 条熔断。 */
+  /**
+   * 熔断：同一工作项里同一对 bot 在 pairWindowMs（滑动窗口）内最多互发 maxPairMessages 条，窗口里的第 maxPairMessages + 1 条熔断。
+   * 只拦失控的来回刷屏，不拦正常讨论。旧配置只给 maxPairMessages 时，它就是窗口内的上限（窗口用默认的 10 分钟）。
+   */
   maxPairMessages: number
+  pairWindowMs: number
   maxBodyChars: number
   maxRefs: number
   defaultDeadlineSeconds: number
@@ -53,7 +60,8 @@ export interface Limits {
 
 export const DEFAULT_LIMITS: Limits = {
   maxHop: 3,
-  maxPairMessages: 6,
+  maxPairMessages: 20,
+  pairWindowMs: 10 * 60_000,
   maxBodyChars: 1000,
   maxRefs: 10,
   defaultDeadlineSeconds: 3600,
@@ -177,7 +185,10 @@ export class Mailbox {
   private readonly registry: Registry
   private readonly audit: MothershipAudit
   private readonly now: () => Date
+  /** 现在生效的限制：创建时 = 默认值 + 配置；管理员在后台「设置」页改过的会覆盖（原地改字段，下一条消息就按新的算）。 */
   readonly limits: Limits
+  /** 配置文件 / 启动参数给出的值（没给的用内置默认）：后台「设置」页显示的「默认值」，「恢复默认」恢复到它。 */
+  readonly baseLimits: Readonly<Limits>
   /** 每个 bot 的收发设置（名录可见、隐身、接收规则、联系请求、屏蔽）。 */
   readonly settings: BotSettingsService
 
@@ -186,7 +197,8 @@ export class Mailbox {
     this.registry = registry
     this.audit = audit
     this.now = now
-    this.limits = { ...DEFAULT_LIMITS, ...limits }
+    this.baseLimits = Object.freeze({ ...DEFAULT_LIMITS, ...limits })
+    this.limits = { ...this.baseLimits }
     this.events.setMaxListeners(200)
     this.settings = new BotSettingsService(store, now)
     // 勿扰结束（主人提前改回来了）：把勿扰期间攒下的消息补响门铃
@@ -395,7 +407,8 @@ export class Mailbox {
         wiKey = workItem ?? '-'
         const open = await tx.messages.getBreaker(pairKey, wiKey)
         if (open) return no('BREAKER_OPEN', `${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上的往来已熔断（${open.openedAt}），要等人处理后才能继续`, { pairKey, workItem: wiKey })
-        const count = await tx.messages.countPair(pairKey, wiKey)
+        const windowMs = this.limits.pairWindowMs
+        const count = await tx.messages.countPair(pairKey, wiKey, iso(this.now().getTime() - windowMs))
         if (count >= this.limits.maxPairMessages) {
           // 熔断要提交（记下来、通知主人），再拒绝这一条：所以这里返回结果，不抛异常
           await tx.messages.openBreaker({ pairKey, workItem: wiKey, openedAt: this.now().toISOString() })
@@ -406,9 +419,9 @@ export class Mailbox {
             if (owner) owners.add(owner)
           }
           for (const owner of owners) {
-            await this.notifyTx(tx, { kind: 'person', id: owner }, `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages}），母体已暂停这两个 bot 在该工作项上的往来，请你介入。`, wiKey === '-' ? undefined : wiKey, ctx, after)
+            await this.notifyTx(tx, { kind: 'person', id: owner }, `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条），母体已暂停这两个 bot 在该工作项上的往来，请你介入。`, wiKey === '-' ? undefined : wiKey, ctx, after)
           }
-          return no('PING_PONG_BREAKER', `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages}）。母体已通知双方的主人；你不要再继续，等人处理`, { pairKey, workItem: wiKey, messages: count })
+          return no('PING_PONG_BREAKER', `熔断：${from} 和 ${fmtAddr(to)} 在工作项 ${wiKey} 上，${windowLabel(windowMs)}内已互发 ${count} 条消息（上限 ${this.limits.maxPairMessages} 条）。母体已通知双方的主人；你不要再继续，等人处理`, { pairKey, workItem: wiKey, messages: count })
         }
       }
 

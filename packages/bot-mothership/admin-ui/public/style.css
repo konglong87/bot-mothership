@@ -1523,3 +1523,78 @@ h1.brand-title {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- 设置页 ---------- */
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 760px;
+}
+.setting-group {
+  padding: 12px 14px 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.setting-group h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.setting-summary {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.4fr) auto minmax(150px, 1.2fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+}
+.setting-row.overridden .setting-label {
+  font-weight: 700;
+}
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.setting-input {
+  width: 6.5em;
+  text-align: right;
+}
+.setting-control span {
+  white-space: nowrap;
+}
+.setting-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 12px;
+}
+@media (max-width: 760px) {
+  .setting-row {
+    grid-template-columns: 1fr auto;
+  }
+  .setting-label,
+  .setting-meta {
+    grid-column: 1 / -1;
+  }
+  .setting-row > button {
+    order: 1;
+    grid-column: 2;
+  }
+  .setting-meta {
+    order: 2;
+  }
+  .setting-input {
+    width: 100%;
+  }
+  .setting-control {
+    min-width: 0;
+  }
+}

@@ -24,6 +24,7 @@ import { HandoffDispatcher } from './dispatcher.ts'
 import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
 import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
+import { LimitSettings } from './limit-settings.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
 import { Social } from './social.ts'
@@ -185,8 +186,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
+  const limitSettings = new LimitSettings(store, mailbox, audit, now)
+  await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）

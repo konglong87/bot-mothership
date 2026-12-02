@@ -272,6 +272,32 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
+      '熔断窗口：countPair 给了 sinceIso 只数这个时间（含）之后创建的',
+      withStore(async s => {
+        for (const ms of [0, 1000, 2000, 3000]) await s.messages.insert(msg({ pairKey: 'bot:a|bot:b', wiKey: 'W', createdAt: at(ms) }))
+        expect(await s.messages.countPair('bot:a|bot:b', 'W')).toBe(4)
+        expect(await s.messages.countPair('bot:a|bot:b', 'W', at(0))).toBe(4)
+        expect(await s.messages.countPair('bot:a|bot:b', 'W', at(1000))).toBe(3) // 含边界
+        expect(await s.messages.countPair('bot:a|bot:b', 'W', at(3001))).toBe(0)
+        expect(await s.messages.countPair('bot:a|bot:b', 'OTHER', at(0))).toBe(0)
+      })
+    )
+
+    it(
+      '系统设置（systemSettings）：按键存 JSON，覆盖写，删除 = 恢复默认',
+      withStore(async s => {
+        expect(await s.systemSettings.get('limits')).toBeUndefined()
+        await s.systemSettings.put({ key: 'limits', value: { 'rate.perDay': 5 }, updatedAt: at(0), updatedBy: 'lilei' })
+        expect(await s.systemSettings.get('limits')).toEqual({ key: 'limits', value: { 'rate.perDay': 5 }, updatedAt: at(0), updatedBy: 'lilei' })
+        await s.systemSettings.put({ key: 'limits', value: { 'rate.perDay': 9 }, updatedAt: at(1), updatedBy: 'zhang' })
+        expect((await s.systemSettings.get('limits'))?.value).toEqual({ 'rate.perDay': 9 })
+        expect(await s.systemSettings.delete('limits')).toBe(true)
+        expect(await s.systemSettings.delete('limits')).toBe(false)
+        expect(await s.systemSettings.get('limits')).toBeUndefined()
+      })
+    )
+
+    it(
       '熔断：按配对和工作项键计数；重置 = 旧消息改键（保留）、从零重新计数；开熔断幂等',
       withStore(async s => {
         for (let i = 0; i < 3; i += 1) await s.messages.insert(msg({ pairKey: 'bot:a|bot:b', wiKey: 'REQ-1' }))

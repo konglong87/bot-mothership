@@ -462,3 +462,29 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 管理页面：`GET /admin/branding.json`（**不用登录**，只有这四项公开信息，没配置也是 `{}`）。页面启动时读它：浏览器标签和左上角显示 `name`，`logoUrl` 显示在名字前面，`color` 作为主色调（深色模式自动提亮）；读不到或没配置就是原来的样子。`logoUrl` 是 https 时，页面的内容安全策略（响应头和 `<meta>`）会额外放行它的来源（`img-src`），其余仍然只放行自己和 `data:`。
 
 (English) `mothership.branding` in the config file sets `name`, `botTerm`, `logoUrl` (https link or small `data:image`) and `color` (`#rgb` / `#rrggbb`); all optional. Bots read it with `GET /v1/branding` (bot token; `{}` when unset); the admin page reads the same four public fields from `GET /admin/branding.json` (no login) and shows the name, logo and primary color. Without branding nothing changes.
+
+
+## 设置：限流与熔断
+
+后台「设置」页管理员能改这几个数；**改动存进数据库，马上生效，不用改配置文件、不用重启**；配置文件（`mothership.limits`）里的值只是**默认值**，「恢复默认」就回到它；改成和默认值一样的等于没改。
+
+`GET /admin/v1/settings/limits` →
+
+```json
+{ "settings": [
+  { "key": "breaker.windowMinutes", "group": "breaker", "label": "熔断窗口", "unit": "分钟", "min": 1, "max": 1440, "value": 10, "default": 10, "overridden": false },
+  { "key": "breaker.maxMessages", "group": "breaker", "label": "窗口内最多互发", "unit": "条", "min": 2, "max": 1000, "value": 20, "default": 20, "overridden": false }
+], "updatedAt": null, "updatedBy": null }
+```
+
+一共 8 项，顺序固定：`breaker.windowMinutes`（熔断窗口，默认 10 分钟）、`breaker.maxMessages`（窗口内最多互发，默认 20 条）、`rate.perMinute`（每个 bot 每分钟最多发，20）、`rate.perDay`（每天，500）、`quarantine.repeatCount`（重复正文达到几条就自动隔离，3）、`quarantine.repeatWindowMinutes`（统计多长时间内的，10 分钟）、`quarantine.fanoutCount`（发给几个不同对象就隔离，5）、`quarantine.fanoutWindowSeconds`（统计多长时间内的，60 秒）。`value` 现在生效的，`default` 默认值，`overridden` 管理员改过；`updatedAt` / `updatedBy` 是最近一次改动（全是默认时是 `null`）。
+
+- `PATCH /admin/v1/settings/limits`，请求 `{ "values": { "breaker.maxMessages": 30, "rate.perDay": null }, "reason": "…" }`（`reason` 可选，≤300 字；数字 = 设成这个值，**`null` = 这一项恢复默认**）→ `{ "ok": true, "settings": […同上], "updatedAt", "updatedBy", "changed": ["breaker.maxMessages"] }`。值要是范围内的整数；**一批里有一项不合法就整批 400，什么都不改**；没有 `values`、没有要改的项、不认识的键都是 400。
+- `POST /admin/v1/settings/limits/reset`，请求 `{ "keys": ["rate.perDay"], "reason": "…" }`（`keys` 不给 = 全部恢复默认）→ 同上。
+- 每次真的有变化就写一条审计 `admin.settings.updated`：`{ admin, section: "limits", before: { 键: 值 }, after: { 键: 值 }, reason? }`（`before` / `after` 只含这次变了的项，是生效值）；没有变化不写。
+
+**熔断改成滑动窗口**：同一对 bot 在同一工作项上，`windowMinutes` 分钟内互发超过 `maxMessages` 条才熔断（窗口里已有 `maxMessages` 条时，再发的这一条被拒）；窗口滑过去，先发的不再计数。目的是拦失控的来回刷屏，不拦正常讨论。旧配置项 `maxPairMessages` 保留：只给它时当作窗口内上限（窗口用默认的 10 分钟）。「重置熔断」仍然是把这一对在该工作项上的计数清零。
+
+配置文件默认值（可选，每项都可不填）：`"mothership": { "limits": { "maxPairMessages": 20, "pairWindowMs": 600000, "maxPerMinute": 20, "maxPerDay": 500, "repeatCount": 3, "repeatWindowMs": 600000, "fanoutCount": 5, "fanoutWindowMs": 60000 } }`。
+
+(English) Admins can change the circuit-breaker window and count, the per-bot per-minute / per-day send limits, and the two auto-quarantine rules (repeated text, fan-out) on the admin "Settings" page. Changes are stored in the database and apply immediately; values in the config file (`mothership.limits`) are only the defaults, and "restore default" goes back to them. The breaker is now a sliding window: more than `maxMessages` (default 20) messages between the same pair of bots on the same work item within `windowMinutes` (default 10) trips it. Every change writes an `admin.settings.updated` audit entry with before / after and the admin.

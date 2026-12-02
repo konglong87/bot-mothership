@@ -1,0 +1,115 @@
+import { reasonField, runAction } from '../actions.js'
+import { fmtTime, h } from '../dom.js'
+import { asyncPanel, badge, button, section } from '../ui.js'
+
+const GROUPS = [
+  { key: 'breaker', title: '来回熔断', intro: v => `同一对 bot 在同一个工作项上，${v['breaker.windowMinutes']} 分钟内互发超过 ${v['breaker.maxMessages']} 条消息就熔断（暂停它们在这个工作项上的往来，通知双方的主人，等人处理）。目的是拦住失控的来回刷屏，不拦正常的讨论。` },
+  { key: 'rate', title: '发送上限', intro: v => `每个 bot 每分钟最多发 ${v['rate.perMinute']} 条、每天最多发 ${v['rate.perDay']} 条；超了这一条立即被拒绝（RATE_LIMITED），bot 会收到一句能直接转述的话。` },
+  { key: 'quarantine', title: '自动隔离', intro: v => `两条规则，命中就把这个 bot 自动隔离（发不出也收不到，通知主人和管理员收件箱，管理员在「紧急停止」页解除）：同样的正文 ${v['quarantine.repeatWindowMinutes']} 分钟内发了 ${v['quarantine.repeatCount']} 条（刷屏）；${v['quarantine.fanoutWindowSeconds']} 秒内发给了 ${v['quarantine.fanoutCount']} 个不同的对象（群发）。` }
+]
+
+export default {
+  id: 'settings',
+  title: '设置',
+  autoRefresh: false,
+  mount(ctx, host) {
+    let reload = () => {}
+
+    function form(data) {
+      const byKey = new Map(data.settings.map(s => [s.key, s]))
+      const inputs = new Map()
+      const error = h('p', { class: 'form-error', role: 'alert' })
+      const reason = h('input', { id: 'settings-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：测试环境讨论多，放宽一点' })
+      const saveButton = button('保存', { tone: 'primary', small: false, disabled: true })
+      const resetAll = button('全部恢复默认', { small: false })
+
+      const dirty = () => [...inputs].filter(([key, el]) => el.value.trim() !== String(byKey.get(key).value))
+      const sync = () => {
+        saveButton.disabled = dirty().length === 0
+      }
+      const parse = (key, text) => {
+        const s = byKey.get(key)
+        if (!/^-?\d+$/.test(text)) return `${s.label}要是整数（${s.min}～${s.max} ${s.unit}）`
+        const n = Number(text)
+        return n < s.min || n > s.max ? `${s.label}要在 ${s.min}～${s.max} ${s.unit}之间` : n
+      }
+
+      async function save() {
+        error.textContent = ''
+        const values = {}
+        for (const [key, el] of dirty()) {
+          const n = parse(key, el.value.trim())
+          if (typeof n === 'string') {
+            error.textContent = n
+            el.focus()
+            return
+          }
+          values[key] = n
+        }
+        saveButton.disabled = true
+        try {
+          const r = await ctx.api.patch('settings/limits', { values, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+          ctx.toast(r.changed.length ? `已保存（${r.changed.length} 项），马上生效` : '没有变化')
+          ctx.refreshOverview()
+          reload({ silent: true })
+        } catch (e) {
+          error.textContent = e.message
+          sync()
+        }
+      }
+      saveButton.addEventListener('click', save)
+
+      async function restore(keys, title) {
+        const done = await runAction(ctx, {
+          title,
+          intro: '恢复成默认值（配置文件里的值，没配置就是内置的），马上生效，写进审计（admin.settings.updated）。',
+          fields: [reasonField()],
+          confirmLabel: '恢复默认',
+          path: 'settings/limits/reset',
+          buildBody: v => ({ ...(keys ? { keys } : {}), ...(v.reason ? { reason: v.reason } : {}) }),
+          success: r => (r.changed.length ? `已恢复默认（${r.changed.length} 项）` : '本来就是默认值')
+        })
+        if (done) reload({ silent: true })
+      }
+      resetAll.addEventListener('click', () => restore(undefined, '全部恢复默认'))
+      resetAll.disabled = !data.settings.some(s => s.overridden)
+
+      const row = s => {
+        const id = `setting-${s.key.replace(/[^a-z0-9]/gi, '-')}`
+        const input = h('input', { id, name: s.key, type: 'text', inputmode: 'numeric', autocomplete: 'off', value: String(s.value), 'aria-describedby': `${id}-hint`, class: 'setting-input', oninput: sync })
+        inputs.set(s.key, input)
+        return h(
+          'div',
+          { class: `setting-row${s.overridden ? ' overridden' : ''}`, 'data-key': s.key },
+          h('label', { for: id, class: 'setting-label' }, s.label),
+          h('div', { class: 'setting-control' }, input, h('span', null, s.unit)),
+          h('div', { class: 'setting-meta', id: `${id}-hint` }, h('span', { class: 'muted' }, `默认 ${s.default} ${s.unit} · 范围 ${s.min}～${s.max}`), s.overridden ? badge('已修改', 'warn', '和默认值不一样') : null),
+          button('恢复默认', { disabled: !s.overridden, title: s.overridden ? `恢复成 ${s.default} ${s.unit}` : '现在就是默认值', onclick: () => restore([s.key], `恢复默认：${s.label}`) })
+        )
+      }
+
+      const current = Object.fromEntries(data.settings.map(s => [s.key, s.value]))
+      return h(
+        'div',
+        { class: 'settings-form' },
+        h('p', { class: 'muted intro' }, '改动存在数据库里，保存后马上生效，不用改配置文件、不用重启；配置文件里的值只是默认值。每次修改都会写进审计（admin.settings.updated），记下改前改后和是哪位管理员。'),
+        GROUPS.map(g =>
+          h(
+            'section',
+            { class: 'setting-group', 'data-group': g.key },
+            h('h3', null, g.title),
+            h('p', { class: 'setting-summary' }, g.intro(current)),
+            data.settings.filter(s => s.group === g.key).map(row)
+          )
+        ),
+        h('div', { class: 'field' }, h('label', { for: 'settings-reason' }, '修改理由（可不填）'), reason),
+        error,
+        h('div', { class: 'actions' }, resetAll, saveButton),
+        h('p', { class: 'muted small-text' }, data.updatedAt ? `最近一次修改：${data.updatedBy} · ${fmtTime(data.updatedAt)}` : '还没有人改过，现在用的都是默认值。')
+      )
+    }
+
+    reload = asyncPanel(host, async () => section('限流与熔断', {}, form(await ctx.api.get('settings/limits'))))
+    return { refresh: opts => reload(opts) }
+  }
+}

@@ -12,6 +12,7 @@ import type { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
+import type { LimitSettings } from './limit-settings.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
@@ -37,6 +38,7 @@ export interface AdminDeps {
   adminTokens: AdminTokens
   collab: Collab
   audit: MothershipAudit
+  limitSettings: LimitSettings
   memoryApprovers: string[]
   now: () => Date
   /** 管理页面所在目录（admin-ui/public）；不存在就不提供 /admin/ 页面。 */
@@ -427,6 +429,22 @@ export function createAdminHandler(d: AdminDeps) {
     if (is('GET', 'bots', '*', 'activity')) {
       if (!(await d.registry.get(seg[1]!))) throw notFound(`没有这个 bot：${seg[1]}`)
       return activityOf(seg[1]!, q)
+    }
+
+    // ---------- 设置：限流与熔断（存在库里，马上生效；配置文件里的值是默认值） ----------
+    if (is('GET', 'settings', 'limits')) return d.limitSettings.view()
+    if (is('PATCH', 'settings', 'limits')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.limitSettings.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'limits', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+      return { ok: true, ...(await d.limitSettings.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)) }
     }
 
     if (is('GET', 'artifacts')) {
