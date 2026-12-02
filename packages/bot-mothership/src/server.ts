@@ -34,7 +34,8 @@ import { Profiles } from './profile.ts'
 import { Social } from './social.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
-import type { BotRow, HealthReport } from './model.ts'
+import { CAPABILITY_HEALTH } from './model.ts'
+import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS } from './registry.ts'
 import { ServiceTokens } from './service-auth.ts'
 import { SqliteStore } from './store/sqlite.ts'
@@ -593,9 +594,9 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   async function handleHealth(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
     const b = (await readJson(req, 8192)) as Record<string, unknown> | null
-    const text = (v: unknown, name: string): string | null => {
+    const text = (v: unknown, name: string, max = 60): string | null => {
       if (v === undefined || v === null) return null
-      if (typeof v !== 'string' || v.length > 60 || /[\u0000-\u001f]/.test(v)) throw new HttpError(400, `${name} 要是 60 个字以内的文字`)
+      if (typeof v !== 'string' || v.length > max || /[\u0000-\u001f]/.test(v)) throw new HttpError(400, `${name} 要是 ${max} 个字以内的文字`)
       return v
     }
     const count = (v: unknown, name: string): number => {
@@ -605,6 +606,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (!b || typeof b !== 'object' || Array.isArray(b)) throw new HttpError(400, '请求体要是 JSON 对象')
     if (b.binding !== 'bound' && b.binding !== 'unbound' && b.binding !== 'error') throw new HttpError(400, 'binding 要是 bound / unbound / error')
     const report: HealthReport = { plugin: text(b.plugin, 'plugin'), dsh: text(b.dsh, 'dsh'), dsBot: text(b.dsBot, 'dsBot'), binding: b.binding, wakeups1h: count(b.wakeups1h ?? 0, 'wakeups1h'), failures1h: count(b.failures1h ?? 0, 'failures1h') }
+    if (b.capability !== undefined && b.capability !== null) {
+      if (typeof b.capability !== 'string' || !(CAPABILITY_HEALTH as readonly string[]).includes(b.capability)) throw new HttpError(400, 'capability 要是 ready / pending-restart / missing / error')
+      report.capability = b.capability as CapabilityHealth
+      const note = text(b.capabilityNote, 'capabilityNote', 120)
+      if (note) report.capabilityNote = note
+    }
     if (b.usage !== undefined) {
       if (!b.usage || typeof b.usage !== 'object' || Array.isArray(b.usage)) throw new HttpError(400, 'usage 要是 { 名字: 数字 } 对象')
       const usage: Record<string, number> = {}

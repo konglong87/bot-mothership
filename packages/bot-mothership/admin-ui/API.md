@@ -64,7 +64,8 @@
     "plugin": "0.1.0", "dsh": "0.2.1-rc.3", "dsBot": "0.4.3",
     "binding": "bound",
     "wakeups1h": 5, "failures1h": 0,
-    "usage": { "tokens1h": 12000 }
+    "usage": { "tokens1h": 12000 },
+    "capability": "pending-restart", "capabilityNote": "…"
   }
 }] }
 ```
@@ -77,6 +78,8 @@
 - `pending`：等管理员批准、和这个 bot 有关的事的条数，一直有（没有就是三个 0）——`devices` = 想换发它令牌的设备码（`wantBotId` 是它），`roleRequests` = 它提交的改角色申请，`proposals` = 它提交的团队记忆提议。座位视图靠它画黄点。
 - English: `pending` counts what is waiting for an admin about this bot — `devices` (device-code logins asking to re-issue its token), `roleRequests` (its role-change requests), `proposals` (its team-memory proposals). Always present (three zeros when nothing waits); the admin page's seat grid draws its yellow dot from it. Added without changing any existing field.
 - `health.binding`：`bound`（已绑定）、`unbound`（没有绑定）、`error`（绑定异常）。
+- `health.capability`（可选，只加字段）：bot 的母舰工具（MCP 能力）状态——`ready` 就绪、`pending-restart` 等主人重开 App、`missing` bot 里没有、`error` 出错（例如令牌缺失）；`health.capabilityNote` 是插件给的一句原因（≤ 120 字，可选）。旧版插件不报，就没有这两个字段。名录的座位悬停卡片、列表和 bot 详情在「就绪 / 没报」时不多说，其余显示「bot 工具未就绪：…」。`health.dsh` 是 `null` 表示插件拿不到 DSH 版本（页面显示「未知」）。
+- English: `health.capability` (optional, additive) is the state of the bot's mothership tools: `ready` / `pending-restart` (waiting for the owner to reopen the app) / `missing` / `error`; `health.capabilityNote` is a one-line reason (≤ 120 chars). Older plugins omit both.
 - `expiresAt` 不过期的（local / hosted）是 `null`。
 
 操作（都返回 `{ "ok": true, "bot": <同上单个 bot> }`）：
@@ -451,7 +454,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 插件健康上报（不是管理接口，页面不调）
 
-`POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage? }`，母舰记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
+`POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage?, capability?, capabilityNote? }`（`capability` 是 `ready / pending-restart / missing / error`；`capabilityNote` ≤ 120 字），母舰记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
 
 
 ## 品牌（页面的名字、logo、主色调）

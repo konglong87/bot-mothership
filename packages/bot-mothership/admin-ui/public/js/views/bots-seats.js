@@ -1,6 +1,6 @@
 /** bot 名录的「座位」视图：每个 bot 一个小方格，按角色分排；颜色 + 小图标 + 文字标签一起表示状态（颜色不是唯一信号）。 */
 import { fmtRel, fmtSpan, fmtTime, h } from '../dom.js'
-import { bindingLabel, personLabel, roleLabel, roleOptions, trustLabel } from '../labels.js'
+import { bindingLabel, personLabel, roleLabel, roleOptions, toolsNotice, trustLabel } from '../labels.js'
 import { emptyState } from '../ui.js'
 
 /** 状态（一个 bot 只算一种，按这个顺序挑第一个符合的）。 */
@@ -55,7 +55,8 @@ function stateText(ctx, bot, state) {
 function healthText(bot) {
   const hl = bot.health
   if (!hl) return '没有上报'
-  return `插件 ${hl.plugin ?? '未上报'} · ${bindingLabel(hl.binding)} · 最近 1 小时唤醒 ${hl.wakeups1h ?? 0}，失败 ${hl.failures1h ?? 0}`
+  const tools = toolsNotice(hl)
+  return `插件 ${hl.plugin ?? '未上报'} · ${bindingLabel(hl.binding)} · 最近 1 小时唤醒 ${hl.wakeups1h ?? 0}，失败 ${hl.failures1h ?? 0}${tools ? ` · ${tools}` : ''}`
 }
 
 const ariaLabel = (bot, state) => [nameOf(bot), STATE[state].label, ...pendingItems(bot).map(t => `有待批准：${t}`)].join('，')

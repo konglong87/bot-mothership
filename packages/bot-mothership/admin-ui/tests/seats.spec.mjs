@@ -195,6 +195,27 @@ describe('座位格：悬停信息、点击、键盘、触屏', () => {
     expect(s.hasAttribute('aria-describedby')).toBe(false)
   })
 
+  it('悬停卡片：bot 工具就绪不多说；没就绪才说（等重开 App / 原因）', async () => {
+    await open()
+    const tip = async () => {
+      const s = seat('li-dev')
+      fire(s, 'pointerover')
+      const t = card().textContent
+      fire(s, 'pointerout', { relatedTarget: document.body })
+      return t
+    }
+    expect(await tip()).not.toContain('bot 工具')
+    env.fake.state.bots.find(b => b.id === 'li-dev').health.capability = 'ready'
+    await env.view('bots')
+    expect(await tip()).not.toContain('bot 工具')
+    env.fake.state.bots.find(b => b.id === 'li-dev').health.capability = 'pending-restart'
+    await env.view('bots')
+    expect(await tip()).toContain('bot 工具未就绪：等主人重开 App')
+    Object.assign(env.fake.state.bots.find(b => b.id === 'li-dev').health, { capability: 'error', capabilityNote: '令牌缺失' })
+    await env.view('bots')
+    expect(await tip()).toContain('bot 工具未就绪：令牌缺失')
+  })
+
   it('离线的显示最后在线、失败数；停用、吊销、紧急停止、自动隔离各有一句话', async () => {
     await open({ seats: true })
     const tip = id => {

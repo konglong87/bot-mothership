@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { fmtSpan, fmtTime, h, timeEl } from '../dom.js'
-import { TRUSTS, bindingLabel, personLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
+import { TRUSTS, bindingLabel, personLabel, roleLabel, roleOptions, scopeLabel, toolsNotice, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
 import { filterMatcher, renderSeats } from './bots-seats.js'
@@ -62,10 +62,12 @@ export function healthCell(ctx, bot) {
   if (!hl) return h('span', { class: 'muted' }, '没有上报')
   const stale = ctx.now() - Date.parse(hl.reportedAt) > STALE_HEALTH_MS
   const ver = v => v ?? '未上报'
+  const tools = toolsNotice(hl)
   return h(
     'div',
     { class: 'health' },
-    h('div', null, `插件 ${ver(hl.plugin)} · DSH ${ver(hl.dsh)} · DS Bot ${ver(hl.dsBot)}`),
+    h('div', null, `插件 ${ver(hl.plugin)} · DSH ${hl.dsh ?? '未知'} · DS Bot ${ver(hl.dsBot)}`), // DSH 版本：插件拿不到可靠来源时报 null，写「未知」，不猜
+    tools ? h('div', { class: 'warn-text' }, tools) : null,
     h('div', null, badge(bindingLabel(hl.binding), hl.binding === 'bound' ? 'ok' : 'warn'), ' ', `最近 1 小时：唤醒 ${hl.wakeups1h ?? 0}`, ' · ', hl.failures1h ? badge(`失败 ${hl.failures1h}`, 'bad') : '失败 0', hl.usage?.tokens1h != null ? ` · 用量 ${hl.usage.tokens1h} tokens` : ''),
     h('div', { class: stale ? 'warn-text' : 'muted' }, '上报于 ', timeEl(hl.reportedAt, ctx.now()), stale ? [' ', badge('上报已过期', 'warn', '超过 15 分钟没有收到健康上报')] : '')
   )

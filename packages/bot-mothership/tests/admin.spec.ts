@@ -422,6 +422,38 @@ describe('POST /v1/health（插件健康上报）', () => {
   })
 })
 
+describe('POST /v1/health：bot 工具状态（capability，只加字段）', () => {
+  const view = async (rig: Awaited<ReturnType<typeof setup>>['rig'], admin: string) => (await adm(rig, admin, 'GET', 'bots')).body.bots.find((b: { id: string }) => b.id === 'li-dev').health
+  const base = { plugin: '0.3.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3', binding: 'bound', wakeups1h: 0, failures1h: 0 }
+
+  it('四种状态都存下来、名录里原样给出（含原因）；不报（旧插件）就没有这个字段；下一份会盖掉上一份', async () => {
+    const { rig, dev, admin } = await setup()
+    await api(rig, 'POST', '/v1/health', { token: dev, body: base })
+    expect(await view(rig, admin)).not.toHaveProperty('capability')
+    for (const capability of ['ready', 'pending-restart']) {
+      await api(rig, 'POST', '/v1/health', { token: dev, body: { ...base, capability } })
+      const h = await view(rig, admin)
+      expect(h.capability).toBe(capability)
+      expect(h).not.toHaveProperty('capabilityNote')
+    }
+    for (const capability of ['missing', 'error']) {
+      expect((await api(rig, 'POST', '/v1/health', { token: dev, body: { ...base, capability, capabilityNote: '令牌缺失：请在「接入母舰」页点「再试一次」' } })).body).toEqual({ ok: true })
+      expect(await view(rig, admin)).toMatchObject({ capability, capabilityNote: '令牌缺失：请在「接入母舰」页点「再试一次」', dsh: '0.2.3-alpha.2' })
+    }
+    await api(rig, 'POST', '/v1/health', { token: dev, body: base }) // 又变回不报
+    expect(await view(rig, admin)).not.toHaveProperty('capability')
+  })
+
+  it('dsh 拿不到时插件报 null：存成 null（后台写「未知」）；不合法的 capability / 过长的原因：400', async () => {
+    const { rig, dev, admin } = await setup()
+    await api(rig, 'POST', '/v1/health', { token: dev, body: { ...base, dsh: null, capability: 'ready' } })
+    expect((await view(rig, admin)).dsh).toBeNull()
+    for (const bad of [{ capability: 'weird' }, { capability: 1 }, { capability: 'error', capabilityNote: 'x'.repeat(121) }, { capability: 'error', capabilityNote: 'a\nb' }, { capability: 'error', capabilityNote: 5 }]) {
+      expect((await api(rig, 'POST', '/v1/health', { token: dev, body: { ...base, ...bad } })).status, JSON.stringify(bad)).toBe(400)
+    }
+  })
+})
+
 // ---------- 产物、bot 详情、对话（方案 16.5） ----------
 
 const openPush = async (rig: Rig, token: string, instance: string) => {

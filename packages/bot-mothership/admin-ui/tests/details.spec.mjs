@@ -61,12 +61,12 @@ describe('名录里的状态、租约、令牌、健康', () => {
     expect(rowOf('partner-x').querySelector('td[data-label="令牌"]').textContent).not.toContain('快到期')
   })
 
-  it('健康：取不到的版本显示「未上报」而不是「?」；上报超过 15 分钟标黄', async () => {
+  it('健康：取不到的版本显示「未上报」（DSH 是「未知」）而不是「?」；上报超过 15 分钟标黄', async () => {
     botState('li-dev').health.dsBot = null
     botState('li-dev').health.dsh = null
     await env.view('bots')
     const li = rowOf('li-dev')
-    expect(li.textContent).toContain('DSH 未上报')
+    expect(li.textContent).toContain('DSH 未知')
     expect(li.textContent).toContain('DS Bot 未上报')
     expect(li.textContent).not.toContain('?')
     expect($('.health .warn-text', li)).toBeNull() // 刚上报，不黄
@@ -74,6 +74,26 @@ describe('名录里的状态、租约、令牌、健康', () => {
     expect($('.health .warn-text', wang).textContent).toContain('上报于')
     expect(wang.textContent).toContain('上报已过期')
     expect(rowOf('review-1').textContent).toContain('没有上报')
+  })
+
+  it('健康：bot 工具状态——就绪（或旧插件没报）不显示；等重开 App / 缺失 / 出错各有一句话；详情页也显示', async () => {
+    const tools = id => $('.health .warn-text', rowOf(id))?.textContent ?? null
+    await env.view('bots')
+    expect(tools('li-dev')).toBeNull() // 旧插件没报 capability
+    botState('li-dev').health.capability = 'ready'
+    await env.view('bots')
+    expect(tools('li-dev')).toBeNull()
+    botState('li-dev').health.capability = 'pending-restart'
+    botState('zhang-design').health.capability = 'missing'
+    botState('zhang-design').health.capabilityNote = '这个 bot 里没有母舰工具，请在「接入母舰」页点「再试一次」'
+    botState('partner-x').health = { ...botState('li-dev').health, capability: 'error' }
+    await env.view('bots')
+    expect(tools('li-dev')).toBe('bot 工具未就绪：等主人重开 App')
+    expect(tools('zhang-design')).toBe('bot 工具未就绪：这个 bot 里没有母舰工具，请在「接入母舰」页点「再试一次」')
+    expect(tools('partner-x')).toContain('母舰工具出错了') // 没有 note 用默认说法
+    location.hash = '#/bot/li-dev'
+    await waitFor(() => $('.view-body[data-view="bot"]') && pageText().includes('收发设置'))
+    expect(pageText()).toContain('bot 工具未就绪：等主人重开 App')
   })
 
   it('显示名为主、id 为辅（小字）；相对时间悬停看完整时间', async () => {

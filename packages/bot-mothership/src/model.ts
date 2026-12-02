@@ -308,7 +308,15 @@ export interface HealthReport {
   wakeups1h: number
   failures1h: number
   usage?: Record<string, number>
+  /**
+   * bot 的母舰工具（MCP 能力）状态：ready 就绪 / pending-restart 等主人重开 App / missing bot 里没有 / error 出错（例如令牌缺失）。
+   * 旧版插件不报，就没有这个字段。capabilityNote 是插件给的一句原因（≤ 120 字）。
+   */
+  capability?: CapabilityHealth
+  capabilityNote?: string | null
 }
+export type CapabilityHealth = 'ready' | 'pending-restart' | 'missing' | 'error'
+export const CAPABILITY_HEALTH: readonly CapabilityHealth[] = ['ready', 'pending-restart', 'missing', 'error']
 export interface HealthRow extends HealthReport {
   botId: string
   reportedAt: string

@@ -170,7 +170,7 @@ export function createAdminHandler(d: AdminDeps) {
       /** 等管理员批准的事：想换发令牌的设备码、改角色申请、它提交的记忆提议（名录「座位」视图的黄点用） */
       pending: ctx.pending.get(b.id) ?? { devices: 0, roleRequests: 0, proposals: 0 },
       client: b.clientName ? { name: b.clientName, version: b.clientVersion ?? '' } : null,
-      health: h ? { reportedAt: h.reportedAt, plugin: h.plugin, dsh: h.dsh, dsBot: h.dsBot, binding: h.binding, wakeups1h: h.wakeups1h, failures1h: h.failures1h, ...(h.usage ? { usage: h.usage } : {}) } : null
+      health: h ? { reportedAt: h.reportedAt, plugin: h.plugin, dsh: h.dsh, dsBot: h.dsBot, binding: h.binding, wakeups1h: h.wakeups1h, failures1h: h.failures1h, ...(h.usage ? { usage: h.usage } : {}), ...(h.capability ? { capability: h.capability, ...(h.capabilityNote ? { capabilityNote: h.capabilityNote } : {}) } : {}) } : null
     }
   }
 

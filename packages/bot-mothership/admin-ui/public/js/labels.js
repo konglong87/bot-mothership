@@ -22,6 +22,15 @@ export const opLabel = table({ add: '新增', replace: '修改', remove: '删除
 export const proposalStatusLabel = table({ pending: '待批准', applied: '已生效', rejected: '已拒绝' })
 export const deviceStatusLabel = table({ pending: '待批准', approved: '已批准', denied: '已拒绝', expired: '已过期' })
 export const bindingLabel = table({ bound: '已绑定', unbound: '未绑定', error: '绑定异常' })
+/**
+ * bot 的母舰工具状态（插件健康上报里的 capability）：就绪、或旧版插件没报，就不显示；
+ * pending-restart = 等主人重开 App；missing / error = 一句原因（插件给的 capabilityNote，没有就用默认）。
+ */
+export function toolsNotice(hl) {
+  if (!hl || !hl.capability || hl.capability === 'ready') return null
+  if (hl.capability === 'pending-restart') return 'bot 工具未就绪：等主人重开 App'
+  return `bot 工具未就绪：${hl.capabilityNote || (hl.capability === 'missing' ? 'bot 里还没有母舰的工具' : 'bot 的母舰工具出错了（例如令牌缺失）')}`
+}
 export const priorityLabel = table({ normal: '普通', important: '重要' })
 /** 周知里每个 bot 的状态。 */
 export const recipientStatusLabel = table({ queued: '排队中', delivered: '已送达', read: '已读', expired: '已过期', dead: '死信', skipped: '因紧急停止跳过' })
