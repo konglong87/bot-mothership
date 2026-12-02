@@ -82,6 +82,7 @@ describe('断开母舰', () => {
     expect(readSecretValue(e.dsHome, SECRET)).toBeUndefined()
     expect(readSecretValue(e.dsHome, 'OTHER')).toBe('keep')
     expect(JSON.parse(readFileSync(join(e.dsHome, 'api-tokens.json'), 'utf8')).map((t: { name: string }) => t.name)).toEqual(['我自己的'])
+    expect(JSON.parse(readFileSync(join(e.dsHome, 'api-config.json'), 'utf8')).enabled).toBe(false) // API 是插件打开的：断开后关回原样（原来没有 api-config.json = 关）
     expect(existsSync(tokenFile(e))).toBe(false)
     expect(e.store.loadCredentials('bot-main')).toBeUndefined()
     expect(e.store.loadDisconnect()).toBeUndefined()

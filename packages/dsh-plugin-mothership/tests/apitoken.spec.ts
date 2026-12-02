@@ -111,6 +111,41 @@ describe('自动建 DS Bot 本机 API 令牌（只在 ds-bot 0.4.3、启动时 D
     expect(removeProvisionedToken({ dsHome: env.dsHome, store: env.store, log: () => {} })).toBe(false)
   })
 
+  it('断开：API 是插件打开的（原来是关的）就关回去，端口等别的设置不动；原来就开着的不动', async () => {
+    const env = await mk()
+    mkdirSync(env.dsHome, { recursive: true })
+    writeFileSync(join(env.dsHome, 'api-config.json'), JSON.stringify({ enabled: false, host: '127.0.0.1', port: 18071, openaiCompat: false }))
+    run(env)
+    expect(JSON.parse(readFileSync(join(env.dsHome, 'api-config.json'), 'utf8')).enabled).toBe(true)
+    // 重新建（令牌被删）：「原来是关的」不能被「现在是开的」盖掉
+    const list = tokens(env)
+    list[0]!.revoked = true
+    writeFileSync(join(env.dsHome, 'api-tokens.json'), JSON.stringify(list))
+    run(env)
+    expect(env.store.loadProvisioned()).toMatchObject({ apiWasEnabled: false })
+    removeProvisionedToken({ dsHome: env.dsHome, store: env.store, log: x => env.logs.push(x) })
+    expect(JSON.parse(readFileSync(join(env.dsHome, 'api-config.json'), 'utf8'))).toEqual({ enabled: false, host: '127.0.0.1', port: 18071, openaiCompat: false })
+    expect(env.logs.some(l => l.ev === 'apitoken.api-disabled')).toBe(true)
+    await env.close()
+
+    const env2 = await mk()
+    mkdirSync(env2.dsHome, { recursive: true })
+    writeFileSync(join(env2.dsHome, 'api-config.json'), JSON.stringify({ enabled: true, host: '127.0.0.1', port: 18072, openaiCompat: true }))
+    run(env2)
+    expect(env2.store.loadProvisioned()).toMatchObject({ apiWasEnabled: true })
+    removeProvisionedToken({ dsHome: env2.dsHome, store: env2.store, log: x => env2.logs.push(x) })
+    expect(JSON.parse(readFileSync(join(env2.dsHome, 'api-config.json'), 'utf8'))).toEqual({ enabled: true, host: '127.0.0.1', port: 18072, openaiCompat: true })
+    expect(env2.logs.some(l => l.ev === 'apitoken.api-disabled')).toBe(false)
+    await env2.close()
+
+    // 本来没有 api-config.json：建令牌时写出来（默认端口），断开后是 enabled:false
+    const env3 = await mk()
+    run(env3)
+    expect(JSON.parse(readFileSync(join(env3.dsHome, 'api-config.json'), 'utf8')).enabled).toBe(true)
+    removeProvisionedToken({ dsHome: env3.dsHome, store: env3.store, log: () => {} })
+    expect(JSON.parse(readFileSync(join(env3.dsHome, 'api-config.json'), 'utf8'))).toMatchObject({ enabled: false, port: 17830 })
+  })
+
   it('启动时自愈（reconcileAtStart）：已接入的，缺令牌就建；配置里给了令牌来源就不建', async () => {
     const env = await mk()
     env.store.saveConnection({ version: 1, mothershipUrl: env.ms.url, localBotId: 'bot-1', localBotName: '审核员', motherBotId: 'zhang-san-bot', capability: 'mothership', tokenSecret: defaultSecretName('zhang-san-bot'), connectedAt: new Date().toISOString() })
