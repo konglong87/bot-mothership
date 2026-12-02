@@ -120,7 +120,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 ```bash
 pnpm install
-pnpm test        # 521 个测试：服务端 + 管理页面（jsdom）+ 合并示例
+pnpm test        # 616 个测试：服务端 + 管理页面（jsdom）+ 合并示例
 pnpm typecheck
 pnpm build       # 产出 lib/（可发布的 JS）
 pnpm admin-ui:dev   # 用假接口在浏览器里看管理页面

@@ -120,7 +120,7 @@ Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/
 
 ```bash
 pnpm install
-pnpm test        # 521 tests: server + admin pages (jsdom) + merge example
+pnpm test        # 616 tests: server + admin pages (jsdom) + merge example
 pnpm typecheck
 pnpm build       # emits lib/ (publishable JS)
 pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API
