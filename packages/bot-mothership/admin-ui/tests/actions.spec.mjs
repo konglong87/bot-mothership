@@ -464,7 +464,17 @@ describe('死信和熔断', () => {
 })
 
 describe('出错的时候', () => {
+  /** 等登录后的后台请求（名录、角色……）都收完再注入失败，免得被它们抢走。 */
+  const quiet = async () => {
+    let n = -1
+    while (n !== env.fake.requests.length) {
+      n = env.fake.requests.length
+      await new Promise(r => setTimeout(r, 40))
+    }
+  }
+
   it('页面加载失败：显示接口的中文说明和「重试」，重试后正常', async () => {
+    await quiet()
     env.fake.inject.failNext = { status: 500, error: 'internal_error', message: '母舰出错了：数据库忙' }
     await env.view('handoffs')
     expect($('.error-panel').textContent).toContain('母舰出错了：数据库忙')
@@ -474,6 +484,7 @@ describe('出错的时候', () => {
   })
 
   it('母舰断了：提示连不上，不是一片空白', async () => {
+    await quiet()
     env.fake.inject.failNext = { drop: true }
     await env.view('memory')
     expect($('.error-panel').textContent).toContain('连不上母舰')
