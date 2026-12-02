@@ -97,6 +97,7 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
 | `mothership.memoryApprovers` | people who may approve bot-written team memory; empty = nobody can |
 | `mothership.adminInbox` | who receives notices meant for admins (reports, automatic quarantine) — a person's name, default `admin`; read it on the admin "Inbox" page |
 | `mothership.applyEnabled` / `applyTtlHours` / `applyMaxPending` | apply to join: open or not (default on) / expiry in hours (default 24) / cap on pending applications (default 50) |
+| `mothership.applyPerIpPerHour` / `applyPerIpPerMinute` | per-IP rate limit for applications (default 30 per hour / 10 per minute); colleagues behind one office or VPN exit share an address, so raise them for a larger team |
 | `mothership.pluginPackagePath` | local plugin package (`.tgz`) offered by the "Download plugin" button on the `/join` page; without it there is no button |
 | `mothership.publicUrl` | public address of the mothership (used in invite links), e.g. `https://mothership.example.com`; set it behind a reverse proxy, otherwise it is derived from the request's Host |
 | `mothership.extraHosts` | extra accepted Host headers besides `127.0.0.1:port` / `localhost:port` (use the domain name when behind a reverse proxy) |

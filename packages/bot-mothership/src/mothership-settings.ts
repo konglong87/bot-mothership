@@ -29,6 +29,9 @@ const SettingsSchema = z.object({
   applyEnabled: z.boolean().default(true),
   /** 申请加入的期限（小时），默认 24：管理员不一定马上看到。命令行设备码登录还是 10 分钟。 */
   applyTtlHours: z.number().int().min(1).max(720).default(24),
+  /** 申请加入按来源地址限速：每小时（默认 30）/ 每分钟（默认 10）最多几次。同一个公司出口或 VPN 后面的同事共用一个地址，团队大就调高。 */
+  applyPerIpPerHour: z.number().int().min(1).max(10_000).default(30),
+  applyPerIpPerMinute: z.number().int().min(1).max(1000).default(10),
   /** 同时等着审核的申请上限，默认 50；超过 → 429 apply_full。 */
   applyMaxPending: z.number().int().min(1).max(1000).default(50),
   /** /join 页「下载插件」按钮要给的本地插件包（.tgz）路径；不填就没有这个按钮。 */
@@ -55,6 +58,8 @@ export interface MothershipSettings {
   applyEnabled: boolean
   applyTtlHours: number
   applyMaxPending: number
+  applyPerIpPerHour: number
+  applyPerIpPerMinute: number
   pluginPackagePath?: string
   limits: Partial<Pick<Limits, 'maxPairMessages' | 'pairWindowMs' | 'maxPerMinute' | 'maxPerDay' | 'repeatCount' | 'repeatWindowMs' | 'fanoutCount' | 'fanoutWindowMs'>>
   teamMemory: Partial<TeamMemoryLimits>
@@ -73,5 +78,5 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   }
   const parsed = SettingsSchema.safeParse(file.mothership ?? {})
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }

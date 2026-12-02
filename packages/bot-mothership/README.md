@@ -97,6 +97,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `mothership.memoryApprovers` | 能批准 bot 写的团队记忆的人；不填 = 谁都批不了 |
 | `mothership.adminInbox` | 举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 `admin`；后台「收件箱」页看） |
 | `mothership.applyEnabled` / `applyTtlHours` / `applyMaxPending` | 申请加入：是否开放（默认开）/ 期限（小时，默认 24）/ 同时等着审核的上限（默认 50） |
+| `mothership.applyPerIpPerHour` / `applyPerIpPerMinute` | 申请按来源地址限速（默认每小时 30 次、每分钟 10 次）；同事们常在同一个公司出口 / VPN 后面共用一个地址，团队大就调高 |
 | `mothership.pluginPackagePath` | `/join` 页「下载插件」要给的本地插件包（`.tgz`）路径；不填就没有这个按钮 |
 | `mothership.publicUrl` | 对外的母舰地址（邀请链接用），例如 `https://mothership.example.com`；放在反向代理后面时填，不填就按请求的 Host 推出来 |
 | `mothership.extraHosts` | 除 `127.0.0.1:端口` / `localhost:端口` 外还接受的 Host 头（放在反向代理后面时填域名） |

@@ -169,7 +169,7 @@ describe('申请加入（mode: apply）+ 管理员审核', () => {
   })
 
   it('同时等着审核的上限（默认 50，可配）：超过 → 429 apply_full；处理掉一个又能申请；命令行设备码不受这个上限管', async () => {
-    const rig = await startRig({ deviceLimits: { applyMaxPending: 2, startsPerMinute: 100, applyPerHourPerIp: 100 } })
+    const rig = await startRig({ deviceLimits: { applyMaxPending: 2, startsPerMinute: 100, applyPerIpPerMinute: 100, applyPerIpPerHour: 100 } })
     const token = await admin(rig)
     const first = await apply(rig, { localBotId: 'a1' })
     expect((await apply(rig, { localBotId: 'a2' })).status).toBe(200)
@@ -183,15 +183,18 @@ describe('申请加入（mode: apply）+ 管理员审核', () => {
 
   it('默认上限是 50', async () => {
     const rig = await startRig()
-    expect(rig.m.deviceLogin.limits).toMatchObject({ applyMaxPending: 50, applyTtlMs: 24 * HOUR, applyEnabled: true })
+    expect(rig.m.deviceLogin.limits).toMatchObject({ applyPerIpPerHour: 30, applyPerIpPerMinute: 10, applyMaxPending: 50, applyTtlMs: 24 * HOUR, applyEnabled: true })
   })
 
-  it('按来源地址限速：每分钟 startsPerMinute、每小时 applyPerHourPerIp；超过 → 429 rate_limited（窗口过了又行）', async () => {
-    const rig = await startRig({ deviceLimits: { startsPerMinute: 3, applyPerHourPerIp: 4, applyMaxPending: 100 } })
+  it('按来源地址限速：每分钟 applyPerIpPerMinute、每小时 applyPerIpPerHour；超过 → 429 rate_limited，message 是人话（窗口过了又行）；命令行设备码仍用 startsPerMinute，两边互不占额', async () => {
+    const rig = await startRig({ deviceLimits: { startsPerMinute: 100, applyPerIpPerMinute: 3, applyPerIpPerHour: 4, applyMaxPending: 100 } })
     for (let i = 0; i < 3; i += 1) expect((await apply(rig, { localBotId: `l${i}` })).status).toBe(200)
     const limited = await apply(rig, { localBotId: 'l4' })
     expect(limited.status).toBe(429)
     expect(limited.body.error).toBe('rate_limited')
+    expect(limited.body.message).toBe('申请太频繁，请过几分钟再试或联系管理员')
+    // 命令行设备码不受申请限速影响
+    expect((await api(rig, 'POST', '/v1/device/start', { body: { client: { name: 'dsh-plugin' }, localBotId: 'cli', displayName: '助手' } })).status).toBe(200)
     rig.clock.ms += 61_000
     expect((await apply(rig, { localBotId: 'l5' })).status).toBe(200) // 第 4 次（本小时）
     rig.clock.ms += 61_000
@@ -247,7 +250,7 @@ describe('申请加入（mode: apply）+ 管理员审核', () => {
   })
 
   it('同名同姓的人再申请：建议的编号不重复（各自一个人）；管理员也可以改成已有的编号（换电脑）', async () => {
-    const rig = await startRig({ deviceLimits: { startsPerMinute: 100, applyPerHourPerIp: 100 } })
+    const rig = await startRig({ deviceLimits: { startsPerMinute: 100, applyPerIpPerMinute: 100, applyPerIpPerHour: 100 } })
     const token = await admin(rig)
     const a = await apply(rig, { localBotId: 'a' }, { personName: '王五' })
     const [d1] = await devices(rig, token)

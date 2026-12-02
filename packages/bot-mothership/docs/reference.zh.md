@@ -222,7 +222,7 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 
 团队都是技术小白，加入母舰越简单越好。除了命令行设备码登录和一个人用的邀请链接，还有两条路：
 
-- **申请加入**：同事在插件里填名字，插件调 `POST /v1/device/start { mode: "apply", applicant: { personName, machine? }, … }`（期限 24 小时，`mothership.applyTtlHours`），然后和设备码登录一样轮询 `POST /v1/device/token`（428 等待 / 403 拒绝，带理由 / 410 过期 / 200 令牌）。管理员在后台「待批准」看到申请人、电脑名、想要的角色、来源和时间，点「批准」：主人编号自动取（英文名转小写连字符，中文名给短编号 `m-3f9k`），显示名 = 申请人的名字，bot 编号 = `<编号>-bot`，角色用申请里带的（没带用默认角色），都能改；拒绝可以写理由，插件能看到。新申请会通知管理员收件箱。保护：同时等着审核的最多 50 个（`mothership.applyMaxPending`，超过 429 `apply_full`）、按来源地址限速、`mothership.applyEnabled: false` 可以关掉（403 `apply_disabled`）。
+- **申请加入**：同事在插件里填名字，插件调 `POST /v1/device/start { mode: "apply", applicant: { personName, machine? }, … }`（期限 24 小时，`mothership.applyTtlHours`），然后和设备码登录一样轮询 `POST /v1/device/token`（428 等待 / 403 拒绝，带理由 / 410 过期 / 200 令牌）。管理员在后台「待批准」看到申请人、电脑名、想要的角色、来源和时间，点「批准」：主人编号自动取（英文名转小写连字符，中文名给短编号 `m-3f9k`），显示名 = 申请人的名字，bot 编号 = `<编号>-bot`，角色用申请里带的（没带用默认角色），都能改；拒绝可以写理由，插件能看到。新申请会通知管理员收件箱。保护：同时等着审核的最多 50 个（`mothership.applyMaxPending`，超过 429 `apply_full`）、按来源地址限速（每小时 30 次、每分钟 10 次，`mothership.applyPerIpPerHour` / `applyPerIpPerMinute`；在同一出口 / VPN 后面的团队可以调高）、`mothership.applyEnabled: false` 可以关掉（403 `apply_disabled`）。
 - **多人邀请**：邀请加 `maxUses`（2～100）和 `requireApproval`；兑换时要带 `personName`，编号自动生成；不用审核返回 200 令牌，要审核返回 202 + 设备码，管理员在「待批准」里批准（标明来自哪个邀请）。名额占满为止，并发兑换也不会超；拒绝会还名额。
 - **公开信息**：`GET /v1/public/info`（不用令牌）只返回 `{ name, roles, applyEnabled, version }`。
 - **/join 页**是三步图文（装 DeepSeek Harness → 在 App 的插件页面装母舰插件 → 打开「接入母舰」粘贴链接并重启 App），仍然不透露邀请是否有效；配置 `mothership.pluginPackagePath` 才有「下载插件」按钮；`mothership.publicUrl` 固定邀请链接和页面里的地址。

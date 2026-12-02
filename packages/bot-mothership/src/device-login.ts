@@ -39,8 +39,9 @@ export interface DeviceLimits {
   applyTtlMs: number
   /** 同时挂着的申请上限（超过 → 429 apply_full）。配置 mothership.applyMaxPending。 */
   applyMaxPending: number
-  /** 同一个来源每小时最多发起几次申请（挡灌水）。 */
-  applyPerHourPerIp: number
+  /** 申请加入按来源地址限速：每小时 / 每分钟最多几次（挡灌水）。同一个公司出口 / VPN 后面的同事共用一个地址，团队大就调高。配置 mothership.applyPerIpPerHour / applyPerIpPerMinute。 */
+  applyPerIpPerHour: number
+  applyPerIpPerMinute: number
 }
 
 export const DEFAULT_DEVICE_LIMITS: DeviceLimits = {
@@ -57,7 +58,8 @@ export const DEFAULT_DEVICE_LIMITS: DeviceLimits = {
   applyEnabled: true,
   applyTtlMs: 86_400_000,
   applyMaxPending: 50,
-  applyPerHourPerIp: 10
+  applyPerIpPerHour: 30,
+  applyPerIpPerMinute: 10
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -185,11 +187,13 @@ export class DeviceLogin {
       throw new CollabError('BAD_INPUT', `profile.role「${profile.role}」不在团队的角色清单里（现有：${(await this.registry.roles.list()).map(r => r.key).join(' | ')}）`)
     }
     const nowMs = this.now().getTime()
-    if ((await this.store.limits.hit(`device.start:${remote}`, 60_000, nowMs)) > this.limits.startsPerMinute) {
+    if (mode === 'apply') {
+      // 申请加入有自己的限速（团队常在同一个出口后面，共用一个地址）；被分钟窗口挡下的不计入小时
+      const tooFast = new CollabError('RATE_LIMITED', '申请太频繁，请过几分钟再试或联系管理员')
+      if ((await this.store.limits.hit(`device.apply-min:${remote}`, 60_000, nowMs)) > this.limits.applyPerIpPerMinute) throw tooFast
+      if ((await this.store.limits.hit(`device.apply:${remote}`, 3_600_000, nowMs)) > this.limits.applyPerIpPerHour) throw tooFast
+    } else if ((await this.store.limits.hit(`device.start:${remote}`, 60_000, nowMs)) > this.limits.startsPerMinute) {
       throw new CollabError('RATE_LIMITED', '登录请求太频繁，请稍后再试')
-    }
-    if (mode === 'apply' && (await this.store.limits.hit(`device.apply:${remote}`, 3_600_000, nowMs)) > this.limits.applyPerHourPerIp) {
-      throw new CollabError('RATE_LIMITED', '申请太频繁，请稍后再试')
     }
     if ((await this.store.devices.countOpen(new Date(nowMs).toISOString())) >= this.limits.maxOpenRequests) {
       throw new CollabError('RATE_LIMITED', '现在挂着的登录请求太多，请稍后再试')
