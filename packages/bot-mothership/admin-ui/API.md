@@ -569,6 +569,6 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 
 ### 后台
 
-名录页右上「邀请同事…」：填主人编号、显示名、角色、有效期（1 / 3 / 7 / 30 天）、bot 编号（可不填）、信任等级、备注；生成后弹窗显示链接（**只这一次**，关掉就看不到了），带「复制链接」和一段能直接贴进钉钉的话：「邀请你的 DS Bot 接入母舰：<链接>（<N> 小时内有效，只能用一次）」（带「复制这段话」）。名录页下面是邀请列表（状态、使用的 bot 和时间，还没用的可以「作废…」）。
+名录页右上「邀请同事…」：填主人编号、显示名、角色、有效期（1 / 3 / 7 / 30 天）、bot 编号（可不填）、信任等级、备注；生成后弹窗显示链接（**只这一次**，关掉就看不到了），带「复制链接」和一段能直接贴进聊天工具的话：「邀请你的 DS Bot 接入母舰：<链接>（<N> 小时内有效，只能用一次）」（带「复制这段话」）。名录页下面是邀请列表（状态、使用的 bot 和时间，还没用的可以「作废…」）。
 
 (English) An admin creates a one-time join link (`<address>/join/<code>`, code = `msi_` + 32 base64url characters, only its sha256 is stored, 72 h default / 720 h max); the member pastes it into their DS Bot, which redeems it itself — no per-bot approval. Admin API: `POST /admin/v1/invites` (201 with the code shown once), `GET /admin/v1/invites`, `DELETE /admin/v1/invites/:id`; CLI `invite create|list|revoke`. Plugin API (no token): `POST /v1/invites/redeem { code, name?, description?, avatar? }` returns exactly what a successful device-code token poll returns; errors 404 invalid, 410 used / expired / revoked, 409 bot id taken, 429 rate limited (per source IP). Redeem + register + mark-used happen in one transaction, so concurrent redeems succeed only once; an existing bot id with the same owner counts as "new computer" (token rotated). `GET /join/<code>` is a static human-facing page that never reveals whether a code is valid.

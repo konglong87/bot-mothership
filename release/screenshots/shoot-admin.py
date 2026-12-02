@@ -19,6 +19,15 @@ OUT.mkdir(parents=True, exist_ok=True)
 def seats_flat(page):  page.get_by_role('button', name='平铺').click()
 def seats_group(page): page.get_by_role('button', name='按职能').click()
 def settings_scroll(page): page.evaluate("document.querySelector('.settings-page > section:last-child').scrollIntoView({block: 'start'})")  # 拉到「主人的显示名」那一块
+def invite_form(page):
+    page.get_by_role('button', name='邀请同事…').click()
+    page.wait_for_selector('.overlay .dialog')
+    page.fill('.overlay .dialog input[name=owner]', 'chenqi'); page.fill('.overlay .dialog input[name=ownerName]', '陈七')
+    page.select_option('.overlay .dialog select[name=role]', index=1)  # 角色是必填的，选第一个
+def invite_link(page):
+    invite_form(page)
+    page.get_by_role('button', name='生成邀请').click()
+    page.wait_for_selector('text=邀请已生成', timeout=8000)
 SEAT_SHOTS = [
     ('admin-seats-flat',    'bots',                seats_flat),
     ('admin-seats-grouped', 'bots',                seats_group),
@@ -30,6 +39,8 @@ SHOTS = [
     ('admin-inbox',         'inbox',               None),
     ('admin-settings',      'settings',            settings_scroll),
     ('admin-bot-detail',    'bot/li-dev',          None),
+    ('admin-invite-form',   'bots',                invite_form),
+    ('admin-invite-link',   'bots',                invite_link),
 ]
 
 server = subprocess.Popen(['node', str(ROOT / 'packages/bot-mothership/admin-ui/dev/fake-admin.mjs'), '--seats', '--port', str(PORT), '--token', TOKEN],
@@ -62,6 +73,7 @@ try:
                         prep(page); page.wait_for_timeout(500)
                     page.screenshot(path=str(OUT / f'{name}{suffix}.png'))
                     print('✓', f'{name}{suffix}.png')
+                    page.evaluate("document.querySelectorAll('.overlay').forEach(e => e.remove())")  # 关掉拍下来的弹窗，免得挡住下一张
                 ctx.close()
 
         for pid, name in (('lilei', '李雷'), ('zhangsan', '张三'), ('wangwu', '王五'), ('acme', 'ACME 合作方')):  # 演示用的主人显示名：页面上显示「显示名（编号）」

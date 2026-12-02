@@ -24,14 +24,14 @@ export async function copyText(text, fallbackEl) {
   }
 }
 
-/** 给同事的话：能直接贴进钉钉。 */
+/** 给同事的话：能直接贴进聊天工具。 */
 export const inviteMessage = (link, hours) => `邀请你的 DS Bot 接入母舰：${link}（${hours} 小时内有效，只能用一次）`
 
 /** 链接生成后的弹窗：链接和那段话都带「复制」；链接只显示这一次。 */
 async function showLink(ctx, result, { hours, who }) {
   const message = inviteMessage(result.link, hours)
   const linkBox = h('input', { class: 'invite-link', type: 'text', readonly: true, value: result.link, 'aria-label': '邀请链接', onfocus: e => e.target.select() })
-  const msgBox = h('textarea', { class: 'invite-text', readonly: true, rows: 3, 'aria-label': '可以直接贴进钉钉的话' }, message)
+  const msgBox = h('textarea', { class: 'invite-text', readonly: true, rows: 3, 'aria-label': '可以直接贴进聊天工具的话' }, message)
   const copyBtn = (label, text, box) =>
     button(label, {
       tone: 'primary',
@@ -51,7 +51,7 @@ async function showLink(ctx, result, { hours, who }) {
       { class: 'invite-result' },
       h('label', { class: 'field-label' }, '邀请链接'),
       h('div', { class: 'invite-row' }, linkBox, copyBtn('复制链接', result.link, linkBox)),
-      h('label', { class: 'field-label' }, '直接贴进钉钉的话'),
+      h('label', { class: 'field-label' }, '直接贴进聊天工具的话'),
       msgBox,
       h('div', { class: 'invite-row' }, copyBtn('复制这段话', message, msgBox)),
       h('p', { class: 'muted small-text' }, `到期：${fmtTime(result.expiresAt)}。对方打开 DS Bot →「接入母舰」页面，粘贴链接就接入了，不用你再批准。`)

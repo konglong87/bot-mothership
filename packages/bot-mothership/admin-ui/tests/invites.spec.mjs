@@ -70,7 +70,7 @@ describe('名录页：邀请同事', () => {
     expect(posts()).toHaveLength(0)
   })
 
-  it('生成：发给接口的内容对；弹窗显示链接（只这一次）和能直接贴进钉钉的话，都带「复制」', async () => {
+  it('生成：发给接口的内容对；弹窗显示链接（只这一次）和能直接贴进聊天工具的话，都带「复制」', async () => {
     const copied = mockClipboard()
     await generate({ note: '新同事' })
     const body = JSON.parse(posts()[0].body ?? 'null') ?? null
