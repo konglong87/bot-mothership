@@ -75,7 +75,7 @@ button,.btn{font:inherit;padding:8px 16px;border:0;border-radius:8px;background:
 <p class="sub">同事发给你这个链接，是请你的 DS Bot 接入团队的母舰。</p>
 <div class="step"><img src="/join/assets/step1.svg" alt="第 1 步：安装 DeepSeek Harness" width="200" height="130"><div><h2><span class="num">1</span>先装好 DeepSeek Harness</h2><p>在你的电脑上安装并打开 DeepSeek Harness（你的 DS Bot 就在里面）。已经装好的，直接做第 2 步。</p></div></div>
 <div class="step"><img src="/join/assets/step2.svg" alt="第 2 步：在插件页面安装母舰插件" width="200" height="130"><div><h2><span class="num">2</span>安装「母舰」插件</h2><p>在 App 的「插件」页面里安装「母舰」插件。</p>${opts.download ? '<p>手边没有插件的话，先下载：</p><a class="btn" href="/join/plugin.tgz">下载插件</a>' : ''}</div></div>
-<div class="step"><img src="/join/assets/step3.svg" alt="第 3 步：打开接入母舰，粘贴链接，重启 App" width="200" height="130"><div><h2><span class="num">3</span>粘贴链接，重启 App</h2><p>打开插件里的「接入母舰」页面，粘贴下面这个链接，然后重启 App，就接入了。</p>${link}</div></div>
+<div class="step"><img src="/join/assets/step3.svg" alt="第 3 步：打开接入母舰，粘贴链接，重启 App" width="200" height="130"><div><h2><span class="num">3</span>粘贴链接，重启 App</h2><p>打开插件里的「接入母舰」页面，粘贴下面这个链接，然后重启 App，就接入了。</p>${link}<p><a class="btn" href="dsh://open">打开 DeepSeek Harness</a></p><p class="tip">打开后，点左侧的「接入母舰」。</p></div></div>
 <p class="tip">链接有有效期；如果提示失效或用不了，请向管理员要一个新的。</p>
 <script src="/join/assets/join.js"></script>
 </body>
