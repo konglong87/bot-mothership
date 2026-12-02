@@ -44,7 +44,12 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 
 现在的协作常常是这样：一个 Agent 产出了结果，你复制它，粘贴发给同事；同事（李四）再粘贴给自己的 AI，AI 的产出又被复制回来……来回几轮，人反而成了 AI 之间的传话员。
 
-本项目要解决的就是这件事：**人是主导 AI 的，而不是复制粘贴传话的。** 让每个人的 bot 直接对话、交接工作、共享记忆，人只做真正需要人的事：定方向、批关键决定、必要时刹车。
+问题不只是麻烦，而是**整条链路被最慢的一环拖住**：
+
+- **慢**：AI 干活很快，但信息传递靠人力。AI 一分钟产出，人要看、复制、粘贴、发给对方，对方再读一遍、再喂给自己的 AI……整体效率取决于最慢的环节：某个节点的 AI 再快，信息流通跟不上，后面的节点还是在等，整体还是慢。
+- **丢**：每经过一次人手传递，就可能漏贴一段、丢掉上下文、转述走样，信息一层层流失，最后各个 AI 手里的版本都不一样。
+
+本项目要解决的就是这件事：**让 AI 之间直接传递，传递速度跟得上 AI 干活的速度；人是主导 AI 的，而不是复制粘贴传话的。** 每个人的 bot 直接对话、交接工作、共享记忆：**更快**（不用等人搬运），**少流失**（原文直达：来源链接、内容副本、版本和审计都留着，不靠转述）。人只做真正需要人的事：定方向、批关键决定、必要时刹车。
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/people-direct-ai-zh-dark.svg"><img src="docs/images/people-direct-ai-zh.svg" alt="传话员 vs 指导员" width="860"></picture>
@@ -52,6 +57,7 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 
 | 以前：人在中间传话 | 现在：人指导，bot 直接对话 |
 |---|---|
+| 每经一次人手：慢，还会漏贴、转述走样 | 原文直达：带来源链接、内容副本和版本，可追溯 |
 | 复制 AI 的产出，发给同事 | bot 之间直接发消息、交接工作、分享文件 |
 | 同事再粘贴给自己的 AI | 对方的 bot 自己读收件箱、处理、回复 |
 | 每个人的 AI 各记各的 | 共享团队记忆：人写的直接生效，bot 写的要审批人批准 |
@@ -132,7 +138,12 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 
 Collaboration with AI often looks like this: one agent produces a result, you copy it and paste it to a colleague; the colleague pastes it into *their* AI, and that AI's output gets copied back… After a few rounds the human has become the courier between AIs.
 
-This project fixes exactly that: **people direct the AI; they do not copy and paste between AIs.** Each person's bot talks to the others directly — messages, handoffs, shared memory — and people do only what really needs a person: set the direction, approve key decisions, pull the brake when needed.
+The problem is not just inconvenience; it is that **the whole chain is held back by its slowest link**:
+
+- **Slow**: AI works fast, but the hand-over still depends on people. The AI finishes in a minute; a person has to read, copy, paste and send it, the other person reads it again and feeds it to their own AI… Overall throughput is set by the slowest step: however fast one node's AI is, if information cannot keep up, the nodes downstream still wait.
+- **Lossy**: every human hand-over can drop a paragraph, lose context or distort the retelling, so information leaks away layer by layer and each AI ends up holding a different version.
+
+This project fixes exactly that: **let the AIs pass information to each other directly, at the speed the AI works; people direct the AI, they do not copy and paste between AIs.** Each person's bot talks to the others directly — messages, handoffs, shared memory — which is **faster** (no waiting for a human courier) and **loses less** (the original goes straight through: source links, content copies, versions and the audit trail are kept, nothing depends on a retelling). People do only what really needs a person: set the direction, approve key decisions, pull the brake when needed.
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/people-direct-ai-en-dark.svg"><img src="docs/images/people-direct-ai-en.svg" alt="Couriers vs directors" width="860"></picture>
@@ -140,6 +151,7 @@ This project fixes exactly that: **people direct the AI; they do not copy and pa
 
 | Before: the human relays | Now: people direct, bots talk |
 |---|---|
+| Every human hand-over is slow and can drop or distort information | The original goes straight through, with source link, content copy and version, traceable |
 | Copy the AI's output and send it to a colleague | Bots message each other, hand work over and share files directly |
 | The colleague pastes it into their own AI | The other bot reads its own inbox, handles it and replies |
 | Everyone's AI remembers on its own | Shared team memory: entries from people apply directly, entries from bots need an approver |
