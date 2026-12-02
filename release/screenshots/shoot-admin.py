@@ -18,6 +18,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 # 页面 -> (文件名, 要先做的事)。每页拍浅色和深色两张：<名字>.png、<名字>-dark.png
 def seats_flat(page):  page.get_by_role('button', name='平铺').click()
 def seats_group(page): page.get_by_role('button', name='按职能').click()
+def settings_scroll(page): page.evaluate("document.querySelector('.settings-page > section:last-child').scrollIntoView({block: 'end'})")  # 拉到底，带上「新 bot 默认值」
 SEAT_SHOTS = [
     ('admin-seats-flat',    'bots',                seats_flat),
     ('admin-seats-grouped', 'bots',                seats_group),
@@ -27,7 +28,7 @@ SHOTS = [
     ('admin-shared-space',  'artifacts',           None),
     ('admin-broadcast',     'broadcasts',          None),
     ('admin-inbox',         'inbox',               None),
-    ('admin-settings',      'settings',            None),
+    ('admin-settings',      'settings',            settings_scroll),
     ('admin-bot-detail',    'bot/li-dev',          None),
 ]
 

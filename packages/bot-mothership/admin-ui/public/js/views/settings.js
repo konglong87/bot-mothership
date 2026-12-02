@@ -109,7 +109,71 @@ export default {
       )
     }
 
-    reload = asyncPanel(host, async () => section('限流与熔断', {}, form(await ctx.api.get('settings/limits'))))
+    /** 新 bot 默认值：现在只有「名录可见范围」。只影响之后新注册的 bot。 */
+    function newBotForm(data) {
+      const s = data.settings[0]
+      const label = v => s.options.find(o => o.value === v)?.label ?? v
+      const select = h('select', { id: 'new-bot-directory', name: 'directory', 'aria-describedby': 'new-bot-hint' }, s.options.map(o => h('option', { value: o.value }, o.label)))
+      select.value = s.value
+      const reason = h('input', { id: 'new-bot-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：先收紧，等熟悉了再放开' })
+      const error = h('p', { class: 'form-error', role: 'alert' })
+      const saveButton = button('保存', { tone: 'primary', small: false, disabled: true })
+      const restore = button('恢复默认', { small: false, disabled: !s.overridden, title: s.overridden ? `恢复成「${label(s.default)}」` : '现在就是默认值' })
+      select.addEventListener('change', () => {
+        saveButton.disabled = select.value === s.value
+      })
+      saveButton.addEventListener('click', async () => {
+        error.textContent = ''
+        saveButton.disabled = true
+        try {
+          const r = await ctx.api.patch('settings/new-bot', { values: { directory: select.value }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+          ctx.toast(r.changed.length ? `已保存：之后新注册的 bot 默认「${label(select.value)}」` : '没有变化')
+          reload({ silent: true })
+        } catch (e) {
+          error.textContent = e.message
+          saveButton.disabled = select.value === s.value
+        }
+      })
+      restore.addEventListener('click', async () => {
+        const done = await runAction(ctx, {
+          title: '恢复默认：新 bot 默认名录可见范围',
+          intro: `恢复成默认的「${label(s.default)}」，马上生效，写进审计（admin.settings.updated）。已有的 bot 不变。`,
+          fields: [reasonField()],
+          confirmLabel: '恢复默认',
+          path: 'settings/new-bot/reset',
+          buildBody: v => (v.reason ? { reason: v.reason } : {}),
+          success: r => (r.changed.length ? '已恢复默认' : '本来就是默认值')
+        })
+        if (done) reload({ silent: true })
+      })
+      return h(
+        'div',
+        { class: 'newbot-form' },
+        h('p', { class: 'muted intro' }, '新 bot 刚注册时的初始设置。改动存在数据库里，保存后马上生效，写进审计（admin.settings.updated）。'),
+        h(
+          'div',
+          { class: 'setting-group' },
+          h('h3', null, '名录可见范围'),
+          h('p', { class: 'setting-summary', id: 'new-bot-hint' }, data.note, ' 团队可见：团队里的 bot 都能在名录里看到；只给同角色：只有同角色的 bot（和它的主人）看得到；隐藏：只有它的主人和管理员看得到。'),
+          h(
+            'div',
+            { class: `setting-row${s.overridden ? ' overridden' : ''}`, 'data-key': 'directory' },
+            h('label', { for: 'new-bot-directory', class: 'setting-label' }, s.label),
+            h('div', { class: 'setting-control' }, select),
+            h('div', { class: 'setting-meta' }, h('span', { class: 'muted' }, `默认「${label(s.default)}」`), s.overridden ? badge('已修改', 'warn', '和默认值不一样') : null)
+          )
+        ),
+        h('div', { class: 'field' }, h('label', { for: 'new-bot-reason' }, '修改理由（可不填）'), reason),
+        error,
+        h('div', { class: 'actions' }, restore, saveButton),
+        h('p', { class: 'muted small-text' }, data.updatedAt ? `最近一次修改：${data.updatedBy} · ${fmtTime(data.updatedAt)}` : '还没有人改过，现在用的是默认值。')
+      )
+    }
+
+    reload = asyncPanel(host, async () => {
+      const [limits, newBot] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot')])
+      return h('div', { class: 'settings-page' }, section('限流与熔断', {}, form(limits)), section('新 bot 默认值', {}, newBotForm(newBot)))
+    })
     return { refresh: opts => reload(opts) }
   }
 }

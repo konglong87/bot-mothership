@@ -13,6 +13,7 @@ import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
 import type { LimitSettings } from './limit-settings.ts'
+import type { NewBotDefaults } from './new-bot-defaults.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
@@ -39,6 +40,7 @@ export interface AdminDeps {
   collab: Collab
   audit: MothershipAudit
   limitSettings: LimitSettings
+  newBotDefaults: NewBotDefaults
   memoryApprovers: string[]
   now: () => Date
   /** 管理页面所在目录（admin-ui/public）；不存在就不提供 /admin/ 页面。 */
@@ -404,6 +406,15 @@ export function createAdminHandler(d: AdminDeps) {
       for (const k of ['owner', 'role', 'trust', 'status'] as const) if (q.get(k)) f[k] = q.get(k)!
       return { bots: await botViews(f) }
     }
+    if (is('POST', 'bots', '*', 'role')) {
+      const id = seg[1]!
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const r = await d.profiles.setRoleByAdmin(id, b.role, admin, reason, ctx)
+      audit(admin, 'bot.role_changed', { botId: id, from: r.from, to: r.bot.role, ...(reason ? { reason } : {}) })
+      return { ok: true, bot: (await botViews()).find(v => v.id === id) }
+    }
     if (is('GET', 'bots', '*')) {
       const id = seg[1]!
       const b = await d.registry.get(id)
@@ -445,6 +456,21 @@ export function createAdminHandler(d: AdminDeps) {
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
       return { ok: true, ...(await d.limitSettings.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)) }
+    }
+
+    // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------
+    if (is('GET', 'settings', 'new-bot')) return d.newBotDefaults.view()
+    if (is('PATCH', 'settings', 'new-bot')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.newBotDefaults.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'new-bot', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.newBotDefaults.reset(admin, reason || undefined, ctx)) }
     }
 
     if (is('GET', 'artifacts')) {

@@ -25,6 +25,7 @@ import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
 import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
+import { NewBotDefaults } from './new-bot-defaults.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
 import { Social } from './social.ts'
@@ -67,6 +68,8 @@ export interface MothershipOptions {
   teamMemory?: Partial<TeamMemoryLimits>
   /** 品牌（配置文件 mothership.branding）：bot 用 GET /v1/branding 读，管理后台按它显示名字、logo、主色调。不填 = 空对象 = 现在的样子。 */
   branding?: Branding
+  /** 新 bot 默认的名录可见范围（配置文件 mothership.newBotDirectory；管理员在后台改的优先）。 */
+  newBotDirectory?: 'team' | 'role' | 'hidden'
   /** 管理页面目录（默认包内的 admin-ui/public）；目录不存在就没有 /admin/ 页面，但 /admin/v1 接口照常。 */
   adminWebDir?: string
   /** 允许嵌入管理页面的网页来源（见 admin-api 的 frameAncestors）。 */
@@ -167,6 +170,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const now = opts.now ?? (() => new Date())
   const store = opts.store ?? new SqliteStore(opts.dbPath ?? ':memory:')
   const registry = new Registry(store, now)
+  if (opts.newBotDirectory) registry.baseNewBotDirectory = opts.newBotDirectory
   const collab = createCollab(opts.collab, now)
   collab.access = {
     ownerOf: async botId => (await registry.get(botId))?.owner,
@@ -187,9 +191,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
   const limitSettings = new LimitSettings(store, mailbox, audit, now)
+  const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -247,7 +252,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory, social }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()

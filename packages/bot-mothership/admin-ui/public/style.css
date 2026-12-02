@@ -1550,7 +1550,13 @@ h1.brand-title {
 }
 
 /* ---------- 设置页 ---------- */
-.settings-form {
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-form,
+.newbot-form {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -1586,6 +1592,9 @@ h1.brand-title {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+.newbot-form .setting-row {
+  grid-template-columns: minmax(160px, 1.4fr) minmax(150px, 1fr) minmax(150px, 1.2fr);
 }
 .setting-input {
   width: 6.5em;

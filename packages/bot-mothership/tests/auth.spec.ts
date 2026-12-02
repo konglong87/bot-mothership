@@ -149,7 +149,7 @@ describe('冒充和越权', () => {
     const rig = await startRig()
     const b = await bots(rig, [['ext-cc', 'dev', 'external', 'partner']])
     const names = (await b['ext-cc']!.client.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual(['answer', 'artifact_get', 'artifact_list', 'artifact_put', 'block_bot', 'bot_directory', 'contact_respond', 'inbox_ack', 'inbox_nack', 'inbox_pull', 'my_settings_get', 'my_settings_set', 'report_bot', 'unblock_bot'])
+    expect(names).toEqual(['answer', 'artifact_get', 'artifact_list', 'artifact_put', 'block_bot', 'bot_directory', 'contact_respond', 'inbox_ack', 'inbox_nack', 'inbox_pull', 'my_role_request', 'my_settings_get', 'my_settings_set', 'report_bot', 'unblock_bot'])
     const r = await b['ext-cc']!.call('handoff_create', { workItem: 'REQ-M001', trigger: 'instant', to: { kind: 'bot', id: 'x' }, artifactRefs: ['REQ-M001/plan@v1'] })
     expect(r.isError).toBe(true)
     expect((await rig.m.audit.read()).find(e => e.kind === 'tool.denied')).toMatchObject({ tool: 'handoff_create', trust: 'external', actor: { id: 'ext-cc' } })

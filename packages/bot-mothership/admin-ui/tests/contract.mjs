@@ -8,7 +8,7 @@
  * 要求被测的母体里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -249,6 +249,63 @@ export function describeAdminContract(vt, name, factory) {
           const none = await ok('POST', 'settings/limits/reset', {})
           expect(none.changed).toEqual([])
         }
+      })
+    })
+
+    describe('设置：新 bot 默认值', () => {
+      it('GET：一项 directory（选项、当前值、默认值、是否改过）；PATCH 改了马上读得到并写审计，null / reset 恢复默认；不合法拒绝', async () => {
+        const read = async () => (await ok('GET', 'settings/new-bot')).settings[0]
+        const was = await read()
+        expect(was.key).toBe('directory')
+        expect(was.options.map(o => o.value)).toEqual(['team', 'role', 'hidden'])
+        for (const o of was.options) expect(typeof o.label).toBe('string')
+        expect(was.options.map(o => o.value)).toContain(was.value)
+        expect(was.options.map(o => o.value)).toContain(was.default)
+        expect(typeof was.overridden).toBe('boolean')
+        expect(typeof (await ok('GET', 'settings/new-bot')).note).toBe('string')
+        for (const values of [{ directory: 'everyone' }, { directory: 5 }, { nope: 'role' }, {}, null]) expectError(await call('PATCH', 'settings/new-bot', { body: { values } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/new-bot', { body: { values: { directory: 'role' }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/new-bot', { token: null, body: { values: { directory: 'role' } } }), 401, 'unauthorized')
+        expectError(await call('POST', 'settings/new-bot/reset', { token: null, body: {} }), 401, 'unauthorized')
+        expect((await read()).value).toBe(was.value)
+        // 改一下，读回来，写审计，再改回去（改的只是「以后新注册的 bot」的默认值，不动已有的 bot）
+        const target = was.options.map(o => o.value).find(v => v !== was.value)
+        const reason = `契约检查 ${Date.now()}`
+        const r = await ok('PATCH', 'settings/new-bot', { values: { directory: target }, reason })
+        expect(r.ok).toBe(true)
+        expect(r.changed).toEqual(['directory'])
+        expect(r.settings[0].value).toBe(target)
+        expect((await read()).value).toBe(target)
+        const { entries } = await ok('GET', 'audit?kind=admin.settings.updated&limit=20')
+        expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'new-bot', before: { directory: was.value }, after: { directory: target } })
+        const back = await ok('PATCH', 'settings/new-bot', { values: { directory: was.overridden ? was.value : null } })
+        expect(back.settings[0]).toMatchObject({ value: was.value, overridden: was.overridden })
+      })
+    })
+
+    describe('管理员直接改 bot 的角色', () => {
+      it('POST bots/:id/role：不存在 404、缺 role / 不在清单里 / 和现在一样 400、没有令牌 401；改一下再改回去（写审计 admin.bot.role_changed）', async () => {
+        const { bots } = await ok('GET', 'bots')
+        const { roles } = await ok('GET', 'roles')
+        const bot = bots.find(b => b.status === 'active' && !roles.find(r => r.key === b.role && r.step === 'review'))
+        expectError(await call('POST', 'bots/no-such-bot/role', { body: { role: roles[0].key } }), 404, 'not_found')
+        if (!bot) return
+        const path = `bots/${encodeURIComponent(bot.id)}/role`
+        expectError(await call('POST', path, { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', path, { body: { role: 'no-such-role-key' } }), 400, 'bad_request')
+        expectError(await call('POST', path, { body: { role: bot.role } }), 400, 'bad_request')
+        expectError(await call('POST', path, { body: { role: roles[0].key, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('POST', path, { token: null, body: { role: roles[0].key } }), 401, 'unauthorized')
+        const target = roles.find(r => r.key !== bot.role && r.step !== 'review')
+        if (!target) return
+        const reason = `契约检查 ${Date.now()}`
+        const changed = await ok('POST', path, { role: target.key, reason })
+        expect(changed).toMatchObject({ ok: true, bot: { id: bot.id, role: target.key } })
+        expect(typeof changed.bot.roleLabel).toBe('string')
+        const { entries } = await ok('GET', 'audit?kind=admin.bot.role_changed&limit=20')
+        expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, botId: bot.id, from: bot.role, to: target.key })
+        const back = await ok('POST', path, { role: bot.role })
+        expect(back.bot.role).toBe(bot.role)
       })
     })
 

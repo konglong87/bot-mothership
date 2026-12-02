@@ -421,6 +421,8 @@ export async function startFakeAdmin(options = {}) {
         id: botId, displayName: device.displayName, description: device.description ?? '', avatar: device.avatar ?? null, owner, role, trust, status: 'active',
         lastSeenAt: null, createdAt: iso(), expiresAt: null, lease: null, client: { name: device.clientName, version: device.clientVersion }, health: null
       })
+      // 新 bot 的名录可见范围按「新 bot 默认值」设（只影响这一个新 bot）；默认的团队可见不用存
+      if (newBotDirectory.value !== 'team') state.settings[botId] = { ...DEFAULTS, directory: newBotDirectory.value }
     }
     device.status = 'approved'
     device.decidedBy = adminName
@@ -610,6 +612,59 @@ export async function startFakeAdmin(options = {}) {
     const next = { ...limitOverrides }
     for (const k of keys) delete next[k]
     return commitLimits(next, keys, reason)
+  })
+
+  // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------
+  const DIRECTORY_CHOICES = [['team', '团队可见'], ['role', '只给同角色'], ['hidden', '隐藏']]
+  const newBotDirectory = { value: 'team', updatedAt: null, updatedBy: null }
+  const newBotView = () => ({
+    settings: [{ key: 'directory', label: '新 bot 默认名录可见范围', options: DIRECTORY_CHOICES.map(([value, label]) => ({ value, label })), value: newBotDirectory.value, default: 'team', overridden: newBotDirectory.value !== 'team' }],
+    note: '只影响之后新注册的 bot；已有的 bot 不变（它们的主人和管理员还是能单独改）。',
+    updatedAt: newBotDirectory.updatedAt,
+    updatedBy: newBotDirectory.updatedBy
+  })
+  function setNewBot(next, reason) {
+    const before = newBotDirectory.value
+    const changed = before === next ? [] : ['directory']
+    if (changed.length) {
+      newBotDirectory.value = next
+      Object.assign(newBotDirectory, next === 'team' ? { updatedAt: null, updatedBy: null } : { updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'new-bot', before: { directory: before }, after: { directory: next }, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...newBotView(), changed }
+  }
+  route('GET', '/settings/new-bot', () => newBotView())
+  route('PATCH', '/settings/new-bot', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "directory": "role" }（null = 恢复默认）')
+    const entries = Object.entries(v)
+    if (entries.length === 0) throw bad('没有要改的项')
+    let next
+    for (const [key, raw] of entries) {
+      if (key !== 'directory') throw bad(`不认识的设置项：${key}`)
+      if (raw !== null && !DIRECTORY_CHOICES.some(([value]) => value === raw)) throw bad('directory 应为 team | role | hidden（或 null 恢复默认）')
+      next = raw
+    }
+    return setNewBot(next ?? 'team', reason)
+  })
+  route('POST', '/settings/new-bot/reset', ({ body }) => setNewBot('team', limitReason(body)))
+
+  // 管理员直接改 bot 的角色
+  route('POST', '/bots/:id/role', ({ params, body }) => {
+    const bot = botOrThrow(params.id)
+    const reason = limitReason(body)
+    if (bot.status === 'revoked') throw conflict(`${bot.id} 的令牌已经吊销，不能改角色`)
+    const role = body?.role
+    if (typeof role !== 'string' || !role) throw bad('要给 role（角色清单里的 key）')
+    if (!roleKnown(role)) throw bad(`角色必须是清单里的：${state.roles.map(r => r.key).join(' / ')}`)
+    if (role === bot.role) throw bad(`${bot.id} 现在就是 ${role}，没有变化`)
+    if (isCritical(role) && bot.trust !== 'hosted') throw bad(`${role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${bot.trust}`)
+    const from = bot.role
+    bot.role = role
+    writeAudit('admin.bot.role_changed', { botId: bot.id, from, to: role, ...(reason ? { reason } : {}) })
+    state.inbox.push({ id: `P-r${state.inbox.length + 1}`, person: bot.owner, from: 'system', kind: 'notify', workItem: null, body: `你名下的 bot ${bot.id} 的角色已由管理员 ${adminName} 从「${roleLabelOf(from)}」改为「${roleLabelOf(role)}」${reason ? `：${reason}` : ''}。`, createdAt: iso(), read: false, readAt: null })
+    return { ok: true, bot: view(bot) }
   })
 
   route('GET', '/artifacts', ({ query }) => {

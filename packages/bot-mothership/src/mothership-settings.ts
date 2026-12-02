@@ -23,6 +23,8 @@ const SettingsSchema = z.object({
   adminInbox: z.string().regex(SAFE_ID).default('admin'),
   /** 品牌：名字、「bot」的叫法、logo、主色调（见 branding.ts）；不填就是现在的样子。 */
   branding: BrandingSchema.default({}),
+  /** 新 bot 默认的名录可见范围（team 团队可见 / role 只给同角色 / hidden 隐藏）；默认 team。管理员在后台「设置」页改的存在数据库里，优先于它。 */
+  newBotDirectory: z.enum(['team', 'role', 'hidden']).default('team'),
   /**
    * 限流与熔断的默认值（后台「设置」页里管理员改的存在数据库里，覆盖这里；点「恢复默认」就回到这里的值）。
    * 都不填 = 内置默认：熔断窗口 10 分钟 / 20 条，每分钟 20 条、每天 500 条，重复正文 3 条 / 10 分钟，群发 5 个对象 / 60 秒。
@@ -38,6 +40,7 @@ export interface MothershipSettings {
   adminFrameAncestors: string[]
   adminInbox: string
   branding: Branding
+  newBotDirectory: 'team' | 'role' | 'hidden'
   limits: Partial<Pick<Limits, 'maxPairMessages' | 'pairWindowMs' | 'maxPerMinute' | 'maxPerDay' | 'repeatCount' | 'repeatWindowMs' | 'fanoutCount' | 'fanoutWindowMs'>>
   teamMemory: Partial<TeamMemoryLimits>
 }
@@ -55,5 +58,5 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   }
   const parsed = SettingsSchema.safeParse(file.mothership ?? {})
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }

@@ -138,6 +138,27 @@ export class Profiles {
     return { request: done.request, bot: accept ? { ...done.bot, role: done.request.role } : done.bot }
   }
 
+  /**
+   * 管理员直接改 bot 的角色（不用 bot 申请）：角色要在清单里、不能和现在一样、关键链路角色只能 hosted 担任、已吊销的不能改；
+   * 写审计 admin.bot.role_changed（由调用方写，带管理员名字），并通知这个 bot 的主人。
+   */
+  async setRoleByAdmin(botId: string, role: unknown, admin: string, reason: string, ctx: Ctx): Promise<{ bot: BotRow; from: string }> {
+    if (typeof role !== 'string' || !ROLE_KEY.test(role)) throw new CollabError('BAD_INPUT', '要给 role（角色清单里的 key）')
+    const done = await this.store.transaction(async tx => {
+      const bot = await tx.bots.get(botId)
+      if (!bot) throw new CollabError('UNKNOWN_BOT', `没有这个 bot：${botId}`)
+      if (bot.status !== 'active') throw new CollabError('BOT_REVOKED', `${botId} 的令牌已经吊销，不能改角色`)
+      await this.registry.roles.mustGet(role, tx)
+      if (role === bot.role) throw new CollabError('BAD_INPUT', `${botId} 现在就是 ${role}，没有变化`)
+      if ((await this.registry.roles.isCritical(role, tx)) && bot.trust !== 'hosted') throw new CollabError('TRUST_ROLE_MISMATCH', `${role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${bot.trust}`)
+      await tx.bots.setRole(bot.id, role)
+      return bot
+    })
+    const labels = new Map((await this.registry.roles.list()).map(r => [r.key, r.label]))
+    await this.mailbox.systemNotify({ kind: 'person', id: done.owner }, `你名下的 bot ${done.id} 的角色已由管理员 ${admin} 从「${labels.get(done.role) ?? done.role}」改为「${labels.get(role) ?? role}」${reason ? `：${reason}` : ''}。`, undefined, ctx)
+    return { bot: { ...done, role }, from: done.role }
+  }
+
   approve(id: string, admin: string, ctx: Ctx, note = ''): ReturnType<Profiles['decide']> {
     return this.decide(id, admin, ctx, true, note)
   }

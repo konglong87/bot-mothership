@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { CollabError, SAFE_ID } from './collab/types.ts'
-import { TRUST_LEVELS } from './model.ts'
-import type { BotRole, BotRow, RouteStep, Trust } from './model.ts'
+import { DIRECTORY_MODES, TRUST_LEVELS } from './model.ts'
+import type { BotRole, BotRow, BotSettings, RouteStep, Trust } from './model.ts'
 import { Roles } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
@@ -35,6 +35,8 @@ export class Registry {
   private readonly now: () => Date
   /** 角色清单（管理员维护）。 */
   readonly roles: Roles
+  /** 新 bot 默认的名录可见范围（配置文件给的；没给 = 团队可见）。管理员在后台「设置」页改的存在数据库里，优先于它。 */
+  baseNewBotDirectory: BotSettings['directory'] = 'team'
 
   constructor(store: MothershipStore, now: () => Date = () => new Date()) {
     this.store = store
@@ -78,7 +80,17 @@ export class Registry {
       if (error instanceof StoreConflictError) throw new CollabError('ALREADY_REGISTERED', `${input.id} 已经注册过（吊销后也不能复用 id；要换令牌请先吊销再用新 id）`)
       throw error
     }
+    // 新 bot 的名录可见范围按「新 bot 默认值」设（后台「设置」页）；默认的团队可见不用存。只影响这一个新 bot，已有的 bot 不变。
+    const directory = await this.newBotDirectory(tx)
+    if (directory !== 'team') await (tx ?? this.store).settings.put(bot.id, { directory }, created.toISOString())
     return { bot, token }
+  }
+
+  /** 现在新 bot 的默认名录可见范围：后台改过的（数据库）→ 配置里的 → 团队可见。每次现读数据库，命令行（另一个进程）注册也认。 */
+  async newBotDirectory(tx?: Tx): Promise<BotSettings['directory']> {
+    const row = await (tx ?? this.store).systemSettings.get('newBotDefaults')
+    const v = (row?.value as { directory?: unknown } | undefined)?.directory
+    return typeof v === 'string' && (DIRECTORY_MODES as readonly string[]).includes(v) ? (v as BotSettings['directory']) : this.baseNewBotDirectory
   }
 
   /**

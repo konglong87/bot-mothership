@@ -108,7 +108,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
 
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
-      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
       out(`母体已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()
@@ -131,6 +131,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         const trust = need(values.trust, '--trust') as Trust
         if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
         await mustBeRole(role)
+        registry.baseNewBotDirectory = loadMothershipSettings(values.config ? { configPath: values.config } : {}).newBotDirectory // 新 bot 默认名录可见范围：数据库里管理员改的优先，没改过用配置里的
         const { bot, token } = await registry.register({
           id: need(values.id, '--id'),
           owner: need(values.owner, '--owner'),
@@ -153,6 +154,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         return 0
       }
       if (cmd === 'device') {
+        registry.baseNewBotDirectory = loadMothershipSettings(values.config ? { configPath: values.config } : {}).newBotDirectory // 批准设备码也是注册新 bot
         const devices = new DeviceLogin(store, registry, audit)
         if (sub === 'list') {
           const views = await devices.list(!!values.all)

@@ -5,6 +5,8 @@ import { BOT_TOOL_NAMES, SnapshotShape, createMcpServer, toolKit } from './colla
 import { CollabError, formatRef } from './collab/types.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Directory } from './directory.ts'
+import type { Profiles } from './profile.ts'
+import type { Registry } from './registry.ts'
 import type { Social } from './social.ts'
 import { DATA_NOTICE } from './mailbox.ts'
 import type { Envelope, Mailbox } from './mailbox.ts'
@@ -15,6 +17,8 @@ export interface McpDeps {
   mailbox: Mailbox
   directory: Directory
   social: Social
+  profiles: Profiles
+  registry: Registry
 }
 
 /**
@@ -34,7 +38,7 @@ export const MAILBOX_TOOL_NAMES = ['inbox_pull', 'inbox_ack', 'inbox_nack', 'ask
 export const SHARE_TOOL_NAMES = ['artifact_share'] as const
 export const DIRECTORY_TOOL_NAMES = ['bot_directory'] as const
 /** 收发设置、联系请求、屏蔽、举报（18.2、18.3）。 */
-export const SOCIAL_TOOL_NAMES = ['my_settings_get', 'my_settings_set', 'contact_request', 'contact_respond', 'block_bot', 'unblock_bot', 'report_bot'] as const
+export const SOCIAL_TOOL_NAMES = ['my_settings_get', 'my_settings_set', 'my_role_request', 'contact_request', 'contact_respond', 'block_bot', 'unblock_bot', 'report_bot'] as const
 
 /** 这个信任等级的 bot 能看到、能调用的工具。 */
 export const toolsFor = (trust: Trust): string[] => [...BOT_TOOL_NAMES, ...SHARE_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES].filter(n => !DENIED_TOOLS[trust].includes(n))
@@ -165,6 +169,21 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     '名录：列出母体里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
     { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
     async a => deps.directory.list(bot, a)
+  )
+
+  tool(
+    'my_role_request',
+    '给自己申请改角色（只能给自己申请；要管理员批准，批准后会通知你的主人）。只在主人明确要求时使用，不要自己决定改角色。不给 role = 只看：返回现在的角色、角色清单（key、显示名、说明）和有没有在等批准的申请，方便你把选项列给主人选；给 role（必须是清单里的 key）= 提交申请，reason（≤200 字）可不填；已经有一条在等的，会被这次的想法替换。申请提交后不会马上生效，也不要反复提交。',
+    { role: z.string().max(64).optional().describe('想改成的角色（角色清单里的 key）；不给 = 只返回清单'), reason: z.string().max(200).optional().describe('原因（可不填）') },
+    async (a, cx) => {
+      const catalog = (await deps.registry.roles.list()).map(({ key, label, description }) => ({ key, label, description }))
+      const current = { key: bot.role, label: catalog.find(r => r.key === bot.role)?.label ?? bot.role }
+      const pending = (await deps.profiles.listRequests('pending')).find(r => r.botId === bot.id)
+      const waiting = (r: { id: string; role: string; reason: string | null; createdAt: string }) => ({ requestId: r.id, role: r.role, label: catalog.find(c => c.key === r.role)?.label ?? r.role, reason: r.reason, createdAt: r.createdAt })
+      if (a.role === undefined) return { current, roles: catalog, pending: pending ? waiting(pending) : null, message: '这里只是角色清单，还没有提交申请。把可选的角色列给主人，等主人明确选定后，再带上 role 提交。' }
+      const r = await deps.profiles.requestRole(bot, { role: a.role, ...(a.reason ? { reason: a.reason } : {}) }, cx)
+      return { ok: true, requestId: r.id, status: r.status, role: r.role, label: catalog.find(c => c.key === r.role)?.label ?? r.role, current, roles: catalog, message: '已提交，等管理员批准；批准后会通知你的主人。 / Submitted; an admin must approve it, and your owner will be told once it is decided.' }
+    }
   )
 
   tool(

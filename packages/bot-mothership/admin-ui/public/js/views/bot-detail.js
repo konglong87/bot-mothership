@@ -1,10 +1,28 @@
 import { reasonField, runAction } from '../actions.js'
 import { h, fmtTime, timeAbs, timeEl } from '../dom.js'
-import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, presenceLabel, roleLabel, scopeLabel, trustLabel } from '../labels.js'
+import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, presenceLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui.js'
 import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
 import { avatarEl, viewMessageBody } from './shared.js'
+
+/** 管理员直接改 bot 的角色：从角色清单里选，理由可不填；写审计 admin.bot.role_changed，通知这个 bot 的主人。 */
+export function openRoleDialog(ctx, bot) {
+  const label = bot.displayName || bot.id
+  const current = bot.roleLabel || roleLabel(bot.role)
+  return runAction(ctx, {
+    title: `改角色 ${label}（${bot.id}）`,
+    intro: `现在是「${current}」。改完马上生效，会通知它的主人，并写进审计（admin.bot.role_changed）。审核这类关键链路角色只能由托管（hosted）bot 担任。`,
+    fields: [
+      { name: 'role', label: '新角色', type: 'select', options: roleOptions().filter(([key]) => key !== bot.role), required: true },
+      reasonField({ hint: '例如：转去做页面，改成前端' })
+    ],
+    confirmLabel: '改角色',
+    path: `bots/${encodeURIComponent(bot.id)}/role`,
+    buildBody: v => ({ role: v.role, ...(v.reason ? { reason: v.reason } : {}) }),
+    success: r => `已把 ${bot.id} 的角色改为「${r.bot.roleLabel || roleLabel(r.bot.role)}」，已通知它的主人`
+  })
+}
 
 const GROUPS = [
   ['', '全部'],
@@ -97,7 +115,7 @@ export default {
           h(
             'dl',
             { class: 'facts' },
-            h('dt', null, '主人 / 角色'), h('dd', null, `${b.owner} · ${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`),
+            h('dt', null, '主人 / 角色'), h('dd', null, `${b.owner} · ${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`, b.status === 'revoked' ? null : [' ', button('改角色…', { title: '管理员直接改它的角色（从角色清单选）', onclick: async () => (await openRoleDialog(ctx, b)) && reloadAll({ silent: true }) })]),
             h('dt', null, '令牌'), h('dd', null, `创建 ${fmtTime(d.token.createdAt)} · `, d.token.expiresAt ? ['到期 ', tokenCell(ctx, d.token.expiresAt)] : '长期有效', ` · ${d.token.status === 'active' ? '有效' : d.token.status === 'disabled' ? '已停用' : '已吊销'}`),
             h('dt', null, '租约'), h('dd', null, b.lease ? `${Date.parse(b.lease.expiresAt) < ctx.now() ? '已过期' : '有效（自动续期）'} · 实例 ${b.lease.instance}` : '无'),
             h('dt', null, '客户端'), h('dd', null, b.client ? `${b.client.name} ${b.client.version}` : '—'),
