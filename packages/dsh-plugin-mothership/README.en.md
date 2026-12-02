@@ -6,7 +6,7 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (0.2.3). Install through the plugin market index or GitHub; installing by name from npm is coming.
+> Status: pilot version (0.2.4). Install through the plugin market index or GitHub; installing by name from npm is coming.
 
 ## Version requirements
 
@@ -48,8 +48,8 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.2.3.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.2.3.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.2.4.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.2.4.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
