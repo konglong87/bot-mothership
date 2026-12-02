@@ -20,19 +20,19 @@ export interface CliIo {
 
 export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层命令；母体自己的命令见 bot-mothership --help）
 
-全局参数：--config <文件>  --root <产物目录>  --by <你的名字>
+全局参数：--config <文件>  --root <共享空间目录>  --by <你的名字>
 
 命令（给人用；确认只在这里，不开放给 bot）：
   artifact put --project <项目> --work-item <工作项> --type <类型> (--file <文件|-> | --link <https 链接> [--title <标题>]) [--summary <≤500 字摘要>]
                [--format md|json] [--round n] [--mr-repo <仓库> --mr-id <编号> --mr-sha <SHA>]
                                                                   以 --by 的身份写一个新版本（草稿）。内容二选一：--file 内联（≤ 64 KB）或 --link 链接（大内容用这个；review / merge 必须内联）
-  artifact get <引用|工作项/类型> [--latest | --latest-confirmed]   读产物（默认：给引用读该版本，否则读最新已确认版本）
+  artifact get <引用|工作项/类型> [--latest | --latest-confirmed]   读文件（默认：给引用读该版本，否则读最新已确认版本）
   artifact list [--work-item <工作项>] [--type <类型>] [--status draft|confirmed|superseded]
   artifact confirm <引用> --by <人>                                  确认一个草稿（旧的已确认版本变成 superseded）
   handoff get <交接编号>
   handoff list [--work-item <工作项>] [--state <状态>] [--active]
-  handoff move <交接编号> <状态> --reason <理由> [--ref <产物引用>]... --by <人>   人推进一个交接（取消、关闭、改派等）
-  route <产物引用>                                                   问规则表这个产物之后交给谁（只看，不创建交接）
+  handoff move <交接编号> <状态> --reason <理由> [--ref <文件引用>]... --by <人>   人推进一个交接（取消、关闭、改派等）
+  route <文件引用>                                                   问规则表这个文件之后交给谁（只看，不创建交接）
   audit [--tail n]                                                   看审计日志
 `
 
@@ -189,7 +189,7 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
     }
 
     if (cmd === 'route') {
-      json((await c.handoffs.decide(ctx, need(sub, '<产物引用>'), 'instant')).decision)
+      json((await c.handoffs.decide(ctx, need(sub, '<文件引用>'), 'instant')).decision)
       return 0
     }
 

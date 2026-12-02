@@ -327,10 +327,10 @@ export class Mailbox {
     if (!body) throw reject('BAD_INPUT', '消息正文不能为空')
     const chars = [...body].length
     if (input.kind === 'contact_request' && chars > this.limits.maxContactChars) throw reject('BODY_TOO_LONG', `联系请求最多 ${this.limits.maxContactChars} 字，收到 ${chars} 字 / A contact request is at most ${this.limits.maxContactChars} characters (got ${chars})`, { bodyChars: chars })
-    if (chars > this.limits.maxBodyChars) throw reject('BODY_TOO_LONG', `消息正文最多 ${this.limits.maxBodyChars} 字，收到 ${chars} 字；长内容请写成产物，只在消息里放引用`, { bodyChars: chars })
+    if (chars > this.limits.maxBodyChars) throw reject('BODY_TOO_LONG', `消息正文最多 ${this.limits.maxBodyChars} 字，收到 ${chars} 字；长内容请写成文件，只在消息里放引用`, { bodyChars: chars })
     const refs = [...new Set(input.refs ?? [])]
     if (refs.length > this.limits.maxRefs) throw reject('TOO_MANY_REFS', `引用最多 ${this.limits.maxRefs} 个`)
-    for (const r of refs) parseRef(r) // 附件只能是产物引用
+    for (const r of refs) parseRef(r) // 附件只能是文件引用
     if (input.workItem !== undefined && !SAFE_ID.test(input.workItem)) throw reject('BAD_INPUT', `工作项编号不合法：${input.workItem}`)
     if (input.idempotencyKey !== undefined && !/^[\x21-\x7e]{1,100}$/.test(input.idempotencyKey)) throw reject('BAD_INPUT', '幂等键要是 1～100 个可见 ASCII 字符')
     if (input.kind !== 'answer' && !input.to) throw reject('BAD_INPUT', `${input.kind} 要给 to（bot id | role:<角色> | person:<人>）`)

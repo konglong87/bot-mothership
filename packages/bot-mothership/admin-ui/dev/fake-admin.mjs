@@ -544,10 +544,10 @@ export async function startFakeAdmin(options = {}) {
     return { entries: list.slice(0, limit), kinds: [...new Set(state.audit.map(e => e.kind))].sort() }
   })
 
-  // ---------- 产物、bot 详情、对话（方案 16.5） ----------
+  // ---------- 文件（共享空间）、bot 详情、对话（方案 16.5） ----------
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
   const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
-  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
+  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
   // ---------- 设置：限流与熔断（和母体一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [
     ['breaker.windowMinutes', 'breaker', '熔断窗口', '分钟', 1, 1440, 10],
@@ -647,7 +647,7 @@ export async function startFakeAdmin(options = {}) {
   })
   route('POST', '/artifacts/:workItem/:type/:version/content', ({ params, body }) => {
     const reason = String(body?.reason ?? '').trim()
-    if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
+    if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
     const a = findArtifact(params.workItem, params.type, params.version)
     writeAudit('admin.artifact.viewed', { ref: a.ref, reason, ...(a.snapshot ? { snapshot: true, snapshotBytes: a.snapshot.bytes } : {}) })
     return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null, snapshot: a.snapshot ? { ...a.snapshot, content: a.snapshotContent } : null }
@@ -695,7 +695,7 @@ export async function startFakeAdmin(options = {}) {
       }
     }
     for (const h of state.handoffs) for (const t of h.history) if (t.by.id === id) ev.push({ at: t.at, type: t.from ? 'handoff.transition' : 'handoff.create', summary: t.from ? `交接 ${h.id}：${t.from} → ${t.to}` : `创建交接 ${h.id}`, data: { handoffId: h.id } })
-    for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写产物 ${a.ref}`, data: { ref: a.ref } })
+    for (const a of state.artifacts) if (a.author.id === id) ev.push({ at: a.createdAt, type: 'artifact.put', summary: `写文件 ${a.ref}`, data: { ref: a.ref } })
     for (const p of state.proposals) if (p.via === id) ev.push({ at: p.createdAt, type: 'memory.propose', summary: `提议团队记忆（${p.op}）`, data: { proposalId: p.id } })
     for (const s of state.presence[id] ?? []) {
       ev.push({ at: s.from, type: 'presence.connect', summary: `连上母体（实例 ${s.instance}）`, data: { instance: s.instance } })

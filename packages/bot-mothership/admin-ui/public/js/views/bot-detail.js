@@ -10,7 +10,7 @@ const GROUPS = [
   ['', '全部'],
   ['message', '消息'],
   ['handoff', '交接'],
-  ['artifact', '产物'],
+  ['artifact', '文件'],
   ['memory', '团队记忆'],
   ['presence', '连上 / 断开'],
   ['admin', '管理员操作']
@@ -75,7 +75,7 @@ export default {
       const box = { list: h('ul', { class: 'timeline' }), more: h('div', { class: 'more' }) }
       const sel = h('select', { 'aria-label': '活动类型', onchange: e => { group = e.target.value; box.list.replaceChildren(); void loadActivity(box).catch(err => ctx.toast(err.message, 'bad')) } }, GROUPS.map(([v, t]) => h('option', { value: v, selected: v === group }, t)))
       void loadActivity(box).catch(err => ctx.toast(err.message, 'bad'))
-      return section('活动轨迹', { actions: sel, intro: '按时间从新到旧：连上 / 断开、发出和收到的消息、交接推进、写的产物、提议的记忆、被唤醒后领取。消息正文默认不显示。' }, box.list, box.more)
+      return section('活动轨迹', { actions: sel, intro: '按时间从新到旧：连上 / 断开、发出和收到的消息、交接推进、写的文件、提议的记忆、被唤醒后领取。消息正文默认不显示。' }, box.list, box.more)
     }
 
     reloadAll = asyncPanel(host, async () => {

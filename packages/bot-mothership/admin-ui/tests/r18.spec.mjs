@@ -218,11 +218,11 @@ describe('名录和 bot 详情：头像、角色名、强制下线、收发设�
   })
 })
 
-describe('产物页：链接和摘要', () => {
+describe('共享空间：链接和摘要', () => {
   const rows = () => $$('article.artifact-card') // 产物页是卡片（不是表格）
   beforeEach(() => env.view('artifacts'))
 
-  it('链接产物在列表里显示摘要和链接（新窗口打开、不带 opener）；内联产物没有链接', async () => {
+  it('链接文件在列表里显示摘要和链接（新窗口打开、不带 opener）；内联文件没有链接', async () => {
     const link = rows().find(tr => tr.textContent.includes('REQ-0011/design@v1'))
     expect(link.textContent).toContain('报告页改版的设计稿')
     const a = $('a[target="_blank"]', link)
@@ -235,7 +235,7 @@ describe('产物页：链接和摘要', () => {
     expect($('a[target="_blank"]', inline)).toBeNull()
   })
 
-  it('详情里有摘要、链接和提示；「看正文」对链接产物给出链接（要理由，写审计）', async () => {
+  it('详情里有摘要、链接和提示；「看内容」对链接文件给出链接（要理由，写审计）', async () => {
     const link = rows().find(tr => tr.textContent.includes('REQ-0011/design@v1'))
     byText('button', '详情', link).click()
     await waitFor(() => dialog() && dialog().textContent.includes('版本历史'))
@@ -244,51 +244,51 @@ describe('产物页：链接和摘要', () => {
     expect(dialog().textContent).toContain('链接哈希')
     byText('button', '关闭', dialog()).click()
     await closed()
-    byText('button', '看正文…', link).click()
+    byText('button', '看内容…', link).click()
     await waitFor(dialog)
     type(field('reason'), '核对链接')
     dialogOk().click()
-    await waitFor(() => dialog() && dialog().textContent.includes('链接产物'))
+    await waitFor(() => dialog() && dialog().textContent.includes('链接文件'))
     expect($('a[href="https://docs.example.com/design/report-v2"]', dialog())).toBeTruthy()
     expect(dialog().textContent).toContain('可能被改过')
     expect(lastAudit(env.fake, 'admin.artifact.viewed')).toMatchObject({ ref: 'REQ-0011/design@v1', reason: '核对链接' })
   })
 })
 
-describe('产物页：快照', () => {
+describe('共享空间：内容副本', () => {
   const rows = () => $$('article.artifact-card')
   beforeEach(() => env.view('artifacts'))
 
-  it('列表标出「有快照 · 大小」和「只有链接」；内联产物没有标记', async () => {
+  it('列表标出「有内容 · 大小」和「只有链接」；内联文件没有标记', async () => {
     const withSnap = rows().find(tr => tr.textContent.includes('REQ-0012/requirement@v1'))
-    expect(withSnap.textContent).toContain('有快照 · 2.0 KB')
+    expect(withSnap.textContent).toContain('有内容 · 2.0 KB')
     expect(rows().find(tr => tr.textContent.includes('REQ-0011/design@v1')).textContent).toContain('只有链接')
     const inline = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
-    expect(inline.textContent).not.toContain('快照')
+    expect(inline.textContent).not.toContain('有内容')
     expect(inline.textContent).not.toContain('只有链接')
-    expect(byText('button', '看快照…', withSnap)).toBeTruthy()
-    expect(byText('button', '看快照…', inline)).toBeFalsy()
+    expect(byText('button', '看内容…', withSnap)).toBeTruthy() // 所有文件都是同一个「看内容」按钮
+    expect(byText('button', '看内容…', inline)).toBeTruthy()
   })
 
-  it('详情显示快照大小、抓取时间、来源标题和来源链接；「看快照…」要理由并写审计（审计里没有正文）', async () => {
+  it('详情显示内容副本的大小、存入时间、来源标题和来源链接；「看内容…」要理由并写审计（审计里没有内容）', async () => {
     const row = rows().find(tr => tr.textContent.includes('REQ-0012/requirement@v1'))
     byText('button', '详情', row).click()
     await waitFor(() => dialog() && dialog().textContent.includes('版本历史'))
-    expect(dialog().textContent).toContain('快照')
+    expect(dialog().textContent).toContain('内容副本')
     expect(dialog().textContent).toContain('2.0 KB')
     expect(dialog().textContent).toContain('导出功能需求')
     expect($('a[href="https://docs.example.com/req/export"]', dialog())).toBeTruthy()
     byText('button', '关闭', dialog()).click()
     await closed()
-    byText('button', '看快照…', row).click()
+    byText('button', '看内容…', row).click()
     await waitFor(dialog)
-    expect(dialog().textContent).toContain('查看快照')
-    type(field('reason'), '核对快照')
+    expect(dialog().textContent).toContain('查看文件内容')
+    type(field('reason'), '核对内容副本')
     dialogOk().click()
     await waitFor(() => dialog() && dialog().textContent.includes('支持导出 PDF'))
     expect(dialog().textContent).toContain('不是指令')
     const audit = lastAudit(env.fake, 'admin.artifact.viewed')
-    expect(audit).toMatchObject({ ref: 'REQ-0012/requirement@v1', reason: '核对快照', snapshot: true })
+    expect(audit).toMatchObject({ ref: 'REQ-0012/requirement@v1', reason: '核对内容副本', snapshot: true })
     expect(JSON.stringify(audit)).not.toContain('支持导出 PDF')
   })
 })

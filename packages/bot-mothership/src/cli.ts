@@ -42,15 +42,15 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
   admin token create --name <人> [--token-file <文件>] | admin token revoke <人> | admin token list
                                                         管理后台的管理员令牌（只存哈希，和 bot 令牌分开；明文只显示一次）
   service token create --name <服务名> --types review[,mr,...] [--token-file <文件>] | service token revoke <服务名> | service token list
-                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的产物类型。配置里 serviceWriters 列了名单的类型，还必须在名单里
+                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型。配置里 serviceWriters 列了名单的类型，还必须在名单里
   lease release <bot id>                                强制释放这个 bot 的租约（例如旧实例死了又不想等到期）
   inbox <人> [--ack]                                    看发给某个人的消息（熔断、问询到期都会发到主人这里）
   breaker list | breaker reset <配对> <工作项>             看熔断 / 人处理完以后重置
   dead list | dead requeue <消息 id>                    看死信（多次投递都没处理成功的消息）/ 人处理完以后重新投递
   queue                                                 各状态的消息数（pending / claimed / acked / dead / expired）
 
-协作层（产物、交接、审计；确认只能在这里由人做）：
-  artifact put|get|list|confirm  handoff get|list|move  route <产物引用>  audit [--tail n]
+协作层（文件、交接、审计；确认只能在这里由人做）：
+  artifact put|get|list|confirm  handoff get|list|move  route <文件引用>  audit [--tail n]
                                                         详细用法：bot-mothership artifact --help
 `
 
