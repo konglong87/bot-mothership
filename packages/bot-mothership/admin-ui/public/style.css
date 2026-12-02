@@ -1637,3 +1637,50 @@ h1.brand-title {
 .facts dd > .btn.small {
   margin: 0 6px;
 }
+
+/* ---------- 邀请同事 ---------- */
+.bots-head .invite-btn {
+  margin-right: auto;
+}
+.invites-host {
+  margin-top: 16px;
+}
+.invites-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+.invites-panel > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.invites-panel .table-wrap,
+.invites-panel .empty {
+  margin-top: 10px;
+}
+.invite-result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invite-result .field-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.invite-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.invite-link {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+.invite-text {
+  width: 100%;
+  resize: none;
+}

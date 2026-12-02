@@ -209,3 +209,8 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 ```
 
 `artifacts.linkAllowlist`（文件链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。
+
+
+### 邀请码（一次性链接）
+
+除了「设备码登录 + 管理员逐个批准」，管理员还可以给同事发一个一次性邀请链接 `<母舰地址>/join/<code>`（`code` = `msi_` + 32 个 base64url 字符，库里只存 sha256，默认 72 小时有效、最长 720 小时，用一次就作废）。同事把链接粘进自己的 DS Bot，插件调 `POST /v1/invites/redeem { code, name?, description?, avatar? }`（不用令牌）直接拿到令牌，返回体和设备码领令牌成功时完全一样。兑换、注册、标记已使用在同一个事务里；注册走和设备码批准同一条路（人自动建、新 bot 默认名录可见范围、审计）；bot 编号已存在且主人相同 = 换电脑，换发令牌、旧令牌作废。错误：404 无效、410 已使用 / 过期 / 作废、409 bot 编号被占用、429 太频繁（按来源 IP 限速）。`GET /join/<code>` 只给人看一句说明，不透露邀请是否有效。管理员在后台名录页「邀请同事…」生成（链接只显示一次），或命令行 `invite create|list|revoke`；接口细节见 `admin-ui/API.md`。邀请链接里的地址按请求的 Host 推出来，放在反向代理后面时配置 `mothership.publicUrl`。

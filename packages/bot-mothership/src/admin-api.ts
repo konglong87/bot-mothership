@@ -524,7 +524,8 @@ export function createAdminHandler(d: AdminDeps) {
         id: i.id,
         status: i.status,
         owner: i.owner,
-        ownerName: names.get(i.owner) ?? i.ownerName ?? i.owner,
+        // 人已经有（改过的）显示名就用它；还是默认的（= 编号）而邀请里填了显示名，就显示邀请里的（兑换时才会真的用上）
+        ownerName: ((n: string | undefined) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(names.get(i.owner)),
         botId: i.botId,
         role: i.role,
         roleLabel: labels.get(i.role) ?? i.role,

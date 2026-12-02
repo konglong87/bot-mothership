@@ -4,6 +4,7 @@ import { TRUSTS, bindingLabel, personLabel, roleLabel, roleOptions, scopeLabel, 
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
 import { openKillDialog } from './kill.js'
 import { filterMatcher, renderSeats } from './bots-seats.js'
+import { invitesTable, openInviteDialog } from './invites.js'
 import { avatarEl } from './shared.js'
 
 const VIEW_KEY = 'mothership-admin-bots-view'
@@ -237,7 +238,22 @@ export default {
     }
     layoutSwitch.el.hidden = mode !== 'seats'
 
-    host.append(h('div', { class: 'bots-head' }, layoutSwitch.el, modeSwitch.el), filters.el, resultHost)
+    // 邀请：「邀请同事…」生成一次性链接；下面的邀请列表看谁还没用、可以作废
+    const invitesHost = h('div', { class: 'invites-host' })
+    let reloadInvites = () => {}
+    const inviteBtn = button('邀请同事…', { tone: 'primary', title: '生成一个一次性链接，发给同事，他的 DS Bot 就自己接入', onclick: async () => (await openInviteDialog(ctx)) && reloadInvites({ silent: true }) })
+    inviteBtn.classList.add('invite-btn')
+    host.append(h('div', { class: 'bots-head' }, inviteBtn, layoutSwitch.el, modeSwitch.el), filters.el, resultHost, invitesHost)
+    reloadInvites = asyncPanel(
+      invitesHost,
+      async () => {
+        const { invites } = await ctx.api.get('invites')
+        const pending = invites.filter(i => i.status === 'pending').length
+        const details = h('details', { class: 'invites-panel', ...(pending > 0 ? { open: true } : {}) }, h('summary', null, `邀请（${invites.length} 个${pending ? `，${pending} 个还没用` : ''}）`), invitesTable(ctx, invites, () => reloadInvites({ silent: true })))
+        return details
+      },
+      { quiet: true }
+    )
     const syncRoleOptions = () => {
       const sel = filters.el.querySelector('select[name="role"]')
       const cur = sel.value
@@ -265,6 +281,11 @@ export default {
       if (focused) setTimeout(() => [...resultHost.querySelectorAll('.seat')].find(el => el.dataset.botId === focused)?.focus(), 0)
       return render(bots)
     })
-    return { refresh: opts => reload(opts) }
+    return {
+      refresh: opts => {
+        reload(opts)
+        reloadInvites(opts)
+      }
+    }
   }
 }

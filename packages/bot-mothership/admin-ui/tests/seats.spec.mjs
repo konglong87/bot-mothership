@@ -291,13 +291,13 @@ describe('座位格：筛选和自动刷新', () => {
     await open()
     $('input[name="owner"]').value = '没有这个人'
     search()
-    await waitFor(() => $('.empty'))
-    expect($('.empty').textContent).toContain('没有符合条件的 bot')
-    expect($('.empty-hint').textContent).toContain('待批准')
+    await waitFor(() => $('.results .empty'))
+    expect($('.results .empty').textContent).toContain('没有符合条件的 bot')
+    expect($('.results .empty-hint').textContent).toContain('待批准')
     expect(seats()).toHaveLength(0)
     expect($('.seat-legend')).toBeNull()
     modeButton('list').click()
-    expect($('.empty').textContent).toContain('没有符合条件的 bot')
+    expect($('.results .empty').textContent).toContain('没有符合条件的 bot')
   })
 
   it('自动刷新照旧：接口数据变了，座位跟着变；键盘正聚焦在某个座位上，刷新后焦点还在', async () => {
@@ -451,7 +451,7 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
     await open({ layout: null })
     $('input[name="owner"]').value = '没有这个人'
     search()
-    expect($('.empty').textContent).toContain('没有符合条件的 bot')
+    expect($('.results .empty').textContent).toContain('没有符合条件的 bot')
     expect($$('.seat-dim')).toHaveLength(7)
     expect(seats()).toHaveLength(7)
     expect(legend()).toContain('在线 0')
@@ -461,7 +461,7 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
     await open({ layout: null })
     env.fake.state.bots.length = 0
     $('.filter-bar button.btn:not(.primary)').click()
-    await waitFor(() => $('.empty'))
+    await waitFor(() => $('.results .empty'))
     expect(seats()).toHaveLength(0)
     expect($('.seat-screen')).toBeNull()
   })

@@ -7,7 +7,7 @@
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
@@ -60,6 +60,7 @@ export async function startFakeAdmin(options = {}) {
   }
   // ---------- 人（bot 的主人）：编号 = bot 上的 owner，显示名默认等于编号 ----------
   const peopleStore = new Map()
+  let publicBase = () => 'http://127.0.0.1'
   const ensurePerson = (id, displayName) => {
     const at = iso()
     const cur = peopleStore.get(id)
@@ -696,6 +697,44 @@ export async function startFakeAdmin(options = {}) {
     return { ok: true, bot: view(bot) }
   })
 
+  // ---------- 邀请码（一次性链接）：和母舰一样，库里只存哈希，code 只在创建时返回一次 ----------
+  state.invites = []
+  const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
+  const inviteStatus = i => (i.usedAt ? 'used' : i.revokedAt ? 'revoked' : Date.parse(i.expiresAt) <= now().getTime() ? 'expired' : 'pending')
+  const inviteView = i => ({ id: i.id, status: inviteStatus(i), owner: i.owner, ownerName: ((n) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(peopleStore.get(i.owner)?.displayName), botId: i.botId, role: i.role, roleLabel: roleLabelOf(i.role), trust: i.trust, note: i.note, createdBy: i.createdBy, createdAt: i.createdAt, expiresAt: i.expiresAt, usedAt: i.usedAt, usedBotId: i.usedBotId, revokedAt: i.revokedAt, revokedBy: i.revokedBy })
+  route('GET', '/invites', () => ({ invites: [...state.invites].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)).map(inviteView) }))
+  route('POST', '/invites', ({ body }) => {
+    const b = body ?? {}
+    const owner = typeof b.owner === 'string' ? b.owner.trim() : ''
+    if (!SAFE.test(owner) || owner.length > 64) throw bad('要填主人编号（字母、数字、点、下划线、连字符，最多 64 个）')
+    const ownerName = typeof b.ownerName === 'string' && b.ownerName.trim() !== '' ? personName(b.ownerName) : null
+    const botId = typeof b.botId === 'string' && b.botId.trim() !== '' ? b.botId.trim() : `${owner}-bot`
+    if (!SAFE.test(botId) || botId.length > 64) throw bad(`bot 编号不合法：${botId}`)
+    if (typeof b.role !== 'string' || !roleKnown(b.role)) throw bad(`角色必须是清单里的：${state.roles.map(r => r.key).join(' / ')}`)
+    const trust = b.trust === undefined || b.trust === '' ? 'local' : b.trust
+    if (!TRUSTS.includes(trust)) throw bad(`信任等级应为 ${TRUSTS.join(' | ')}`)
+    if (isCritical(b.role) && trust !== 'hosted') throw bad(`${b.role} 是关键链路角色，只能由 hosted（托管）bot 担任，不能是 ${trust}`)
+    const ttl = b.ttlHours === undefined || b.ttlHours === null || b.ttlHours === '' ? 72 : b.ttlHours
+    if (typeof ttl !== 'number' || !Number.isInteger(ttl) || ttl < 1 || ttl > 720) throw bad('有效期要是 1～720 小时的整数，默认 72')
+    if (b.note !== undefined && b.note !== null && (typeof b.note !== 'string' || [...b.note.trim()].length > 100)) throw bad('备注最多 100 个字')
+    const existing = state.bots.find(x => x.id === botId)
+    if (existing && (existing.status === 'revoked' || existing.owner !== owner)) throw conflict(`bot 编号 ${botId} 已经被占用，换一个`)
+    const code = `msi_${randomBytes(24).toString('base64url')}`
+    const at = now().getTime()
+    const invite = { id: `INV-${randomUUID().slice(0, 8)}`, codeHash: hash(code).toString('hex'), owner, ownerName, botId, role: b.role, trust, note: typeof b.note === 'string' && b.note.trim() ? b.note.trim() : null, createdBy: adminName, createdAt: new Date(at).toISOString(), expiresAt: new Date(at + ttl * 3_600_000).toISOString(), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null }
+    state.invites.push(invite)
+    writeAudit('admin.invite.created', { invite: invite.id, owner, ...(ownerName ? { ownerName } : {}), botId, role: b.role, trust, ttlHours: ttl, expiresAt: invite.expiresAt })
+    return { __created: { id: invite.id, link: `${publicBase()}/join/${code}`, code, expiresAt: invite.expiresAt } }
+  })
+  route('DELETE', '/invites/:id', ({ params }) => {
+    const i = state.invites.find(x => x.id === params.id) ?? (() => { throw notFound(`没有这个邀请：${params.id}`) })()
+    const status = inviteStatus(i)
+    if (status !== 'pending') throw conflict(`这个邀请已经${status === 'used' ? '被使用了' : status === 'expired' ? '过期了' : '作废过了'}，不用再作废`)
+    Object.assign(i, { revokedAt: iso(), revokedBy: adminName })
+    writeAudit('admin.invite.revoked', { invite: i.id, owner: i.owner, botId: i.botId })
+    return { ok: true }
+  })
+
   // ---------- 人 ----------
   const personView = p => ({ id: p.id, displayName: p.displayName, createdAt: p.createdAt, updatedAt: p.updatedAt, bots: state.bots.filter(b => b.status === 'active' && b.owner === p.id).length })
   route('GET', '/people', () => ({ people: [...peopleStore.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map(personView) }))
@@ -900,6 +939,8 @@ export async function startFakeAdmin(options = {}) {
 
   /** 品牌：和母舰一样，管理页面启动时从 /admin/branding.json 读（不用登录）；logo 是 https 时，页面的内容安全策略放行它的来源。 */
   const branding = options.branding ?? {}
+  let listenPort = 0
+  publicBase = () => (options.publicUrl ?? `http://127.0.0.1:${listenPort}`).replace(/\/+$/, '')
   const logoOrigin = /^https:/i.test(branding.logoUrl ?? '') ? new URL(branding.logoUrl).origin : undefined
   async function serveStatic(res, pathname) {
     if (pathname === '/admin/branding.json') return sendJson(res, 200, branding)
@@ -951,7 +992,8 @@ export async function startFakeAdmin(options = {}) {
         const match = r.re.exec(path)
         if (!match) continue
         const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE' ? await readBody(req) : undefined
-        return sendJson(res, 200, r.handler({ params: match.groups ?? {}, query: url.searchParams, body }))
+        const out = r.handler({ params: match.groups ?? {}, query: url.searchParams, body })
+        return out && typeof out === 'object' && '__created' in out ? sendJson(res, 201, out.__created) : sendJson(res, 200, out)
       }
       const methods = routes.filter(r => r.re.test(path)).map(r => r.method)
       if (methods.length > 0) return sendJson(res, 405, { error: 'method_not_allowed', message: `这个接口不支持 ${req.method}` })
@@ -968,6 +1010,7 @@ export async function startFakeAdmin(options = {}) {
     server.listen(options.port ?? 0, '127.0.0.1', ok)
   })
   const port = server.address().port
+  listenPort = port
   return {
     port,
     url: `http://127.0.0.1:${port}`,

@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'people']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'people', 'invites']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -346,6 +346,40 @@ export function describeAdminContract(vt, name, factory) {
         expect(same.changed).toBe(false)
         const back = await ok('PATCH', path, { displayName: person.displayName })
         expect(back.person.displayName).toBe(person.displayName)
+      })
+    })
+
+    describe('邀请码（一次性链接）', () => {
+      it('POST invites：201，返回 id、link（<地址>/join/<code>）、code（msi_ + 32 个字符）、expiresAt；GET 列表里没有 code；DELETE 作废；不合法 400；没有令牌 401', async () => {
+        const { roles } = await ok('GET', 'roles')
+        const role = roles.find(r => r.step !== 'review') ?? roles[0]
+        const owner = `contract${Date.now() % 100000}`
+        const body = { owner, role: role.key, ttlHours: 1, note: '契约检查' }
+        expectError(await call('POST', 'invites', { body: { role: role.key } }), 400, 'bad_request')
+        expectError(await call('POST', 'invites', { body: { ...body, owner: 'has space' } }), 400, 'bad_request')
+        expectError(await call('POST', 'invites', { body: { ...body, role: 'no-such-role-key' } }), 400, 'bad_request')
+        for (const ttlHours of [0, 721, 1.5, '5']) expectError(await call('POST', 'invites', { body: { ...body, ttlHours } }), 400, 'bad_request')
+        expectError(await call('POST', 'invites', { token: null, body }), 401, 'unauthorized')
+        const created = await call('POST', 'invites', { body })
+        expect(created.status, JSON.stringify(created.json)).toBe(201)
+        expect(Object.keys(created.json).sort()).toEqual(['code', 'expiresAt', 'id', 'link'])
+        expect(created.json.code).toMatch(/^msi_[A-Za-z0-9_-]{32}$/)
+        expect(created.json.link.endsWith(`/join/${created.json.code}`)).toBe(true)
+        expect(created.json.link).toMatch(/^https?:\/\//)
+        expect(isIso(created.json.expiresAt)).toBe(true)
+        const { invites } = await ok('GET', 'invites')
+        const mine = invites.find(i => i.id === created.json.id)
+        expect(mine).toMatchObject({ status: 'pending', owner, botId: `${owner}-bot`, role: role.key, trust: 'local', note: '契约检查', createdBy: h.adminName, usedAt: null, usedBotId: null, revokedAt: null })
+        for (const k of ['ownerName', 'roleLabel', 'createdAt', 'expiresAt']) expect(typeof mine[k], k).toBe('string')
+        expect(JSON.stringify(invites)).not.toContain(created.json.code)
+        const { entries } = await ok('GET', 'audit?kind=admin.invite.created&limit=20')
+        expect(entries.find(e => e.invite === created.json.id)).toMatchObject({ admin: h.adminName, owner })
+        expectError(await call('DELETE', `invites/${created.json.id}`, { token: null }), 401, 'unauthorized')
+        expect((await ok('DELETE', `invites/${created.json.id}`)).ok).toBe(true)
+        expect((await ok('GET', 'invites')).invites.find(i => i.id === created.json.id).status).toBe('revoked')
+        expectError(await call('DELETE', `invites/${created.json.id}`), 409, 'conflict')
+        expectError(await call('DELETE', 'invites/INV-nope'), 404, 'not_found')
+        expect(JSON.stringify((await ok('GET', 'audit?kind=admin.invite.created&limit=50')).entries)).not.toContain(created.json.code)
       })
     })
 

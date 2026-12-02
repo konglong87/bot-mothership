@@ -537,3 +537,38 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 - bot 能看到主人的地方也带显示名：名录（MCP `bot_directory`、`GET /v1/directory`）每一项有 `ownerName`（`q` 也能按主人的显示名搜）；`GET /v1/me` 有 `ownerName`；设备码领令牌（`POST /v1/device/token`）的返回里有 `ownerName`。
 
 (English) A bot's owner is only an id (the `owner` string given at approval). The new `people` table gives each id a display name; the admin pages show "display name (id)", or just the id when they are equal. People are created automatically when a bot is registered (display name = id) and backfilled by migration v12. `GET /admin/v1/people` lists them, `PATCH /admin/v1/people/:id { displayName }` renames (1–32 characters after trimming, audited as `admin.person.renamed`), and `device approve --owner-name` / the approval form's `ownerName` set it at approval time. Existing fields are unchanged; `ownerName` / `authorOwnerName` / `personName` / `targetName` were added, and `ownerName` also appears in the bot directory, `GET /v1/me` and the device-login token response.
+
+
+## 邀请码（一次性链接，替代管理员逐个批准）
+
+管理员给同事生成一个一次性链接，同事把链接粘进自己的 DS Bot，bot 就自己接入，不用再到「待批准」里逐个批准。链接格式固定：`<母舰地址>/join/<code>`，`code` = `msi_` + 32 个 base64url 字符；**库里只存 sha256**（和令牌一样，明文只在生成时给管理员一次，丢了只能再发一个）；**一次性**；默认 72 小时有效，最长 720 小时。迁移 v13（表 `invites`）。
+
+### 管理员接口
+
+- `POST /admin/v1/invites`，请求 `{ "owner", "ownerName"?, "botId"?, "role", "trust"?, "ttlHours"?, "note"? }` → **201** `{ "id": "INV-1a2b3c4d", "link": "https://…/join/msi_…", "code": "msi_…", "expiresAt": "…" }`（`code` 只返回这一次）。
+  - `owner` 主人编号（字母、数字、点、下划线、连字符，≤64），必填；`ownerName` 主人显示名（可不填，1～32 个字；兑换时这个人不存在就用它建人，已存在又不同 = 改名，写审计 `admin.person.renamed`，`via: "invite"`）；`botId` 默认 `<owner>-bot`；`role` 必须在角色清单里；`trust` 默认 `local`（审核这类关键链路角色只能 `hosted`）；`ttlHours` 1～720 的整数，默认 72；`note` ≤100 字。
+  - 不合法 → 400；`botId` 已经被别人占用（主人不同、或吊销过）→ 409（免得发出一个用不了的邀请）；`botId` 已存在且主人相同 = 换电脑邀请，可以。
+  - `link` 的地址：配置 `mothership.publicUrl`（放在反向代理后面、用域名访问时填）优先，否则按请求的 Host 和 `X-Forwarded-Proto` 推出来。
+- `GET /admin/v1/invites` → `{ "invites": [{ "id", "status", "owner", "ownerName", "botId", "role", "roleLabel", "trust", "note", "createdBy", "createdAt", "expiresAt", "usedAt", "usedBotId", "revokedAt", "revokedBy" }] }`（从新到旧）。`status`：`pending` 待使用 / `used` 已使用 / `expired` 已过期 / `revoked` 已作废。**列表里没有 code，也没有哈希。**
+- `DELETE /admin/v1/invites/:id` → `{ "ok": true }`：作废还没用的邀请；已经用了 / 过期了 / 作废过的 → 409，不存在 404。
+- 审计：`admin.invite.created`（管理员、主人、bot、角色、有效期；**没有 code**）、`admin.invite.revoked`、兑换时 `invite.used`（邀请、bot、主人、角色、`rotated`、来源地址）和 `bot.register`（`via: "invite"`）。
+- 命令行：`bot-mothership invite create --owner <编号> --role <角色> [--owner-name <显示名>] [--bot <编号>] [--trust local] [--ttl-hours 72] [--note …] [--url <母舰地址>]`（链接只打印这一次）、`invite list`、`invite revoke <id>`；参数和后台一样，`--by` 是管理员名字。
+
+### 插件用的兑换接口（不用令牌）
+
+`POST /v1/invites/redeem`，请求 `{ "code", "name"?, "description"?, "avatar"? }`（`name` = bot 的昵称 ≤60 字，`description` ≤200 字，`avatar` 规则同设备码登录）→ **200**，返回体和设备码领令牌成功时**完全一样**：
+
+```json
+{ "token": "mst_…", "botId": "zhangsan-bot", "owner": "zhangsan", "ownerName": "张三", "role": "frontend", "trust": "local", "expiresAt": null }
+```
+
+- 错误：**404** `invalid_invite`（不存在 / 格式不对）、**410** `invite_used` / `invite_expired` / `invite_revoked`、**409** `bot_id_taken`（bot 编号被别人占用，或吊销过）、**429** `rate_limited`（按来源 IP 限速，默认 1 分钟 10 次，失败的也算）、400 `bad_request`（缺 code、多余的字段、头像不合法）。
+- 兑换、注册（或换发令牌）、标记已使用在**同一个事务**里：并发兑换同一个邀请只会成功一次；任何一步失败整个回滚，邀请还能用。
+- 注册走和设备码批准同一条路：人自动建（显示名 = 邀请里的显示名，没填 = 编号）、新 bot 的名录可见范围按「新 bot 默认值」、审计。bot 编号已存在且主人相同 = **换电脑**：换发令牌，旧令牌立即作废（和设备码重新批准一样），不另建 bot。
+- `GET /join/<code>`（不用令牌）：给人看的简单页面，只写「这是母舰邀请。请打开 DS Bot →「接入母舰」页面，粘贴这个链接」。**不管 code 对不对、用没用过都是同一页**，不透露邀请是否有效、属于谁；不缓存、不让搜索引擎收录、不带来源。
+
+### 后台
+
+名录页右上「邀请同事…」：填主人编号、显示名、角色、有效期（1 / 3 / 7 / 30 天）、bot 编号（可不填）、信任等级、备注；生成后弹窗显示链接（**只这一次**，关掉就看不到了），带「复制链接」和一段能直接贴进钉钉的话：「邀请你的 DS Bot 接入母舰：<链接>（<N> 小时内有效，只能用一次）」（带「复制这段话」）。名录页下面是邀请列表（状态、使用的 bot 和时间，还没用的可以「作废…」）。
+
+(English) An admin creates a one-time join link (`<address>/join/<code>`, code = `msi_` + 32 base64url characters, only its sha256 is stored, 72 h default / 720 h max); the member pastes it into their DS Bot, which redeems it itself — no per-bot approval. Admin API: `POST /admin/v1/invites` (201 with the code shown once), `GET /admin/v1/invites`, `DELETE /admin/v1/invites/:id`; CLI `invite create|list|revoke`. Plugin API (no token): `POST /v1/invites/redeem { code, name?, description?, avatar? }` returns exactly what a successful device-code token poll returns; errors 404 invalid, 410 used / expired / revoked, 409 bot id taken, 429 rate limited (per source IP). Redeem + register + mark-used happen in one transaction, so concurrent redeems succeed only once; an existing bot id with the same owner counts as "new computer" (token rotated). `GET /join/<code>` is a static human-facing page that never reveals whether a code is valid.
