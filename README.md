@@ -42,7 +42,7 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 
 ### 为什么做这个：让人成为 AI 的指导员，而不是传话员
 
-现在的协作常常是这样：一个 Agent 产出了结果，你复制它，粘贴发给同事；同事（李四）再粘贴给自己的 AI，AI 的产出又被复制回来……来回几轮，人反而成了 AI 之间的传话员。
+现在的协作常常是这样：一个 Agent 产出了结果，张三复制它，粘贴发给同事（李四）；李四再粘贴给自己的 AI，AI 的产出又被复制回来……来回几轮，人反而成了 AI 之间的传话员。
 
 问题不只是麻烦，而是**整条链路被最慢的一环拖住**：
 
@@ -136,7 +136,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 
 ### Why: let people direct their AI, not carry messages between AIs
 
-Collaboration with AI often looks like this: one agent produces a result, you copy it and paste it to a colleague; the colleague pastes it into *their* AI, and that AI's output gets copied back… After a few rounds the human has become the courier between AIs.
+Collaboration with AI often looks like this: one agent produces a result, Zhang San copies it and pastes it to a colleague, Li Si; Li Si pastes it into *their own* AI, and that AI's output gets copied back… After a few rounds the human has become the courier between AIs.
 
 The problem is not just inconvenience; it is that **the whole chain is held back by its slowest link**:
 

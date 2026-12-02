@@ -16,13 +16,13 @@ THEMES = {
 }
 TEXT = {
     'zh': dict(t1='以前：人是 AI 之间的传话员', t2='现在：人是 AI 的指导员，bot 之间直接对话',
-               ai_a='甲的 AI', ai_b='乙的 AI', pa='甲', pb='乙', copy='复制', paste='粘贴、发送', paste2='再粘贴给自己的 AI',
+               ai_a='张三的 AI', ai_b='李四的 AI', pa='张三', pb='李四', copy='复制', paste='粘贴、发送', paste2='再粘贴给自己的 AI',
                loop='产出，再复制一轮……', hub='bot-mothership', hub_sub='消息 · 交接 · 共享文件 · 团队记忆',
-               guide='指导', admin='管理员', gate='审批 · 确认 · 刹车', bot_a='甲的 bot', bot_b='乙的 bot', font='-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif'),
+               guide='指导', admin='管理员', gate='审批 · 确认 · 刹车', bot_a='张三的 bot', bot_b='李四的 bot', font='-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif'),
     'en': dict(t1='Before: people carry messages between AIs', t2='Now: people direct their AI; bots talk to each other',
-               ai_a="A's AI", ai_b="B's AI", pa='A', pb='B', copy='copy', paste='paste, send', paste2='paste into their own AI',
+               ai_a="Zhang San's AI", ai_b="Li Si's AI", pa='Zhang San', pb='Li Si', copy='copy', paste='paste, send', paste2='paste into their own AI',
                loop='output, copy again…', hub='bot-mothership', hub_sub='messages · handoffs · shared files · team memory',
-               guide='direct', admin='Admin', gate='approve · confirm · brake', bot_a="A's bot", bot_b="B's bot", font='-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif'),
+               guide='direct', admin='Admin', gate='approve · confirm · brake', bot_a="Zhang San's bot", bot_b="Li Si's bot", font='-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif'),
 }
 
 def build(lang, theme):
@@ -47,15 +47,15 @@ def build(lang, theme):
     # 上半：以前
     p.append(f'<rect x="12" y="12" width="936" height="232" rx="16" fill="{c["panel"]}" stroke="{c["stroke"]}"/>')
     p.append(f'<text x="40" y="50" font-size="19" font-weight="700" fill="{c["warn"]}">{t["t1"]}</text>')
-    p.append(box(50, 112, 130, 58, t['ai_a']))
-    p.append(arrow(184, 141, 262, 141, c['warn'], t['copy'], 223, 128))
+    p.append(box(40, 112, 150, 58, t['ai_a']))
+    p.append(arrow(194, 141, 262, 141, c['warn'], t['copy'], 228, 128))
     p.append(person(295, 141, t['pa'], c['warn'], c['warnbg']))
     p.append(arrow(330, 141, 500, 141, c['warn'], t['paste'], 415, 128))
     p.append(person(535, 141, t['pb'], c['warn'], c['warnbg']))
     p.append(arrow(570, 141, 738, 141, c['warn'], t['paste2'], 654, 128))
     p.append(box(742, 112, 150, 58, t['ai_b']))
     p.append(f'<path d="M817 176 C817 232 115 232 115 176" fill="none" stroke="{c["warn"]}" stroke-width="2.5" stroke-dasharray="6 5" marker-end="url(#a-{c["warn"][1:]})"/>')
-    p.append(f'<text x="466" y="199" text-anchor="middle" font-size="13" fill="{c["warn"]}" font-weight="600">{t["loop"]}</text>')
+    p.append(f'<text x="420" y="199" text-anchor="middle" font-size="13" fill="{c["warn"]}" font-weight="600">{t["loop"]}</text>')
     # 下半：现在
     p.append(f'<rect x="12" y="264" width="936" height="284" rx="16" fill="{c["panel2"]}" stroke="{c["stroke"]}"/>')
     p.append(f'<text x="40" y="302" font-size="19" font-weight="700" fill="{c["ok"]}">{t["t2"]}</text>')
@@ -64,11 +64,11 @@ def build(lang, theme):
     p.append(person(480, 358, t['admin'], c['accent'], c['panel']))
     p.append(arrow(115, 418, 115, 452, c['ok'], t['guide'], 150, 440))
     p.append(arrow(817, 418, 817, 452, c['ok'], t['guide'], 852, 440))
-    p.append(box(50, 456, 130, 58, t['bot_a']))
-    p.append(box(752, 456, 130, 58, t['bot_b']))
+    p.append(box(40, 456, 150, 58, t['bot_a']))
+    p.append(box(742, 456, 150, 58, t['bot_b']))
     p.append(box(310, 446, 340, 76, t['hub'], stroke=c['accent'], sub=t['hub_sub']))
-    p.append(arrow(184, 485, 306, 485, c['accent'], None, both=True))
-    p.append(arrow(654, 485, 748, 485, c['accent'], None, both=True))
+    p.append(arrow(194, 485, 306, 485, c['accent'], None, both=True))
+    p.append(arrow(654, 485, 738, 485, c['accent'], None, both=True))
     p.append(arrow(480, 396, 480, 442, c['accent'], t['gate'], 480, 420) if False else f'<line x1="480" y1="418" x2="480" y2="442" stroke="{c["accent"]}" stroke-width="2.5" marker-end="url(#a-{c["accent"][1:]})"/>')
     p.append(f'<text x="562" y="436" font-size="13" fill="{c["accent"]}" font-weight="600">{t["gate"]}</text>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="960" height="560" font-family=\'{t["font"]}\' role="img" aria-label="{t["t1"]} / {t["t2"]}">'
