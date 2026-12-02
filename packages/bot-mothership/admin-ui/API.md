@@ -75,6 +75,7 @@
 - `connectedSince`：推送通道这一次连上的时间（名录里显示「已连接 N 分钟」）；没连着（离线、停用）就是 `null`。
 - `lease` 没有人连着就是 `null`；`paused` 没被紧急停止就是 `null`（`scope` 是 `global / owner / bot`，说明它是被哪一档停的）；`health` 没上报过就是 `null`；`health.usage` 不一定有。
 - `pending`：等管理员批准、和这个 bot 有关的事的条数，一直有（没有就是三个 0）——`devices` = 想换发它令牌的设备码（`wantBotId` 是它），`roleRequests` = 它提交的改角色申请，`proposals` = 它提交的团队记忆提议。座位视图靠它画黄点。
+- English: `pending` counts what is waiting for an admin about this bot — `devices` (device-code logins asking to re-issue its token), `roleRequests` (its role-change requests), `proposals` (its team-memory proposals). Always present (three zeros when nothing waits); the admin page's seat grid draws its yellow dot from it. Added without changing any existing field.
 - `health.binding`：`bound`（已绑定）、`unbound`（没有绑定）、`error`（绑定异常）。
 - `expiresAt` 不过期的（local / hosted）是 `null`。
 

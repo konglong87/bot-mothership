@@ -75,7 +75,14 @@ describe('静态页面', () => {
       const src = readFileSync(join(PUBLIC, rel), 'utf8')
       expect(src, rel).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/)
       expect(src, rel).not.toMatch(/setAttribute\(\s*['"]style/)
-      expect(src, rel).not.toMatch(/localStorage|document\.cookie/) // 令牌只放 sessionStorage
+      expect(src, rel).not.toMatch(/document\.cookie/)
+      // 令牌只放 sessionStorage；localStorage 只有名录页拿来记「座位 / 列表」的选择（只读写 VIEW_KEY 这一项）
+      if (rel === 'js/views/bots.js') {
+        const uses = [...src.matchAll(/localStorage\.(\w+)\(([^)]*)\)/g)]
+        expect(uses.length).toBeGreaterThan(0)
+        for (const [, , args] of uses) expect(args, rel).toMatch(/^VIEW_KEY/)
+        expect(src).toContain("const VIEW_KEY = 'mothership-admin-bots-view'")
+      } else expect(src, rel).not.toMatch(/localStorage/)
     }
   })
 

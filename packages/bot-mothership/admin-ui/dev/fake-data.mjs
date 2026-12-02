@@ -333,7 +333,7 @@ export function buildSampleState(nowMs) {
 }
 
 /**
- * 座位视图演示用：在示例数据上再补 14 个 bot（共 21 个），覆盖在线 / 离线 / 紧急停止 / 自动隔离 / 已停用 / 有待批准的事，角色 5 个以上，还有一个没有角色清单里的角色（落到「未分角色」）。
+ * 座位视图演示用：在示例数据上再补 14 个 bot（共 21 个），覆盖在线 / 离线 / 紧急停止 / 自动隔离 / 已停用 / 有待批准的事，角色 5 个，还有一个没有角色（落到「未分角色」）。
  * 只在 `startFakeAdmin({ seats: true })`（命令行 `--seats`）时才加，所以默认的示例数据和测试不受影响。
  */
 export function addSeatDemoBots(state, nowMs) {
@@ -347,7 +347,7 @@ export function addSeatDemoBots(state, nowMs) {
     ['zhu-qa', 'qa', 'on'], ['hu-qa', 'qa', 'off', 'device'],
     ['lin-ui', 'ui-design', 'on'], ['he-ui', 'ui-design', 'disabled'],
     ['gao-rv', 'review', 'on'], ['luo-rv', 'review', 'off'],
-    ['liang-x', 'intern', 'on'] // 角色清单里没有的角色
+    ['liang-x', '', 'on'] // 没有角色 → 最后一排「未分角色」
   ]
   plan.forEach(([id, role, mode, pending], i) => {
     const online = mode === 'on' || mode === 'kill'
