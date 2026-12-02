@@ -130,7 +130,7 @@ describe('用邀请链接接入', () => {
     const r = await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
     expect(r.ok).toBe(true)
     expect(r.message).toContain('退出并重新打开')
-    expect(e.ms.redeemed).toEqual([{ code: 'msi_abcdef123456', name: '主助手', description: '我的主 bot', machine: '小王的MacBook' }])
+    expect(e.ms.redeemed).toEqual([{ code: 'msi_abcdef123456', name: '主助手', description: '我的主 bot' }])
     const cred = e.store.loadCredentials('bot-main')!
     expect(cred).toMatchObject({ motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', mothershipUrl: e.ms.url })
     expect(statSync(join(e.stateDir, 'bindings', 'bot-main.json')).mode & 0o777).toBe(0o600)
@@ -179,7 +179,7 @@ describe('用邀请链接接入', () => {
     expect(e.store.loadConnection()).toBeUndefined()
     const second = await connector.connect({ invite: LINK(e.ms.url, 'msi_group00000001'), botId: 'bot-main', personName: '  张三\n ' })
     expect(second.ok).toBe(true)
-    expect(e.ms.redeemed).toEqual([expect.objectContaining({ code: 'msi_group00000001', personName: '张三', machine: '小王的MacBook' })])
+    expect(e.ms.redeemed).toEqual([expect.objectContaining({ code: 'msi_group00000001', personName: '张三' })])
     expect(e.store.loadConnection()).toBeDefined()
   })
 

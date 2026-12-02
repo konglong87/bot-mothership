@@ -297,7 +297,7 @@ export function createConnector(deps) {
         const mothership = new MothershipClient({ url: invite.mothershipUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
         let r;
         try {
-            r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}), ...(machine() ? { machine: machine() } : {}) });
+            r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}) });
         }
         catch (error) {
             if (error instanceof HttpFailure && error.status === 400 && error.body?.error === 'person_name_required') {

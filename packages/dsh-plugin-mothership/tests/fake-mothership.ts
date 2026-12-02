@@ -186,6 +186,9 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         // ---- 设备码（无令牌）----
         if (path === '/v1/invites/redeem' && req.method === 'POST') {
           const b = body as { code?: string; name?: string; description?: string; avatar?: string; personName?: string; machine?: string }
+          // 老母舰的兑换接口是严格校验：多一个字段就 400（实测）——插件不能带 machine
+          const extra = Object.keys(body as object).filter(k => !['code', 'name', 'description', 'avatar', 'personName'].includes(k))
+          if (extra.length > 0) return json(res, 400, { error: 'bad_request', message: `请求体：Unrecognized key: "${extra[0]}"` })
           const inv = typeof b.code === 'string' ? invites.get(b.code) : undefined
           if (!inv) return json(res, 404, { error: 'invalid_invite' })
           if (inv.fail) return json(res, inv.fail, { error: inv.failError ?? 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})

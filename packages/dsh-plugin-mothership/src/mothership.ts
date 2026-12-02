@@ -121,11 +121,12 @@ export class MothershipClient {
 
   /**
    * 用邀请码接入（POST /v1/invites/redeem，不需要令牌）：名字、说明、头像和设备码登录带的一样。
+   * 不带 machine：老母舰的兑换接口是严格校验，多一个字段就 400（实测）；电脑名只在「申请加入」里带。
    * 群邀请：缺 personName 时母舰返回 400 person_name_required（抛 HttpFailure，调用方让成员填名字再来）；
    * 要管理员审核的返回 202 {deviceCode, interval, expiresIn}（kind: 'review'，照设备码逻辑轮询）。
    * 其它错误（body.error）：404 invalid_invite、410 invite_used（名额满）/ invite_expired / invite_revoked、409 bot_id_taken、429 rate_limited / apply_full。
    */
-  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string; personName?: string; machine?: string }): Promise<RedeemOutcome> {
+  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string; personName?: string }): Promise<RedeemOutcome> {
     const res = await this.doFetch(`${this.url}/v1/invites/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
     const b = (await body(res)) as (Partial<InviteRedeemResult> & Partial<ReviewTicket>) | undefined
     if (res.status === 202) return { kind: 'review', ...ticketOf(b, 'invites/redeem') }

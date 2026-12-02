@@ -389,7 +389,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const mothership = new MothershipClient({ url: invite.mothershipUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
     let r
     try {
-      r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}), ...(machine() ? { machine: machine() } : {}) })
+      r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}) })
     } catch (error) {
       if (error instanceof HttpFailure && error.status === 400 && (error.body as { error?: unknown } | undefined)?.error === 'person_name_required') {
         return { ok: false, code: 'person_name_required', message: '这是一个群邀请，请填你的名字（同事们看到的就是它）。' }
