@@ -21,7 +21,7 @@
     "multi-agent"
   ],
   "type": "module",
-  "description": "DSH plugin that connects a member's own DS Bot to a bot-mothership: messages and wake-ups, team memory, personal memory backup, device-code login. DSH 母体插件：让成员自己的 DS Bot 接入母体。",
+  "description": "DSH plugin that connects a member's own DS Bot to a bot-mothership: messages and wake-ups, team memory, personal memory backup, device-code login. DSH 母舰插件：让成员自己的 DS Bot 接入母舰。",
   "main": "./lib/index.js",
   "bin": {
     "mothership-plugin": "./bin/mothership-plugin.js"

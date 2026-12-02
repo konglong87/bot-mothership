@@ -1,4 +1,4 @@
-# 管理面板插件：默认关闭（没有母体管理页面地址时没有意义）。
+# 管理面板插件：默认关闭（没有母舰管理页面地址时没有意义）。
 # 在你自己 profile 的 cordis.patch.yml 里用 `disabled: false` + `config.adminUrl` 打开，见 README。
 - insert:
     - id: mothership-admin
