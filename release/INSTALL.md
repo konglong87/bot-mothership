@@ -13,7 +13,7 @@
 
 1. 解压这个文件夹，找到 `dsh-plugin-mothership-<版本>.tgz`。
 2. 打开 DSH：侧栏「插件」→「添加插件」→ 在输入框里填这个 `.tgz` 文件的**完整路径**（在 Finder 里选中文件，按 ⌥⌘C 复制路径，粘贴进去），点「安装」，装好后点「立即启用」。
-3. 侧栏出现「**接入母舰**」：打开它，粘贴管理员给你的邀请链接，按页面上的说明做（建 DS Bot 令牌时名字填「母舰」）。最后按提示退出并重新打开一次 App。完整步骤见插件 README 的「接入母舰」一节。
+3. 侧栏出现「**接入母舰**」：打开它，首页两个大按钮——「我有邀请链接」（粘贴管理员给你的链接）或「申请加入」（填你的名字，等管理员审核）。**不用自己建 DS Bot 令牌**。最后按提示退出并重新打开一次 App。完整步骤见插件 README 的「接入母舰」一节。
 4. 管理员再装一次 `dsh-plugin-mothership-admin-<版本>.tgz`（同样的方法），侧栏会出现「母舰管理后台」。
 
 ## 用脚本安装（技术人员，macOS / Linux）
@@ -28,6 +28,16 @@
 ## 装好以后
 
 成员：启动 DSH，在侧栏打开「接入母舰」（插件默认打开，不用改配置文件）。想用配置文件和命令行登录的技术人员，看 `dsh-plugin-mothership` 的 README（在 [GitHub 仓库](https://github.com/konglong87/bot-mothership) 的 `packages/dsh-plugin-mothership/`）。管理员再看 `dsh-plugin-mothership-admin` 的 README。
+
+## 给团队预置母舰地址（打包的人）
+
+重新打包时加参数，地址就写进成员插件包，成员装完页面默认用它（「申请加入」不用再填地址）：
+
+```bash
+node release/build-installer.mjs --mothership-url https://你们的母舰地址
+```
+
+开源仓库里不写死任何地址，不加参数就没有预置。
 
 ## 升级
 
@@ -54,7 +64,7 @@ This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256S
 
 1. Unzip this folder and find `dsh-plugin-mothership-<version>.tgz`.
 2. In DSH: sidebar "Plugins" → "Add plugin" → enter the **full path** of that `.tgz` file (in Finder select the file and press ⌥⌘C to copy its path), press Install, then "Enable now".
-3. A **"Connect to Mothership"** entry appears in the sidebar: open it, paste the invite link from your admin and follow the page (name the DS Bot token "Mothership"). At the end quit and reopen the app once. Full steps: "Connect from the app" in the plugin README.
+3. A **"Connect to Mothership"** entry appears in the sidebar: open it and pick one of two big buttons — "I have an invite link" (paste the link from your admin) or "Apply to join" (enter your name and wait for an admin). **No DS Bot token to create.** At the end quit and reopen the app once. Full steps: "Connect from the app" in the plugin README.
 4. Administrators install `dsh-plugin-mothership-admin-<version>.tgz` the same way; a "Mothership admin" entry appears.
 
 ### Install with the script (technical members, macOS / Linux)
@@ -67,6 +77,8 @@ This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256S
 The script verifies the files, copies the packages to `~/.dsh/plugin-packages/` (so deleting this folder later is harmless) and runs `dsh plugin --profile <profile> add file:<path>` for each. It changes nothing else.
 
 **After installing**: members start DSH and open "Connect to Mothership" in the sidebar (the plugin is enabled by default; no config file needed). Technical members who prefer the patch file and command-line login: see the README of `dsh-plugin-mothership` (in the [GitHub repository](https://github.com/konglong87/bot-mothership) under `packages/dsh-plugin-mothership/`); administrators also read the README of `dsh-plugin-mothership-admin`.
+
+**Preset the mothership address (whoever builds the package)**: add `--mothership-url https://your-mothership` to `node release/build-installer.mjs`; the address is written into the member plugin and the page uses it by default. Without the flag there is no preset (nothing is hard-coded in the open-source repository).
 
 **Upgrading**: get the new installer and install again (Plugins page or `./install.sh`). Bots logged in from the command line: stop DSH and run `mothership-plugin setup --bot <local bot>` once (the release notes say whether a version needs it); not needed for bots connected from the page.
 
