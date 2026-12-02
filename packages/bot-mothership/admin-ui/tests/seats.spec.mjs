@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { $, $$, startEnv, waitFor } from './helpers.mjs'
 
 const VIEW_KEY = 'mothership-admin-bots-view'
+const LAYOUT_KEY = 'mothership-admin-bots-layout'
 
 let env
 afterEach(async () => {
@@ -9,10 +10,14 @@ afterEach(async () => {
   env = undefined
 })
 
-/** botsView 传 null：不预设，页面按真实默认走。seats：假接口多造 14 个 bot（共 21 个，各种状态）。 */
-async function open({ seats = false, stored = null, ...rest } = {}) {
+/**
+ * botsView 传 null：不预设，页面按真实默认走。seats：假接口多造 14 个 bot（共 21 个，各种状态）。
+ * layout：座位的排列，默认 'grouped'（按职能，前面这批测试看的是分排）；传 null 就不预设（真实默认是平铺）。
+ */
+async function open({ seats = false, stored = null, layout = 'grouped', ...rest } = {}) {
   env = await startEnv({ botsView: null, fake: { seats }, ...rest })
   if (stored) window.localStorage.setItem(VIEW_KEY, stored)
+  if (layout) window.localStorage.setItem(LAYOUT_KEY, layout)
   await env.login()
   await env.view('bots')
 }
@@ -29,7 +34,9 @@ const select = (name, value) => {
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 const search = () => $('.filter-bar button[type="submit"]').click()
-const modeButton = key => $(`.view-switch button[data-mode="${key}"]`)
+const modeButton = key => $(`.view-switch[aria-label="名录显示方式"] button[data-mode="${key}"]`)
+const layoutButton = key => $(`.view-switch[aria-label="座位排列方式"] button[data-mode="${key}"]`)
+const seatIds = () => seats().map(s => s.dataset.botId)
 const fire = (el, type, extra = {}) => {
   const e = new Event(type, { bubbles: true, cancelable: true })
   Object.assign(e, extra)
@@ -302,5 +309,194 @@ describe('座位格：筛选和自动刷新', () => {
     await waitFor(() => seat('wang-req')?.dataset.state === 'online')
     expect(env.fake.requests.filter(r => r.path.includes('/bots')).length).toBeGreaterThan(before)
     await waitFor(() => document.activeElement === seat('li-dev') && document.activeElement !== s)
+  })
+})
+
+describe('平铺视图（默认）：银幕 + 一整片座位', () => {
+  const byJoin = bots => [...bots].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)).map(b => b.id)
+
+  it('默认平铺：没有按角色的排头，顶上有银幕；「平铺 / 按职能」两个按钮在「座位 / 列表」旁边，列表视图里它隐藏', async () => {
+    await open({ layout: null })
+    expect($('.seat-grid').classList.contains('seat-layout-flat')).toBe(true)
+    expect($$('.seat-row-head')).toHaveLength(0)
+    expect($$('.seat-row')).toHaveLength(1) // 所有座位连成一整片
+    expect(seats()).toHaveLength(7)
+    expect(layoutButton('flat').getAttribute('aria-pressed')).toBe('true')
+    expect(layoutButton('grouped').getAttribute('aria-pressed')).toBe('false')
+    expect(layoutButton('flat').closest('.view-switch').hidden).toBe(false)
+    modeButton('list').click()
+    expect(layoutButton('flat').closest('.view-switch').hidden).toBe(true)
+    expect($('table.data')).toBeTruthy()
+    modeButton('seats').click()
+    expect($('.seat-layout-flat')).toBeTruthy()
+  })
+
+  it('平铺 / 按职能的选择单独记在 localStorage（和座位 / 列表互不影响），再进来还在；按职能还是原来按角色分排的样子', async () => {
+    await open({ layout: null })
+    layoutButton('grouped').click()
+    expect(window.localStorage.getItem(LAYOUT_KEY)).toBe('grouped')
+    expect(window.localStorage.getItem(VIEW_KEY)).toBeNull()
+    expect($$('.seat-row-head').map(h => h.textContent.replace(/\s+/g, ' ').trim())).toEqual(['产品 1 人', 'UI 设计 1 人', '前端 1 人', '后端 2 人', '审核 1 人', '个人助手 1 人'])
+    expect($('.seat-screen')).toBeNull()
+    await env.view('overview')
+    await env.view('bots')
+    expect($('.seat-layout-grouped')).toBeTruthy()
+    expect(layoutButton('grouped').getAttribute('aria-pressed')).toBe('true')
+    modeButton('list').click()
+    expect(window.localStorage.getItem(VIEW_KEY)).toBe('list')
+    expect(window.localStorage.getItem(LAYOUT_KEY)).toBe('grouped')
+    modeButton('seats').click()
+    layoutButton('flat').click()
+    expect(window.localStorage.getItem(LAYOUT_KEY)).toBe('flat')
+    expect($('.seat-layout-flat')).toBeTruthy()
+  })
+
+  it('localStorage 里是乱的值就用默认（平铺）', async () => {
+    await open({ layout: null })
+    await env.close()
+    env = undefined
+    env = await startEnv({ botsView: null })
+    window.localStorage.setItem(LAYOUT_KEY, '乱写')
+    await env.login()
+    await env.view('bots')
+    expect($('.seat-layout-flat')).toBeTruthy()
+  })
+
+  it('顺序按加入母体的先后（注册时间，最早的在前排靠左），同一个 bot 位置固定，不随状态变', async () => {
+    await open({ layout: null, seats: true })
+    const expected = byJoin(env.fake.state.bots)
+    expect(seatIds()).toEqual(expected)
+    expect(seatIds()[0]).toBe('liang-x') // 最早注册的
+    expect(seatIds()).not.toEqual(env.fake.state.bots.map(b => b.id)) // 不是接口返回的顺序
+    // 状态变了（离线 → 在线、在线 → 停用），位置不动
+    const wang = env.fake.state.bots.find(b => b.id === 'wang-req')
+    wang.lease = { instance: 'x', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
+    env.fake.state.bots.find(b => b.id === 'chen-fe').status = 'disabled'
+    $('.filter-bar button.btn:not(.primary)').click() // 刷新
+    await waitFor(() => seat('wang-req')?.dataset.state === 'online' && seat('chen-fe')?.dataset.state === 'disabled')
+    expect(seatIds()).toEqual(expected)
+  })
+
+  it('同一时刻注册的按 id 排，顺序是确定的', async () => {
+    await open({ layout: null })
+    const t = new Date().toISOString()
+    for (const b of env.fake.state.bots) b.createdAt = t
+    $('.filter-bar button.btn:not(.primary)').click()
+    await waitFor(() => seatIds().join() === [...env.fake.state.bots.map(b => b.id)].sort().join())
+  })
+
+  it('银幕：母体 · 在线 N / 共 M；状态变了跟着变', async () => {
+    await open({ layout: null })
+    expect($('.seat-screen').textContent).toBe('母体 · 在线 3 / 共 7')
+    await env.close()
+    env = undefined
+    await open({ layout: null, seats: true })
+    expect($('.seat-screen').textContent).toBe('母体 · 在线 11 / 共 21')
+    // 紧急停止的不算在线
+    const wang = env.fake.state.bots.find(b => b.id === 'wang-req')
+    wang.lease = { instance: 'x', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
+    env.fake.state.kill.bots.push({ target: 'chen-fe', reason: '测试', by: 'lilei', at: new Date().toISOString() })
+    $('.filter-bar button.btn:not(.primary)').click()
+    await waitFor(() => $('.seat-screen').textContent === '母体 · 在线 11 / 共 21') // +1（wang-req 上线）-1（chen-fe 被停）
+    expect(seat('chen-fe').dataset.state).toBe('killed')
+    expect(seat('wang-req').dataset.state).toBe('online')
+  })
+
+  it('颜色、图标、黄点、图例和计数和按职能一样', async () => {
+    await open({ layout: null, seats: true })
+    expect(legend()).toBe('✓ 在线 11 · ○ 离线 5 · ■ 停止 1 · ⚠ 隔离 1 · ⊘ 停用 2 · ✕ 吊销 1')
+    expect(seat('zheng-be').dataset.state).toBe('killed')
+    expect($('.seat-mark', seat('ma-be')).textContent).toBe('⚠')
+    expect($$('.seat-dot[data-pending]').map(d => d.closest('.seat').dataset.botId).sort()).toEqual(['hu-qa', 'li-dev', 'liu-fe', 'sun-be', 'zhang-design'])
+    fire(seat('zheng-be'), 'pointerover')
+    expect(card().textContent).toContain('已紧急停止：行为异常，先停一下')
+  })
+
+  it('筛选：不符合的座位变淡但留在原位（不移位、不重新排），不能聚焦；符合的照常；清掉筛选就恢复', async () => {
+    await open({ layout: null, seats: true })
+    const before = seatIds()
+    const requestsBefore = env.fake.requests.length
+    select('role', 'review')
+    search()
+    expect(seatIds()).toEqual(before) // 位置一个都没动，一个都没少
+    const lit = seats().filter(s => !s.classList.contains('seat-dim')).map(s => s.dataset.botId).sort()
+    expect(lit).toEqual(['gao-rv', 'luo-rv', 'review-1'])
+    expect($$('.seat-dim')).toHaveLength(18)
+    for (const s of $$('.seat-dim')) {
+      expect(s.getAttribute('tabindex')).toBe('-1')
+      expect(s.getAttribute('aria-hidden')).toBe('true')
+    }
+    for (const id of lit) expect(seat(id).getAttribute('tabindex')).toBeNull()
+    // 图例的计数跟着筛选走；银幕还是整个母体
+    expect(legend()).toBe('✓ 在线 2 · ○ 离线 1 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
+    expect($('.seat-screen').textContent).toBe('母体 · 在线 11 / 共 21')
+    // 平铺不用再向接口查（手上有全部 bot）
+    expect(env.fake.requests.length).toBe(requestsBefore)
+    // 主人和状态也一样
+    select('role', '')
+    $('input[name="owner"]').value = 'zhang'
+    select('status', 'disabled')
+    search()
+    expect(seats().filter(s => !s.classList.contains('seat-dim')).map(s => s.dataset.botId).sort()).toEqual(['he-ui', 'li-assistant'].filter(id => env.fake.state.bots.find(b => b.id === id).owner === 'zhang'))
+    $('input[name="owner"]').value = ''
+    select('status', '')
+    search()
+    expect($$('.seat-dim')).toHaveLength(0)
+    expect(seatIds()).toEqual(before)
+  })
+
+  it('没有任何 bot 符合筛选：座位全部变淡，上面给出空状态说明，不会把座位清空', async () => {
+    await open({ layout: null })
+    $('input[name="owner"]').value = '没有这个人'
+    search()
+    expect($('.empty').textContent).toContain('没有符合条件的 bot')
+    expect($$('.seat-dim')).toHaveLength(7)
+    expect(seats()).toHaveLength(7)
+    expect(legend()).toContain('在线 0')
+  })
+
+  it('接口里一个 bot 都没有：显示空状态（没有银幕、没有座位）', async () => {
+    await open({ layout: null })
+    env.fake.state.bots.length = 0
+    $('.filter-bar button.btn:not(.primary)').click()
+    await waitFor(() => $('.empty'))
+    expect(seats()).toHaveLength(0)
+    expect($('.seat-screen')).toBeNull()
+  })
+
+  it('从平铺切到按职能：筛选照现在的方式，由接口筛；切回平铺又是全部 bot 加变淡', async () => {
+    await open({ layout: null, seats: true })
+    select('role', 'review')
+    search()
+    layoutButton('grouped').click()
+    await waitFor(() => $('.seat-layout-grouped') && seats().length === 3)
+    expect(env.fake.requests.at(-1).path).toContain('role=review')
+    expect($$('.seat-dim')).toHaveLength(0)
+    layoutButton('flat').click()
+    await waitFor(() => seats().length === 21)
+    expect($$('.seat-dim')).toHaveLength(18)
+    expect(env.fake.requests.at(-1).path).not.toContain('role=')
+  })
+
+  it('键盘：变淡的座位 Tab 不到，符合的座位是带链接的 <a>，聚焦显示卡片', async () => {
+    await open({ layout: null, seats: true })
+    select('role', 'review')
+    search()
+    const tabbable = seats().filter(s => s.tabIndex >= 0)
+    expect(tabbable.map(s => s.dataset.botId).sort()).toEqual(['gao-rv', 'luo-rv', 'review-1'])
+    tabbable[0].focus()
+    expect(card().hidden).toBe(false)
+    fire(tabbable[0], 'keydown', { key: 'Escape' })
+    expect(card().hidden).toBe(true)
+  })
+
+  it('自动刷新照旧：平铺里数据变了座位跟着变，筛选的变淡状态保留', async () => {
+    await open({ layout: null, app: { pollMs: 80 } })
+    select('role', 'review')
+    search()
+    env.fake.state.bots.find(b => b.id === 'wang-req').lease = { instance: 'x', acquiredAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 60_000).toISOString() }
+    await waitFor(() => seat('wang-req')?.dataset.state === 'online')
+    expect(seat('wang-req').classList.contains('seat-dim')).toBe(true)
+    expect(seat('review-1').classList.contains('seat-dim')).toBe(false)
   })
 })

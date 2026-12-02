@@ -65,10 +65,20 @@ function seatFace(bot) {
   return h('span', { class: 'seat-letter', 'aria-hidden': 'true' }, [...nameOf(bot)][0])
 }
 
-function seatEl(bot, state, pending) {
+/** 平铺里：不符合筛选的座位变淡但留在原位（像空座），不能聚焦、不显示卡片、不进详情。 */
+function seatEl(bot, state, pending, dim = false) {
   return h(
     'a',
-    { class: `seat seat-${state}`, href: `#/bot/${encodeURIComponent(bot.id)}`, 'data-bot-id': bot.id, 'data-state': state, 'aria-label': ariaLabel(bot, state) },
+    {
+      class: `seat seat-${state}${dim ? ' seat-dim' : ''}`,
+      href: `#/bot/${encodeURIComponent(bot.id)}`,
+      'data-bot-id': bot.id,
+      'data-state': state,
+      'data-dim': dim ? 'true' : null,
+      tabindex: dim ? '-1' : null,
+      'aria-hidden': dim ? 'true' : null,
+      'aria-label': ariaLabel(bot, state)
+    },
     seatFace(bot),
     h('span', { class: 'seat-mark', 'aria-hidden': 'true' }, STATE[state].icon),
     pending ? h('span', { class: 'seat-dot', 'aria-hidden': 'true', 'data-pending': 'true' }, '!') : null
@@ -101,35 +111,56 @@ function groupByRole(bots) {
   return [...rows.values()].sort((a, b) => order(a.key) - order(b.key))
 }
 
+/** 和接口一样的「全部相等」筛选（主人、角色、信任等级、状态），平铺视图在本地用它决定哪些座位变淡。 */
+export const filterMatcher = (v = {}) => b => (!v.owner || b.owner === v.owner) && (!v.role || b.role === v.role) && (!v.trust || b.trust === v.trust) && (!v.status || b.status === v.status)
+
+/** 加入母体的先后：注册时间早的在前（同一时刻按 id），所以同一个 bot 的位置固定。 */
+export const byJoinOrder = (a, b) => String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? '')) || a.id.localeCompare(b.id)
+
 /**
- * 座位格。点击进详情（座位本身就是链接，所以 Tab / 回车直接可用）；
+ * 座位格。layout：'flat' 平铺（默认）= 顶上一条「银幕」，所有 bot 连成一片、按加入先后排，bots 是全部 bot，
+ * matches 之外的座位变淡；'grouped' 按职能 = 按角色分排，bots 就是筛选后的结果。
+ * 点击进详情（座位本身就是链接，所以 Tab / 回车直接可用）；
  * 悬停或键盘聚焦显示详细卡片；触屏上第一次轻点显示卡片（卡片里有「进入详情」），再点同一个才进详情。
  */
-export function renderSeats(ctx, bots, { empty, hint } = {}) {
+export function renderSeats(ctx, bots, { layout = 'flat', matches = () => true, empty, hint } = {}) {
   if (bots.length === 0) return emptyState(empty, hint)
+  const flat = layout === 'flat'
   const counts = Object.fromEntries(SEAT_STATES.map(s => [s.key, 0]))
   let pendingBots = 0
+  let matched = 0
   const info = new Map()
   for (const b of bots) {
     const state = seatState(b)
     const pending = pendingItems(b).length > 0
-    counts[state] += 1
-    if (pending) pendingBots += 1
-    info.set(b.id, { state, pending })
+    const dim = flat && !matches(b)
+    if (!dim) {
+      counts[state] += 1
+      matched += 1
+      if (pending) pendingBots += 1
+    }
+    info.set(b.id, { state, pending, dim })
   }
+  const seatOf = b => h('li', null, seatEl(b, info.get(b.id).state, info.get(b.id).pending, info.get(b.id).dim))
 
-  const rows = groupByRole(bots).map((row, i) => {
+  // 平铺：银幕 + 一整片座位（每排居中、按宽度换行）
+  const online = bots.filter(b => seatState(b) === 'online').length
+  const screen = h('div', { class: 'seat-screen', 'data-online': online, 'data-total': bots.length }, `母体 · 在线 ${online} / 共 ${bots.length}`)
+  const flatRows = [h('section', { class: 'seat-row seat-flat', 'aria-label': '全部 bot，按加入母体的先后排' }, h('ul', { class: 'seat-list' }, [...bots].sort(byJoinOrder).map(seatOf)))]
+
+  const groupedRows = groupByRole(bots).map((row, i) => {
     const headId = `seat-row-${i}`
     return h(
       'section',
       { class: 'seat-row', 'aria-labelledby': headId, 'data-role': row.key },
       h('h3', { class: 'seat-row-head', id: headId }, row.label, h('small', { class: 'muted' }, ` ${row.bots.length} 人`)),
-      h('ul', { class: 'seat-list' }, row.bots.map(b => h('li', null, seatEl(b, info.get(b.id).state, info.get(b.id).pending))))
+      h('ul', { class: 'seat-list' }, row.bots.map(seatOf))
     )
   })
 
   const card = h('div', { class: 'seat-card', role: 'tooltip', id: `seat-card-${Math.random().toString(36).slice(2, 7)}`, hidden: true })
-  const grid = h('div', { class: 'seat-grid' }, legendEl(counts, pendingBots), h('div', { class: 'seat-rows' }, rows), card)
+  const none = flat && matched === 0 ? emptyState(empty, '座位都变淡了：没有 bot 符合上面的筛选。把筛选条件清掉就能看到全部。') : null
+  const grid = h('div', { class: `seat-grid seat-layout-${flat ? 'flat' : 'grouped'}` }, legendEl(counts, pendingBots), none, flat ? screen : null, h('div', { class: 'seat-rows' }, flat ? flatRows : groupedRows), card)
   const byId = new Map(bots.map(b => [b.id, b]))
   let shownFor = null
   let touchMode = false
