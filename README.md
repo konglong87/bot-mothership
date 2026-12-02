@@ -125,6 +125,12 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
+装好以后，DSH 的「已安装插件」里能看到「母舰连接器」（管理员装了管理面板插件的话还会看到「母舰管理后台」），侧栏多一个「接入母舰」入口，粘贴邀请链接就能接入：
+
+<p align="center">
+  <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="已安装插件里的母舰连接器" width="860">
+</p>
+
 每个新版本的 Release 还会附一个**离线安装包 zip**（两个插件的安装包 + 安装脚本，不用连 GitHub，见 [`release/INSTALL.md`](release/INSTALL.md)）；这从下一个版本开始。发版流程见 [`release/RELEASING.md`](release/RELEASING.md)。
 
 > **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.3.1，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
@@ -212,6 +218,12 @@ Install the DSH plugins (pick one, see [`market/README.md`](market/README.md)):
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership'
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
+
+After installing, DSH's "Installed plugins" list shows the mothership connector (and, if the admin-panel plugin is installed, the mothership admin entry), and the sidebar gets a "Connect to the mothership" entry where you paste an invite link:
+
+<p align="center">
+  <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="The mothership connector in the installed plugins list (Chinese UI)" width="860">
+</p>
 
 Every new version's Release also carries an **offline installer zip** (both plugin packages + an install script, no GitHub access needed, see [`release/INSTALL.md`](release/INSTALL.md)); this starts with the next version. The release process is in [`release/RELEASING.md`](release/RELEASING.md).
 
