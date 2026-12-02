@@ -523,10 +523,16 @@ export function createAdminHandler(d: AdminDeps) {
       return list.map(i => ({
         id: i.id,
         status: i.status,
-        owner: i.owner,
+        // 多人邀请（maxUses > 1）没有固定的主人和 bot：owner / ownerName / botId 是 null，每个用的人自己填名字（见 uses）
+        owner: i.owner || null,
         // 人已经有（改过的）显示名就用它；还是默认的（= 编号）而邀请里填了显示名，就显示邀请里的（兑换时才会真的用上）
-        ownerName: ((n: string | undefined) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(names.get(i.owner)),
-        botId: i.botId,
+        ownerName: i.owner ? ((n: string | undefined) => (n && n !== i.owner ? n : (i.ownerName ?? n ?? i.owner)))(names.get(i.owner)) : null,
+        botId: i.botId || null,
+        maxUses: i.maxUses,
+        useCount: i.useCount,
+        requireApproval: i.requireApproval,
+        // 每次使用：填的名字、接入的 bot（要审核的批准之前是 null，pending = true）
+        uses: i.uses.map(u => ({ personName: u.personName, botId: u.botId, usedAt: u.usedAt, pending: u.deviceRequestId !== null && u.botId === null })),
         role: i.role,
         roleLabel: labels.get(i.role) ?? i.role,
         trust: i.trust,
@@ -543,7 +549,7 @@ export function createAdminHandler(d: AdminDeps) {
     if (is('GET', 'invites')) return { invites: await inviteView(await d.invites.list()) }
     if (is('POST', 'invites')) {
       const b = await body()
-      const { invite, code } = await d.invites.create(admin, { owner: b.owner, ownerName: b.ownerName, botId: b.botId, role: b.role, ...(b.trust !== undefined ? { trust: b.trust } : {}), ttlHours: b.ttlHours, note: b.note }, ctx)
+      const { invite, code } = await d.invites.create(admin, { owner: b.owner, ownerName: b.ownerName, botId: b.botId, role: b.role, ...(b.trust !== undefined ? { trust: b.trust } : {}), ttlHours: b.ttlHours, note: b.note, maxUses: b.maxUses, requireApproval: b.requireApproval }, ctx)
       const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() || 'http'
       const base = (d.publicUrl ?? `${proto}://${req.headers.host ?? 'localhost'}`).replace(/\/+$/, '')
       return new Created({ id: invite.id, link: `${base}/join/${code}`, code, expiresAt: invite.expiresAt })
@@ -773,11 +779,25 @@ export function createAdminHandler(d: AdminDeps) {
 
     if (is('GET', 'devices')) {
       const status = q.get('status') || 'pending'
-      const views = await d.deviceLogin.list(true)
+      const views = (await d.deviceLogin.list(true)).filter(v => status === 'all' || v.state === status)
+      const roleList = await d.registry.roles.list()
+      const defaultRole = (roleList.find(r => r.step !== 'review') ?? roleList[0])?.key ?? null
+      const inviteNotes = new Map((await d.store.invites.list(500)).map(i => [i.id, i.note]))
+      const suggestions = new Map<string, Awaited<ReturnType<DeviceLogin['suggest']>>>()
+      for (const v of views) if (v.state === 'pending') suggestions.set(v.request.id, await d.deviceLogin.suggest(v.request))
       const out = views
-        .filter(v => status === 'all' || v.state === status)
         .map(({ request: r, state, existingBot }) => ({
           userCode: r.userCode,
+          // 申请加入（apply）：申请人的名字、电脑名、来自哪个群邀请；cli = 命令行 / 设备码登录
+          mode: r.mode,
+          applicantName: r.applicantName,
+          machine: r.machine,
+          inviteId: r.inviteId,
+          inviteNote: r.inviteId ? (inviteNotes.get(r.inviteId) ?? null) : null,
+          denyReason: r.denyReason,
+          // 批准时的预填（owner / ownerName / botId / role / sameNameOwners）；不是申请加入、或已经处理了就是 null
+          suggested: suggestions.get(r.id) ?? null,
+          defaultRole,
           clientName: r.clientName,
           clientVersion: r.clientVersion,
           localBotId: r.localBotId,
@@ -812,8 +832,10 @@ export function createAdminHandler(d: AdminDeps) {
     }
     if (method === 'POST' && seg[0] === 'devices' && seg.length === 3 && seg[2] === 'deny') {
       const b = await body()
-      const r = await d.deviceLogin.deny(seg[1]!, admin, ctx)
-      audit(admin, 'device.deny', { userCode: r.userCode, ...(str(b.reason) ? { reason: str(b.reason) } : {}) })
+      const reason = str(b.reason)
+      if ([...reason].length > 200 || /[\u0000-\u001f\u007f-\u009f]/.test(reason)) throw bad('拒绝理由最多 200 个字，不能有控制字符')
+      const r = await d.deviceLogin.deny(seg[1]!, admin, ctx, reason || undefined)
+      audit(admin, 'device.deny', { userCode: r.userCode, ...(r.inviteId ? { invite: r.inviteId } : {}), ...(reason ? { reason } : {}) })
       return { ok: true }
     }
 

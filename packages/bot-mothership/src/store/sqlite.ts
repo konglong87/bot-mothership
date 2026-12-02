@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, InviteRepo, InviteRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -434,6 +434,33 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         revoked_by TEXT
       );
       CREATE INDEX idx_invites_created ON invites (created_at);
+    `
+  },
+  {
+    // 申请加入（设备请求带 mode / 申请人 / 电脑名 / 来自哪个群邀请 / 拒绝理由）和群邀请（最多几个人、已占名额、要不要审核、每次使用的记录）。
+    // 群邀请的 owner / bot_id 在 v13 里是 NOT NULL，群邀请存空字符串（它们是兑换时才生成的）。
+    version: 14,
+    sql: `
+      ALTER TABLE device_requests ADD COLUMN mode TEXT NOT NULL DEFAULT 'cli';
+      ALTER TABLE device_requests ADD COLUMN applicant_name TEXT;
+      ALTER TABLE device_requests ADD COLUMN machine TEXT;
+      ALTER TABLE device_requests ADD COLUMN invite_id TEXT;
+      ALTER TABLE device_requests ADD COLUMN deny_reason TEXT;
+      ALTER TABLE invites ADD COLUMN max_uses INTEGER NOT NULL DEFAULT 1;
+      ALTER TABLE invites ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE invites ADD COLUMN require_approval INTEGER NOT NULL DEFAULT 0;
+      UPDATE invites SET use_count = 1 WHERE used_at IS NOT NULL;
+      CREATE TABLE invite_uses (
+        id TEXT PRIMARY KEY,
+        invite_id TEXT NOT NULL,
+        person_name TEXT,
+        bot_id TEXT,
+        device_request_id TEXT,
+        used_at TEXT NOT NULL
+      );
+      CREATE INDEX idx_invite_uses_invite ON invite_uses (invite_id, used_at);
+      CREATE INDEX idx_invite_uses_device ON invite_uses (device_request_id);
+      INSERT INTO invite_uses (id, invite_id, person_name, bot_id, device_request_id, used_at) SELECT 'USE-' || id, id, NULL, used_bot_id, NULL, used_at FROM invites WHERE used_at IS NOT NULL;
     `
   }
 ]
@@ -949,7 +976,12 @@ const DEVICE_COLUMNS: Record<keyof Omit<DeviceRequestRow, 'id'>, string> = {
   decidedAt: 'decided_at',
   botId: 'bot_id',
   tokenPending: 'token_pending',
-  deliveredAt: 'delivered_at'
+  deliveredAt: 'delivered_at',
+  mode: 'mode',
+  applicantName: 'applicant_name',
+  machine: 'machine',
+  inviteId: 'invite_id',
+  denyReason: 'deny_reason'
 }
 
 const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =>
@@ -973,7 +1005,12 @@ const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =
     decidedAt: r.decided_at,
     botId: r.bot_id,
     tokenPending: r.token_pending,
-    deliveredAt: r.delivered_at
+    deliveredAt: r.delivered_at,
+    mode: r.mode ?? 'cli',
+    applicantName: r.applicant_name ?? null,
+    machine: r.machine ?? null,
+    inviteId: r.invite_id ?? null,
+    denyReason: r.deny_reason ?? null
   }) as DeviceRequestRow
 
 class SqliteDevices implements DeviceRepo {
@@ -988,10 +1025,10 @@ class SqliteDevices implements DeviceRepo {
       try {
         this.db
           .prepare(
-            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, avatar, role, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, avatar, role, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at, mode, applicant_name, machine, invite_id, deny_reason)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.avatar, r.role, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt)
+          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.avatar, r.role, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt, r.mode, r.applicantName, r.machine, r.inviteId, r.denyReason)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('device_requests')
         throw error
@@ -1023,8 +1060,8 @@ class SqliteDevices implements DeviceRepo {
       this.db.prepare(`UPDATE device_requests SET ${entries.map(([k]) => `${DEVICE_COLUMNS[k]} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([, v]) => v), id)
     })
   }
-  countOpen(nowIso: string): Promise<number> {
-    return this.wrap(() => Number((this.db.prepare("SELECT COUNT(*) AS n FROM device_requests WHERE status = 'pending' AND expires_at > ?").get(nowIso) as { n: number }).n))
+  countOpen(nowIso: string, mode?: DeviceMode): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare(`SELECT COUNT(*) AS n FROM device_requests WHERE status = 'pending' AND expires_at > ?${mode ? ' AND mode = ?' : ''}`).get(...(mode ? [nowIso, mode] : [nowIso])) as { n: number }).n))
   }
   purgeExpired(nowIso: string, purgeBeforeIso: string): Promise<number> {
     return this.wrap(() => {
@@ -1301,8 +1338,11 @@ interface RawInvite {
   used_bot_id: string | null
   revoked_at: string | null
   revoked_by: string | null
+  max_uses: number
+  use_count: number
+  require_approval: number
 }
-const inviteOf = (r: RawInvite): InviteRow => ({ id: r.id, codeHash: r.code_hash, owner: r.owner, ownerName: r.owner_name, botId: r.bot_id, role: r.role, trust: r.trust as InviteRow['trust'], note: r.note, createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at, usedAt: r.used_at, usedBotId: r.used_bot_id, revokedAt: r.revoked_at, revokedBy: r.revoked_by })
+const inviteOf = (r: RawInvite): InviteRow => ({ id: r.id, codeHash: r.code_hash, owner: r.owner, ownerName: r.owner_name, botId: r.bot_id, role: r.role, trust: r.trust as InviteRow['trust'], note: r.note, createdBy: r.created_by, createdAt: r.created_at, expiresAt: r.expires_at, usedAt: r.used_at, usedBotId: r.used_bot_id, revokedAt: r.revoked_at, revokedBy: r.revoked_by, maxUses: r.max_uses, useCount: r.use_count, requireApproval: r.require_approval === 1 })
 
 class SqliteInvites implements InviteRepo {
   private readonly db: DatabaseSync
@@ -1314,7 +1354,7 @@ class SqliteInvites implements InviteRepo {
   insert(row: InviteRow): Promise<void> {
     return this.wrap(() => {
       try {
-        this.db.prepare('INSERT INTO invites (id, code_hash, owner, owner_name, bot_id, role, trust, note, created_by, created_at, expires_at, used_at, used_bot_id, revoked_at, revoked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(row.id, row.codeHash, row.owner, row.ownerName, row.botId, row.role, row.trust, row.note, row.createdBy, row.createdAt, row.expiresAt, row.usedAt, row.usedBotId, row.revokedAt, row.revokedBy)
+        this.db.prepare('INSERT INTO invites (id, code_hash, owner, owner_name, bot_id, role, trust, note, created_by, created_at, expires_at, used_at, used_bot_id, revoked_at, revoked_by, max_uses, use_count, require_approval) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(row.id, row.codeHash, row.owner, row.ownerName, row.botId, row.role, row.trust, row.note, row.createdBy, row.createdAt, row.expiresAt, row.usedAt, row.usedBotId, row.revokedAt, row.revokedBy, row.maxUses, row.useCount, row.requireApproval ? 1 : 0)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('invites')
         throw error
@@ -1336,11 +1376,38 @@ class SqliteInvites implements InviteRepo {
   list(limit: number): Promise<InviteRow[]> {
     return this.wrap(() => (this.db.prepare('SELECT * FROM invites ORDER BY created_at DESC, id DESC LIMIT ?').all(limit) as unknown as RawInvite[]).map(inviteOf))
   }
-  markUsed(id: string, botId: string, at: string): Promise<boolean> {
-    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET used_at = ?, used_bot_id = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(at, botId, id).changes) > 0)
+  claim(id: string, at: string, botId: string | null): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET use_count = use_count + 1, used_at = ?, used_bot_id = CASE WHEN max_uses = 1 THEN ? ELSE used_bot_id END WHERE id = ? AND use_count < max_uses AND revoked_at IS NULL').run(at, botId, id).changes) > 0)
+  }
+  addUse(row: InviteUseRow): Promise<void> {
+    return this.wrap(() => void this.db.prepare('INSERT INTO invite_uses (id, invite_id, person_name, bot_id, device_request_id, used_at) VALUES (?, ?, ?, ?, ?, ?)').run(row.id, row.inviteId, row.personName, row.botId, row.deviceRequestId, row.usedAt))
+  }
+  listUses(inviteIds: readonly string[]): Promise<InviteUseRow[]> {
+    return this.wrap(() => {
+      if (inviteIds.length === 0) return []
+      const rows = this.db.prepare(`SELECT * FROM invite_uses WHERE invite_id IN (${inviteIds.map(() => '?').join(',')}) ORDER BY used_at, rowid`).all(...inviteIds) as unknown as Array<{ id: string; invite_id: string; person_name: string | null; bot_id: string | null; device_request_id: string | null; used_at: string }>
+      return rows.map(r => ({ id: r.id, inviteId: r.invite_id, personName: r.person_name, botId: r.bot_id, deviceRequestId: r.device_request_id, usedAt: r.used_at }))
+    })
+  }
+  setUseBot(deviceRequestId: string, botId: string): Promise<void> {
+    return this.wrap(() => {
+      const use = this.db.prepare('SELECT invite_id FROM invite_uses WHERE device_request_id = ?').get(deviceRequestId) as { invite_id: string } | undefined
+      if (!use) return
+      this.db.prepare('UPDATE invite_uses SET bot_id = ? WHERE device_request_id = ?').run(botId, deviceRequestId)
+      this.db.prepare('UPDATE invites SET used_bot_id = ? WHERE id = ? AND max_uses = 1').run(botId, use.invite_id)
+    })
+  }
+  releaseUse(deviceRequestId: string): Promise<boolean> {
+    return this.wrap(() => {
+      const use = this.db.prepare('SELECT invite_id FROM invite_uses WHERE device_request_id = ?').get(deviceRequestId) as { invite_id: string } | undefined
+      if (!use) return false
+      this.db.prepare('DELETE FROM invite_uses WHERE device_request_id = ?').run(deviceRequestId)
+      this.db.prepare('UPDATE invites SET use_count = MAX(use_count - 1, 0), used_at = CASE WHEN use_count - 1 <= 0 THEN NULL ELSE used_at END, used_bot_id = CASE WHEN max_uses = 1 THEN NULL ELSE used_bot_id END WHERE id = ?').run(use.invite_id)
+      return true
+    })
   }
   revoke(id: string, by: string, at: string): Promise<boolean> {
-    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL').run(at, by, id).changes) > 0)
+    return this.wrap(() => Number(this.db.prepare('UPDATE invites SET revoked_at = ?, revoked_by = ? WHERE id = ? AND use_count < max_uses AND revoked_at IS NULL').run(at, by, id).changes) > 0)
   }
 }
 

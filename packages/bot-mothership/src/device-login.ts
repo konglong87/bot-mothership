@@ -4,13 +4,14 @@ import { CollabError, SAFE_ID } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
-import type { BotRole, BotRow, DeviceRequestRow, Trust } from './model.ts'
+import type { BotRole, BotRow, DeviceMode, DeviceRequestRow, Trust } from './model.ts'
 import { AvatarSchema, noControl, text } from './profile.ts'
-import { People } from './people.ts'
+import { suggestBotId, suggestOwnerId } from './ids.ts'
+import { People, parsePersonName } from './people.ts'
 import { Registry } from './registry.ts'
 import { ROLE_KEY } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
-import type { MothershipStore } from './store/types.ts'
+import type { MothershipStore, Tx } from './store/types.ts'
 
 export interface DeviceLimits {
   /** 请求从发起起多久内要批准（秒数在响应里叫 expiresIn）。 */
@@ -32,6 +33,14 @@ export interface DeviceLimits {
   failWindowMs: number
   /** 过期多久以后把请求行删掉。 */
   purgeAfterMs: number
+  /** 申请加入（mode: "apply"）：要不要开放；关掉后新的申请一律 403 apply_disabled（已经发出的不受影响）。配置 mothership.applyEnabled。 */
+  applyEnabled: boolean
+  /** 申请加入的期限（管理员不一定马上看到，默认 24 小时；命令行设备码还是 codeTtlMs）。配置 mothership.applyTtlHours。 */
+  applyTtlMs: number
+  /** 同时挂着的申请上限（超过 → 429 apply_full）。配置 mothership.applyMaxPending。 */
+  applyMaxPending: number
+  /** 同一个来源每小时最多发起几次申请（挡灌水）。 */
+  applyPerHourPerIp: number
 }
 
 export const DEFAULT_DEVICE_LIMITS: DeviceLimits = {
@@ -44,7 +53,11 @@ export const DEFAULT_DEVICE_LIMITS: DeviceLimits = {
   tokenFailuresMax: 20,
   approveFailuresMax: 10,
   failWindowMs: 600_000,
-  purgeAfterMs: 86_400_000
+  purgeAfterMs: 86_400_000,
+  applyEnabled: true,
+  applyTtlMs: 86_400_000,
+  applyMaxPending: 50,
+  applyPerHourPerIp: 10
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -75,9 +88,13 @@ const StartSchema = z
     displayName: text(60).optional(),
     wantBotId: z.string().max(64).regex(SAFE_ID).optional(),
     description: text(200).optional(),
-    profile: ProfileSchema.optional()
+    profile: ProfileSchema.optional(),
+    /** cli（默认）= 命令行 / 插件的设备码登录；apply = 申请加入：管理员在后台审核，期限更长。 */
+    mode: z.enum(['cli', 'apply']).optional(),
+    applicant: z.object({ personName: text(32), machine: text(60).optional() }).optional()
   })
-  .refine(b => b.displayName || b.profile, { message: '要给 profile.displayName（或老写法的 displayName）', path: ['profile'] })
+  .refine(b => b.displayName || b.profile || (b.mode === 'apply' && b.applicant), { message: '要给 profile.displayName（或老写法的 displayName）', path: ['profile'] })
+  .refine(b => b.mode !== 'apply' || b.applicant, { message: 'mode 是 apply 时要给 applicant.personName（你的名字）', path: ['applicant'] })
 
 export interface StartResult {
   deviceCode: string
@@ -88,13 +105,40 @@ export interface StartResult {
 
 export type PollResult =
   | { status: 'pending' }
-  | { status: 'denied' }
+  /** reason：管理员拒绝时写的理由（没写就没有这个字段）。 */
+  | { status: 'denied'; reason?: string }
   | { status: 'expired' }
   /** 令牌已经被领走过一次，不会再给第二次。 */
   | { status: 'delivered' }
   | { status: 'ok'; token: string; bot: BotRow }
 
 export type DeviceView = { request: DeviceRequestRow; state: 'pending' | 'approved' | 'denied' | 'expired'; existingBot: BotRow | undefined }
+
+/** 管理员批准申请时的预填：一键批准就用这些。 */
+export interface ApplySuggestion {
+  owner: string
+  ownerName: string
+  botId: string
+  /** 申请里带的角色（没有就 null，界面用默认角色）。 */
+  role: string | null
+  /** 已经有同名（显示名相同）的人：可能是同一个人换了电脑，管理员可以选择用他的编号。 */
+  sameNameOwners: string[]
+}
+
+export interface NewApplyInput {
+  clientName: string
+  clientVersion: string | null
+  localBotId: string
+  displayName: string
+  description: string | null
+  avatar: string | null
+  role: string | null
+  wantBotId: string | null
+  remote: string
+  personName: string
+  machine: string | null
+  inviteId: string | null
+}
 
 /**
  * 设备码登录：
@@ -123,11 +167,20 @@ export class DeviceLogin {
 
   // ---------- 设备这一侧 ----------
 
+  /** 新的加入申请通知管理员收件箱（server.ts 接上 mailbox；没接就不通知）。 */
+  notifyAdmin?: (text: string) => Promise<unknown>
+
   async start(input: unknown, remote: string): Promise<StartResult> {
     const parsed = StartSchema.safeParse(input)
     if (!parsed.success) throw new CollabError('BAD_INPUT', parsed.error.issues.map(i => `${i.path.join('.') || '请求体'}：${i.message}`).join('；'))
     const body = parsed.data
-    const profile = { displayName: body.profile?.displayName ?? body.displayName!, avatar: body.profile?.avatar ?? null, description: body.profile?.description ?? body.description ?? null, role: body.profile?.role ?? null }
+    const mode: DeviceMode = body.mode ?? 'cli'
+    let personName: string | null = null
+    if (mode === 'apply') {
+      if (!this.limits.applyEnabled) throw new CollabError('APPLY_DISABLED', '这个母舰现在不接受加入申请，请向管理员要一个邀请链接')
+      personName = parsePersonName(body.applicant!.personName)
+    }
+    const profile = { displayName: body.profile?.displayName ?? body.displayName ?? `${personName} 的 DS Bot`, avatar: body.profile?.avatar ?? null, description: body.profile?.description ?? body.description ?? null, role: body.profile?.role ?? null }
     if (profile.role && !(await this.registry.roles.has(profile.role))) {
       throw new CollabError('BAD_INPUT', `profile.role「${profile.role}」不在团队的角色清单里（现有：${(await this.registry.roles.list()).map(r => r.key).join(' | ')}）`)
     }
@@ -135,8 +188,16 @@ export class DeviceLogin {
     if ((await this.store.limits.hit(`device.start:${remote}`, 60_000, nowMs)) > this.limits.startsPerMinute) {
       throw new CollabError('RATE_LIMITED', '登录请求太频繁，请稍后再试')
     }
+    if (mode === 'apply' && (await this.store.limits.hit(`device.apply:${remote}`, 3_600_000, nowMs)) > this.limits.applyPerHourPerIp) {
+      throw new CollabError('RATE_LIMITED', '申请太频繁，请稍后再试')
+    }
     if ((await this.store.devices.countOpen(new Date(nowMs).toISOString())) >= this.limits.maxOpenRequests) {
       throw new CollabError('RATE_LIMITED', '现在挂着的登录请求太多，请稍后再试')
+    }
+    if (mode === 'apply') {
+      const { row, result } = await this.createApplication(this.store, { clientName: body.client.name, clientVersion: body.client.version ?? null, localBotId: body.localBotId, displayName: profile.displayName, description: profile.description, avatar: profile.avatar, role: profile.role, wantBotId: body.wantBotId ?? null, remote, personName: personName!, machine: body.applicant?.machine ?? null, inviteId: null }, nowMs)
+      this.announceApplication(row)
+      return result
     }
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const deviceCode = `dvc_${randomBytes(32).toString('base64url')}`
@@ -161,7 +222,12 @@ export class DeviceLogin {
         decidedAt: null,
         botId: null,
         tokenPending: null,
-        deliveredAt: null
+        deliveredAt: null,
+        mode: 'cli',
+        applicantName: null,
+        machine: null,
+        inviteId: null,
+        denyReason: null
       }
       try {
         await this.store.devices.insert(row)
@@ -173,6 +239,74 @@ export class DeviceLogin {
       return { deviceCode, userCode, expiresIn: Math.round(this.limits.codeTtlMs / 1000), interval: this.limits.intervalSec }
     }
     throw new Error('短码连续撞车，放弃')
+  }
+
+  /**
+   * 建一条加入申请（mode: apply）：申请加入和「要审核的群邀请」兑换共用。限制：同时挂着的申请不超过 applyMaxPending（否则 APPLY_FULL）。
+   * 可以在事务里调（tx）：群邀请兑换要和占名额放在同一个事务里。审计 device.start（mode: apply）。
+   */
+  async createApplication(tx: Tx, input: NewApplyInput, nowMs: number): Promise<{ row: DeviceRequestRow; result: StartResult }> {
+    if ((await tx.devices.countOpen(new Date(nowMs).toISOString(), 'apply')) >= this.limits.applyMaxPending) {
+      throw new CollabError('APPLY_FULL', '现在等着审核的申请太多了，请先联系管理员处理，或稍后再试')
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const deviceCode = `dvc_${randomBytes(32).toString('base64url')}`
+      const userCode = makeUserCode()
+      const row: DeviceRequestRow = {
+        id: `DEV-${randomUUID().slice(0, 8)}`,
+        deviceCodeHash: sha256(deviceCode),
+        userCode,
+        clientName: input.clientName,
+        clientVersion: input.clientVersion,
+        localBotId: input.localBotId,
+        displayName: input.displayName,
+        description: input.description,
+        wantBotId: input.wantBotId,
+        avatar: input.avatar,
+        role: input.role,
+        remote: input.remote,
+        createdAt: new Date(nowMs).toISOString(),
+        expiresAt: new Date(nowMs + this.limits.applyTtlMs).toISOString(),
+        status: 'pending',
+        decidedBy: null,
+        decidedAt: null,
+        botId: null,
+        tokenPending: null,
+        deliveredAt: null,
+        mode: 'apply',
+        applicantName: input.personName,
+        machine: input.machine,
+        inviteId: input.inviteId,
+        denyReason: null
+      }
+      try {
+        await tx.devices.insert(row)
+      } catch (error) {
+        if (error instanceof StoreConflictError) continue
+        throw error
+      }
+      void this.audit.append('device.start', ANONYMOUS, { request: row.id, userCode, mode: 'apply', applicant: input.personName, ...(input.machine ? { machine: input.machine } : {}), ...(input.inviteId ? { invite: input.inviteId } : {}), localBotId: input.localBotId, displayName: input.displayName, ...(input.role ? { role: input.role } : {}), remote: input.remote })
+      return { row, result: { deviceCode, userCode, expiresIn: Math.round(this.limits.applyTtlMs / 1000), interval: this.limits.intervalSec } }
+    }
+    throw new Error('短码连续撞车，放弃')
+  }
+
+  /** 通知管理员收件箱：有新的加入申请（失败不影响申请）。 */
+  announceApplication(row: DeviceRequestRow): void {
+    const who = row.applicantName ?? row.displayName
+    const text = `新的加入申请：${who}${row.machine ? `（电脑：${row.machine}）` : ''}${row.role ? `，想当「${row.role}」` : ''}${row.inviteId ? `，用的是群邀请 ${row.inviteId}` : ''}。请到后台「待批准」页批准或拒绝（短码 ${row.userCode}）。`
+    void Promise.resolve(this.notifyAdmin?.(text)).catch(() => undefined)
+  }
+
+  /** 管理员批准申请时的预填（编号和 bot 编号不撞已有的）。不是申请加入的请求返回 null。 */
+  async suggest(row: DeviceRequestRow): Promise<ApplySuggestion | null> {
+    if (row.mode !== 'apply' || !row.applicantName) return null
+    const invite = row.inviteId ? await this.store.invites.get(row.inviteId) : undefined
+    const people = await this.store.people.list()
+    const bots = await this.store.bots.list()
+    const owner = invite && invite.owner ? invite.owner : await suggestOwnerId(row.applicantName, row.id, async id => people.some(p => p.id === id) || bots.some(x => x.owner === id))
+    const botId = invite && invite.botId ? invite.botId : (row.wantBotId ?? (await suggestBotId(owner, async id => bots.some(x => x.id === id))))
+    return { owner, ownerName: row.applicantName, botId, role: row.role ?? invite?.role ?? null, sameNameOwners: people.filter(p => p.displayName === row.applicantName).map(p => p.id) }
   }
 
   async poll(deviceCode: unknown, remote: string): Promise<PollResult> {
@@ -191,7 +325,7 @@ export class DeviceLogin {
     const out = await this.store.transaction<PollResult | 'unknown'>(async tx => {
       const row = await tx.devices.getByDeviceCodeHash(hash)
       if (!row) return 'unknown'
-      if (row.status === 'denied') return { status: 'denied' }
+      if (row.status === 'denied') return row.denyReason ? { status: 'denied', reason: row.denyReason } : { status: 'denied' }
       const expired = Date.parse(row.expiresAt) <= nowMs
       if (row.status === 'pending') return { status: expired ? 'expired' : 'pending' }
       if (row.deliveredAt) return { status: 'delivered' }
@@ -280,6 +414,7 @@ export class DeviceLogin {
       const at = new Date(nowMs).toISOString()
       const deadline = Math.max(Date.parse(row.expiresAt), nowMs + this.limits.deliveryGraceMs)
       await tx.devices.update(row.id, { status: 'approved', decidedBy: input.by, decidedAt: at, botId: bot.id, tokenPending: token, expiresAt: new Date(deadline).toISOString() })
+      if (row.inviteId) await tx.invites.setUseBot(row.id, bot.id)
       return { ok: { request: { ...row, status: 'approved' as const, botId: bot.id }, bot, rotated, owner: { created: ownerInfo.created, renamedFrom: ownerInfo.renamedFrom, displayName: ownerInfo.person.displayName } } }
     })
     if ('fail' in result) return this.failedAttempt(input.by, code, result.fail!, ctx)
@@ -290,15 +425,17 @@ export class DeviceLogin {
     return result.ok
   }
 
-  async deny(rawCode: string, by: string, ctx: Ctx): Promise<DeviceRequestRow> {
+  /** 拒绝。reason 可不填（≤200 字），插件轮询时能看到；来自群邀请的，名额还回去。 */
+  async deny(rawCode: string, by: string, ctx: Ctx, reason?: string): Promise<DeviceRequestRow> {
     const code = await this.guard(by, rawCode, ctx)
     const nowMs = this.now().getTime()
     const result = await this.store.transaction(async tx => {
       const row = await tx.devices.getByUserCode(code)
       if (!row || row.status !== 'pending') return { fail: 'UNKNOWN_CODE' as const }
       if (Date.parse(row.expiresAt) <= nowMs) return { fail: 'CODE_EXPIRED' as const }
-      await tx.devices.update(row.id, { status: 'denied', decidedBy: by, decidedAt: new Date(nowMs).toISOString(), tokenPending: null })
-      return { ok: row }
+      await tx.devices.update(row.id, { status: 'denied', decidedBy: by, decidedAt: new Date(nowMs).toISOString(), tokenPending: null, denyReason: reason ?? null })
+      if (row.inviteId) await tx.invites.releaseUse(row.id)
+      return { ok: { ...row, denyReason: reason ?? null } }
     })
     if ('fail' in result) return this.failedAttempt(by, code, result.fail!, ctx)
     void this.audit.append('device.deny', ctx, { request: result.ok.id, userCode: code, localBotId: result.ok.localBotId, wantBotId: result.ok.wantBotId })

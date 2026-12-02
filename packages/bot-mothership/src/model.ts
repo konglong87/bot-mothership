@@ -200,6 +200,8 @@ export interface BreakerRow {
 
 /** 设备码登录请求：插件发起（start），管理员在命令行批准或拒绝，插件轮询（token）领走令牌。 */
 export type DeviceStatus = 'pending' | 'approved' | 'denied'
+/** cli = 命令行 / 插件的设备码登录（短期限）；apply = 申请加入（插件里填名字，管理员在后台审核，默认 24 小时；群邀请要审核的兑换也走这条）。 */
+export type DeviceMode = 'cli' | 'apply'
 
 export interface DeviceRequestRow {
   id: string
@@ -228,6 +230,14 @@ export interface DeviceRequestRow {
   /** 批准后、设备领走之前，令牌明文暂存在这里；领走、过期、被拒绝都会清掉（见 DeviceLogin）。 */
   tokenPending: string | null
   deliveredAt: string | null
+  mode: DeviceMode
+  /** 申请人的名字（apply 模式必填）和电脑名（可不填）。 */
+  applicantName: string | null
+  machine: string | null
+  /** 来自哪个群邀请（要审核的群邀请兑换）。 */
+  inviteId: string | null
+  /** 管理员拒绝时写的理由（可不填），插件轮询时能看到。 */
+  denyReason: string | null
 }
 
 /** 团队记忆：先有「提议」，生效后才进入按 seq 递增的「条目」日志。space 现在只有 team，字段留给以后的角色记忆。 */

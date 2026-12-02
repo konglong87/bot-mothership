@@ -39,7 +39,7 @@ describe('迁移 v13：invites 表', () => {
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(13)
+      expect(MIGRATIONS.at(-1)!.version).toBeGreaterThanOrEqual(13)
       expect((check.prepare('SELECT COUNT(*) AS n FROM people').get() as { n: number }).n).toBe(1) // v12 补的人还在
       expect((check.prepare('SELECT COUNT(*) AS n FROM bots').get() as { n: number }).n).toBe(1)
       check.close()
@@ -362,10 +362,13 @@ describe('/join/<code>：给人看的页面', () => {
       const res = await fetch(`${rig.url}${path}`)
       return { status: res.status, text: await res.text(), headers: res.headers }
     }
-    const pages = await Promise.all([`/join/${good.code}`, `/join/${used.code}`, '/join/msi_' + 'Z'.repeat(32), '/join/garbage', '/join/'].map(fetchPage))
-    for (const p of pages) {
+    const pages = await Promise.all([`/join/${good.code}`, `/join/${used.code}`, '/join/msi_' + 'Z'.repeat(32)].map(fetchPage))
+    const plain = await Promise.all(['/join/garbage', '/join/'].map(fetchPage))
+    const sameShape = (t: string) => t.replace(/value="[^"]*"/, 'value=""') // 页面里只多一个「这个链接」（访问者自己输入的路径）
+    for (const p of [...pages, ...plain]) {
       expect(p.status).toBe(200)
-      expect(p.text).toBe(pages[0]!.text) // 一模一样
+      if (pages.includes(p)) expect(sameShape(p.text)).toBe(sameShape(pages[0]!.text)) // 路径格式对的：除了链接，一模一样（不管有效、用过、乱写的）
+      else expect(p.text).not.toContain('id="link"') // 路径格式不对：没有链接框
       expect(p.headers.get('content-type')).toContain('text/html')
       expect(p.headers.get('cache-control')).toBe('no-store')
       expect(p.headers.get('x-robots-tag')).toContain('noindex')
@@ -373,10 +376,11 @@ describe('/join/<code>：给人看的页面', () => {
       expect(p.headers.get('content-security-policy')).toContain("default-src 'none'")
     }
     const text = pages[0]!.text
-    expect(text).toContain('这是母舰邀请')
-    expect(text).toContain('请打开 DS Bot →「接入母舰」页面，粘贴这个链接')
-    for (const secret of [good.code, '张三', 'zhangsan', good.id, 'INV-']) expect(text).not.toContain(secret)
-    expect(text).not.toMatch(/<script/i)
+    expect(text).toContain('加入母舰，只要三步')
+    expect(text).toContain('DeepSeek Harness')
+    expect(text).toContain('「接入母舰」')
+    for (const secret of ['张三', 'zhangsan', good.id, 'INV-']) expect(text).not.toContain(secret)
+    expect(text).not.toMatch(/<script(?![^>]*\bsrc=)/i) // 没有内联脚本
     // 不用令牌；不是 GET / HEAD 的方法 405
     expect((await fetch(`${rig.url}/join/${good.code}`, { method: 'POST' })).status).toBe(405)
     expect((await fetch(`${rig.url}/join/${good.code}`, { method: 'HEAD' })).status).toBe(200)

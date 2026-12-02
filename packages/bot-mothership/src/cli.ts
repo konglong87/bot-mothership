@@ -36,9 +36,11 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
   device list [--all]                                   看设备码登录请求（默认只列待批准的；--all 连已批准 / 已拒绝 / 已过期的也列）
   device approve <短码> --bot <id> --owner <人> [--owner-name <主人的显示名>] [--role <角色清单里的 key>] [--trust local]
                                                         批准：新 bot 当场注册；已有 bot 换发令牌（旧令牌立即作废，主人 / 角色 / 信任等级要和现有的一致）。令牌不在这里显示，设备下一次轮询时领走
-  device deny <短码>                                    拒绝
-  invite create --owner <主人编号> --role <角色> [--owner-name <显示名>] [--bot <bot 编号，默认 <主人>-bot>] [--trust local] [--ttl-hours 72] [--note <备注>] [--url <母舰地址>]
+  device deny <短码> [--reason <理由>]                  拒绝（理由可不写，申请的人在插件里能看到）
+  invite create --owner <主人编号> --role <角色> [--owner-name <显示名>] [--bot <bot 编号，默认 <主人>-bot>] [--trust local] [--ttl-hours 72] [--note <备注>] [--url <母舰地址>] [--require-approval]
                                                         给同事生成一个一次性邀请链接 <母舰地址>/join/<code>（默认 72 小时有效，最长 720）；链接只打印这一次，库里只存哈希
+  invite create --max-uses <人数 2～100> --role <角色> [--require-approval] [--ttl-hours 72] [--note <备注>] [--url <母舰地址>]
+                                                        多人邀请：同一个链接最多这么多人用，每个人兑换时自己填名字，编号自动生成；--require-approval = 兑换后还要管理员在「待批准」里批准
   invite list                                           看邀请（待使用 / 已使用 / 已过期 / 已作废）
   invite revoke <邀请 id>                               作废一个还没用的邀请
   memory proposals [--status pending|applied|rejected|all]
@@ -82,6 +84,8 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
       note: { type: 'string' },
       url: { type: 'string' },
       'ttl-hours': { type: 'string' },
+      'max-uses': { type: 'string' },
+      'require-approval': { type: 'boolean' },
       role: { type: 'string' },
       trust: { type: 'string' },
       'ttl-days': { type: 'string' },
@@ -118,7 +122,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
 
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
-      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, ...(settings.publicUrl ? { publicUrl: settings.publicUrl } : {}), limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, ...(settings.publicUrl ? { publicUrl: settings.publicUrl } : {}), ...(settings.pluginPackagePath ? { pluginPackagePath: settings.pluginPackagePath } : {}), deviceLimits: { applyEnabled: settings.applyEnabled, applyTtlMs: settings.applyTtlHours * 3_600_000, applyMaxPending: settings.applyMaxPending }, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
       out(`母舰已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()
@@ -165,24 +169,24 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
       }
       if (cmd === 'invite') {
         const people = new People(store, audit, () => new Date())
-        const invites = new Invites(store, registry, audit, () => new Date())
+        const invites = new Invites(store, registry, audit, () => new Date(), new DeviceLogin(store, registry, audit))
         const label = async (owner: string, fallback: string | null) => personLabel(owner, (await people.names()).get(owner) ?? fallback ?? undefined)
         if (sub === 'create') {
           const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
           const { invite, code } = await invites.create(
             by,
-            { owner: need(values.owner, '--owner'), ...(values['owner-name'] !== undefined ? { ownerName: values['owner-name'] } : {}), ...(values.bot !== undefined ? { botId: values.bot } : {}), role: need(values.role, '--role'), ...(values.trust !== undefined ? { trust: values.trust } : {}), ...(values['ttl-hours'] !== undefined ? { ttlHours: Number(values['ttl-hours']) } : {}), ...(values.note !== undefined ? { note: values.note } : {}) },
+            { ...(values.owner !== undefined || values['max-uses'] === undefined ? { owner: need(values.owner, '--owner') } : {}), ...(values['owner-name'] !== undefined ? { ownerName: values['owner-name'] } : {}), ...(values.bot !== undefined ? { botId: values.bot } : {}), ...(values['max-uses'] !== undefined ? { maxUses: Number(values['max-uses']) } : {}), ...(values['require-approval'] ? { requireApproval: true } : {}), role: need(values.role, '--role'), ...(values.trust !== undefined ? { trust: values.trust } : {}), ...(values['ttl-hours'] !== undefined ? { ttlHours: Number(values['ttl-hours']) } : {}), ...(values.note !== undefined ? { note: values.note } : {}) },
             ctx
           )
           const base = (values.url ?? settings.publicUrl ?? 'http://127.0.0.1:18700').replace(/\/+$/, '')
-          out(`已生成邀请 ${invite.id}（给 ${invite.owner}，bot ${invite.botId}，角色 ${invite.role}，${invite.trust}），${invite.expiresAt} 前有效，只能用一次`)
+          out(invite.maxUses > 1 ? `已生成多人邀请 ${invite.id}（最多 ${invite.maxUses} 人，角色 ${invite.role}，${invite.trust}${invite.requireApproval ? '，兑换后要管理员批准' : ''}），${invite.expiresAt} 前有效` : `已生成邀请 ${invite.id}（给 ${invite.owner}，bot ${invite.botId}，角色 ${invite.role}，${invite.trust}${invite.requireApproval ? '，兑换后要管理员批准' : ''}），${invite.expiresAt} 前有效，只能用一次`)
           out(`链接（只显示这一次，关掉就看不到了）：${base}/join/${code}`)
           return 0
         }
         if (sub === 'list') {
           const list = await invites.list()
           const names = { pending: '待使用', used: '已使用', expired: '已过期', revoked: '已作废' } as const
-          for (const i of list) out([i.id, names[i.status], await label(i.owner, i.ownerName), `bot=${i.botId}`, `角色=${i.role}`, `创建=${i.createdAt}`, `到期=${i.expiresAt}`, ...(i.usedAt ? [`使用=${i.usedAt}（${i.usedBotId}）`] : []), ...(i.revokedAt ? [`作废=${i.revokedAt}（${i.revokedBy}）`] : [])].join('  '))
+          for (const i of list) out([i.id, names[i.status], i.owner ? await label(i.owner, i.ownerName) : `多人邀请 ${i.useCount}/${i.maxUses}`, ...(i.owner ? [`bot=${i.botId}`] : []), `角色=${i.role}`, `创建=${i.createdAt}`, `到期=${i.expiresAt}`, ...(i.usedAt ? [`使用=${i.usedAt}${i.maxUses === 1 ? `（${i.usedBotId}）` : ''}`] : []), ...(i.revokedAt ? [`作废=${i.revokedAt}（${i.revokedBy}）`] : [])].join('  '))
           if (list.length === 0) out('（没有邀请）')
           return 0
         }
@@ -211,7 +215,8 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
                 `发起=${r.createdAt}`,
                 `期限=${r.expiresAt}`,
                 `想要的角色=${r.role ?? '-'}`,
-                `说明=${r.description ?? '-'}`
+                `说明=${r.description ?? '-'}`,
+                ...(r.mode === 'apply' ? [`申请人=${r.applicantName}${r.machine ? `（电脑 ${r.machine}）` : ''}`, ...(r.inviteId ? [`群邀请=${r.inviteId}`] : [])] : [])
               ].join('  ')
             )
           }
@@ -228,7 +233,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           return 0
         }
         if (sub === 'deny') {
-          const r = await devices.deny(need(rest[0], '<短码>'), by, ctx)
+          const r = await devices.deny(need(rest[0], '<短码>'), by, ctx, values.reason)
           out(`已拒绝 ${r.userCode}（${r.displayName}）`)
           return 0
         }

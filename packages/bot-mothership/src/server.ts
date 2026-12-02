@@ -1,3 +1,4 @@
+import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -28,6 +29,7 @@ import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
 import { Invites } from './invites.ts'
 import type { InviteLimits } from './invites.ts'
+import { JOIN_ASSETS, JOIN_CSP, JOIN_PATH, pluginPackage, readJoinAsset, renderJoinPage } from './join-page.ts'
 import { People } from './people.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
@@ -71,6 +73,8 @@ export interface MothershipOptions {
   inviteLimits?: Partial<InviteLimits>
   /** 对外的母舰地址（邀请链接 `<地址>/join/<code>` 用）；不填就按请求的 Host 推出来。放在反向代理后面、用域名访问时填，例如 https://mothership.example.com */
   publicUrl?: string
+  /** 「下载插件」：本地插件包（.tgz）的路径（配置文件 mothership.pluginPackagePath）；配了且文件在，/join 页就有「下载插件」按钮，GET /join/plugin.tgz 提供下载。 */
+  pluginPackagePath?: string
   /** 团队记忆审批人（配置文件 mothership.memoryApprovers）：只有他们能在命令行批准 / 拒绝 bot 写的提议。命令行批准那一边自己读配置，服务这边只在这里用来展示和校验。 */
   memoryApprovers?: string[]
   teamMemory?: Partial<TeamMemoryLimits>
@@ -113,6 +117,14 @@ export interface Mothership {
 /** 管理页面默认位置：包目录下的 admin-ui/public（从 src/ 直接跑和从 lib/ 跑，相对位置一样）。 */
 const defaultAdminWebDir = (): string => resolvePath(dirname(fileURLToPath(import.meta.url)), '..', 'admin-ui', 'public')
 
+const PACKAGE_VERSION = ((): string => {
+  try {
+    return (JSON.parse(readFileSync(resolvePath(dirname(fileURLToPath(import.meta.url)), '..', 'package.json'), 'utf8')) as { version?: string }).version ?? 'unknown'
+  } catch {
+    return 'unknown'
+  }
+})()
+
 const MAX_BODY_BYTES = 1_000_000
 /** 没登录就能调的接口（设备码）只收很小的请求体。 */
 const MAX_PUBLIC_BODY_BYTES = 16_384
@@ -130,6 +142,9 @@ const API_ERRORS: Record<string, { status: number; error: string }> = {
   INVITE_USED: { status: 410, error: 'invite_used' },
   INVITE_EXPIRED: { status: 410, error: 'invite_expired' },
   INVITE_REVOKED: { status: 410, error: 'invite_revoked' },
+  PERSON_NAME_REQUIRED: { status: 400, error: 'person_name_required' },
+  APPLY_DISABLED: { status: 403, error: 'apply_disabled' },
+  APPLY_FULL: { status: 429, error: 'apply_full' },
   BOT_ID_TAKEN: { status: 409, error: 'bot_id_taken' },
   QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
   IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' },
@@ -196,7 +211,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const journal = new JournalStore(store, audit, now)
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
-  const invites = new Invites(store, registry, audit, now, opts.inviteLimits)
+  deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
+  const invites = new Invites(store, registry, audit, now, deviceLogin, opts.inviteLimits)
   const directory = new Directory(registry, mailbox.settings)
   const social = new Social(store, registry, mailbox, audit, now)
   const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
@@ -469,7 +485,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     const body = (await readJson(req, MAX_PUBLIC_BODY_BYTES)) as { deviceCode?: unknown } | null
     const r = await deviceLogin.poll(body?.deviceCode, remote)
     if (r.status === 'pending') return json(res, 428, { error: 'authorization_pending', message: '还没有批准，请按 interval 继续轮询' }, noStore)
-    if (r.status === 'denied') return json(res, 403, { error: 'access_denied', message: '管理员拒绝了这次登录' }, noStore)
+    if (r.status === 'denied') return json(res, 403, { error: 'access_denied', message: r.reason ? `管理员拒绝了这次申请：${r.reason}` : '管理员拒绝了这次登录', ...(r.reason ? { reason: r.reason } : {}) }, noStore)
     if (r.status === 'expired') return json(res, 410, { error: 'expired_token', message: '登录请求已过期（或不存在），请重新发起' }, noStore)
     if (r.status === 'delivered') return json(res, 410, { error: 'already_delivered', message: '令牌已经交付过一次，不会再给第二次；要重新登录请重新发起' }, noStore)
     return json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: (await registry.ownerNames()).get(r.bot.owner) ?? r.bot.owner, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, noStore)
@@ -483,29 +499,50 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
     const remote = req.socket.remoteAddress ?? 'unknown'
     const r = await invites.redeem(await readJson(req, MAX_DEVICE_START_BYTES), remote, { actor: { kind: 'bot', id: 'mothership' } })
+    if (r.approval) return json(res, 202, { deviceCode: r.result.deviceCode, interval: r.result.interval, expiresIn: r.result.expiresIn }, { 'cache-control': 'no-store' })
     json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: r.ownerName, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, { 'cache-control': 'no-store' })
   }
 
-  /** 给人看的邀请页：只告诉他怎么用，不管 code 对不对都是同一页（不透露邀请是否有效、属于谁）。 */
-  function joinPage(req: IncomingMessage, res: ServerResponse): void {
+  /** 邀请链接的地址：配置了 publicUrl 就用它，否则按请求的 Host 和 X-Forwarded-Proto 推出来（和后台生成邀请时一样）。 */
+  const baseUrl = (req: IncomingMessage): string => {
+    const proto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0]!.trim() || 'http'
+    return (opts.publicUrl ?? `${proto}://${req.headers.host ?? 'localhost'}`).replace(/\/+$/, '')
+  }
+
+  /**
+   * 给人看的邀请页：三步图文说明怎么接入。不管 code 对不对都是同一页（不透露邀请是否有效、属于谁）。
+   * /join/assets/<图片或脚本>、/join/plugin.tgz（配置了 pluginPackagePath 才有）也在这里。
+   */
+  function joinPage(req: IncomingMessage, res: ServerResponse, url: URL): void {
     if (req.method !== 'GET' && req.method !== 'HEAD') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, HEAD' })
-    const html = `<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex, nofollow">
-<title>母舰邀请</title>
-<style>body{font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:32em;margin:12vh auto;padding:0 20px;color:#1b2230}h1{font-size:22px}.box{background:#f0f4ff;border-radius:10px;padding:14px 16px}@media(prefers-color-scheme:dark){body{background:#12161f;color:#e6e9f0}.box{background:#1b212d}}</style>
-</head>
-<body>
-<h1>这是母舰邀请</h1>
-<p class="box">请打开 DS Bot →「接入母舰」页面，粘贴这个链接。</p>
-</body>
-</html>
-`
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" })
-    res.end(req.method === 'HEAD' ? undefined : html)
+    const head = req.method === 'HEAD'
+    const plugin = pluginPackage(opts.pluginPackagePath)
+    if (url.pathname.startsWith('/join/assets/')) {
+      const name = url.pathname.slice('/join/assets/'.length)
+      const body = readJoinAsset(name)
+      if (!body) return json(res, 404, { error: 'not found' })
+      res.writeHead(200, { 'content-type': JOIN_ASSETS[name]!, 'cache-control': 'public, max-age=300', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" })
+      return void res.end(head ? undefined : body)
+    }
+    if (url.pathname === '/join/plugin.tgz') {
+      if (!plugin) return json(res, 404, { error: 'not found' })
+      const headers = { 'content-type': 'application/gzip', 'content-disposition': `attachment; filename="${plugin.filename}"`, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+      if (head) {
+        res.writeHead(200, headers)
+        return void res.end()
+      }
+      res.writeHead(200, { ...headers, 'content-length': String(statSync(plugin.path).size) })
+      return void createReadStream(plugin.path).on('error', () => res.destroy()).pipe(res)
+    }
+    const link = JOIN_PATH.test(url.pathname) ? `${baseUrl(req)}${url.pathname}` : null
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow', 'content-security-policy': JOIN_CSP })
+    res.end(head ? undefined : renderJoinPage({ link, download: !!plugin }))
+  }
+
+  /** 公开信息（不用令牌）：插件在接入页先问这个，知道这个母舰叫什么、有哪些角色、开不开放申请。只有这四项，没有 bot、没有人。 */
+  async function handlePublicInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, version: PACKAGE_VERSION }, { 'cache-control': 'no-store' })
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -708,7 +745,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (await adminHandler(req, res, url)) return
         if (url.pathname === '/v1/device/start' || url.pathname === '/v1/device/token') return await handleDevice(req, res, url)
         if (url.pathname === '/v1/invites/redeem') return await handleRedeem(req, res)
-        if (url.pathname.startsWith('/join/') || url.pathname === '/join') return joinPage(req, res)
+        if (url.pathname.startsWith('/join/') || url.pathname === '/join') return joinPage(req, res, url)
+        if (url.pathname === '/v1/public/info') return await handlePublicInfo(req, res)
         if (url.pathname.startsWith('/v1/service/')) return await handleService(req, res, url)
         const auth = await registry.authenticate(bearer(req))
         if (!auth.ok) {

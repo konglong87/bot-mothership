@@ -87,6 +87,11 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     botId: null,
     tokenPending: null,
     deliveredAt: null,
+    mode: 'cli',
+    applicantName: null,
+    machine: null,
+    inviteId: null,
+    denyReason: null,
     ...over
   })
 
@@ -284,9 +289,9 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
-      '邀请码（invites）：插入、按 id / 哈希查、从新到旧列出；markUsed 和 revoke 只有第一次成功；哈希重复报冲突',
+      '邀请码（invites）：插入、按 id / 哈希查、从新到旧列出；claim（占名额）和 revoke 只有第一次成功；哈希重复报冲突',
       withStore(async s => {
-        const inv = (over: Record<string, unknown> = {}) => ({ id: 'INV-1', codeHash: 'h1', owner: 'lilei', ownerName: null, botId: 'li-bot', role: 'dev', trust: 'local' as const, note: null, createdBy: 'boss', createdAt: at(0), expiresAt: at(3_600_000), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null, ...over })
+        const inv = (over: Record<string, unknown> = {}) => ({ id: 'INV-1', codeHash: 'h1', owner: 'lilei', ownerName: null, botId: 'li-bot', role: 'dev', trust: 'local' as const, note: null, createdBy: 'boss', createdAt: at(0), expiresAt: at(3_600_000), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null, maxUses: 1, useCount: 0, requireApproval: false, ...over })
         await s.invites.insert(inv())
         await s.invites.insert(inv({ id: 'INV-2', codeHash: 'h2', createdAt: at(10), ownerName: '李雷', note: '备注' }))
         await expect(s.invites.insert(inv({ id: 'INV-3', codeHash: 'h1' }))).rejects.toBeInstanceOf(StoreConflictError)
@@ -295,14 +300,56 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect(await s.invites.getByCodeHash('nope')).toBeUndefined()
         expect((await s.invites.list(10)).map(i => i.id)).toEqual(['INV-2', 'INV-1'])
         expect((await s.invites.list(1)).map(i => i.id)).toEqual(['INV-2'])
-        expect(await s.invites.markUsed('INV-1', 'li-bot', at(20))).toBe(true)
-        expect(await s.invites.markUsed('INV-1', 'other', at(21))).toBe(false)
-        expect(await s.invites.get('INV-1')).toMatchObject({ usedAt: at(20), usedBotId: 'li-bot' })
+        expect(await s.invites.claim('INV-1', at(20), 'li-bot')).toBe(true)
+        expect(await s.invites.claim('INV-1', at(21), 'other')).toBe(false) // 一次性邀请名额满了
+        expect(await s.invites.get('INV-1')).toMatchObject({ usedAt: at(20), usedBotId: 'li-bot', useCount: 1, maxUses: 1 })
         expect(await s.invites.revoke('INV-1', 'boss', at(22))).toBe(false) // 已经用了
         expect(await s.invites.revoke('INV-2', 'boss', at(22))).toBe(true)
         expect(await s.invites.revoke('INV-2', 'boss', at(23))).toBe(false)
-        expect(await s.invites.markUsed('INV-2', 'x', at(24))).toBe(false) // 已经作废
-        expect(await s.invites.get('INV-2')).toMatchObject({ revokedAt: at(22), revokedBy: 'boss', usedAt: null })
+        expect(await s.invites.claim('INV-2', at(24), 'x')).toBe(false) // 已经作废
+        expect(await s.invites.get('INV-2')).toMatchObject({ revokedAt: at(22), revokedBy: 'boss', usedAt: null, useCount: 0 })
+      })
+    )
+
+    it(
+      '群邀请（invites 的 maxUses / requireApproval / invite_uses）：名额占满为止；使用记录；要审核的批准后补上 bot、拒绝后还名额；devices 的 mode / 申请人 / 拒绝理由',
+      withStore(async s => {
+        const inv = { id: 'INV-G', codeHash: 'hg', owner: '', ownerName: null, botId: '', role: 'dev', trust: 'local' as const, note: null, createdBy: 'boss', createdAt: at(0), expiresAt: at(3_600_000), usedAt: null, usedBotId: null, revokedAt: null, revokedBy: null, maxUses: 2, useCount: 0, requireApproval: true }
+        await s.invites.insert(inv)
+        expect(await s.invites.get('INV-G')).toMatchObject({ owner: '', maxUses: 2, useCount: 0, requireApproval: true })
+        expect(await s.invites.claim('INV-G', at(1), null)).toBe(true)
+        await s.invites.addUse({ id: 'U1', inviteId: 'INV-G', personName: '张三', botId: null, deviceRequestId: 'd1', usedAt: at(1) })
+        expect(await s.invites.claim('INV-G', at(2), null)).toBe(true)
+        await s.invites.addUse({ id: 'U2', inviteId: 'INV-G', personName: '李四', botId: 'li-bot', deviceRequestId: null, usedAt: at(2) })
+        expect(await s.invites.claim('INV-G', at(3), null)).toBe(false) // 名额满了
+        expect(await s.invites.get('INV-G')).toMatchObject({ useCount: 2, usedBotId: null })
+        expect(await s.invites.revoke('INV-G', 'boss', at(4))).toBe(false) // 用完的不能作废
+        expect((await s.invites.listUses(['INV-G'])).map(u => [u.personName, u.botId])).toEqual([['张三', null], ['李四', 'li-bot']])
+        expect(await s.invites.listUses([])).toEqual([])
+        await s.invites.setUseBot('d1', 'zhang-bot')
+        expect((await s.invites.listUses(['INV-G']))[0]).toMatchObject({ botId: 'zhang-bot' })
+        expect(await s.invites.releaseUse('d1')).toBe(true) // 拒绝：还名额
+        expect(await s.invites.releaseUse('d1')).toBe(false)
+        expect(await s.invites.get('INV-G')).toMatchObject({ useCount: 1 })
+        expect(await s.invites.claim('INV-G', at(5), null)).toBe(true)
+
+        // 一次性邀请 + 要审核：批准后 usedBotId 补上；拒绝后清掉
+        await s.invites.insert({ ...inv, id: 'INV-S', codeHash: 'hs', owner: 'wang', botId: 'wang-bot', maxUses: 1 })
+        expect(await s.invites.claim('INV-S', at(6), null)).toBe(true)
+        await s.invites.addUse({ id: 'U3', inviteId: 'INV-S', personName: '王五', botId: null, deviceRequestId: 'd2', usedAt: at(6) })
+        await s.invites.setUseBot('d2', 'wang-bot')
+        expect(await s.invites.get('INV-S')).toMatchObject({ usedBotId: 'wang-bot', useCount: 1 })
+        expect(await s.invites.releaseUse('d2')).toBe(true)
+        expect(await s.invites.get('INV-S')).toMatchObject({ usedBotId: null, usedAt: null, useCount: 0 })
+
+        await s.devices.insert(device('a1', { mode: 'apply', applicantName: '赵六', machine: '赵六的 Mac', inviteId: 'INV-G', denyReason: null }))
+        await s.devices.insert(device('a2'))
+        expect(await s.devices.getByUserCode('ABCD-0001')).toMatchObject({ mode: 'apply', applicantName: '赵六', machine: '赵六的 Mac', inviteId: 'INV-G' })
+        expect(await s.devices.countOpen(at(0), 'apply')).toBe(1)
+        expect(await s.devices.countOpen(at(0), 'cli')).toBe(1)
+        expect(await s.devices.countOpen(at(0))).toBe(2)
+        await s.devices.update('a1', { status: 'denied', denyReason: '不认识你' })
+        expect(await s.devices.getByUserCode('ABCD-0001')).toMatchObject({ status: 'denied', denyReason: '不认识你' })
       })
     )
 

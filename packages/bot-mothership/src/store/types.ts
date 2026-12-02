@@ -1,4 +1,4 @@
-import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -131,7 +131,7 @@ export interface DeviceRepo {
   /** 只改给出的字段。 */
   update(id: string, patch: Partial<Omit<DeviceRequestRow, 'id'>>): Promise<void>
   /** 还没批准也没过期的请求数（限制同时挂着的请求总数用）。 */
-  countOpen(nowIso: string): Promise<number>
+  countOpen(nowIso: string, mode?: DeviceMode): Promise<number>
   /** 清掉：已过期的请求里没领走的令牌明文；过期超过 purgeBeforeIso 的整行删掉。返回动到的行数。 */
   purgeExpired(nowIso: string, purgeBeforeIso: string): Promise<number>
 }
@@ -283,6 +283,20 @@ export interface InviteRow {
   usedBotId: string | null
   revokedAt: string | null
   revokedBy: string | null
+  /** 最多几个人能用（1 = 一次性邀请）；useCount 是已经占用的名额；requireApproval = 兑换后还要管理员在「待批准」里批准。 */
+  maxUses: number
+  useCount: number
+  requireApproval: boolean
+}
+/** 群邀请的一次使用：谁（填的名字）用的、哪个 bot（要审核的批准之前是 null）。 */
+export interface InviteUseRow {
+  id: string
+  inviteId: string
+  personName: string | null
+  botId: string | null
+  /** 要审核的兑换对应的申请（设备请求）id。 */
+  deviceRequestId: string | null
+  usedAt: string
 }
 export interface InviteRepo {
   insert(row: InviteRow): Promise<void>
@@ -290,8 +304,18 @@ export interface InviteRepo {
   getByCodeHash(hash: string): Promise<InviteRow | undefined>
   /** 从新到旧。 */
   list(limit: number): Promise<InviteRow[]>
-  /** 还没用、没作废才标成已使用；返回是不是这一次标上的（并发兑换靠它再保一道）。 */
-  markUsed(id: string, botId: string, at: string): Promise<boolean>
+  /**
+   * 占一个名额：没作废、名额没满才加一，返回是不是这一次占上的（并发兑换靠它再保一道）。
+   * botId 只对一次性邀请有意义（写进 usedBotId）；群邀请传 null。
+   */
+  claim(id: string, at: string, botId: string | null): Promise<boolean>
+  addUse(row: InviteUseRow): Promise<void>
+  /** 这些邀请的使用记录，按时间从早到晚。 */
+  listUses(inviteIds: readonly string[]): Promise<InviteUseRow[]>
+  /** 要审核的兑换批准了：把使用记录补上 bot（一次性邀请同时写 usedBotId）。 */
+  setUseBot(deviceRequestId: string, botId: string): Promise<void>
+  /** 要审核的兑换被拒绝了：删掉使用记录、把名额还回去。返回是否还回了。 */
+  releaseUse(deviceRequestId: string): Promise<boolean>
   /** 还没用、没作废才作废；返回是不是这一次作废的。 */
   revoke(id: string, by: string, at: string): Promise<boolean>
 }

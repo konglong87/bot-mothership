@@ -25,6 +25,14 @@ const SettingsSchema = z.object({
   branding: BrandingSchema.default({}),
   /** 对外的母舰地址（邀请链接 `<地址>/join/<code>` 用），例如 "https://mothership.example.com"；不填就按请求的 Host 推出来（命令行生成邀请时用 --url 或 http://127.0.0.1:18700）。 */
   publicUrl: z.string().regex(/^https?:\/\/[^\s/]+(:\d+)?(\/[^\s]*)?$/, '要写成 http(s)://主机:端口').optional(),
+  /** 开放「申请加入」（插件里填名字，管理员在后台审核）；false = 只能靠邀请链接加入，新的申请 403 apply_disabled。默认开放。 */
+  applyEnabled: z.boolean().default(true),
+  /** 申请加入的期限（小时），默认 24：管理员不一定马上看到。命令行设备码登录还是 10 分钟。 */
+  applyTtlHours: z.number().int().min(1).max(720).default(24),
+  /** 同时等着审核的申请上限，默认 50；超过 → 429 apply_full。 */
+  applyMaxPending: z.number().int().min(1).max(1000).default(50),
+  /** /join 页「下载插件」按钮要给的本地插件包（.tgz）路径；不填就没有这个按钮。 */
+  pluginPackagePath: z.string().min(1).optional(),
   /** 新 bot 默认的名录可见范围（team 团队可见 / role 只给同角色 / hidden 隐藏）；默认 team。管理员在后台「设置」页改的存在数据库里，优先于它。 */
   newBotDirectory: z.enum(['team', 'role', 'hidden']).default('team'),
   /**
@@ -44,6 +52,10 @@ export interface MothershipSettings {
   branding: Branding
   newBotDirectory: 'team' | 'role' | 'hidden'
   publicUrl?: string
+  applyEnabled: boolean
+  applyTtlHours: number
+  applyMaxPending: number
+  pluginPackagePath?: string
   limits: Partial<Pick<Limits, 'maxPairMessages' | 'pairWindowMs' | 'maxPerMinute' | 'maxPerDay' | 'repeatCount' | 'repeatWindowMs' | 'fanoutCount' | 'fanoutWindowMs'>>
   teamMemory: Partial<TeamMemoryLimits>
 }
@@ -61,5 +73,5 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   }
   const parsed = SettingsSchema.safeParse(file.mothership ?? {})
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }
