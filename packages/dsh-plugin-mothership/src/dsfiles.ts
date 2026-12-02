@@ -119,7 +119,7 @@ export interface CapabilityInput {
 export type CapabilityResult = { ok: true; changed: boolean; botId: string; botName: string } | { ok: false; reason: string }
 
 /** 给模型看的能力说明（挂在 DS Bot 的 MCP 能力上）；改了文字，重新运行 setup 会更新已有的。 */
-const CAPABILITY_DESCRIPTION =
+export const CAPABILITY_DESCRIPTION =
   '母舰：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；把文档分享到共享空间用 artifact_share：如果你能读到正文（主人发来的文件、你有权限的连接器），就转成 Markdown 作为内容副本一起分享，读不到就不要假装读过，告诉主人需要导出成 Markdown / PDF 发给你、或给你能读的权限；收到只有链接没有内容副本、又打不开的文档，回复时说明原因并请对方附内容副本；发消息被拒绝或排队时，把工具返回的说明原样转述给主人。'
 
 /** 在 DSH 停着时给 bot 加一个 streamable-http 的远程 MCP 能力，令牌用 ${DSH_SECRET_名字} 引用（state.json 里没有明文）。 */
@@ -159,6 +159,30 @@ export function addMcpCapability(home: string, input: CapabilityInput, now: () =
   const mode = statSync(path).mode & 0o777
   writeAtomic(path, JSON.stringify(state), mode)
   return { ok: true, changed: true, botId: bot.id, botName: bot.name ?? bot.id }
+}
+
+export type CapabilityState = 'ok' | 'different' | 'missing'
+
+/**
+ * 只读：这个 bot 的这个能力是不是已经按预期挂好了（地址和令牌引用都对、也挂在这个 bot 上）。
+ * ok = 是；different = 有同名能力但地址或令牌引用不对；missing = 没有（或没挂在这个 bot 上）；读不了 state.json = undefined。
+ * 「接入母舰」页面靠它确认：不论是 bot 自己用工具挂的（方法 A）还是插件在启动时补的（方法 B），都以 state.json 里的结果为准。
+ */
+export function capabilityState(home: string, input: { botId: string; name: string; url: string; secretName: string }): CapabilityState | undefined {
+  try {
+    const state = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')) as { bots?: Record<string, { id?: string; capabilities?: string[] }>; capabilities?: { items?: Record<string, { url?: string; headers?: Record<string, string>; transport?: string }> } }
+    const bot = Object.entries(state.bots ?? {}).map(([k, v]) => ({ ...v, id: v.id ?? k })).find(b => b.id === input.botId)
+    if (!bot) return undefined
+    const item = state.capabilities?.items?.[input.name]
+    if (!item) return 'missing'
+    const header = `Bearer \${DSH_SECRET_${input.secretName}}`
+    const authorization = Object.entries(item.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1]
+    // 地址和令牌引用都对才算（说明文字可以被 bot 改写，不比）
+    if (item.url !== input.url || authorization !== header || (item.transport !== undefined && item.transport !== 'streamable-http')) return 'different'
+    return (bot.capabilities ?? []).includes(input.name) ? 'ok' : 'missing'
+  } catch {
+    return undefined
+  }
 }
 
 /** 只读：这个 bot 是不是已经挂了这个能力（status 命令用）。 */

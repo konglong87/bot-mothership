@@ -53,6 +53,10 @@ export interface FakeMothership {
   setMessageStatus: (id: string, status: 'pending' | 'claimed' | 'acked' | 'dead' | 'expired' | 'withdrawn', open?: boolean) => void
   /** 让 GET /v1/inbox/status 返回某个 HTTP 状态（模拟母舰太旧 404 / 出错 500）；不传 = 恢复。 */
   failInboxStatus: (status?: number) => void
+  /** 邀请码（POST /v1/invites/redeem）：addInvite 加一个能用的；之后兑换 404 无效 / 410 已用；failInvite 让某个 code 返回指定状态。redeemed = 收到的兑换请求。 */
+  addInvite: (code: string, info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }) => void
+  failInvite: (code: string, status: number) => void
+  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string }>
   /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母舰没有这个接口）。brandingRequests = 收到几次请求。 */
   setBranding: (value?: Record<string, unknown> | number) => void
   brandingRequests: () => number
@@ -107,6 +111,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   let seq = 0
   let counter = 0
   const messageStatuses = new Map<string, { status: string; open: boolean }>()
+  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null }; used: boolean; fail?: number }>()
+  const redeemed: FakeMothership['redeemed'] = []
   let inboxStatusFailure: number | undefined
   let brandingValue: Record<string, unknown> | number | undefined
   let brandingRequests = 0
@@ -169,6 +175,19 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         }
 
         // ---- 设备码（无令牌）----
+        if (path === '/v1/invites/redeem' && req.method === 'POST') {
+          const b = body as { code?: string; name?: string; description?: string; avatar?: string }
+          const inv = typeof b.code === 'string' ? invites.get(b.code) : undefined
+          if (!inv) return json(res, 404, { error: 'not_found' })
+          if (inv.fail) return json(res, inv.fail, { error: 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})
+          if (inv.used) return json(res, 410, { error: 'gone' })
+          inv.used = true
+          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}) })
+          const token = issue(inv.info.botId, { owner: inv.info.owner ?? 'alice', ttlMs: inv.info.ttlMs === undefined ? 30 * 86_400_000 : inv.info.ttlMs, role: inv.info.role ?? 'dev', trust: inv.info.trust ?? 'local' })
+          const t = tokens.get(token)!
+          return json(res, 200, { token, botId: inv.info.botId, owner: t.owner, ownerName: inv.info.ownerName ?? '孔', role: t.role, trust: t.trust, expiresAt: t.expiresAt })
+        }
+
         if (path === '/v1/device/start' && req.method === 'POST') {
           const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
           if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
@@ -381,6 +400,12 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     failInboxStatus: status => {
       inboxStatusFailure = status
     },
+    addInvite: (code, info) => void invites.set(code, { info, used: false }),
+    failInvite: (code, status) => {
+      const inv = invites.get(code)
+      if (inv) inv.fail = status
+    },
+    redeemed,
     setBranding: value => {
       brandingValue = value
     },

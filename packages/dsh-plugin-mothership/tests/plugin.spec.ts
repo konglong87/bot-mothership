@@ -53,7 +53,8 @@ describe('cordis 插件入口 apply()', () => {
 
   it('配置有误：激活失败并说明原因（DSH 会显示）', () => {
     expect(() => apply({}, { bindings: [] })).toThrow(ConfigError)
-    expect(() => apply({}, undefined)).toThrow(/mothershipUrl/)
+    expect(() => apply({}, { bindings: [{ localBotId: 'a', motherBotId: 'b' }] })).toThrow(/mothershipUrl/) // 只写了一项
+    expect(() => apply({}, { mothershipUrl: 'http://x' })).toThrow(/bindings/)
   })
 })
 

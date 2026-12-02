@@ -1,6 +1,6 @@
 import { HttpFailure, RevokedError } from './types.ts'
 import type { Brand } from './branding.ts'
-import type { HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
+import type { InviteRedeemResult, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母舰的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
 
@@ -84,6 +84,16 @@ export class MothershipClient {
     if (!res.ok) throw new HttpFailure('device/token', res.status, await body(res), retryAfter(res))
     const b = (await body(res)) as { token: string; botId: string; owner: string; role: string; trust: string; expiresAt?: string | null }
     return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null }
+  }
+
+  /**
+   * 用邀请码接入（POST /v1/invites/redeem，不需要令牌）：名字、说明、头像和设备码登录带的一样。
+   * 错误：404 邀请码无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁（都抛 HttpFailure，调用方翻成人话）。
+   */
+  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string }): Promise<InviteRedeemResult> {
+    const r = await this.call<Partial<InviteRedeemResult> | undefined>('invites/redeem', '/v1/invites/redeem', { method: 'POST', body: JSON.stringify(input) })
+    if (!r || typeof r.token !== 'string' || typeof r.botId !== 'string') throw new HttpFailure('invites/redeem', 502, '母舰的回答里没有令牌')
+    return { token: r.token, botId: r.botId, owner: String(r.owner ?? ''), ...(typeof r.ownerName === 'string' && r.ownerName ? { ownerName: r.ownerName } : {}), role: String(r.role ?? ''), trust: String(r.trust ?? ''), expiresAt: r.expiresAt ?? null }
   }
 
   refresh(token: string): Promise<{ token: string; expiresAt: string | null }> {

@@ -120,6 +120,41 @@ export class PluginStore {
             this.saveCredentials({ ...c, instance, instancePid: process.pid });
         return instance;
     }
+    // ---- 「接入母舰」页面写的接入结果 ----
+    connectionPath = () => join(this.dir, 'connection.json');
+    pendingPath = () => join(this.dir, 'pending-capability.json');
+    loadConnection() {
+        try {
+            const c = readJson(this.connectionPath());
+            return c && typeof c.mothershipUrl === 'string' && typeof c.localBotId === 'string' && typeof c.motherBotId === 'string' && typeof c.capability === 'string' && typeof c.tokenSecret === 'string' ? c : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    saveConnection(c) {
+        writeAtomic(this.connectionPath(), `${JSON.stringify(c, null, 2)}\n`);
+    }
+    loadPending() {
+        try {
+            const p = readJson(this.pendingPath());
+            return p && typeof p.botId === 'string' && typeof p.name === 'string' && typeof p.url === 'string' && typeof p.secretName === 'string' ? p : undefined;
+        }
+        catch {
+            return undefined;
+        }
+    }
+    savePending(p) {
+        writeAtomic(this.pendingPath(), `${JSON.stringify(p, null, 2)}\n`);
+    }
+    clearPending() {
+        try {
+            unlinkSync(this.pendingPath());
+        }
+        catch {
+            /* 本来就没有 */
+        }
+    }
     // ---- 同步状态 ----
     loadState(localBotId) {
         return { ...emptyState(), ...(readJson(this.statePath(localBotId)) ?? {}) };

@@ -41,6 +41,30 @@ export interface BindingState {
 
 const emptyState = (): BindingState => ({ version: 1, personalCursors: {}, teamSeq: 0, teamMap: {}, teamProposals: {}, ownRuns: [], rejected: [] })
 
+/** 「接入母舰」页面写下的接入结果（配置里没写 mothershipUrl / bindings 时，插件靠它知道连谁）。不含令牌：令牌在凭据文件里。 */
+export interface StoredConnection {
+  version: 1
+  mothershipUrl: string
+  /** DS Bot 里的 bot id（不是名字：成员改名后还认得）。 */
+  localBotId: string
+  localBotName: string
+  motherBotId: string
+  /** 能力名（模型看到的工具前缀 mcp__<能力名>__*）和令牌在 Secrets 里的名字。 */
+  capability: string
+  tokenSecret: string
+  connectedAt: string
+}
+
+/** 方法 B 的「待完成」：能力还没挂上，插件下次启动时、DS Bot 读 state.json 之前补上。 */
+export interface PendingCapability {
+  version: 1
+  botId: string
+  name: string
+  url: string
+  secretName: string
+  at: string
+}
+
 export interface ProfileSnapshot {
   name: string
   description: string
@@ -160,6 +184,44 @@ export class PluginStore {
     const instance = reusable ? c.instance : newInstance()
     if (instance !== c.instance || c.instancePid !== process.pid) this.saveCredentials({ ...c, instance, instancePid: process.pid })
     return instance
+  }
+
+  // ---- 「接入母舰」页面写的接入结果 ----
+  private connectionPath = () => join(this.dir, 'connection.json')
+  private pendingPath = () => join(this.dir, 'pending-capability.json')
+
+  loadConnection(): StoredConnection | undefined {
+    try {
+      const c = readJson<Partial<StoredConnection>>(this.connectionPath())
+      return c && typeof c.mothershipUrl === 'string' && typeof c.localBotId === 'string' && typeof c.motherBotId === 'string' && typeof c.capability === 'string' && typeof c.tokenSecret === 'string' ? (c as StoredConnection) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  saveConnection(c: StoredConnection): void {
+    writeAtomic(this.connectionPath(), `${JSON.stringify(c, null, 2)}\n`)
+  }
+
+  loadPending(): PendingCapability | undefined {
+    try {
+      const p = readJson<Partial<PendingCapability>>(this.pendingPath())
+      return p && typeof p.botId === 'string' && typeof p.name === 'string' && typeof p.url === 'string' && typeof p.secretName === 'string' ? (p as PendingCapability) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  savePending(p: PendingCapability): void {
+    writeAtomic(this.pendingPath(), `${JSON.stringify(p, null, 2)}\n`)
+  }
+
+  clearPending(): void {
+    try {
+      unlinkSync(this.pendingPath())
+    } catch {
+      /* 本来就没有 */
+    }
   }
 
   // ---- 同步状态 ----

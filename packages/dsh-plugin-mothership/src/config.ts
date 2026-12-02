@@ -6,7 +6,8 @@ import type { Brand } from './branding.ts'
 import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
 
 /**
- * 插件配置（profile 的 cordis.patch.yml 里 `mothership` 这一行的 config）。除 mothershipUrl 和 bindings 外都有默认值。
+ * 插件配置（profile 的 cordis.patch.yml 里 `mothership` 这一行的 config）。全部可以不写：不写 mothershipUrl 和 bindings 时，
+ * 成员在「接入母舰」页面里接入（接入结果存在 stateDir 里）；写了就以这里为准。其余项都有默认值。
  *
  *   mothershipUrl: https://mothership.example.com
  *   stateDir: ~/.dsh/mothership            # 默认 $DSH_HOME/mothership（没设 DSH_HOME 就是 ~/.dsh/mothership）
@@ -70,10 +71,14 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 export interface ResolvedConfig {
+  /** 配置（cordis.patch.yml）里写了 mothershipUrl 和 bindings = true；都没写 = false：等成员在「接入母舰」页面里接入（接入结果存在 stateDir 里）。 */
+  configured: boolean
+  /** 没配置时是空串。 */
   mothershipUrl: string
   stateDir: string
   dsHome: string
-  dsBot: { apiUrl: string; apiToken: () => string }
+  /** apiUrlGiven：配置里明写了 apiUrl（没写就由运行时按 DS Bot 数据目录里的 api-endpoint.json 找，找不到才用默认）。 */
+  dsBot: { apiUrl: string; apiUrlGiven: boolean; apiTokenGiven: boolean; apiToken: () => string }
   bindings: BindingConfig[]
   teamBinding: string | undefined
   /** 配置里写的品牌文字（可以是空对象）。 */
@@ -82,6 +87,8 @@ export interface ResolvedConfig {
   logFile: string | null
   settings: Settings
 }
+
+export const DEFAULT_DS_API = 'http://127.0.0.1:17830'
 
 export class ConfigError extends Error {
   constructor(message: string) {
@@ -126,14 +133,16 @@ function section<K extends keyof Settings>(raw: unknown, key: K, base: Settings[
 export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): ResolvedConfig {
   if (!isObj(raw)) throw new ConfigError('config 要是一个对象')
   const mothershipUrl = typeof raw.mothershipUrl === 'string' ? raw.mothershipUrl.trim().replace(/\/+$/, '') : ''
-  if (!/^https?:\/\//.test(mothershipUrl)) throw new ConfigError('mothershipUrl 要写成 http(s)://…')
+  // 两项都没写 = 还没接入，不报错：进入「待接入」，由「接入母舰」页面写入；只写了一项才是配置有误
+  const configured = raw.mothershipUrl !== undefined || raw.bindings !== undefined
+  if (configured && !/^https?:\/\//.test(mothershipUrl)) throw new ConfigError('mothershipUrl 要写成 http(s)://…')
   const dirs = defaultDirs(env, { ...(typeof raw.stateDir === 'string' ? { stateDir: raw.stateDir } : {}) })
   const ds = isObj(raw.dsBot) ? raw.dsBot : {}
   const dsHome = expandHome(typeof ds.home === 'string' ? ds.home : dirs.dsHome)
   const apiTokenEnv = typeof ds.apiTokenEnv === 'string' ? ds.apiTokenEnv : undefined
   const apiTokenFile = typeof ds.apiTokenFile === 'string' ? ds.apiTokenFile : join(dirs.stateDir, 'ds-bot-api.token')
-  if (!Array.isArray(raw.bindings) || raw.bindings.length === 0) throw new ConfigError('bindings 至少要有一个：[{ localBotId, motherBotId }]')
-  const bindings = raw.bindings.map((b, i): BindingConfig => {
+  if (configured && (!Array.isArray(raw.bindings) || raw.bindings.length === 0)) throw new ConfigError('bindings 至少要有一个：[{ localBotId, motherBotId }]')
+  const bindings = (configured ? (raw.bindings as unknown[]) : []).map((b, i): BindingConfig => {
     if (!isObj(b)) throw new ConfigError(`bindings[${i}] 要是一个对象`)
     for (const f of ['localBotId', 'motherBotId'] as const) if (typeof b[f] !== 'string' || !(b[f] as string).trim()) throw new ConfigError(`bindings[${i}].${f} 必填`)
     const tokenSecret = typeof b.tokenSecret === 'string' ? b.tokenSecret : defaultSecretName((b.motherBotId as string).trim())
@@ -149,8 +158,8 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
       seen.add(b[field])
     }
   }
-  const teamBinding = typeof raw.teamBinding === 'string' ? raw.teamBinding : bindings[0]!.localBotId
-  if (!bindings.some(b => b.localBotId === teamBinding)) throw new ConfigError(`teamBinding「${teamBinding}」不在 bindings 里`)
+  const teamBinding = typeof raw.teamBinding === 'string' ? raw.teamBinding : bindings[0]?.localBotId
+  if (configured && !bindings.some(b => b.localBotId === teamBinding)) throw new ConfigError(`teamBinding「${teamBinding}」不在 bindings 里`)
   const settings: Settings = {
     wake: section(raw, 'wake', DEFAULT_SETTINGS.wake),
     memory: section(raw, 'memory', DEFAULT_SETTINGS.memory),
@@ -166,10 +175,11 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
   if (settings.wake.notice !== 'chat' && settings.wake.notice !== 'off') throw new ConfigError('wake.notice 只能是 chat 或 off')
   if (settings.wake.broadcast !== 'chat' && settings.wake.broadcast !== 'off') throw new ConfigError('wake.broadcast 只能是 chat 或 off')
   return {
+    configured,
     mothershipUrl,
     stateDir: dirs.stateDir,
     dsHome,
-    dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : 'http://127.0.0.1:17830').replace(/\/+$/, ''), apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
+    dsBot: { apiUrl: (typeof ds.apiUrl === 'string' ? ds.apiUrl : DEFAULT_DS_API).replace(/\/+$/, ''), apiUrlGiven: typeof ds.apiUrl === 'string', apiTokenGiven: apiTokenEnv !== undefined || typeof ds.apiTokenFile === 'string', apiToken: tokenReader({ ...(apiTokenEnv ? { env: apiTokenEnv } : { file: apiTokenFile }) }, env) },
     bindings,
     teamBinding,
     branding: parseBranding(raw.branding),

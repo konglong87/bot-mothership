@@ -1,9 +1,12 @@
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { dirname } from 'node:path'
 import { startBinding } from './binding.ts'
 import type { Binding, BindingStatus } from './binding.ts'
 import { parseConfig } from './config.ts'
 import type { ResolvedConfig } from './config.ts'
+import { applyPendingCapability, createConnector, discoverApiUrl } from './connect.ts'
+import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { PluginStore } from './store.ts'
@@ -38,9 +41,16 @@ export function startRuntime(cfg: ResolvedConfig, opts: { log: Log; fetch?: type
   }
 }
 
+interface WebServerLike {
+  register: (route: { kind: 'exact'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void }) => () => void
+}
+
 interface CordisContext {
-  effect?: (fn: () => () => void) => unknown
+  effect?: (fn: () => () => void, label?: string) => unknown
   logger?: (name: string) => Record<string, ((line: string) => void) | undefined>
+  /** Cordis 的可选依赖：webServer 在（网页版 / 桌面版）就回调，不在（无界面的 profile）就什么也不做。 */
+  inject?: (deps: string[], callback: (ctx: CordisContext) => void) => unknown
+  webServer?: WebServerLike
 }
 
 const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/
@@ -69,14 +79,71 @@ export function makeLog(ctx: CordisContext, logFile: string | null = null): Log 
   }
 }
 
+/**
+ * 实际要用的配置：配置文件（cordis.patch.yml）里写了就以它为准；没写就用「接入母舰」页面存下的接入结果；都没有 = undefined（待接入）。
+ * DS Bot 本机接口的地址没明写时，按 DS Bot 数据目录里的 api-endpoint.json 找实际端口。
+ */
+export function effectiveConfig(cfg: ResolvedConfig, store: PluginStore): ResolvedConfig | undefined {
+  const apiUrl = cfg.dsBot.apiUrlGiven ? cfg.dsBot.apiUrl : (discoverApiUrl(cfg.dsHome) ?? cfg.dsBot.apiUrl)
+  if (cfg.configured) return { ...cfg, dsBot: { ...cfg.dsBot, apiUrl } }
+  const c = store.loadConnection()
+  if (!c) return undefined
+  return { ...cfg, mothershipUrl: c.mothershipUrl, bindings: [{ localBotId: c.localBotId, motherBotId: c.motherBotId, tokenSecret: c.tokenSecret, capability: c.capability }], teamBinding: c.localBotId, dsBot: { ...cfg.dsBot, apiUrl } }
+}
+
 export function apply(ctx: CordisContext, rawConfig: unknown): void {
   const cfg = parseConfig(rawConfig ?? {}, process.env) // 配置有误直接抛错：插件激活失败，DSH 会显示原因
   const log = makeLog(ctx, cfg.logFile)
+  const store = new PluginStore(cfg.stateDir)
+  // 「接入母舰」页面没能让 bot 自己挂上能力时记下的待办：趁 DS Bot 还没读 state.json（它启动后才拿 state.lock）补上
+  applyPendingCapability({ store, dsHome: cfg.dsHome, log })
+
+  let runtime: Runtime | undefined
+  let stopping: Promise<void> = Promise.resolve()
+  const launch = () => {
+    const eff = effectiveConfig(cfg, store)
+    if (!eff) {
+      log({ ev: 'plugin.waiting', why: '还没接入：等成员在「接入母舰」页面里接入（或在配置里写 mothershipUrl 和 bindings）', stateDir: cfg.stateDir })
+      return
+    }
+    runtime = startRuntime(eff, { log })
+    log({ ev: 'plugin.start', mothership: eff.mothershipUrl, bindings: eff.bindings.map(b => `${b.localBotId}→${b.motherBotId}`), stateDir: eff.stateDir })
+  }
+  const shutdown = (): Promise<void> => {
+    const old = runtime
+    runtime = undefined
+    if (old) stopping = stopping.then(() => old.stop())
+    return stopping
+  }
+  /** 页面接入成功后：停掉旧的、按新的接入结果起新的（不用重启 DSH）。 */
+  const reload = () => {
+    void shutdown().then(() => {
+      if (!stoppedAll) launch()
+    })
+  }
+  let stoppedAll = false
+
+  const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [] })
+  const routes = (webServer: WebServerLike) => {
+    const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector) }))
+    return () => disposers.forEach(d => d())
+  }
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], c => {
+      const web = c.webServer
+      if (web && typeof c.effect === 'function') c.effect(() => routes(web), 'mothership: connect routes')
+    })
+  } else if (ctx.webServer && typeof ctx.effect === 'function') {
+    const web = ctx.webServer
+    ctx.effect(() => routes(web), 'mothership: connect routes')
+  }
+
   const start = () => {
-    const runtime = startRuntime(cfg, { log })
-    log({ ev: 'plugin.start', mothership: cfg.mothershipUrl, bindings: cfg.bindings.map(b => `${b.localBotId}→${b.motherBotId}`), stateDir: cfg.stateDir })
+    stoppedAll = false
+    launch()
     return () => {
-      void runtime.stop().then(() => log({ ev: 'plugin.stop' }))
+      stoppedAll = true
+      void shutdown().then(() => log({ ev: 'plugin.stop' }))
     }
   }
   if (typeof ctx.effect === 'function') ctx.effect(start)

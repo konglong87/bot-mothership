@@ -29,12 +29,14 @@
   "exports": {
     ".": "./lib/index.js",
     "./cli": "./lib/cli.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "client.js",
     "bin",
     "cordis.patch.yml",
     "locale",
@@ -49,17 +51,28 @@
   "scripts": {
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && node --check client.js",
     "cli": "node src/cli.ts",
     "check:lib": "pnpm build && git diff --exit-code -- lib"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar"
+      ]
     }
   },
   "devDependencies": {
     "@types/node": "22.20.0",
+    "jsdom": "29.1.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
     "typescript": "6.0.3",
     "vitest": "4.1.8"
   },

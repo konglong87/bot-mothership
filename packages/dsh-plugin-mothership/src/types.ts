@@ -75,6 +75,8 @@ export interface Credentials {
   localBotId: string
   motherBotId: string
   owner: string
+  /** 主人的显示名（邀请码接入时母舰告知；设备码登录没有）。 */
+  ownerName?: string
   role: string
   trust: string
   mothershipUrl: string
@@ -105,6 +107,17 @@ export type DeviceTokenResult =
   /** 429：被限速，等一会儿再轮询。 */
   | { kind: 'rate-limited'; retryAfterMs?: number }
   | { kind: 'approved'; token: string; botId: string; owner: string; role: string; trust: string; expiresAt: string | null }
+
+/** `POST /v1/invites/redeem` 成功时的返回：和设备码领令牌成功时一样，多一个主人显示名。 */
+export interface InviteRedeemResult {
+  token: string
+  botId: string
+  owner: string
+  ownerName?: string
+  role: string
+  trust: string
+  expiresAt: string | null
+}
 
 export interface TeamEntry {
   seq: number

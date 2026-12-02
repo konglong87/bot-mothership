@@ -75,6 +75,16 @@ export class MothershipClient {
         const b = (await body(res));
         return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null };
     }
+    /**
+     * 用邀请码接入（POST /v1/invites/redeem，不需要令牌）：名字、说明、头像和设备码登录带的一样。
+     * 错误：404 邀请码无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁（都抛 HttpFailure，调用方翻成人话）。
+     */
+    async redeemInvite(input) {
+        const r = await this.call('invites/redeem', '/v1/invites/redeem', { method: 'POST', body: JSON.stringify(input) });
+        if (!r || typeof r.token !== 'string' || typeof r.botId !== 'string')
+            throw new HttpFailure('invites/redeem', 502, '母舰的回答里没有令牌');
+        return { token: r.token, botId: r.botId, owner: String(r.owner ?? ''), ...(typeof r.ownerName === 'string' && r.ownerName ? { ownerName: r.ownerName } : {}), role: String(r.role ?? ''), trust: String(r.trust ?? ''), expiresAt: r.expiresAt ?? null };
+    }
     refresh(token) {
         return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' });
     }

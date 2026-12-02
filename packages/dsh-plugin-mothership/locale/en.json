@@ -1,1 +1,1 @@
-{ "meta": { "title": "Mothership connector", "description": "Connects your own DS Bot to the team's mothership: wake-ups for questions and handoffs, notices in the chat, shared team memory and a backup of the bot's own memory." } }
+{ "meta": { "title": "Mothership connector", "description": "Connects your own DS Bot to the team's mothership: paste an invite link into \"Connect to Mothership\" in the sidebar. Then questions and handoffs wake the bot, notices appear in the chat, team memory is shared and the bot's own memory is backed up." } }

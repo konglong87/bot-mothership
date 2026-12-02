@@ -229,7 +229,8 @@ describe('配置', () => {
   })
 
   it('必填项、重复项、不合法的名字', () => {
-    expect(() => parseConfig({}, {})).toThrow(ConfigError)
+    expect(() => parseConfig({ mothershipUrl: base.mothershipUrl }, {})).toThrow(/至少要有一个/) // 只写了一项
+    expect(() => parseConfig({ bindings: base.bindings }, {})).toThrow(/mothershipUrl/)
     expect(() => parseConfig({ mothershipUrl: 'ftp://x', bindings: base.bindings }, {})).toThrow(/http/)
     expect(() => parseConfig({ mothershipUrl: base.mothershipUrl, bindings: [] }, {})).toThrow(/至少要有一个/)
     expect(() => parseConfig({ ...base, bindings: [{ localBotId: 'a' }] }, {})).toThrow(/motherBotId 必填/)

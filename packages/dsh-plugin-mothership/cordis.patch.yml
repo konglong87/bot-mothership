@@ -1,6 +1,6 @@
-# 母舰插件的 bundle 补丁：插入一行 `mothership`，默认关闭（没配置母舰地址时不能启动）。
-# 成员在自己 profile 的 cordis.patch.yml 里用 `disabled: false` + `config` 打开，见 README「配置」。
+# 母舰插件的 bundle 补丁：插入一行 `mothership`，默认打开。
+# 不需要写任何配置：成员在侧栏的「接入母舰」页面里填邀请链接就能接入；没接入时插件只是待命。
+# 想由配置文件管理（多个 bot、调整限速等），在自己 profile 的 cordis.patch.yml 里覆盖这一行并写 config，见 README「配置」。
 - insert:
     - id: mothership
       name: dsh-plugin-mothership
-      disabled: true

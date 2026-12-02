@@ -46,6 +46,11 @@ export class DsBotClient {
             return { ok: false, version: null };
         }
     }
+    /** DS Bot 里所有的 bot（「接入母舰」页面让成员选；isMain = 主 bot，默认选它）。出错（401、连不上）照常抛。 */
+    async listBots() {
+        const { value } = await this.call('bots', 'GET', '/v1/bots');
+        return value.bots.map(b => ({ id: b.id, name: b.name, role: b.role ?? '', isMain: b.isMain === true }));
+    }
     /** 按 id 或名字找 bot，返回 DS Bot 里的 bot id。 */
     async resolveBot(idOrName) {
         const { value } = await this.call('bots', 'GET', '/v1/bots');
