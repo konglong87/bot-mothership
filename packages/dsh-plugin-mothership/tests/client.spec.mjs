@@ -233,6 +233,29 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(body.role).toBeUndefined()
     })
 
+    it('母舰不开放申请（applyEnabled=false）：预置地址时首页不显示「申请加入」；手填地址时表单里说一句并且不能提交', async () => {
+      fakeRoutes({ status: () => ({ ...PENDING, presetUrl: 'https://preset.example.com' }), info: () => ({ ok: true, message: '这个母舰不开放申请加入。', roles: [], applyEnabled: false }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await settle()
+      expect($btn('我有邀请链接')).toBeTruthy()
+      expect($btn('申请加入')).toBeUndefined()
+
+      if (root) await act(async () => root.unmount())
+      root = undefined
+      container.replaceChildren()
+      fakeRoutes({ status: () => PENDING, info: () => ({ ok: true, message: '', roles: [], applyEnabled: false }) })
+      const again = load()
+      await render(again.registered[1].component)
+      await click($btn('申请加入'))
+      await type(container.querySelector('#msc-person'), '王小明')
+      await type(container.querySelector('#msc-ms'), 'https://ms.example.com')
+      await act(async () => container.querySelector('#msc-ms').dispatchEvent(new FocusEvent('focusout', { bubbles: true })))
+      await settle()
+      expect(visible()).toContain('这个母舰不开放申请加入。请向管理员要一个邀请链接。')
+      expect($btn('申请').disabled).toBe(true)
+    })
+
     it('取不到角色清单（info 失败）：不显示角色栏，不挡申请', async () => {
       fakeRoutes({ status: () => ({ ...PENDING, presetUrl: 'https://preset.example.com' }), info: () => ({ ok: false, message: '暂时取不到角色清单，可以不选。', roles: [] }) })
       const { registered } = load()
@@ -279,6 +302,15 @@ describe('接入母舰页面（浏览器那一半）', () => {
       const again = load()
       await render(again.registered[1].component)
       expect(visible()).toContain('这次申请已过期')
+      expect($btn('重新申请')).toBeTruthy()
+    })
+
+    it('令牌已经领走过（delivered）：和过期分开说，也能重新申请', async () => {
+      fakeRoutes({ status: () => AWAITING({ state: 'delivered' }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect(visible()).toContain('这次申请已经办完了')
+      expect(visible()).toContain('令牌已经领走过，不会再给第二次')
       expect($btn('重新申请')).toBeTruthy()
     })
 

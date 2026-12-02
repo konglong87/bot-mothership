@@ -16,7 +16,7 @@ afterEach(async () => {
 
 /** 向假母舰提交一个要审核的申请，并写一份等审核的单子（和页面做的一样）。 */
 async function submit(e: Env, over: Partial<PendingApproval> = {}): Promise<{ userCode: string; approval: PendingApproval }> {
-  const t = await e.mothership.applyStart({ applicant: { personName: '王小明', machine: 'mac' }, name: '主助手', client: { name: 't', version: '0' }, localBotId: 'bot-1' })
+  const t = await e.mothership.applyStart({ applicant: { personName: '王小明', machine: 'mac' }, profile: { displayName: '主助手' }, client: { name: 't', version: '0' }, localBotId: 'bot-1' })
   const approval: PendingApproval = { version: 1, kind: 'apply', mothershipUrl: e.ms.url, deviceCode: t.deviceCode, interval: 1, expiresAt: Date.now() + 600_000, submittedAt: new Date().toISOString(), localBotId: 'bot-1', localBotName: '审核员', personName: '王小明', status: 'waiting', ...over }
   e.store.saveApproval(approval)
   return { userCode: t.userCode!, approval }
@@ -74,6 +74,16 @@ describe('等管理员审核的后台轮询', () => {
     env.store.saveApproval({ ...env.store.loadApproval()!, status: 'waiting', deviceCode: 'dc_unknown', expiresAt: Date.now() + 600_000 })
     watch(env, vi.fn()).kick()
     await waitFor(() => env!.store.loadApproval()?.status === 'expired', '母舰说过期')
+  })
+
+  it('令牌已经领走过（410 already_delivered）：状态是 delivered，和过期分开说', async () => {
+    env = await makeEnv({ login: false })
+    const { userCode } = await submit(env)
+    env.ms.approveDevice(userCode, { botId: 'wang-bot', owner: 'wang' })
+    await env.mothership.deviceToken(env.store.loadApproval()!.deviceCode) // 别处已经领走了
+    watch(env, vi.fn()).kick()
+    await waitFor(() => env!.store.loadApproval()?.status === 'delivered', '记下已领走')
+    expect(env.logs.some(l => l.ev === 'approval.already-delivered')).toBe(true)
   })
 
   it('页面关了、App 重开了也继续等：单子在 stateDir 里，新的轮询接着等，批准后照样收尾', async () => {

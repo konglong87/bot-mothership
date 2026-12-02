@@ -162,7 +162,7 @@ export class PluginStore {
     loadApproval() {
         try {
             const a = readJson(this.approvalPath());
-            return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired') ? a : undefined;
+            return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired' || a.status === 'delivered') ? a : undefined;
         }
         catch {
             return undefined;

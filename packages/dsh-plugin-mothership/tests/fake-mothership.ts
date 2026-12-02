@@ -59,8 +59,10 @@ export interface FakeMothership {
   failInboxStatus: (status?: number) => void
   /** 邀请码（POST /v1/invites/redeem）：addInvite 加一个能用的；之后兑换 404 无效 / 410 已用；failInvite 让某个 code 返回指定状态。redeemed = 收到的兑换请求。 */
   addInvite: (code: string, info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null; /** 群邀请：兑换要带 personName，没带返回 400 person_name_required */ group?: boolean; /** 兑换后要管理员审核：返回 202 + 设备码，之后用 approveDevice / denyDevice */ review?: boolean }) => void
-  failInvite: (code: string, status: number) => void
-  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string; personName?: string }>
+  failInvite: (code: string, status: number, error?: string) => void
+  /** 让接下来的 POST /v1/device/start 返回这个错误（模拟 apply_disabled / apply_full / rate_limited / bad_request）；不传 = 恢复。 */
+  failDeviceStart: (status?: number, error?: string) => void
+  redeemed: Array<{ code: string; name: string; description?: string; avatar?: string; personName?: string; machine?: string }>
   /** GET /v1/branding 的返回：对象 = 200 + 这个对象；数字 = 返回这个 HTTP 状态；不设（默认）= 404（母舰没有这个接口）。brandingRequests = 收到几次请求。 */
   setBranding: (value?: Record<string, unknown> | number) => void
   brandingRequests: () => number
@@ -115,9 +117,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   let seq = 0
   let counter = 0
   const messageStatuses = new Map<string, { status: string; open: boolean }>()
-  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null; group?: boolean; review?: boolean }; used: boolean; fail?: number }>()
+  const invites = new Map<string, { info: { botId: string; owner?: string; ownerName?: string; role?: string; trust?: string; ttlMs?: number | null; group?: boolean; review?: boolean }; used: boolean; fail?: number; failError?: string }>()
   const deviceStarts: Array<Record<string, unknown>> = []
   let publicInfo: Record<string, unknown> | undefined
+  let deviceStartFailure: { status: number; error: string } | undefined
   const redeemed: FakeMothership['redeemed'] = []
   let inboxStatusFailure: number | undefined
   let brandingValue: Record<string, unknown> | number | undefined
@@ -182,14 +185,14 @@ export async function startFakeMothership(): Promise<FakeMothership> {
 
         // ---- 设备码（无令牌）----
         if (path === '/v1/invites/redeem' && req.method === 'POST') {
-          const b = body as { code?: string; name?: string; description?: string; avatar?: string; personName?: string }
+          const b = body as { code?: string; name?: string; description?: string; avatar?: string; personName?: string; machine?: string }
           const inv = typeof b.code === 'string' ? invites.get(b.code) : undefined
-          if (!inv) return json(res, 404, { error: 'not_found' })
-          if (inv.fail) return json(res, inv.fail, { error: 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})
-          if (inv.used) return json(res, 410, { error: 'gone' })
+          if (!inv) return json(res, 404, { error: 'invalid_invite' })
+          if (inv.fail) return json(res, inv.fail, { error: inv.failError ?? 'injected' }, inv.fail === 429 ? { 'retry-after': '30' } : {})
+          if (inv.used) return json(res, 410, { error: 'invite_used' })
           if (inv.info.group && !b.personName) return json(res, 400, { error: 'person_name_required' })
           inv.used = !inv.info.group // 群邀请可以多人用
-          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}), ...(b.personName ? { personName: b.personName } : {}) })
+          redeemed.push({ code: b.code!, name: String(b.name), ...(b.description ? { description: b.description } : {}), ...(b.avatar ? { avatar: b.avatar } : {}), ...(b.personName ? { personName: b.personName } : {}), ...(b.machine ? { machine: b.machine } : {}) })
           if (inv.info.review) {
             const deviceCode = `dc_${++counter}`
             devices.set(deviceCode, { userCode: `REVW-${1000 + counter}`, localBotId: inv.info.botId, displayName: String(b.name) })
@@ -201,8 +204,15 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         }
 
         if (path === '/v1/device/start' && req.method === 'POST') {
-          const b = body as { localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
-          deviceStarts.push(body as Record<string, unknown>)
+          const b = body as { mode?: string; applicant?: { personName?: string }; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown> }
+          deviceStarts.push(structuredClone(body) as Record<string, unknown>)
+          if (b.mode === 'apply') {
+            // 申请加入：personName 必填（1～32 字），profile.displayName 不给就用「<名字> 的 DS Bot」（和真母舰一样）
+            const person = b.applicant?.personName
+            if (typeof person !== 'string' || [...person].length < 1 || [...person].length > 32) return json(res, 400, { error: 'bad_request', message: 'applicant.personName 要是 1～32 个字' })
+            b.displayName = String(b.profile?.displayName ?? `${person} 的 DS Bot`)
+          }
+          if (deviceStartFailure) return json(res, deviceStartFailure.status, { error: deviceStartFailure.error, message: '注入的失败' })
           if (!b.localBotId || !b.displayName) return json(res, 400, { error: 'bad_request', message: 'localBotId 和 displayName 必填' })
           if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母舰一样
           const deviceCode = `dc_${++counter}`
@@ -212,10 +222,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         }
         if (path === '/v1/device/token' && req.method === 'POST') {
           const d = devices.get((body as { deviceCode: string }).deviceCode)
-          if (!d) return json(res, 410, { error: 'expired' })
+          if (!d) return json(res, 410, { error: 'expired_token' })
           if (!d.result) return json(res, 428, { error: 'authorization_pending' })
           if (d.result.status === 'denied') return json(res, 403, { error: 'access_denied', ...(d.result.reason ? { reason: d.result.reason } : {}) })
-          if (d.claimed) return json(res, 410, { error: 'gone', message: '令牌已经领过了（只返回一次）' })
+          if (d.claimed) return json(res, 410, { error: 'already_delivered', message: '令牌已经领过了（只返回一次）' })
           d.claimed = true
           const info = d.result.info!
           return json(res, 200, { token: d.result.token, botId: info.botId, owner: info.owner, role: info.role, trust: info.trust, expiresAt: info.expiresAt })
@@ -419,9 +429,15 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       inboxStatusFailure = status
     },
     addInvite: (code, info) => void invites.set(code, { info, used: false }),
-    failInvite: (code, status) => {
+    failInvite: (code, status, error) => {
       const inv = invites.get(code)
-      if (inv) inv.fail = status
+      if (inv) {
+        inv.fail = status
+        if (error) inv.failError = error
+      }
+    },
+    failDeviceStart: (status, error) => {
+      deviceStartFailure = status ? { status, error: error ?? 'injected' } : undefined
     },
     redeemed,
     setBranding: value => {

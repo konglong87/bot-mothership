@@ -84,7 +84,7 @@ export interface PendingApproval {
   localBotName: string
   personName?: string
   role?: string
-  status: 'waiting' | 'denied' | 'expired'
+  status: 'waiting' | 'denied' | 'expired' | 'delivered'
   /** 管理员拒绝时写的理由。 */
   reason?: string
 }
@@ -274,7 +274,7 @@ export class PluginStore {
   loadApproval(): PendingApproval | undefined {
     try {
       const a = readJson<Partial<PendingApproval>>(this.approvalPath())
-      return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired') ? (a as PendingApproval) : undefined
+      return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired' || a.status === 'delivered') ? (a as PendingApproval) : undefined
     } catch {
       return undefined
     }

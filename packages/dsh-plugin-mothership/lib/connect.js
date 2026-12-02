@@ -52,34 +52,56 @@ export function parseInvite(link) {
     return { ok: true, mothershipUrl: `${url.origin}${m[1]}`.replace(/\/+$/, ''), code: m[2] };
 }
 // ---------------------------------------------------------------- 给人看的错误
-/** 兑换邀请码失败：404 无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁。 */
+const errorCode = (e) => (e.body && typeof e.body === 'object' ? e.body.error : undefined);
+/** 母舰写给人看的说明（body.message，中文），可以带进句子里；太长、有控制字符的不要。 */
+const serverNote = (e) => {
+    const m = e.body && typeof e.body === 'object' ? e.body.message : undefined;
+    return typeof m === 'string' && m.length <= 120 && !/[\u0000-\u001f]/.test(m) ? m : '';
+};
+const FULL = '现在等管理员审核的人太多了，请过一会儿再试，或者联系管理员。';
+const TOO_FAST = '操作太频繁了，请过几分钟再试。';
+/** 兑换邀请码失败（body.error）：404 invalid_invite、410 invite_used / invite_expired / invite_revoked、409 bot_id_taken、429 rate_limited / apply_full、400 bad_request。 */
 export function redeemMessage(error, mothershipUrl) {
     if (error instanceof HttpFailure) {
+        const code = errorCode(error);
         switch (error.status) {
             case 404:
                 return '这个邀请码无效。请向管理员要一个新的邀请链接。';
             case 410:
+                if (code === 'invite_used')
+                    return '这个邀请的名额已经用完了。请向管理员要一个新的邀请链接。';
+                if (code === 'invite_expired')
+                    return '这个邀请已经过期了。请向管理员要一个新的邀请链接。';
+                if (code === 'invite_revoked')
+                    return '这个邀请被管理员作废了。请向管理员要一个新的邀请链接。';
                 return '这个邀请码已经用过、已过期，或者被管理员作废了。请向管理员要一个新的邀请链接。';
             case 409:
                 return '母舰里已经有一个同名的 bot（名字被占用了）。请换一个 bot，或者请管理员处理。';
             case 429:
-                return '操作太频繁了，请过几分钟再试。';
+                return code === 'apply_full' ? FULL : TOO_FAST;
+            case 400:
+                return `母舰没有接受这次接入${serverNote(error) ? `：${serverNote(error)}` : '：请检查你填的名字（1～32 个字）'}。`;
             default:
                 return error.status >= 500 ? '母舰暂时出错了，请稍后再试。' : `母舰没有接受这次接入（错误 ${error.status}）。请把这句话发给管理员。`;
         }
     }
     return `连不上母舰（${mothershipUrl}）。请检查地址和你的网络。`;
 }
-/** 申请加入失败：400 请求不对、429 太频繁、连不上。 */
+/** 申请加入失败（body.error）：400 bad_request、403 apply_disabled、429 apply_full / rate_limited、连不上。 */
 export function applyMessage(error, mothershipUrl) {
     if (error instanceof HttpFailure) {
+        const code = errorCode(error);
+        if (error.status === 403 && code === 'apply_disabled')
+            return '这个母舰不开放申请加入。请向管理员要一个邀请链接。';
         if (error.status === 429)
-            return '操作太频繁了，请过几分钟再试。';
+            return code === 'apply_full' ? FULL : TOO_FAST;
         if (error.status >= 500)
             return '母舰暂时出错了，请稍后再试。';
         if (error.status === 404 || error.status === 405)
             return '这个母舰不接受申请加入。请向管理员要一个邀请链接。';
-        return `母舰没有接受这个申请（错误 ${error.status}）。请检查你的名字，或把这句话发给管理员。`;
+        if (error.status === 400)
+            return `母舰没有接受这个申请${serverNote(error) ? `：${serverNote(error)}` : '：请检查你的名字（1～32 个字）和选的角色'}。`;
+        return `母舰没有接受这个申请（错误 ${error.status}）。请把这句话发给管理员。`;
     }
     return `连不上母舰（${mothershipUrl}）。请检查地址和你的网络。`;
 }
@@ -103,11 +125,11 @@ const cleanToken = (v) => {
     const t = v.trim();
     return t && t.length <= MAX_FIELD && !/[\s\u0000-\u001f\u007f]/.test(t) ? t : undefined;
 };
-/** 一个人的名字：压成一行、去控制字符，1～30 字。 */
+/** 一个人的名字：压成一行、去控制字符，1～32 字（母舰的上限）。 */
 export const cleanPersonName = (v) => {
     if (typeof v !== 'string')
         return undefined;
-    const t = [...v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 30).join('');
+    const t = [...v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 32).join('');
     return t || undefined;
 };
 /** 母舰的 device/start 只收 [A-Za-z0-9._-]{1,64} 的本机 bot 标识：DS Bot 的 bot id 本来就是，不是就换一个短哈希。 */
@@ -116,7 +138,8 @@ export function createConnector(deps) {
     const { cfg, store, log } = deps;
     const now = deps.now ?? Date.now;
     const tokenPath = join(cfg.stateDir, 'ds-bot-api.token');
-    const machine = deps.machine ?? (() => hostname());
+    const machineName = deps.machine ?? (() => hostname());
+    const machine = () => [...machineName().replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()].slice(0, 60).join('');
     const dsBotVersion = deps.dsBotVersion ?? (() => detectVersions({ dsHome: cfg.dsHome }).dsBot);
     const presetUrl = cleanMothershipUrl(deps.preset?.mothershipUrl);
     const apiUrl = () => cfg.dsBot.apiUrlNow();
@@ -181,14 +204,14 @@ export function createConnector(deps) {
     async function info(input) {
         const url = cleanMothershipUrl(input.mothershipUrl) ?? presetUrl;
         if (!url)
-            return { ok: false, message: '请先填母舰地址。', roles: [] };
+            return { ok: false, message: '请先填母舰地址。', roles: [], applyEnabled: true };
         try {
             const r = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).publicInfo();
-            return { ok: true, message: '', ...(r.name ? { name: r.name } : {}), roles: r.roles };
+            return { ok: true, message: r.applyEnabled ? '' : '这个母舰不开放申请加入。请向管理员要一个邀请链接。', ...(r.name ? { name: r.name } : {}), roles: r.roles, applyEnabled: r.applyEnabled };
         }
         catch (error) {
             log({ ev: 'connect.info-failed', error: error.message });
-            return { ok: false, message: '暂时取不到角色清单，可以不选。', roles: [] };
+            return { ok: false, message: '暂时取不到角色清单，可以不选。', roles: [], applyEnabled: true };
         }
     }
     /** 接入的后半段：令牌放进 Secrets，记下「待挂能力」。兑换已经成功（令牌只返回这一次），所以失败了不能让成员重来，只能「再试一次」。 */
@@ -274,7 +297,7 @@ export function createConnector(deps) {
         const mothership = new MothershipClient({ url: invite.mothershipUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
         let r;
         try {
-            r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}) });
+            r = await mothership.redeemInvite({ code: invite.code, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(personName ? { personName } : {}), ...(machine() ? { machine: machine() } : {}) });
         }
         catch (error) {
             if (error instanceof HttpFailure && error.status === 400 && error.body?.error === 'person_name_required') {
@@ -312,7 +335,7 @@ export function createConnector(deps) {
         const name = (local?.name ?? bot.name).trim() || bot.name;
         let t;
         try {
-            t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, machine: machine() }, name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}), client: CLIENT, localBotId: remoteLocalId(bot.id) });
+            t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id) });
         }
         catch (error) {
             log({ ev: 'connect.apply-failed', status: error instanceof HttpFailure ? error.status : undefined, error: error.message });

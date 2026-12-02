@@ -89,31 +89,33 @@ export class MothershipClient {
       const reason = b && typeof b === 'object' ? (b as { reason?: unknown }).reason : undefined
       return { kind: 'denied', ...(typeof reason === 'string' && reason.trim() ? { reason: reason.trim().slice(0, 200) } : {}) }
     }
-    if (res.status === 410) return { kind: 'expired' }
+    if (res.status === 410) {
+      const b = await body(res)
+      return (b as { error?: unknown } | undefined)?.error === 'already_delivered' ? { kind: 'expired', delivered: true } : { kind: 'expired' }
+    }
     if (res.status === 429) return { kind: 'rate-limited', ...(retryAfter(res) ? { retryAfterMs: retryAfter(res)! } : {}) }
     if (!res.ok) throw new HttpFailure('device/token', res.status, await body(res), retryAfter(res))
     const b = (await body(res)) as { token: string; botId: string; owner: string; ownerName?: string; role: string; trust: string; expiresAt?: string | null }
     return { kind: 'approved', token: b.token, botId: b.botId, owner: b.owner, ...(typeof b.ownerName === 'string' && b.ownerName ? { ownerName: b.ownerName } : {}), role: b.role, trust: b.trust, expiresAt: b.expiresAt ?? null }
   }
 
-  /** 不用令牌就能看的母舰公开信息：申请加入页用它列角色。5 秒没回就放弃；格式不对当作没有角色。 */
+  /** 不用令牌就能看的母舰公开信息（GET /v1/public/info）：名字、角色清单、开不开放申请、版本。5 秒没回就放弃；格式不对当作没有角色。 */
   async publicInfo(): Promise<PublicInfo> {
-    const r = await this.call<{ name?: unknown; roles?: unknown } | undefined>('public/info', '/v1/public/info', { signal: AbortSignal.timeout(5000) })
+    const r = await this.call<{ name?: unknown; roles?: unknown; applyEnabled?: unknown; version?: unknown } | undefined>('public/info', '/v1/public/info', { signal: AbortSignal.timeout(5000) })
     const roles = (Array.isArray(r?.roles) ? r!.roles : []).flatMap((x: unknown): Array<{ key: string; label: string }> => {
       if (typeof x === 'string') return x ? [{ key: x, label: x }] : []
       const o = x as { key?: unknown; label?: unknown } | null
       return o && typeof o.key === 'string' && o.key ? [{ key: o.key, label: typeof o.label === 'string' && o.label ? o.label : o.key }] : []
     })
-    return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles }
+    return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles, applyEnabled: r?.applyEnabled !== false, ...(typeof r?.version === 'string' && r.version ? { version: r.version.slice(0, 20) } : {}) }
   }
 
   /**
    * 申请加入（POST /v1/device/start，mode=apply）：不需要邀请码，管理员在后台审核。返回的设备码照现有逻辑轮询 deviceToken。
-   * 错误：400 请求不对、429 太频繁（抛 HttpFailure，调用方翻成人话）。
+   * 错误：400 bad_request（名字 / 角色不对）、403 apply_disabled（不开放申请）、429 apply_full（等审核的太多）、429 rate_limited——都抛 HttpFailure，调用方翻成人话。
    */
-  async applyStart(input: { applicant: { personName: string; machine: string }; name: string; description?: string; avatar?: string; role?: string; client: { name: string; version: string }; localBotId: string }): Promise<ReviewTicket> {
-    const { client, localBotId, ...rest } = input
-    const r = await this.call<Partial<ReviewTicket> | undefined>('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify({ mode: 'apply', client, localBotId, displayName: input.name, ...rest }) })
+  async applyStart(input: { applicant: { personName: string; machine?: string }; profile: { displayName: string; description?: string; avatar?: string; role?: string }; client: { name: string; version: string }; localBotId: string }): Promise<ReviewTicket> {
+    const r = await this.call<Partial<ReviewTicket> | undefined>('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify({ mode: 'apply', ...input }) })
     return ticketOf(r, 'device/start')
   }
 
@@ -121,9 +123,9 @@ export class MothershipClient {
    * 用邀请码接入（POST /v1/invites/redeem，不需要令牌）：名字、说明、头像和设备码登录带的一样。
    * 群邀请：缺 personName 时母舰返回 400 person_name_required（抛 HttpFailure，调用方让成员填名字再来）；
    * 要管理员审核的返回 202 {deviceCode, interval, expiresIn}（kind: 'review'，照设备码逻辑轮询）。
-   * 其它错误：404 邀请码无效、410 已用 / 过期 / 作废、409 bot id 被占、429 太频繁。
+   * 其它错误（body.error）：404 invalid_invite、410 invite_used（名额满）/ invite_expired / invite_revoked、409 bot_id_taken、429 rate_limited / apply_full。
    */
-  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string; personName?: string }): Promise<RedeemOutcome> {
+  async redeemInvite(input: { code: string; name: string; description?: string; avatar?: string; personName?: string; machine?: string }): Promise<RedeemOutcome> {
     const res = await this.doFetch(`${this.url}/v1/invites/redeem`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) })
     const b = (await body(res)) as (Partial<InviteRedeemResult> & Partial<ReviewTicket>) | undefined
     if (res.status === 202) return { kind: 'review', ...ticketOf(b, 'invites/redeem') }

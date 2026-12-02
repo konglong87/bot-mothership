@@ -104,7 +104,7 @@ export type DeviceTokenResult =
   /** reason：管理员拒绝时写的理由（母舰带了才有）。 */
   | { kind: 'denied'; reason?: string }
   /** 410：deviceCode 过期，或者令牌已经被领走过（令牌只返回一次）。 */
-  | { kind: 'expired' }
+  | { kind: 'expired'; /** 410 already_delivered：令牌已经领走过（不会再给第二次）。 */ delivered?: boolean }
   /** 429：被限速，等一会儿再轮询。 */
   | { kind: 'rate-limited'; retryAfterMs?: number }
   | { kind: 'approved'; token: string; botId: string; owner: string; ownerName?: string; role: string; trust: string; expiresAt: string | null }
@@ -124,6 +124,9 @@ export interface InviteRedeemResult {
 export interface PublicInfo {
   name?: string
   roles: Array<{ key: string; label: string }>
+  /** 母舰开不开放申请加入；老母舰没有这个字段 = 当作开放。 */
+  applyEnabled: boolean
+  version?: string
 }
 
 /** 申请加入 / 群邀请要管理员审核时，母舰给的设备码（照设备码逻辑轮询 /v1/device/token）。 */

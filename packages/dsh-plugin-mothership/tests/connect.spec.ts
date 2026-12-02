@@ -78,9 +78,29 @@ describe('邀请链接', () => {
     expect(applyMessage(new Error('fetch failed'), 'https://m')).toContain('https://m')
   })
 
-  it('人名：压成一行、去控制字符、最多 30 字；空的不要', () => {
+  it('母舰给的错误码（body.error）：每种一句人话，互不相同，不带技术词', () => {
+    const e = (status: number, error: string, message?: string) => new HttpFailure('x', status, { error, ...(message ? { message } : {}) })
+    const redeem = (status: number, error: string, message?: string) => redeemMessage(e(status, error, message), 'https://m')
+    const all = [redeem(404, 'invalid_invite'), redeem(410, 'invite_used'), redeem(410, 'invite_expired'), redeem(410, 'invite_revoked'), redeem(409, 'bot_id_taken'), redeem(429, 'rate_limited'), redeem(429, 'apply_full')]
+    expect(new Set(all).size).toBe(all.length)
+    expect(redeem(410, 'invite_used')).toContain('名额')
+    expect(redeem(410, 'invite_expired')).toContain('过期')
+    expect(redeem(410, 'invite_revoked')).toContain('作废')
+    expect(redeem(429, 'apply_full')).toContain('等管理员审核的人太多')
+    expect(redeem(400, 'bad_request', '名字太长')).toContain('名字太长')
+    expect(redeem(400, 'bad_request')).toContain('1～32')
+    const apply = (status: number, error: string, message?: string) => applyMessage(e(status, error, message), 'https://m')
+    expect(apply(403, 'apply_disabled')).toContain('不开放申请')
+    expect(apply(429, 'apply_full')).toContain('等管理员审核的人太多')
+    expect(apply(429, 'rate_limited')).toContain('太频繁')
+    expect(apply(400, 'bad_request', '角色「x」不在清单里')).toContain('角色「x」不在清单里')
+    expect(apply(400, 'bad_request')).toContain('1～32')
+    for (const m of [...all, apply(403, 'apply_disabled'), apply(429, 'apply_full'), apply(400, 'bad_request')]) expect(m).not.toMatch(/HTTP|token|API|JSON|apply_|invite_|\d{3}/)
+  })
+
+  it('人名：压成一行、去控制字符、最多 32 字；空的不要', () => {
     expect(cleanPersonName('  张三\n  ')).toBe('张三')
-    expect(cleanPersonName('a'.repeat(50))).toHaveLength(30)
+    expect(cleanPersonName('a'.repeat(50))).toHaveLength(32)
     expect(cleanPersonName('   ')).toBeUndefined()
     expect(cleanPersonName(5)).toBeUndefined()
   })
@@ -110,7 +130,7 @@ describe('用邀请链接接入', () => {
     const r = await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
     expect(r.ok).toBe(true)
     expect(r.message).toContain('退出并重新打开')
-    expect(e.ms.redeemed).toEqual([{ code: 'msi_abcdef123456', name: '主助手', description: '我的主 bot' }])
+    expect(e.ms.redeemed).toEqual([{ code: 'msi_abcdef123456', name: '主助手', description: '我的主 bot', machine: '小王的MacBook' }])
     const cred = e.store.loadCredentials('bot-main')!
     expect(cred).toMatchObject({ motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', mothershipUrl: e.ms.url })
     expect(statSync(join(e.stateDir, 'bindings', 'bot-main.json')).mode & 0o777).toBe(0o600)
@@ -159,7 +179,7 @@ describe('用邀请链接接入', () => {
     expect(e.store.loadConnection()).toBeUndefined()
     const second = await connector.connect({ invite: LINK(e.ms.url, 'msi_group00000001'), botId: 'bot-main', personName: '  张三\n ' })
     expect(second.ok).toBe(true)
-    expect(e.ms.redeemed).toEqual([expect.objectContaining({ code: 'msi_group00000001', personName: '张三' })])
+    expect(e.ms.redeemed).toEqual([expect.objectContaining({ code: 'msi_group00000001', personName: '张三', machine: '小王的MacBook' })])
     expect(e.store.loadConnection()).toBeDefined()
   })
 
@@ -196,7 +216,7 @@ describe('用邀请链接接入', () => {
     expect((await go('msi_taken0000001')).message).toMatch(/同名|占用/)
     expect((await go('msi_busy00000001')).message).toMatch(/频繁/)
     expect((await go('msi_abcdef123456')).ok).toBe(true)
-    expect((await go('msi_abcdef123456')).message).toMatch(/用过|过期|作废/)
+    expect((await go('msi_abcdef123456')).message).toContain('名额')
     expect((await go('msi_whatever0001', 'http://127.0.0.1:9')).message).toContain('http://127.0.0.1:9')
     expect(reload).toHaveBeenCalledTimes(1)
   })
@@ -252,7 +272,8 @@ describe('申请加入', () => {
     const r = await connector.apply({ mothershipUrl: e.ms.url, personName: ' 王小明 ', role: 'dev', botId: 'bot-main' })
     expect(r).toMatchObject({ ok: true, message: '已提交，等管理员审核。', status: { mode: 'awaiting', approval: { kind: 'apply', state: 'waiting', personName: '王小明' } } })
     expect(e.ms.deviceStarts).toHaveLength(1)
-    expect(e.ms.deviceStarts[0]).toMatchObject({ mode: 'apply', applicant: { personName: '王小明', machine: '小王的MacBook' }, name: '主助手', displayName: '主助手', description: '我的主 bot', role: 'dev', localBotId: 'bot-main' })
+    expect(e.ms.deviceStarts[0]).toMatchObject({ mode: 'apply', applicant: { personName: '王小明', machine: '小王的MacBook' }, profile: { displayName: '主助手', description: '我的主 bot', role: 'dev' }, client: { name: 'bot-team-dsh-mothership' }, localBotId: 'bot-main' })
+    expect(e.ms.deviceStarts[0]).not.toHaveProperty('displayName') // 名字、说明、头像、角色都在 profile 里
     expect(kick).toHaveBeenCalledTimes(1)
     const a = e.store.loadApproval()!
     expect(a).toMatchObject({ kind: 'apply', mothershipUrl: e.ms.url, localBotId: 'bot-main', localBotName: '主助手', personName: '王小明', role: 'dev', status: 'waiting', interval: 1 })
@@ -273,7 +294,7 @@ describe('申请加入', () => {
     const r = await withPreset.apply({ personName: '王小明', role: 'bad role!', botId: 'bot-main' })
     expect(r.ok).toBe(true)
     expect(p.e.ms.deviceStarts[0]).toMatchObject({ mode: 'apply' })
-    expect(p.e.ms.deviceStarts[0]).not.toHaveProperty('role') // 角色名不合规：不带
+    expect((p.e.ms.deviceStarts[0] as { profile: Record<string, unknown> }).profile).not.toHaveProperty('role') // 角色名不合规：不带
   })
 
   it('申请失败：连不上 / 太频繁 各一句人话，什么都没记', async () => {
@@ -282,6 +303,26 @@ describe('申请加入', () => {
     expect(off.ok).toBe(false)
     expect(off.message).toContain('http://127.0.0.1:9')
     expect(e.store.loadApproval()).toBeUndefined()
+  })
+
+  it('申请被母舰拒绝（不开放 / 等审核的太多 / 太频繁）：一句人话，什么都没记', async () => {
+    const { e, connector } = await setup()
+    for (const [status, error, want] of [[403, 'apply_disabled', '不开放申请'], [429, 'apply_full', '人太多'], [429, 'rate_limited', '太频繁']] as const) {
+      e.ms.failDeviceStart(status, error)
+      const r = await connector.apply({ mothershipUrl: e.ms.url, personName: '王小明', botId: 'bot-main' })
+      expect(r.ok).toBe(false)
+      expect(r.message).toContain(want)
+    }
+    expect(e.store.loadApproval()).toBeUndefined()
+  })
+
+  it('邀请的各种失败按 body.error 说清楚（名额满 / 过期 / 作废 / 等审核的太多）', async () => {
+    const { e, connector } = await setup()
+    for (const [error, status, want] of [['invite_used', 410, '名额'], ['invite_expired', 410, '过期'], ['invite_revoked', 410, '作废'], ['apply_full', 429, '人太多']] as const) {
+      e.ms.addInvite(`msi_${error}0000001`, { botId: 'x' })
+      e.ms.failInvite(`msi_${error}0000001`, status, error)
+      expect((await connector.connect({ invite: LINK(e.ms.url, `msi_${error}0000001`), botId: 'bot-main' })).message).toContain(want)
+    }
   })
 
   it('取消 / 重新申请：清掉审核记录，回到首页', async () => {
@@ -310,7 +351,9 @@ describe('母舰公开信息（角色清单）', () => {
   it('取到角色；取不到（404 / 连不上）说一句，不挡申请；没有地址要先填', async () => {
     const { e, connector } = await setup()
     e.ms.setPublicInfo({ name: '星河', roles: [{ key: 'dev', label: '开发' }, { key: 'ui', label: 'UI 设计' }, 'qa', { nope: 1 }] })
-    expect(await connector.info({ mothershipUrl: e.ms.url })).toEqual({ ok: true, message: '', name: '星河', roles: [{ key: 'dev', label: '开发' }, { key: 'ui', label: 'UI 设计' }, { key: 'qa', label: 'qa' }] })
+    expect(await connector.info({ mothershipUrl: e.ms.url })).toEqual({ ok: true, message: '', name: '星河', roles: [{ key: 'dev', label: '开发' }, { key: 'ui', label: 'UI 设计' }, { key: 'qa', label: 'qa' }], applyEnabled: true })
+    e.ms.setPublicInfo({ name: '星河', roles: [], applyEnabled: false, version: '0.4.0' })
+    expect(await connector.info({ mothershipUrl: e.ms.url })).toMatchObject({ ok: true, applyEnabled: false, message: expect.stringContaining('不开放申请加入') })
     e.ms.setPublicInfo()
     expect(await connector.info({ mothershipUrl: e.ms.url })).toMatchObject({ ok: false, roles: [], message: expect.stringContaining('可以不选') })
     expect(await connector.info({ mothershipUrl: 'http://127.0.0.1:9' })).toMatchObject({ ok: false, roles: [] })

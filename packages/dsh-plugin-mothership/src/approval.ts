@@ -78,8 +78,8 @@ export function createApprovalWatcher(o: {
           return
         }
         if (r.kind === 'expired') {
-          o.store.saveApproval({ ...a, status: 'expired' })
-          o.log({ ev: 'approval.expired', kind: a.kind, by: 'server' })
+          o.store.saveApproval({ ...a, status: r.delivered ? 'delivered' : 'expired' })
+          o.log({ ev: r.delivered ? 'approval.already-delivered' : 'approval.expired', kind: a.kind, by: 'server' })
           return
         }
         if (r.kind === 'rate-limited') wait = Math.max(wait * 2, r.retryAfterMs ?? 0)

@@ -63,6 +63,9 @@ const TEXT = {
     deniedReason: (why) => `理由：${why}`,
     expiredTitle: '这次申请已过期',
     expiredNote: '没有等到审核结果。请重新申请，或联系管理员。',
+    deliveredTitle: '这次申请已经办完了',
+    deliveredNote: '令牌已经领走过，不会再给第二次。如果还没接入成功，请重新申请。',
+    applyOff: '这个母舰不开放申请加入。请向管理员要一个邀请链接。',
     applyAgain: '重新申请',
     cancelApply: '取消申请',
     connectedTitle: '已接入母舰',
@@ -138,6 +141,9 @@ const TEXT = {
     deniedReason: (why) => `Reason: ${why}`,
     expiredTitle: 'This request has expired',
     expiredNote: 'No answer came in time. Apply again, or contact your admin.',
+    deliveredTitle: 'This request is already done',
+    deliveredNote: 'The token was already handed out and will not be given twice. If you are not connected, apply again.',
+    applyOff: 'This mothership does not accept applications. Please ask your admin for an invite link.',
     applyAgain: 'Apply again',
     cancelApply: 'Cancel request',
     connectedTitle: 'Connected to the mothership',
@@ -329,6 +335,7 @@ window.__ModuleLoader__.load({
       const [person, setPerson] = React.useState('');
       const [role, setRole] = React.useState('');
       const [roles, setRoles] = React.useState([]);
+      const [applyOff, setApplyOff] = React.useState(false);
       const [token, setToken] = React.useState('');
       const [botId, setBotId] = useBot(status);
       const [busy, setBusy] = React.useState(false);
@@ -336,9 +343,10 @@ window.__ModuleLoader__.load({
       const addr = mothership.trim() || preset;
 
       const loadRoles = React.useCallback(async (a) => {
-        if (!a) { setRoles([]); return; }
+        if (!a) { setRoles([]); setApplyOff(false); return; }
         const r = await call('info', { mothershipUrl: a }, '');
         setRoles(r && r.ok && Array.isArray(r.roles) ? r.roles : []);
+        setApplyOff(!!(r && r.applyEnabled === false));
       }, []);
       React.useEffect(() => { if (preset) loadRoles(preset); }, [preset]);
 
@@ -351,7 +359,8 @@ window.__ModuleLoader__.load({
         setToken('');
         onDone(r);
       };
-      return h(FormShell, { t, onSubmit: submit, error, busy, busyLabel: t.applying, submitLabel: t.apply, onBack, disabled: !addr || !person.trim() || (status.needsApiToken && !token.trim() && !status.hasApiToken) },
+      return h(FormShell, { t, onSubmit: submit, error, busy, busyLabel: t.applying, submitLabel: t.apply, onBack, disabled: applyOff || !addr || !person.trim() || (status.needsApiToken && !token.trim() && !status.hasApiToken) },
+        applyOff ? h('p', { className: 'msc-warn', role: 'status' }, t.applyOff) : null,
         preset ? null : h('div', { className: 'msc-field' },
           h('label', { className: 'msc-label', htmlFor: 'msc-ms' }, t.mothershipLabel),
           h('input', { id: 'msc-ms', className: 'msc-input', type: 'text', value: mothership, autoComplete: 'off', spellCheck: false, placeholder: 'https://…', onChange: (e) => setMothership(e.target.value), onBlur: () => loadRoles(mothership.trim()) }),
@@ -377,12 +386,20 @@ window.__ModuleLoader__.load({
 
     function Home({ t, status, onDone, onCancel }) {
       const [view, setView] = React.useState('home');
+      const [applyOn, setApplyOn] = React.useState(true);
+      // 预置了母舰地址就先问一下开不开放申请：不开放就不显示「申请加入」
+      React.useEffect(() => {
+        if (!status.presetUrl) return;
+        let alive = true;
+        call('info', { mothershipUrl: status.presetUrl }, '').then((r) => { if (alive && r && r.applyEnabled === false) setApplyOn(false); });
+        return () => { alive = false; };
+      }, [status.presetUrl]);
       if (view === 'invite') return h(InviteForm, { t, status, onDone, onBack: () => setView('home') });
       if (view === 'apply') return h(ApplyForm, { t, status, onDone, onBack: () => setView('home') });
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
         h('div', { className: 'msc-big' },
           h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('invite') }, h('strong', null, t.haveInvite), h('span', null, t.haveInviteHelp)),
-          h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('apply') }, h('strong', null, t.applyJoin), h('span', null, t.applyJoinHelp))),
+          applyOn ? h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('apply') }, h('strong', null, t.applyJoin), h('span', null, t.applyJoinHelp)) : null),
         onCancel ? h('div', { className: 'msc-row' }, h('button', { type: 'button', className: 'msc-btn', onClick: onCancel }, t.cancel)) : null);
     }
 
@@ -391,11 +408,12 @@ window.__ModuleLoader__.load({
       const state = a.state;
       return h('div', { className: 'msc-card' },
         h('div', { className: 'msc-head' },
-          h('h3', { className: 'msc-title' }, state === 'waiting' ? t.awaitTitle : state === 'denied' ? t.deniedTitle : t.expiredTitle),
+          h('h3', { className: 'msc-title' }, state === 'waiting' ? t.awaitTitle : state === 'denied' ? t.deniedTitle : state === 'delivered' ? t.deliveredTitle : t.expiredTitle),
           state === 'waiting' ? h('span', { className: 'msc-badge' }, '…') : h('span', { className: 'msc-badge msc-badge-bad' }, '×')),
         state === 'waiting' ? h('p', { className: 'msc-note', role: 'status' }, t.awaitNote) : null,
         state === 'denied' && a.reason ? h('p', { className: 'msc-warn', role: 'status' }, t.deniedReason(a.reason)) : null,
         state === 'expired' ? h('p', { className: 'msc-note', role: 'status' }, t.expiredNote) : null,
+        state === 'delivered' ? h('p', { className: 'msc-note', role: 'status' }, t.deliveredNote) : null,
         h('dl', { className: 'msc-kv' },
           h('dt', null, t.mothership), h('dd', null, a.mothershipUrl),
           a.personName ? [h('dt', { key: 'k' }, t.personLabel), h('dd', { key: 'v' }, a.personName)] : null),
