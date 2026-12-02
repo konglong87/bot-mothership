@@ -8,18 +8,18 @@ import type { DsMemoryEntry, JournalRow, Log, TeamEntry, TeamProposal, TeamPropo
 
 /**
  * 团队记忆（DS Bot 的 team 范围）双向同步：
- *   母体 → 本机  收到门铃 `event: memory`（或启动时、定时兜底）：GET /v1/memory/team?after=<游标>，按序号写进本机 DS Bot 的团队记忆
- *                （/v1/team/memory），并记下「母体 key ↔ 本机条目」。
- *   本机 → 母体  扫共享 journal 里 scope = team 的新行 → POST /v1/memory/team/proposals。人写的母体直接生效（applied），bot 写的要人批准（pending）。
+ *   母舰 → 本机  收到门铃 `event: memory`（或启动时、定时兜底）：GET /v1/memory/team?after=<游标>，按序号写进本机 DS Bot 的团队记忆
+ *                （/v1/team/memory），并记下「母舰 key ↔ 本机条目」。
+ *   本机 → 母舰  扫共享 journal 里 scope = team 的新行 → POST /v1/memory/team/proposals。人写的母舰直接生效（applied），bot 写的要人批准（pending）。
  *
  * 防回环（本机 API 写记忆的 actor 是 user，journal 里和人手写的一模一样，所以不能靠 actor 区分）：
  *   ① 往本机 DS Bot 写之前，先在登记簿里登记指纹（操作 + 正文）；扫 journal 时遇到登记过的行就消耗一条登记、跳过，不当成新提议。
  *      登记在写之前、写失败就撤销：崩溃在两步之间也不会漏登记。
- *   ② 对照表里已有同样正文的条目（母体给的），本机又出现同样的 add 行 → 当作已共享，不再提议。
- *   ③ 母体 add 时本机已经有同样正文（比如这条本来就是本机提议上去的），只记对照，不重复写。
- *   ④（12-01 补充）本机刚提议的那条记下 proposalId；提议响应里的 key 立刻写进对照表；母体下发时 entry 带 proposalId / key，对得上就只更新对照，不再写本机。
+ *   ② 对照表里已有同样正文的条目（母舰给的），本机又出现同样的 add 行 → 当作已共享，不再提议。
+ *   ③ 母舰 add 时本机已经有同样正文（比如这条本来就是本机提议上去的），只记对照，不重复写。
+ *   ④（12-01 补充）本机刚提议的那条记下 proposalId；提议响应里的 key 立刻写进对照表；母舰下发时 entry 带 proposalId / key，对得上就只更新对照，不再写本机。
  *
- * bot 写的提议是「待批准」。被审批人拒绝时母体不会下发任何条目，所以提议方要自己查：有待决提议时按 proposalId 问母体
+ * bot 写的提议是「待批准」。被审批人拒绝时母舰不会下发任何条目，所以提议方要自己查：有待决提议时按 proposalId 问母舰
  * （GET /v1/memory/team/proposals?ids=…，checkProposals），查到 rejected 就把本机那条撤掉（add 删掉、replace 改回旧正文、remove 加回去），
  * 同样走防回环登记，再通过 onRejected 让 bot 告诉主人。applied 的不用管（照旧靠门铃 + 拉取）。
  * 同一个 DS Bot 只有一个「团队记忆承载者」（配置里选一个绑定），否则两个绑定会重复写同一份团队记忆。
@@ -49,7 +49,7 @@ export interface ApprovedInfo {
   proposalId: string
   op: 'add' | 'replace' | 'remove'
   text: string | undefined
-  /** 批准人（母体告知的）；不知道是 null。 */
+  /** 批准人（母舰告知的）；不知道是 null。 */
   by: string | null
 }
 
@@ -68,7 +68,7 @@ const PROPOSALS_KEEP = 200
 
 export class TeamMemorySync {
   private chain: Promise<unknown> = Promise.resolve()
-  /** 母体回 429（每天提议超限）后到这个时刻之前不再提议（拉取不受影响）。 */
+  /** 母舰回 429（每天提议超限）后到这个时刻之前不再提议（拉取不受影响）。 */
   private proposeBlockedUntil = 0
   private readonly log: Log
   private readonly d: TeamDeps
@@ -123,7 +123,7 @@ export class TeamMemorySync {
     })
   }
 
-  // ---------------------------------------------------------------- 母体 → 本机
+  // ---------------------------------------------------------------- 母舰 → 本机
 
   private async doPull(): Promise<number> {
     const { store, stateKey, mothership, ds } = this.d
@@ -175,7 +175,7 @@ export class TeamMemorySync {
     }
   }
 
-  /** 应用母体的一条记录。返回有没有真的写本机。 */
+  /** 应用母舰的一条记录。返回有没有真的写本机。 */
   private async apply(state: BindingState, local: DsMemoryEntry[], e: TeamEntry): Promise<boolean> {
     const { ds } = this.d
     const text = e.text ?? ''
@@ -190,7 +190,7 @@ export class TeamMemorySync {
     if (e.op === 'add' || e.op === 'replace') {
       if (!text) return false
       const known = state.teamMap[e.key]
-      if (e.op === 'add' && known?.text === text) return false // 已经对照过（提议响应里的 key 立刻对上了，或者母体重复下发）
+      if (e.op === 'add' && known?.text === text) return false // 已经对照过（提议响应里的 key 立刻对上了，或者母舰重复下发）
       if (rec && rec.text !== undefined) {
         const mine = this.findLocal(local, rec.text, rec.topic) // 本机提议的版本（提议之后可能又被改过，所以按提议时的正文找）
         if (mine) {
@@ -245,7 +245,7 @@ export class TeamMemorySync {
         const rec = state.teamProposals[id]!
         const got = byId.get(id)
         if (!got) {
-          delete state.teamProposals[id] // 母体不认识这条提议（库被重置之类）：不用再查
+          delete state.teamProposals[id] // 母舰不认识这条提议（库被重置之类）：不用再查
           this.log({ ev: 'memory.team.proposal-unknown', proposalId: id })
         } else if (got.status === 'applied') {
           if (rec.status !== 'applied') this.d.onApproved?.({ proposalId: id, op: rec.op as ApprovedInfo['op'], text: rec.text, by: got.decidedBy })
@@ -270,7 +270,7 @@ export class TeamMemorySync {
   private async undoRejected(state: BindingState, rec: BindingState['teamProposals'][string]): Promise<RejectedInfo['outcome']> {
     const { ds } = this.d
     const local = await ds.teamMemory()
-    const old = rec.key ? state.teamMap[rec.key] : undefined // 母体那边现在认的旧版本（add 没有）
+    const old = rec.key ? state.teamMap[rec.key] : undefined // 母舰那边现在认的旧版本（add 没有）
     if (rec.op === 'add') {
       const mine = rec.text !== undefined ? this.findLocal(local, rec.text, rec.topic) : undefined
       if (!mine) return 'unchanged'
@@ -285,14 +285,14 @@ export class TeamMemorySync {
       state.teamMap[rec.key!] = { topic: old.topic, text: old.text, ...(fresh ? { localId: fresh.id } : {}) }
       return 'restored'
     }
-    // remove：bot 在本机删了一条共享的，母体不同意 → 把旧条目加回来
+    // remove：bot 在本机删了一条共享的，母舰不同意 → 把旧条目加回来
     if (!old || this.findLocal(local, old.text, old.topic)) return 'unchanged'
     const created = await this.writeLocal('add', old.text, () => ds.teamMemoryAdd(old.text, old.topic))
     state.teamMap[rec.key!] = { topic: old.topic, text: old.text, ...(created ? { localId: created.id } : {}) }
     return 'restored'
   }
 
-  // ---------------------------------------------------------------- 本机 → 母体
+  // ---------------------------------------------------------------- 本机 → 母舰
 
   private keyByText(state: BindingState, text: string): string | undefined {
     return Object.entries(state.teamMap).find(([, m]) => m.text === text)?.[0]
@@ -315,7 +315,7 @@ export class TeamMemorySync {
     }
     if (row.op === 'remove') {
       const key = this.keyByText(state, before)
-      return key ? { ...base, op: 'remove', key } : undefined // 母体从没有过这条：不用提议
+      return key ? { ...base, op: 'remove', key } : undefined // 母舰从没有过这条：不用提议
     }
     return undefined // move、archive 等：不提议
   }
@@ -368,7 +368,7 @@ export class TeamMemorySync {
           proposed += 1
           this.log({ ev: 'memory.team.proposal', row: row.id, op: proposal.op, status: r.status, ...(r.key ? { key: r.key } : {}), ...(r.duplicate ? { duplicate: true } : {}), ...(r.reason ? { reason: r.reason } : {}) })
           this.recordProposal(state, proposal, r, row.id)
-          // bot 写的被规则当场拒绝（超长、像密钥…）：本机那条留着会和母体不一致，和被人拒绝一样撤掉并通知
+          // bot 写的被规则当场拒绝（超长、像密钥…）：本机那条留着会和母舰不一致，和被人拒绝一样撤掉并通知
           if (r.status === 'rejected' && proposal.source.kind === 'bot') {
             const rec = { op: proposal.op, ...(proposal.text !== undefined ? { text: proposal.text } : {}), topic: proposal.topic ?? null, key: proposal.key ?? null, at: new Date().toISOString() }
             const outcome = await this.undoRejected(state, rec)
@@ -391,7 +391,7 @@ export class TeamMemorySync {
             state.rejected = state.rejected.slice(-20)
             continue
           }
-          throw error // 网络或 5xx：游标不动，下次从这个块重来（同一个 Idempotency-Key，母体不会重复收）
+          throw error // 网络或 5xx：游标不动，下次从这个块重来（同一个 Idempotency-Key，母舰不会重复收）
         }
       }
       state.teamCursor = chunk.next

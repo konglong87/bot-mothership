@@ -54,7 +54,7 @@ export function readJournalSince(path: string, offset: number): JournalChunk {
   if (!existsSync(path)) return { rows: [], next: offset, size: 0 }
   const size = statSync(path).size
   let start = offset
-  if (size < start) start = 0 // 文件变短：被轮转了，从头来（母体按行 id 去重，重复推送是对的）
+  if (size < start) start = 0 // 文件变短：被轮转了，从头来（母舰按行 id 去重，重复推送是对的）
   if (size === start) return { rows: [], next: start, size }
   const length = Math.min(size - start, CHUNK_BYTES)
   const buf = Buffer.alloc(length)

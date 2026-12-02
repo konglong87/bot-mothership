@@ -16,7 +16,7 @@ describe('健康上报（POST /v1/health）', () => {
     expect(PLUGIN_VERSION).toBe((JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version)
   })
 
-  it('连上母体（ready）就上报一次：插件版本、绑定状态、最近一小时唤醒和失败次数；之后按间隔再报', async () => {
+  it('连上母舰（ready）就上报一次：插件版本、绑定状态、最近一小时唤醒和失败次数；之后按间隔再报', async () => {
     env = await makeEnv({ settings: fastSettings({ health: { intervalMs: 80, dsh: '0.2.1-rc.3', dsBot: '0.4.3' } }) })
     env.start()
     await waitFor(() => phase(env!) === 'online', '上线')
@@ -50,7 +50,7 @@ describe('健康上报（POST /v1/health）', () => {
     await waitFor(() => env!.ms.healthReports(BOT.mother).some(r => r.binding === 'error'), '报 error')
   })
 
-  it('老母体没有 /v1/health（404）：只记一次日志，不再上报，其它工作照常', async () => {
+  it('老母舰没有 /v1/health（404）：只记一次日志，不再上报，其它工作照常', async () => {
     env = await makeEnv({ settings: fastSettings({ health: { intervalMs: 40, dsh: '', dsBot: '' } }) })
     env.ms.failNext('/v1/health', 404, 100)
     env.start()
@@ -89,7 +89,7 @@ describe('紧急停止：paused / resumed', () => {
 
     env.ms.emit(BOT.mother, 'resumed', {})
     await waitFor(() => env!.binding!.status().paused !== true, '恢复')
-    // 母体恢复后会把攒下的消息重新响铃：同一个消息 id 这次能唤醒（暂停期间没有被记成已唤醒）
+    // 母舰恢复后会把攒下的消息重新响铃：同一个消息 id 这次能唤醒（暂停期间没有被记成已唤醒）
     env.ms.ring(BOT.mother, { id: 'p1', kind: 'ask' })
     await waitFor(() => env!.ds.sent.some(x => x.mode === 'task'), '恢复后唤醒')
     expect(env.ds.sent.find(x => x.mode === 'task')).toBeDefined()
@@ -106,7 +106,7 @@ describe('紧急停止：paused / resumed', () => {
     expect(env.ds.sent.filter(s => s.mode === 'task')).toHaveLength(0)
   })
 
-  it('断线重连：暂停状态由母体连上后重新告知（先 paused 再说别的）；重连前的暂停标记不带过去', async () => {
+  it('断线重连：暂停状态由母舰连上后重新告知（先 paused 再说别的）；重连前的暂停标记不带过去', async () => {
     env = await makeEnv()
     env.start()
     await waitFor(() => phase(env!) === 'online', '上线')
@@ -115,7 +115,7 @@ describe('紧急停止：paused / resumed', () => {
     env.ms.dropPush(BOT.mother)
     await waitFor(() => env!.binding!.status().paused !== true && phase(env!) !== 'online', '断线后清掉本地标记')
     await waitFor(() => phase(env!) === 'online', '重连')
-    env.ms.emit(BOT.mother, 'paused', { scope: 'bot', reason: 'x' }) // 母体重连后重新告知
+    env.ms.emit(BOT.mother, 'paused', { scope: 'bot', reason: 'x' }) // 母舰重连后重新告知
     await waitFor(() => env!.binding!.status().paused === true, '再次暂停')
   })
 })

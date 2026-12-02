@@ -17,7 +17,7 @@ export const DEFAULT_SETTINGS = {
 };
 export class ConfigError extends Error {
     constructor(message) {
-        super(`母体插件配置有误：${message}`);
+        super(`母舰插件配置有误：${message}`);
         this.name = 'ConfigError';
     }
 }
@@ -81,7 +81,7 @@ export function parseConfig(raw, env = process.env) {
             throw new ConfigError(`bindings[${i}].capability「${capability}」不合法：[A-Za-z0-9_-]{1,32}`);
         return { localBotId: b.localBotId.trim(), motherBotId: b.motherBotId.trim(), tokenSecret, capability };
     });
-    for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母体 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']]) {
+    for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母舰 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']]) {
         const seen = new Set();
         for (const b of bindings) {
             if (seen.has(b[field]))

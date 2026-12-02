@@ -4,7 +4,7 @@ import type { PluginStore } from './store.ts'
 import type { Credentials, MemberProfile } from './types.ts'
 
 /**
- * 设备码登录：插件打印一个短码，管理员在母体命令行批准（device approve <短码> --bot … --owner … --role …），
+ * 设备码登录：插件打印一个短码，管理员在母舰命令行批准（device approve <短码> --bot … --owner … --role …），
  * 插件轮询拿到令牌。令牌只返回这一次，直接写进插件的凭据文件（0600）——不经过人的手，也不打印。
  */
 
@@ -21,13 +21,13 @@ export interface LoginOptions {
   mothership: MothershipClient
   store: PluginStore
   localBotId: string
-  /** 发给母体的「本机 bot 标识」：母体只收 [A-Za-z0-9._-]{1,64}，本机 bot 名字是中文时调用方换成 DS Bot 里的 bot id；默认就是 localBotId。 */
+  /** 发给母舰的「本机 bot 标识」：母舰只收 [A-Za-z0-9._-]{1,64}，本机 bot 名字是中文时调用方换成 DS Bot 里的 bot id；默认就是 localBotId。 */
   remoteLocalId?: string
   displayName: string
   wantBotId?: string
   /** 名录里的「说明」。 */
   description?: string
-  /** 名录资料（名字、头像、简介、想要的角色）：和 displayName / description 一起发给母体，老母体不认 profile 会忽略。 */
+  /** 名录资料（名字、头像、简介、想要的角色）：和 displayName / description 一起发给母舰，老母舰不认 profile 会忽略。 */
   profile?: MemberProfile
   client: { name: string; version: string }
   print: (line: string) => void
@@ -42,8 +42,8 @@ export async function deviceLogin(o: LoginOptions): Promise<Credentials> {
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
   const start = await o.mothership.deviceStart({ client: o.client, localBotId: o.remoteLocalId ?? o.localBotId, displayName: o.displayName, ...(o.wantBotId ? { wantBotId: o.wantBotId } : {}), ...(o.description ? { description: o.description } : {}), ...(o.profile ? { profile: o.profile } : {}) })
   o.print(`登录码：${start.userCode}（${Math.round(start.expiresIn / 60)} 分钟内有效）`)
-  o.print('请让母体管理员在母体所在的机器上批准：')
-  o.print(`  device approve ${start.userCode} --bot ${o.wantBotId ?? '<母体 bot id>'} --owner <主人> --role <角色>`)
+  o.print('请让母舰管理员在母舰所在的机器上批准：')
+  o.print(`  device approve ${start.userCode} --bot ${o.wantBotId ?? '<母舰 bot id>'} --owner <主人> --role <角色>`)
   o.print('等待批准……（Ctrl-C 取消）')
   const deadline = now() + start.expiresIn * 1000 + 5000
   for (;;) {

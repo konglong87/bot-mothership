@@ -20,7 +20,7 @@ import type { AdminAction } from './texts.ts'
 import type { Waker } from './waker.ts'
 
 /**
- * 一个绑定（本机 bot ↔ 母体 bot ↔ 令牌）的常驻运行器。生命周期：
+ * 一个绑定（本机 bot ↔ 母舰 bot ↔ 令牌）的常驻运行器。生命周期：
  *   没有凭据 → 等 login（凭据文件变了就自动接上，不用重启 DSH）
  *   有凭据   → 一个「会话」：推送长连接（同时占租约）+ 周期任务；吊销（401）→ 停止，写清楚日志，等人重新 login
  * 周期任务：令牌续期、个人记忆推送、团队记忆拉取和提议、旧任务清理、Secret 镜像自愈。
@@ -36,7 +36,7 @@ export interface BindingStatus {
   instance?: string
   expiresAt?: string | null
   lastError?: string
-  /** 母体管理员紧急停止了这个 bot：不唤醒，等母体推 resumed。 */
+  /** 母舰管理员紧急停止了这个 bot：不唤醒，等母舰推 resumed。 */
   paused?: boolean
 }
 
@@ -50,7 +50,7 @@ export interface BindingDeps {
   settings: Settings
   /** 这个绑定负责团队记忆同步吗。 */
   teamCarrier: boolean
-  /** 配置里写的品牌文字（产品名、对 bot 的称呼）；没写的项取母体的 GET /v1/branding，再没有用默认。 */
+  /** 配置里写的品牌文字（产品名、对 bot 的称呼）；没写的项取母舰的 GET /v1/branding，再没有用默认。 */
   branding?: Brand
   log: Log
   now?: () => number
@@ -75,7 +75,7 @@ export function startBinding(deps: BindingDeps): Binding {
   let cred: Credentials | undefined
   let seenStamp = ''
   let paused = false
-  /** 最近一次对成员说过的管理员操作：同一状态只说一次（断线重连后母体会重新告知当前状态）。跨会话保留。 */
+  /** 最近一次对成员说过的管理员操作：同一状态只说一次（断线重连后母舰会重新告知当前状态）。跨会话保留。 */
   let adminSaid: AdminAction | undefined
   let adminSeq = 0
   let session: { stop: () => Promise<void>; waker: Waker; tick: () => Promise<void>; abort: AbortController } | undefined
@@ -150,7 +150,7 @@ export function startBinding(deps: BindingDeps): Binding {
       return
     }
     mirrorDeferred = 0
-    const r = writeSecret(deps.dsHome, { name: binding.tokenSecret, value: cred.token, botId, purpose: `母体 bot ${binding.motherBotId} 的访问令牌（由母体插件管理，请勿手动改）` }, now)
+    const r = writeSecret(deps.dsHome, { name: binding.tokenSecret, value: cred.token, botId, purpose: `母舰 bot ${binding.motherBotId} 的访问令牌（由母舰插件管理，请勿手动改）` }, now)
     if (!r.ok) {
       if (r.reason === 'encrypted' && encryptedWarned) return
       encryptedWarned = r.reason === 'encrypted'
@@ -168,7 +168,7 @@ export function startBinding(deps: BindingDeps): Binding {
   /** 单飞：启动和 ready 事件各触发一次，不能同时续两次。 */
   let refreshing: Promise<void> | undefined
   const maybeRefresh = (): Promise<void> => (refreshing ??= doRefresh().finally(() => (refreshing = undefined)))
-  /** 续期被母体 409：我们手里是宽限期里的旧令牌（上一次续期的新令牌没保存下来）。再试也没用，等重新 login。 */
+  /** 续期被母舰 409：我们手里是宽限期里的旧令牌（上一次续期的新令牌没保存下来）。再试也没用，等重新 login。 */
   let refreshConflict = false
 
   async function doRefresh(): Promise<void> {
@@ -185,7 +185,7 @@ export function startBinding(deps: BindingDeps): Binding {
       if (error instanceof HttpFailure && error.status === 409) {
         refreshConflict = true
         lastError = '令牌续期被拒（409）：手里是宽限期里的旧令牌'
-        log({ ev: 'token.refresh-conflict', hint: `母体说这个令牌已经续期过了（旧令牌只剩宽限期），但新令牌没有保存下来。旧令牌很快会失效，之后这个绑定会停止；请重新登录：mothership-plugin login --bot ${binding.localBotId}` })
+        log({ ev: 'token.refresh-conflict', hint: `母舰说这个令牌已经续期过了（旧令牌只剩宽限期），但新令牌没有保存下来。旧令牌很快会失效，之后这个绑定会停止；请重新登录：mothership-plugin login --bot ${binding.localBotId}` })
         return
       }
       throw error
@@ -197,7 +197,7 @@ export function startBinding(deps: BindingDeps): Binding {
 
   // ---------------------------------------------------------------- 吊销
 
-  /** 管理员强制下线正在收尾（等「已下线」的提示放进对话）：期间母体断开连接、令牌被停用引起的 401 不再当成普通吊销处理。 */
+  /** 管理员强制下线正在收尾（等「已下线」的提示放进对话）：期间母舰断开连接、令牌被停用引起的 401 不再当成普通吊销处理。 */
   let forcedFlush: Promise<void> | undefined
 
   function revoke(reason: string): void {
@@ -206,7 +206,7 @@ export function startBinding(deps: BindingDeps): Binding {
     seenStamp = store.credentialsStamp(binding.localBotId)
     phase = 'revoked'
     lastError = reason
-    log({ ev: 'binding.revoked', reason, hint: `母体拒绝了这个令牌（被吊销或已过期）。这个绑定已停止（不再收消息、不再同步）。请管理员重新批准后运行：mothership-plugin login --bot ${binding.localBotId}` })
+    log({ ev: 'binding.revoked', reason, hint: `母舰拒绝了这个令牌（被吊销或已过期）。这个绑定已停止（不再收消息、不再同步）。请管理员重新批准后运行：mothership-plugin login --bot ${binding.localBotId}` })
     session?.abort.abort()
   }
 
@@ -224,7 +224,7 @@ export function startBinding(deps: BindingDeps): Binding {
     const timers: Array<ReturnType<typeof setInterval>> = []
     let pendingPull: ReturnType<typeof setTimeout> | undefined
 
-    /** 母体名录（显示名）：缓存 10 分钟，碰到没见过的 id 最多每分钟刷新一次。取不到就用 id，不影响投递。 */
+    /** 母舰名录（显示名）：缓存 10 分钟，碰到没见过的 id 最多每分钟刷新一次。取不到就用 id，不影响投递。 */
     let names: { at: number; byId: Map<string, string> } | undefined
     const nameOf = async (id: string): Promise<string | undefined> => {
       const stale = !names || now() - names.at > 600_000 || (!names.byId.has(id) && now() - names.at > 60_000)
@@ -242,7 +242,7 @@ export function startBinding(deps: BindingDeps): Binding {
 
     let healthTimer: ReturnType<typeof setTimeout> | undefined
     let reportHealth: () => void = () => {}
-    /** 唤醒或通知之后补报一次健康（去抖：activityMs 内的多次只报一次），母体的名录里能很快看到最新的唤醒数。 */
+    /** 唤醒或通知之后补报一次健康（去抖：activityMs 内的多次只报一次），母舰的名录里能很快看到最新的唤醒数。 */
     const healthSoon = () => {
       if (healthTimer || !online || sessionAbort.signal.aborted) return
       healthTimer = setTimeout(() => {
@@ -252,7 +252,7 @@ export function startBinding(deps: BindingDeps): Binding {
       healthTimer.unref?.()
     }
 
-    /** 品牌文字：配置优先，其次母体（连上后取一次，缓存）；取不到用默认，不影响别的功能。 */
+    /** 品牌文字：配置优先，其次母舰（连上后取一次，缓存）；取不到用默认，不影响别的功能。 */
     const brand = brandResolver({ configured: deps.branding ?? {}, fetch: () => mothership.branding(getToken()), log, now })
     void brand.get().catch(() => {})
 
@@ -276,7 +276,7 @@ export function startBinding(deps: BindingDeps): Binding {
     })
 
     // external 令牌：团队记忆接口一律 403（15.3 补充），不用试了
-    if (deps.teamCarrier && settings.memory.team && c.trust === 'external') log({ ev: 'memory.team.disabled', why: 'external 令牌没有团队记忆权限（母体对 external 一律 403），不同步团队记忆' })
+    if (deps.teamCarrier && settings.memory.team && c.trust === 'external') log({ ev: 'memory.team.disabled', why: 'external 令牌没有团队记忆权限（母舰对 external 一律 403），不同步团队记忆' })
     const team = deps.teamCarrier && settings.memory.team && c.trust !== 'external'
       ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText(info)), onApproved: info => waker.notifyLocal(`approved-${info.proposalId}`, proposalApprovedText(info)) })
       : undefined
@@ -292,7 +292,7 @@ export function startBinding(deps: BindingDeps): Binding {
       }
     }
 
-    /** 母体拒绝团队记忆接口的几种情况：记一次日志、暂停一段时间再试，不要每个周期刷一条失败。 */
+    /** 母舰拒绝团队记忆接口的几种情况：记一次日志、暂停一段时间再试，不要每个周期刷一条失败。 */
     let teamPausedUntil = 0
     const teamJob = (name: string, fn: () => Promise<unknown>) =>
       guarded(name, async () => {
@@ -302,12 +302,12 @@ export function startBinding(deps: BindingDeps): Binding {
         } catch (error) {
           if (error instanceof HttpFailure && error.status === 404) {
             teamPausedUntil = now() + 600_000
-            log({ ev: 'memory.team.unsupported', hint: '母体没有团队记忆接口（/v1/memory/team 返回 404），团队记忆同步暂停 10 分钟；母体升级后会自动恢复' })
+            log({ ev: 'memory.team.unsupported', hint: '母舰没有团队记忆接口（/v1/memory/team 返回 404），团队记忆同步暂停 10 分钟；母舰升级后会自动恢复' })
             return
           }
           if (error instanceof HttpFailure && error.status === 403) {
             teamPausedUntil = now() + 3_600_000
-            log({ ev: 'memory.team.forbidden', hint: '母体拒绝了团队记忆（403）：这个令牌没有团队记忆权限（external 令牌一律不行）。暂停 1 小时；需要的话请管理员换发 local / hosted 令牌' })
+            log({ ev: 'memory.team.forbidden', hint: '母舰拒绝了团队记忆（403）：这个令牌没有团队记忆权限（external 令牌一律不行）。暂停 1 小时；需要的话请管理员换发 local / hosted 令牌' })
             return
           }
           if (error instanceof HttpFailure && error.status === 429) {
@@ -331,7 +331,7 @@ export function startBinding(deps: BindingDeps): Binding {
       await sweepRuns({ dsBot, botId: await resolveLocal(), state: st, staleRunMs: settings.janitor.staleRunMs, now, log })
       store.saveState(binding.localBotId, st)
     })
-    /** 健康上报：母体看不到成员电脑上的东西，靠这个。上报失败不影响工作（老母体没有这个接口就静默）。 */
+    /** 健康上报：母舰看不到成员电脑上的东西，靠这个。上报失败不影响工作（老母舰没有这个接口就静默）。 */
     let healthUnsupported = false
     let detected: ReturnType<typeof detectVersions> | undefined
     const healthJob = () =>
@@ -353,7 +353,7 @@ export function startBinding(deps: BindingDeps): Binding {
         } catch (error) {
           if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
             healthUnsupported = true
-            log({ ev: 'health.unsupported', hint: '母体没有 /v1/health 接口，不再上报健康（母体升级后重启插件即可）' })
+            log({ ev: 'health.unsupported', hint: '母舰没有 /v1/health 接口，不再上报健康（母舰升级后重启插件即可）' })
             return
           }
           throw error
@@ -363,8 +363,8 @@ export function startBinding(deps: BindingDeps): Binding {
 
     /**
      * 名录资料同步：DS Bot 里这个 bot 的名字 / 简介 / 头像变了，就 PATCH /v1/me/profile（不需要审批）。
-     * 比较的是「DS Bot 里上次看到的值」（存在状态文件里），不是母体那边的值：login 时 --name 覆盖过的名字，DS Bot 里没改就不会被改回去。
-     * 第一次没有记录（老版本登录的）只记下当前值，不改母体。头像被去掉 / 太大 / 只剩内置形象时不动母体那边的头像。
+     * 比较的是「DS Bot 里上次看到的值」（存在状态文件里），不是母舰那边的值：login 时 --name 覆盖过的名字，DS Bot 里没改就不会被改回去。
+     * 第一次没有记录（老版本登录的）只记下当前值，不改母舰。头像被去掉 / 太大 / 只剩内置形象时不动母舰那边的头像。
      */
     let profileUnsupported = false
     const profileJob = () =>
@@ -394,11 +394,11 @@ export function startBinding(deps: BindingDeps): Binding {
         } catch (error) {
           if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
             profileUnsupported = true
-            log({ ev: 'profile.unsupported', hint: '母体没有 /v1/me/profile 接口，不再同步名录资料（母体升级后重启插件即可）' })
+            log({ ev: 'profile.unsupported', hint: '母舰没有 /v1/me/profile 接口，不再同步名录资料（母舰升级后重启插件即可）' })
             return
           }
           if (!(error instanceof HttpFailure && error.permanent)) throw error // 网络问题、429 等：下次再试
-          log({ ev: 'profile.rejected', error: (error as Error).message, fields: Object.keys(patch) }) // 母体不收（例如头像格式不对）：记下，别每 10 分钟重试
+          log({ ev: 'profile.rejected', error: (error as Error).message, fields: Object.keys(patch) }) // 母舰不收（例如头像格式不对）：记下，别每 10 分钟重试
         }
         store.saveProfile(binding.localBotId, now1)
         log({ ev: 'profile.synced', fields: Object.keys(patch) })
@@ -421,7 +421,7 @@ export function startBinding(deps: BindingDeps): Binding {
     every(settings.token.checkIntervalMs, () => guarded('token', maybeRefresh))
     every(settings.memory.intervalMs, memoryJobs)
     if (team) every(settings.memory.teamPullIntervalMs, async () => (online ? teamJob('memory.team', () => team.pull()) : undefined)) // 门铃丢了的兜底
-    if (team) every(settings.memory.proposalCheckMs, async () => (online ? teamJob('memory.team.proposals', () => team.checkProposalsBackedOff()) : undefined)) // 有待决提议才发请求：问母体被批准还是被拒绝
+    if (team) every(settings.memory.proposalCheckMs, async () => (online ? teamJob('memory.team.proposals', () => team.checkProposalsBackedOff()) : undefined)) // 有待决提议才发请求：问母舰被批准还是被拒绝
     every(settings.janitor.intervalMs, janitorJob)
     every(settings.health.intervalMs, healthJob)
     every(settings.profile.intervalMs, profileJob)
@@ -440,11 +440,11 @@ export function startBinding(deps: BindingDeps): Binding {
     void guarded('token', maybeRefresh)
 
     /**
-     * 管理员对这个 bot 的操作（母体推 event: admin，或老的 paused / resumed）：暂停 / 停用 = 不再唤醒；恢复 / 启用 = 接着收（母体会重新响铃补发）。
-     * 同时在成员对话里说一句。按「状态变化」去重：母体两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
+     * 管理员对这个 bot 的操作（母舰推 event: admin，或老的 paused / resumed）：暂停 / 停用 = 不再唤醒；恢复 / 启用 = 接着收（母舰会重新响铃补发）。
+     * 同时在成员对话里说一句。按「状态变化」去重：母舰两种事件都发、或断线重连后重新告知，都只说一次；一开始就是「恢复」不用说。
      */
     const onAdmin = (raw: AdminEvent) => {
-      // pause + by=system = 母体的自动防骚扰隔离（不是管理员手动暂停）
+      // pause + by=system = 母舰的自动防骚扰隔离（不是管理员手动暂停）
       const a = { ...raw, action: raw.by === 'system' && ADMIN_ACTIONS[raw.action] === 'paused' ? ('isolated' as const) : ADMIN_ACTIONS[raw.action]! }
       if (forcedFlush) return
       paused = a.action === 'paused' || a.action === 'disabled' || a.action === 'isolated'
@@ -453,7 +453,7 @@ export function startBinding(deps: BindingDeps): Binding {
       if (a.action === adminSaid || (adminSaid === undefined && !paused)) return
       adminSaid = a.action
       waker.notifyLocal(`admin-${a.action}-${(adminSeq += 1)}`, adminText({ ...a, brand: brand.peek() }))
-      // 强制下线：母体已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
+      // 强制下线：母舰已经停用令牌、随后会关掉连接。先把「已下线」的提示放进对话，再停止这个绑定（不再重连、不再同步），等重新 login
       if (a.action === 'disabled') {
         forcedFlush = waker
           .idle()
@@ -531,11 +531,11 @@ export function startBinding(deps: BindingDeps): Binding {
           break
         }
         if (sessionAbort.signal.aborted) break
-        lastError = `连接母体失败：${(error as Error).message}`
+        lastError = `连接母舰失败：${(error as Error).message}`
         log({ ev: 'connect.error', error: (error as Error).message })
       } finally {
         online = false
-        paused = false // 断线重连后母体会先告诉当前状态
+        paused = false // 断线重连后母舰会先告诉当前状态
         waker.setPaused(false)
         sessionAbort.signal.removeEventListener('abort', onAbort)
         conn.abort()
@@ -580,7 +580,7 @@ export function startBinding(deps: BindingDeps): Binding {
       }
       if (c.mothershipUrl !== deps.mothershipUrl) {
         phase = 'no-credentials'
-        lastError = `凭据是为 ${c.mothershipUrl} 登录的，配置里的母体是 ${deps.mothershipUrl}`
+        lastError = `凭据是为 ${c.mothershipUrl} 登录的，配置里的母舰是 ${deps.mothershipUrl}`
         log({ ev: 'credentials.wrong-mothership', credentials: c.mothershipUrl, config: deps.mothershipUrl })
         await waitForCredentialChange()
         continue
@@ -588,7 +588,7 @@ export function startBinding(deps: BindingDeps): Binding {
       if (c.revokedAt) {
         phase = 'revoked'
         lastError = c.revokedReason
-        log({ ev: 'binding.revoked', reason: c.revokedReason, since: c.revokedAt, hint: `这个绑定已停止（令牌被母体拒绝）。重新登录：mothership-plugin login --bot ${binding.localBotId}` })
+        log({ ev: 'binding.revoked', reason: c.revokedReason, since: c.revokedAt, hint: `这个绑定已停止（令牌被母舰拒绝）。重新登录：mothership-plugin login --bot ${binding.localBotId}` })
         await waitForCredentialChange()
         continue
       }
@@ -609,7 +609,7 @@ export function startBinding(deps: BindingDeps): Binding {
   }
 }
 
-/** 母体 `event: admin` 的 action（pause / resume / disable / enable，老写法也认）→ 本机统一用的动作名。 */
+/** 母舰 `event: admin` 的 action（pause / resume / disable / enable，老写法也认）→ 本机统一用的动作名。 */
 const ADMIN_ACTIONS: Record<string, AdminAction> = { pause: 'paused', resume: 'resumed', disable: 'disabled', enable: 'enabled', paused: 'paused', resumed: 'resumed', disabled: 'disabled', enabled: 'enabled' }
 
 function safeJson(text: string): unknown {

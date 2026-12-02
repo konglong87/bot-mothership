@@ -33,7 +33,7 @@ describe('PluginStore', () => {
     expect(store.deleteCredentials('审核员')).toBe(false)
   })
 
-  it('实例编号：记录的进程已经死了才复用；进程还活着（别的 DSH）就换新的，母体租约会挡住重复实例', () => {
+  it('实例编号：记录的进程已经死了才复用；进程还活着（别的 DSH）就换新的，母舰租约会挡住重复实例', () => {
     const store = new PluginStore(join(tmp(), 'p'))
     store.saveCredentials(cred({ instance: 'old-inst', instancePid: 0 }))
     expect(store.claimInstance('审核员')).toBe('old-inst') // pid 0 = 没有这个进程
@@ -140,13 +140,13 @@ describe('DS Bot Secrets 写入（本机 API 没有 Secrets 接口，只能写 s
     expect(readFileSync(join(home, 'secrets.json'), 'utf8')).toBe('{not json')
   })
 
-  it('默认名字由母体 bot id 推出', () => {
+  it('默认名字由母舰 bot id 推出', () => {
     expect(defaultSecretName('review-alice')).toBe('MOTHERSHIP_TOKEN_REVIEW_ALICE')
     expect(defaultSecretName('dev.cc_2')).toBe('MOTHERSHIP_TOKEN_DEV_CC_2')
   })
 })
 
-describe('给 bot 挂母体能力（state.json，只能在 DSH 停着时改）', () => {
+describe('给 bot 挂母舰能力（state.json，只能在 DSH 停着时改）', () => {
   const input = { name: 'mothership', url: 'http://127.0.0.1:18700/mcp', secretName: 'MOTHERSHIP_TOKEN_REVIEW_ALICE', bot: '审核员' }
 
   it('加能力：令牌用 ${DSH_SECRET_…} 引用，state.json 里没有明文；保留 bot 原有的能力；revision +1', () => {
@@ -202,7 +202,7 @@ describe('给 bot 挂母体能力（state.json，只能在 DSH 停着时改）',
 describe('配置', () => {
   const base = { mothershipUrl: 'http://127.0.0.1:18700/', bindings: [{ localBotId: '审核员', motherBotId: 'review-alice' }] }
 
-  it('最小配置：其余都有默认值；tokenSecret 由母体 bot id 推出；状态目录跟 DSH_HOME', () => {
+  it('最小配置：其余都有默认值；tokenSecret 由母舰 bot id 推出；状态目录跟 DSH_HOME', () => {
     const c = parseConfig(base, { DSH_HOME: '/tmp/x-dsh' })
     expect(c.mothershipUrl).toBe('http://127.0.0.1:18700')
     expect(c.stateDir).toBe('/tmp/x-dsh/mothership')

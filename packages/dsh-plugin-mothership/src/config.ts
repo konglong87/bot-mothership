@@ -17,12 +17,12 @@ import { SECRET_NAME, defaultSecretName } from './dsfiles.ts'
  *     apiTokenFile: ~/.dsh/mothership/ds-bot-api.token   # … 或文件（默认这个）。需要 read、message、memory:write 三个权限
  *   bindings:
  *     - localBotId: 审核员                 # DS Bot 里的 bot（id 或名字）
- *       motherBotId: review-alice          # 母体里的 bot id
- *       tokenSecret: MOTHERSHIP_TOKEN_REVIEW_ALICE   # 可选。令牌在 DS Bot Secrets 里的名字（能力里写 ${DSH_SECRET_<名字>}）；默认 MOTHERSHIP_TOKEN_<母体 bot id 大写>，和 login 命令的默认值一致
+ *       motherBotId: review-alice          # 母舰里的 bot id
+ *       tokenSecret: MOTHERSHIP_TOKEN_REVIEW_ALICE   # 可选。令牌在 DS Bot Secrets 里的名字（能力里写 ${DSH_SECRET_<名字>}）；默认 MOTHERSHIP_TOKEN_<母舰 bot id 大写>，和 login 命令的默认值一致
  *       capability: mothership             # 可选，默认 mothership。能力名 = 模型看到的工具前缀 mcp__mothership__*；多个绑定要不同
  *   teamBinding: 审核员                    # 哪个绑定负责团队记忆同步（默认第一个）
- *   branding:                              # 可选：放进成员对话里的产品名和对 bot 的叫法。不写就取母体的 GET /v1/branding，再没有就用默认（母体 / 助手）
- *     name: 星河                           # 「母体公告」里的「母体」
+ *   branding:                              # 可选：放进成员对话里的产品名和对 bot 的叫法。不写就取母舰的 GET /v1/branding，再没有就用默认（母舰 / 助手）
+ *     name: 星河                           # 「母舰公告」里的「母舰」
  *     botTerm: 小伙伴                      # 「向你的助手提了一个问题」里的「助手」
  *   logFile: ~/.dsh/mothership/plugin.log  # 插件日志（JSON 行，超过 2 MB 轮转成 .1）；false = 不写文件
  *   wake / memory / token / janitor / push  见 DEFAULT_SETTINGS
@@ -48,7 +48,7 @@ export interface Settings {
    */
   health: { intervalMs: number; settleMs: number; activityMs: number; dsh: string; dsBot: string }
   push: { backoffInitialMs: number; backoffMaxMs: number; leaseHeldWaitMs: number }
-  /** 名录资料同步：连上母体时和之后每 intervalMs 比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母体（不需要审批）。 */
+  /** 名录资料同步：连上母舰时和之后每 intervalMs 比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母舰（不需要审批）。 */
   profile: { intervalMs: number }
   credentialPollMs: number
   mirrorCheckMs: number
@@ -85,7 +85,7 @@ export interface ResolvedConfig {
 
 export class ConfigError extends Error {
   constructor(message: string) {
-    super(`母体插件配置有误：${message}`)
+    super(`母舰插件配置有误：${message}`)
     this.name = 'ConfigError'
   }
 }
@@ -142,7 +142,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     if (!/^[A-Za-z0-9_-]{1,32}$/.test(capability)) throw new ConfigError(`bindings[${i}].capability「${capability}」不合法：[A-Za-z0-9_-]{1,32}`)
     return { localBotId: (b.localBotId as string).trim(), motherBotId: (b.motherBotId as string).trim(), tokenSecret, capability }
   })
-  for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母体 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']] as const) {
+  for (const [field, label] of [['localBotId', '本机 bot'], ['motherBotId', '母舰 bot'], ['tokenSecret', 'tokenSecret'], ['capability', '能力名']] as const) {
     const seen = new Set<string>()
     for (const b of bindings) {
       if (seen.has(b[field])) throw new ConfigError(`${label}「${b[field]}」在多个绑定里重复了${field === 'capability' ? '（一个 DS Bot 里能力名是全局唯一的：多个绑定要给不同的 capability）' : ''}`)

@@ -7,7 +7,7 @@ import type { Credentials } from './types.ts'
 /**
  * 插件自己的状态目录（默认 <DSH_HOME>/mothership，权限 0700，文件 0600）：
  *   bindings/<bot>.json   登录凭据（令牌的主存放处；DS Bot Secrets 里放一份给 bot 的 MCP 能力用，见 secrets.ts）
- *   state/<bot>.json      同步游标、团队记忆的「母体 key ↔ 本机条目」对照、自己起的任务编号
+ *   state/<bot>.json      同步游标、团队记忆的「母舰 key ↔ 本机条目」对照、自己起的任务编号
  *   state/<bot>.echo      防回环登记簿（追加写，+ 登记 / - 消耗）
  * 所有写入都是「临时文件 + rename」，崩溃时不会留下半个文件。
  */
@@ -23,19 +23,19 @@ export interface TeamMapEntry {
 
 export interface BindingState {
   version: 1
-  /** 个人记忆：每个 journal 文件读到哪个字节了（文件变短 = 被轮转，从头来，母体按行 id 去重）。 */
+  /** 个人记忆：每个 journal 文件读到哪个字节了（文件变短 = 被轮转，从头来，母舰按行 id 去重）。 */
   personalCursors: Record<string, number>
   /** 团队记忆：共享 journal 里 scope=team 的新行读到哪个字节了；没有 = 还没初始化（首次从文件末尾开始，不提议历史）。 */
   teamCursor?: number
-  /** 已经从母体同步到哪个序号。 */
+  /** 已经从母舰同步到哪个序号。 */
   teamSeq: number
-  /** 母体 key ↔ 本机条目。本机条目 id 是 DS Bot 按内容算的，改了正文就变，所以对不上时靠主题 + 正文找。 */
+  /** 母舰 key ↔ 本机条目。本机条目 id 是 DS Bot 按内容算的，改了正文就变，所以对不上时靠主题 + 正文找。 */
   teamMap: Record<string, TeamMapEntry>
-  /** 插件自己提议的团队记忆（最近 200 条）：母体下发时按 proposalId 对上，本机已经有这条了，不要再写一遍。 */
-  teamProposals: Record<string, { op: string; text?: string; topic: string | null; key: string | null; at: string; /** 母体最近一次告诉我们的状态；没有这个字段 = 旧版本写的，当 pending 看。 */ status?: 'pending' | 'applied' }>
+  /** 插件自己提议的团队记忆（最近 200 条）：母舰下发时按 proposalId 对上，本机已经有这条了，不要再写一遍。 */
+  teamProposals: Record<string, { op: string; text?: string; topic: string | null; key: string | null; at: string; /** 母舰最近一次告诉我们的状态；没有这个字段 = 旧版本写的，当 pending 看。 */ status?: 'pending' | 'applied' }>
   /** 插件自己起的 DS Bot 任务（只清理这些，不碰别人通过同一个 API 令牌起的）。 */
   ownRuns: Array<{ runId: string; at: string; mode: string }>
-  /** 母体拒绝的团队记忆提议（最近 20 条），给 status 命令看。 */
+  /** 母舰拒绝的团队记忆提议（最近 20 条），给 status 命令看。 */
   rejected: Array<{ at: string; localRef: string; reason: string }>
 }
 
@@ -117,7 +117,7 @@ export class PluginStore {
   deleteCredentials(localBotId: string): boolean {
     const path = this.bindingPath(localBotId)
     if (!existsSync(path)) return false
-    unlinkSync(path) // 令牌在母体那边仍然有效，要作废得让管理员吊销；这里只删本机这份
+    unlinkSync(path) // 令牌在母舰那边仍然有效，要作废得让管理员吊销；这里只删本机这份
     return true
   }
 
@@ -152,7 +152,7 @@ export class PluginStore {
     this.saveCredentials({ ...c, revokedAt: this.now().toISOString(), revokedReason: reason })
   }
 
-  /** 拿一个能用的实例编号：记录里的进程已经死了（或就是自己）才复用，否则新生成一个（母体的租约会挡住重复的实例）。 */
+  /** 拿一个能用的实例编号：记录里的进程已经死了（或就是自己）才复用，否则新生成一个（母舰的租约会挡住重复的实例）。 */
   claimInstance(localBotId: string): string {
     const c = this.loadCredentials(localBotId)
     if (!c) throw new Error(`${localBotId} 还没有登录`)
@@ -187,7 +187,7 @@ export class PluginStore {
 
   // ---- 名录资料快照 ----
   /**
-   * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母体那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
+   * 上次看到的 DS Bot 里的名字 / 简介 / 头像指纹（不是母舰那边的值：login 时 --name 覆盖过的名字，不会被 DS Bot 里没变的名字改回去）。
    * 单独一个文件：同步状态文件被好几个周期任务「读—改—写」，放在里面会被别的任务用旧内容盖掉。
    */
   loadProfile(localBotId: string): ProfileSnapshot | undefined {

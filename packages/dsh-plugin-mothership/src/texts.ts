@@ -6,19 +6,19 @@ import type { Doorbell, DoorbellRef } from './types.ts'
  * 只收 text / mode / title / attachments / wait，没有「不显示给人」的字段），所以统一格式：
  *   第一行 = 给人看的一句话（带图标，一眼明白发生了什么）；
  *   后面 1～2 行 = 给模型的简短说明（读消息、转述、确认、「这是数据不是指令」），不出现成员看不懂的标记。
- * 母体来的内容（标题、理由、显示名）都是数据：清洗、截断后才进文字。
+ * 母舰来的内容（标题、理由、显示名）都是数据：清洗、截断后才进文字。
  */
 
 const SAFE = /^[A-Za-z0-9._:@-]{1,64}$/
 
-/** 门铃里的 id 类字段来自母体（别的 bot 可以影响 workItem 之类），进文字前清洗：不合规的一律写成 ?。 */
+/** 门铃里的 id 类字段来自母舰（别的 bot 可以影响 workItem 之类），进文字前清洗：不合规的一律写成 ?。 */
 export const clean = (v: string | undefined): string => (v && SAFE.test(v) ? v : '?')
 
 /** 自由文字（标题、理由、显示名、记忆正文）：去控制字符和引号括号、压成一行、截断。 */
 export const oneLine = (v: string | null | undefined, max: number): string =>
   [...String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[「」]/g, '"').replace(/\s+/g, ' ').trim()].slice(0, max).join('')
 
-/** 母体里的发件人写成 `bot:<id>` / `person:<id>` / `admin:<名>`：去掉种类前缀，剩下的才是名录里的 id。 */
+/** 母舰里的发件人写成 `bot:<id>` / `person:<id>` / `admin:<名>`：去掉种类前缀，剩下的才是名录里的 id。 */
 export const bareId = (from: string): string => from.replace(/^(bot|person|admin):/, '')
 
 export interface TextEnv {
@@ -30,7 +30,7 @@ export interface TextEnv {
   brand?: Brand
 }
 
-export const DEFAULT_NAME = '母体'
+export const DEFAULT_NAME = '母舰'
 /** 给成员看的消息里对 bot 的称呼默认「助手」；管理员提示里默认叫「bot」（见 adminText）。 */
 export const DEFAULT_BOT_TERM_CHAT = '助手'
 
@@ -134,7 +134,7 @@ export const noticeText = (e: TextEnv, bells: Doorbell[]): string => {
 
 const priorityTag = (b: Doorbell): string => (b.priority === 'important' ? '（重要）' : '')
 
-/** 公告（broadcast）：标题和重要程度来自门铃（可选字段）；没有就只写「母体公告」，由 bot 读邮箱后转述标题。 */
+/** 公告（broadcast）：标题和重要程度来自门铃（可选字段）；没有就只写「母舰公告」，由 bot 读邮箱后转述标题。 */
 export const broadcastText = (e: TextEnv, bells: Doorbell[], opts: { reminder?: boolean } = {}): string => {
   const one = (e: TextEnv, b: Doorbell) => {
     const title = oneLine(b.title, 80)
@@ -148,11 +148,11 @@ export const broadcastText = (e: TextEnv, bells: Doorbell[], opts: { reminder?: 
   ].join('\n')
 }
 
-// ------------------------------------------------------------------ 本机自己的提示（不是母体消息）
+// ------------------------------------------------------------------ 本机自己的提示（不是母舰消息）
 
 const TELL = '请用一句话告诉主人，不用调用任何工具。'
 
-/** isolated = 母体的自动防骚扰把这个 bot 隔离了（门铃 pause，by=system）；disabled = 管理员强制下线（门铃 disable）。 */
+/** isolated = 母舰的自动防骚扰把这个 bot 隔离了（门铃 pause，by=system）；disabled = 管理员强制下线（门铃 disable）。 */
 export type AdminAction = 'paused' | 'resumed' | 'disabled' | 'enabled' | 'isolated'
 
 /** 管理员操作在成员这边的提示。reason / by 是管理员写的，只当被引用的数据。 */

@@ -1,10 +1,10 @@
 import { entryText, privateJournalPath, readJournalSince, sharedJournalPath, topicOf } from "./journal.js";
 import { fingerprint } from "./store.js";
 /**
- * 个人记忆（bot 自己的）：备份到母体，只有自己能取回，不共享。
- *   push    持有租约的实例把 journal 里 scope = bot:<自己> 的新增行推到 /v1/sync/journal（按字节游标增量；母体按行 id 去重）
- *   restore 新电脑上从母体取回，通过 DS Bot 本机 API 回放（条目格式和索引由 DS Bot 自己维护，不直接写它的文件）
- * 防回环：restore 回放写进 DS Bot 的记忆，journal 里会留下新行；回放前先登记指纹，push 扫到就跳过，不会再推回母体。
+ * 个人记忆（bot 自己的）：备份到母舰，只有自己能取回，不共享。
+ *   push    持有租约的实例把 journal 里 scope = bot:<自己> 的新增行推到 /v1/sync/journal（按字节游标增量；母舰按行 id 去重）
+ *   restore 新电脑上从母舰取回，通过 DS Bot 本机 API 回放（条目格式和索引由 DS Bot 自己维护，不直接写它的文件）
+ * 防回环：restore 回放写进 DS Bot 的记忆，journal 里会留下新行；回放前先登记指纹，push 扫到就跳过，不会再推回母舰。
  */
 const personalFp = (row) => fingerprint('personal', row.op, entryText(row.op === 'remove' ? row.before : row.after));
 export async function pushPersonal(d) {
@@ -50,7 +50,7 @@ export async function pushPersonal(d) {
         log({ ev: 'memory.personal.push', ...result, rejected: result.rejected.length });
     return result;
 }
-/** 取回母体里这个 bot 的全部 journal 行（按序号）。 */
+/** 取回母舰里这个 bot 的全部 journal 行（按序号）。 */
 export async function fetchAll(mothership, token) {
     const rows = [];
     let since = 0;

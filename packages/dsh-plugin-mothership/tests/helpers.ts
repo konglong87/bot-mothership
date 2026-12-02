@@ -66,7 +66,7 @@ export interface Env {
 
 export const BOT = { local: '审核员', localId: 'bot-1', role: '审查 MR 的本机 bot', mother: 'review-alice', secret: 'MOTHERSHIP_TOKEN_REVIEW_ALICE', capability: 'mothership' }
 
-/** 起一个假母体 + 假 DS Bot + 已登录的凭据；start() 才真正启动绑定。 */
+/** 起一个假母舰 + 假 DS Bot + 已登录的凭据；start() 才真正启动绑定。 */
 export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string }> } = {}): Promise<Env> {
   const dir = tmp()
   const stateDir = join(dir, 'plugin')

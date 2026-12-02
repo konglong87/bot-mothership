@@ -57,7 +57,7 @@ describe('管理面板插件（浏览器那一半）', () => {
     expect(en.definition.id).toBe('dsh-plugin-mothership-admin')
     expect(en.registered.map(r => [r.opts.name, r.opts.id ?? r.opts.key])).toEqual([['sidebar.panellist', 'mothership-admin'], ['main', 'mothership-admin']])
     expect(en.registered[0].opts.label()).toBe('Mothership admin')
-    expect(load({ adminUrl: 'http://x/' }, 'zh-CN').registered[0].opts.label()).toBe('母体管理后台')
+    expect(load({ adminUrl: 'http://x/' }, 'zh-CN').registered[0].opts.label()).toBe('母舰管理后台')
   })
 
   it('配置了 adminUrl：显示地址和「在新窗口打开」，点击用 noopener 打开，没有 iframe', async () => {

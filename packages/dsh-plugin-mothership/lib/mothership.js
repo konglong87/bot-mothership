@@ -97,18 +97,18 @@ export class MothershipClient {
         return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token });
     }
     // ---- 健康上报 ----
-    /** 每 5 分钟一次：版本、绑定状态、最近一小时唤醒和失败次数；母体在管理后台的名录里显示。 */
+    /** 每 5 分钟一次：版本、绑定状态、最近一小时唤醒和失败次数；母舰在管理后台的名录里显示。 */
     health(token, report) {
         return this.call('health', '/v1/health', { method: 'POST', token, body: JSON.stringify(report) });
     }
     // ---- 名录 ----
-    /** 母体名录（显示名等）：用来把消息里的 bot id 换成成员认得的名字。 */
+    /** 母舰名录（显示名等）：用来把消息里的 bot id 换成成员认得的名字。 */
     directory(token) {
         return this.call('directory', '/v1/directory', { token });
     }
     // ---- 品牌 ----
     /**
-     * 团队给产品起的名字和对 bot 的叫法（GET /v1/branding）。母体没配置（返回空对象）或太旧（404 / 405）= undefined。
+     * 团队给产品起的名字和对 bot 的叫法（GET /v1/branding）。母舰没配置（返回空对象）或太旧（404 / 405）= undefined。
      * 其它错误（网络、5xx、401）照常抛，调用方决定要不要重试。5 秒没回就放弃。
      */
     async branding(token) {
@@ -124,14 +124,14 @@ export class MothershipClient {
     }
     // ---- 收件箱状态 ----
     /**
-     * 这些消息还要不要提醒（GET /v1/inbox/status）。返回还要提醒的 id；母体太旧（404）或接口不认（405）= 不知道，返回 undefined（调用方照常提醒）。
+     * 这些消息还要不要提醒（GET /v1/inbox/status）。返回还要提醒的 id；母舰太旧（404）或接口不认（405）= 不知道，返回 undefined（调用方照常提醒）。
      * 其它错误（网络、5xx、401）照常抛。
      */
     async inboxOpen(token, ids) {
         try {
             const r = await this.call('inbox/status', `/v1/inbox/status?ids=${ids.map(encodeURIComponent).join(',')}`, { token });
             const seen = new Map((r?.messages ?? []).map(m => [m.id, m.open]));
-            // 母体没列出来的（不是发给自己的 / 不存在）：不确定，当作还要提醒
+            // 母舰没列出来的（不是发给自己的 / 不存在）：不确定，当作还要提醒
             return new Set(ids.filter(id => seen.get(id) !== false));
         }
         catch (error) {

@@ -33,7 +33,7 @@ const approve = (e: Env, over: { ttlMs?: number | null } = {}) => () => {
 }
 
 describe('login（设备码）', () => {
-  it('打印登录码 → 管理员批准 → 令牌存进凭据文件和 DS Bot Secrets，给 bot 挂上母体能力；令牌不打印', async () => {
+  it('打印登录码 → 管理员批准 → 令牌存进凭据文件和 DS Bot Secrets，给 bot 挂上母舰能力；令牌不打印', async () => {
     env = await makeEnv({ login: false })
     const r = await cli(env, ['login', '--bot', BOT.local, '--as', 'review-alice'], { onPoll: approve(env) })
     expect(r.code).toBe(0)
@@ -42,7 +42,7 @@ describe('login（设备码）', () => {
     expect(r.out).toContain('--bot review-alice')
 
     const start = env.ms.requests.find(x => x.path === '/v1/device/start')!.body as { client: { name: string }; localBotId: string; wantBotId: string; displayName: string }
-    // 本机 bot 叫中文名字（审核员），母体只收 ASCII 的 localBotId：发的是 DS Bot 里的 bot id，显示名保留中文
+    // 本机 bot 叫中文名字（审核员），母舰只收 ASCII 的 localBotId：发的是 DS Bot 里的 bot id，显示名保留中文
     expect(start).toMatchObject({ localBotId: BOT.localId, wantBotId: 'review-alice', displayName: BOT.local, client: { name: 'bot-team-dsh-mothership' } })
 
     const token = env.ms.tokenOf('review-alice')!
@@ -62,7 +62,7 @@ describe('login（设备码）', () => {
     expect(r.out).toContain('全部就绪')
   })
 
-  it('等待期间 pending（428）会继续轮询；轮询间隔用母体给的 interval', async () => {
+  it('等待期间 pending（428）会继续轮询；轮询间隔用母舰给的 interval', async () => {
     env = await makeEnv({ login: false })
     let polls = 0
     const r = await cli(env, ['login', '--bot', BOT.local], {
@@ -85,7 +85,7 @@ describe('login（设备码）', () => {
     expect(existsSync(join(env.dsHome, 'secrets.json'))).toBe(false)
   })
 
-  it('登录码过期（母体回 410）：提示重新运行', async () => {
+  it('登录码过期（母舰回 410）：提示重新运行', async () => {
     env = await makeEnv({ login: false })
     env.ms.failNext('/v1/device/token', 410)
     const r = await cli(env, ['login', '--bot', BOT.local])
@@ -107,7 +107,7 @@ describe('login（设备码）', () => {
     const s = await cli(env, ['setup', '--bot', BOT.local])
     expect(s.code).toBe(0)
     expect(JSON.parse(readFileSync(join(env.dsHome, 'state.json'), 'utf8')).bots['bot-1'].capabilities).toEqual(['mothership'])
-    expect((await cli(env, ['setup', '--bot', BOT.local])).out).toContain('已经有母体能力') // 幂等
+    expect((await cli(env, ['setup', '--bot', BOT.local])).out).toContain('已经有母舰能力') // 幂等
   })
 
   it('本机 bot 不存在：令牌存好，说明怎么补救', async () => {
@@ -159,7 +159,7 @@ describe('restore', () => {
   const line = (t: string) => `- ${t} [id: x; source: y; by: user; added: 2026-12-01]`
   const seed = (e: Env) => e.ms.seedJournal(BOT.mother, [{ id: 'r1', op: 'add', scope: 'bot:old', file: '规范.md', after: line('迁移脚本要回滚'), actor: 'user' }])
 
-  it('从母体取回并回放；目标 bot 非空时拒绝，--force 才继续', async () => {
+  it('从母舰取回并回放；目标 bot 非空时拒绝，--force 才继续', async () => {
     env = await makeEnv()
     seed(env)
     env.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: '已有的' })

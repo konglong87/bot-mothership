@@ -20,7 +20,7 @@ const texts = (e: Env) => e.ds.teamMemory().map(x => x.text)
 const state = (e: Env) => e.store.loadState(BOT.local)
 const lastJournalId = (e: Env) => (JSON.parse(readFileSync(e.ds.journalPath, 'utf8').trim().split('\n').at(-1)!) as { id: string }).id
 
-describe('提议响应的 key / duplicate / proposalId（防回环：本机刚提议的那条，母体下发时对上，不再写一遍）', () => {
+describe('提议响应的 key / duplicate / proposalId（防回环：本机刚提议的那条，母舰下发时对上，不再写一遍）', () => {
   it('提议生效：响应里的 key 立刻写进对照表（不用等下一次拉取）；记下 proposalId', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
@@ -35,7 +35,7 @@ describe('提议响应的 key / duplicate / proposalId（防回环：本机刚�
     expect(st.teamProposals[entry.proposalId!]).toMatchObject({ op: 'add', text: '刚提议的', key: entry.key })
   })
 
-  it('母体下发自己提议的那条：按 proposalId / key 对上，不再写本机；proposalId 从待下发里划掉', async () => {
+  it('母舰下发自己提议的那条：按 proposalId / key 对上，不再写本机；proposalId 从待下发里划掉', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -75,7 +75,7 @@ describe('提议响应的 key / duplicate / proposalId（防回环：本机刚�
     expect(texts(env)).toEqual(['别人的'])
   })
 
-  it('母体重复下发同一个 key + 同样正文：不重复写', async () => {
+  it('母舰重复下发同一个 key + 同样正文：不重复写', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     env.ms.addTeamEntry({ op: 'add', key: 'k1', text: 'a' })
@@ -85,7 +85,7 @@ describe('提议响应的 key / duplicate / proposalId（防回环：本机刚�
     expect(texts(env)).toEqual(['a'])
   })
 
-  it('duplicate: true（同一个 Idempotency-Key 重复提交：比如上次提交了、游标没存住就崩溃）：返回第一次的结果，插件照常记录，母体只有一条', async () => {
+  it('duplicate: true（同一个 Idempotency-Key 重复提交：比如上次提交了、游标没存住就崩溃）：返回第一次的结果，插件照常记录，母舰只有一条', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
@@ -108,13 +108,13 @@ describe('提议响应的 key / duplicate / proposalId（防回环：本机刚�
     await expect(env.mothership.teamPropose(env.creds.token, { ...base, text: 'y' }, 'same-key')).rejects.toMatchObject({ status: 409, permanent: true })
   })
 
-  it('母体规则拒绝（200 + rejected + reason，包括 key 不存在）：记日志和原因，不重试，游标往前走', async () => {
+  it('母舰规则拒绝（200 + rejected + reason，包括 key 不存在）：记日志和原因，不重试，游标往前走', async () => {
     env = await makeEnv()
     const team = makeTeam(env)
     await team.propose()
     env.ms.addTeamEntry({ op: 'add', key: 'k1', text: '共享的' })
     await team.pull()
-    env.ms.addTeamEntry({ op: 'remove', key: 'k1' }) // 母体那边已经删了；本机还不知道，本机改它 → 母体回 key 不存在
+    env.ms.addTeamEntry({ op: 'remove', key: 'k1' }) // 母舰那边已经删了；本机还不知道，本机改它 → 母舰回 key 不存在
     env.ds.humanWrite({ scope: 'team', op: 'replace', before: '共享的', text: '共享的（改）' })
     expect(await team.propose()).toBe(1)
     expect(state(env).rejected).toMatchObject([{ reason: 'key 不存在' }])
@@ -177,7 +177,7 @@ describe('状态码', () => {
     expect(env.logs.filter(l => l.ev === 'job.failed')).toHaveLength(0)
   })
 
-  it('external 令牌：团队记忆一律 403（母体按约定），插件一开始就不碰团队记忆，只记一次日志；个人记忆照常', async () => {
+  it('external 令牌：团队记忆一律 403（母舰按约定），插件一开始就不碰团队记忆，只记一次日志；个人记忆照常', async () => {
     env = await makeEnv()
     const token = env.ms.issue(BOT.mother, { owner: 'alice', trust: 'external' })
     env.store.saveCredentials({ ...env.creds, token, trust: 'external' })
@@ -188,7 +188,7 @@ describe('状态码', () => {
     await env.binding!.tick()
     expect(env.ms.requests.filter(r => r.path.startsWith('/v1/memory/team'))).toHaveLength(0)
     expect(env.logs.filter(l => l.ev === 'memory.team.disabled')).toHaveLength(1)
-    // 对照：同一个令牌直接去拿，母体回 403
+    // 对照：同一个令牌直接去拿，母舰回 403
     await expect(env.mothership.teamPull(token, 0)).rejects.toMatchObject({ status: 403 })
   })
 

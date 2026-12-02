@@ -109,7 +109,7 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `bindings[].capability` | `mothership` | capability name = tool prefix the model sees (`mcp__<name>__*`); must be unique per DS Bot |
 | `teamBinding` | first binding | which binding syncs team memory (one syncer per DS Bot) |
 | `stateDir` | `$DSH_HOME/mothership` | plugin state (credentials, cursors, log; 0700) |
-| `branding.name` | `母体` ("mothership") | the team's product name used in chat texts (e.g. "母体公告" → "<name>公告"). Not set → the mothership's `GET /v1/branding`, then the default |
+| `branding.name` | `母舰` ("mothership") | the team's product name used in chat texts (e.g. "母舰公告" → "<name>公告"). Not set → the mothership's `GET /v1/branding`, then the default |
 | `branding.botTerm` | `助手` ("assistant") | how chat texts call a bot ("向你的助手…"; admin notices default to "bot"). Same order: config → mothership → default |
 | `dsBot.apiUrl` / `apiTokenFile` / `apiTokenEnv` | `http://127.0.0.1:17830` / `<stateDir>/ds-bot-api.token` | DS Bot local API and token source |
 | `wake.maxPerMinute` | 6 | max wake-ups per bot per minute (queued beyond that, never dropped) |
