@@ -6,6 +6,7 @@ import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
 import type { BotRole, BotRow, DeviceRequestRow, Trust } from './model.ts'
 import { AvatarSchema, noControl, text } from './profile.ts'
+import { People } from './people.ts'
 import { Registry } from './registry.ts'
 import { ROLE_KEY } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
@@ -109,12 +110,15 @@ export class DeviceLogin {
   private readonly audit: MothershipAudit
   private readonly now: () => Date
 
+  private readonly people: People
+
   constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, now: () => Date = () => new Date(), limits: Partial<DeviceLimits> = {}) {
     this.store = store
     this.registry = registry
     this.audit = audit
     this.now = now
     this.limits = { ...DEFAULT_DEVICE_LIMITS, ...limits }
+    this.people = new People(store, audit, now)
   }
 
   // ---------- 设备这一侧 ----------
@@ -245,7 +249,7 @@ export class DeviceLogin {
    * 已有的 active bot：主人、角色、信任等级必须和现有的一致（设备码只换令牌，不改身份），换发令牌、旧令牌（包括宽限期里的）立即作废。
    * 令牌不在这里显示——设备下一次轮询时领走。
    */
-  async approve(rawCode: string, input: { botId: string; owner: string; role?: BotRole; trust: Trust; by: string }, ctx: Ctx): Promise<{ request: DeviceRequestRow; bot: BotRow; rotated: boolean }> {
+  async approve(rawCode: string, input: { botId: string; owner: string; ownerName?: string; role?: BotRole; trust: Trust; by: string }, ctx: Ctx): Promise<{ request: DeviceRequestRow; bot: BotRow; rotated: boolean; owner: { created: boolean; renamedFrom: string | null; displayName: string } }> {
     const code = await this.guard(input.by, rawCode, ctx)
     const nowMs = this.now().getTime()
     const result = await this.store.transaction(async tx => {
@@ -259,6 +263,8 @@ export class DeviceLogin {
       let bot: BotRow
       let token: string
       let rotated = false
+      // 主人（「人」）：批准时给了显示名就用它（人已经存在又给了不同的名字 = 改名）；没给显示名、人又不存在 = 显示名等于编号
+      const ownerInfo = await this.people.ensure(input.owner, input.ownerName, tx)
       if (existing) {
         if (existing.status !== 'active') throw new CollabError('ALREADY_REGISTERED', `${input.botId} 已经吊销，id 不能复用；请用新的 --bot`)
         if (existing.owner !== input.owner || existing.role !== role || existing.trust !== input.trust) {
@@ -274,10 +280,11 @@ export class DeviceLogin {
       const at = new Date(nowMs).toISOString()
       const deadline = Math.max(Date.parse(row.expiresAt), nowMs + this.limits.deliveryGraceMs)
       await tx.devices.update(row.id, { status: 'approved', decidedBy: input.by, decidedAt: at, botId: bot.id, tokenPending: token, expiresAt: new Date(deadline).toISOString() })
-      return { ok: { request: { ...row, status: 'approved' as const, botId: bot.id }, bot, rotated } }
+      return { ok: { request: { ...row, status: 'approved' as const, botId: bot.id }, bot, rotated, owner: { created: ownerInfo.created, renamedFrom: ownerInfo.renamedFrom, displayName: ownerInfo.person.displayName } } }
     })
     if ('fail' in result) return this.failedAttempt(input.by, code, result.fail!, ctx)
-    const { request, bot, rotated } = result.ok
+    const { request, bot, rotated, owner } = result.ok
+    if (owner.renamedFrom !== null) void this.audit.append('admin.person.renamed', ctx, { admin: input.by, person: bot.owner, before: owner.renamedFrom, after: owner.displayName, via: 'device-approve' })
     void this.audit.append('device.approve', ctx, { request: request.id, userCode: code, bot: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, rotated, localBotId: request.localBotId, wantBotId: request.wantBotId })
     if (!rotated) void this.audit.append('bot.register', ctx, { bot: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, expiresAt: bot.expiresAt, via: 'device' })
     return result.ok

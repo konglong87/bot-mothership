@@ -284,6 +284,20 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
+      '人（people）：插入、读取、列出、改显示名；编号重复报冲突',
+      withStore(async s => {
+        expect(await s.people.get('lilei')).toBeUndefined()
+        await s.people.insert({ id: 'lilei', displayName: 'lilei', createdAt: at(0), updatedAt: at(0) })
+        await s.people.insert({ id: 'zhangsan', displayName: '张三', createdAt: at(1), updatedAt: at(1) })
+        await expect(s.people.insert({ id: 'lilei', displayName: '别的', createdAt: at(2), updatedAt: at(2) })).rejects.toBeInstanceOf(StoreConflictError)
+        expect(await s.people.get('lilei')).toEqual({ id: 'lilei', displayName: 'lilei', createdAt: at(0), updatedAt: at(0) })
+        await s.people.rename('lilei', '李雷', at(5))
+        expect(await s.people.get('lilei')).toEqual({ id: 'lilei', displayName: '李雷', createdAt: at(0), updatedAt: at(5) })
+        expect((await s.people.list()).map(p => p.id)).toEqual(['lilei', 'zhangsan'])
+      })
+    )
+
+    it(
       '系统设置（systemSettings）：按键存 JSON，覆盖写，删除 = 恢复默认',
       withStore(async s => {
         expect(await s.systemSettings.get('limits')).toBeUndefined()

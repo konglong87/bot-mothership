@@ -30,6 +30,8 @@ export interface RecipientView {
   botId: string
   displayName: string
   owner: string
+  /** 主人的显示名（没设过 = 等于编号）。 */
+  ownerName: string
   status: RecipientStatus
   /** 跳过的原因（目前只有 paused：被紧急停止） */
   skippedReason: 'paused' | null
@@ -120,10 +122,11 @@ export class Broadcasts {
   }
 
   /** 发之前看一眼：会发给谁、其中几个现在被紧急停止（会被跳过）。 */
-  async preview(rawTarget: unknown): Promise<{ count: number; willSkip: number; recipients: Array<{ id: string; displayName: string; owner: string; role: string; paused: boolean }> }> {
+  async preview(rawTarget: unknown): Promise<{ count: number; willSkip: number; recipients: Array<{ id: string; displayName: string; owner: string; ownerName: string; role: string; paused: boolean }> }> {
     const bots = await this.resolve(await this.parseTarget(rawTarget))
     const kills = await this.store.admin.listKill()
-    const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName ?? '', owner: b.owner, role: b.role, paused: !!pausedIn(kills, b) }))
+    const names = await this.registry.ownerNames()
+    const recipients = bots.map(b => ({ id: b.id, displayName: b.displayName ?? '', owner: b.owner, ownerName: names.get(b.owner) ?? b.owner, role: b.role, paused: !!pausedIn(kills, b) }))
     return { count: recipients.length, willSkip: recipients.filter(r => r.paused).length, recipients }
   }
 
@@ -194,10 +197,12 @@ export class Broadcasts {
     if (!b) throw new CollabError('NOT_FOUND', `没有这次广播：${id}`)
     const { stats, views } = await this.stats(b)
     const bots = new Map((await this.registry.list()).map(x => [x.id, x]))
+    const names = await this.registry.ownerNames()
     const recipients: RecipientView[] = views.map(({ r, m, status }) => ({
       botId: r.botId,
       displayName: bots.get(r.botId)?.displayName ?? '',
       owner: bots.get(r.botId)?.owner ?? '',
+      ownerName: names.get(bots.get(r.botId)?.owner ?? '') ?? bots.get(r.botId)?.owner ?? '',
       status,
       skippedReason: r.skipped,
       messageId: r.messageId,

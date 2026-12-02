@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -397,6 +397,19 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         updated_by TEXT NOT NULL
       );
       CREATE INDEX idx_messages_pair_time ON messages (pair_key, wi_key, created_at);
+    `
+  },
+  {
+    // 「人」（bot 的主人）：id 就是 bot 上的 owner 字符串，显示名默认等于编号。现有 bot 的主人在这里一次补齐，老数据不用手动处理。
+    version: 12,
+    sql: `
+      CREATE TABLE people (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO people (id, display_name, created_at, updated_at) SELECT owner, owner, MIN(created_at), MIN(created_at) FROM bots GROUP BY owner;
     `
   }
 ]
@@ -1214,6 +1227,40 @@ class SqliteSystemSettings implements SystemSettingsRepo {
   }
 }
 
+class SqlitePeople implements PeopleRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  private static row(r: { id: string; display_name: string; created_at: string; updated_at: string }): PersonRow {
+    return { id: r.id, displayName: r.display_name, createdAt: r.created_at, updatedAt: r.updated_at }
+  }
+  get(id: string): Promise<PersonRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT id, display_name, created_at, updated_at FROM people WHERE id = ?').get(id) as { id: string; display_name: string; created_at: string; updated_at: string } | undefined
+      return r ? SqlitePeople.row(r) : undefined
+    })
+  }
+  list(): Promise<PersonRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT id, display_name, created_at, updated_at FROM people ORDER BY created_at, id').all() as unknown as Array<{ id: string; display_name: string; created_at: string; updated_at: string }>).map(SqlitePeople.row))
+  }
+  insert(row: PersonRow): Promise<void> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO people (id, display_name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(row.id, row.displayName, row.createdAt, row.updatedAt)
+      } catch (error) {
+        if (isUnique(error)) throw new StoreConflictError('people')
+        throw error
+      }
+    })
+  }
+  rename(id: string, displayName: string, at: string): Promise<void> {
+    return this.wrap(() => void this.db.prepare('UPDATE people SET display_name = ?, updated_at = ? WHERE id = ?').run(displayName, at, id))
+  }
+}
+
 class SqliteLimits implements LimitRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1388,6 +1435,7 @@ export class SqliteStore implements MothershipStore {
   readonly roleRequests: RoleRequestRepo
   readonly settings: SettingsRepo
   readonly systemSettings: SystemSettingsRepo
+  readonly people: PeopleRepo
   private readonly txRepos: Tx
 
   constructor(path: string) {
@@ -1416,6 +1464,7 @@ export class SqliteStore implements MothershipStore {
     this.roleRequests = new SqliteRoleRequests(this.db, queued)
     this.settings = new SqliteSettings(this.db, queued)
     this.systemSettings = new SqliteSystemSettings(this.db, queued)
+    this.people = new SqlitePeople(this.db, queued)
     this.txRepos = {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
@@ -1429,7 +1478,8 @@ export class SqliteStore implements MothershipStore {
       roles: new SqliteRoles(this.db, direct),
       roleRequests: new SqliteRoleRequests(this.db, direct),
       settings: new SqliteSettings(this.db, direct),
-      systemSettings: new SqliteSystemSettings(this.db, direct)
+      systemSettings: new SqliteSystemSettings(this.db, direct),
+      people: new SqlitePeople(this.db, direct)
     }
   }
 

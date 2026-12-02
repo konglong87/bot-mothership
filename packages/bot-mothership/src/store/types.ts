@@ -250,6 +250,21 @@ export interface SystemSettingsRepo {
   delete(key: string): Promise<boolean>
 }
 
+/** 「人」（bot 的主人）：id 就是 bot 上的 owner 字符串，displayName 是给人看的名字。 */
+export interface PersonRow {
+  id: string
+  displayName: string
+  createdAt: string
+  updatedAt: string
+}
+export interface PeopleRepo {
+  get(id: string): Promise<PersonRow | undefined>
+  list(): Promise<PersonRow[]>
+  /** 已经有就报 StoreConflictError。 */
+  insert(row: PersonRow): Promise<void>
+  rename(id: string, displayName: string, at: string): Promise<void>
+}
+
 export interface Tx {
   admin: AdminRepo,
   bots: BotRepo
@@ -264,6 +279,7 @@ export interface Tx {
   roleRequests: RoleRequestRepo
   settings: SettingsRepo
   systemSettings: SystemSettingsRepo
+  people: PeopleRepo
 }
 
 export interface MothershipStore extends Tx {

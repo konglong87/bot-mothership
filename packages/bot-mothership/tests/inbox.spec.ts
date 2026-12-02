@@ -21,7 +21,7 @@ describe('管理员收件箱：发给「人」的消息', () => {
     const all = (await adm('GET', 'inbox')).body
     expect(all.messages).toHaveLength(4)
     expect(all.unread).toBe(4)
-    expect(all.people).toEqual([{ person: 'lilei', unread: 2, total: 2 }, { person: 'wangwu', unread: 2, total: 2 }])
+    expect(all.people).toEqual([{ person: 'lilei', personName: 'lilei', unread: 2, total: 2 }, { person: 'wangwu', personName: 'wangwu', unread: 2, total: 2 }])
     expect(all.messages.map((m: any) => m.body)).not.toContain('这条是发给 bot 的，不在人的收件箱里')
     expect(all.messages[0]).toMatchObject({ person: expect.any(String), from: expect.any(String), kind: 'notify', read: false, readAt: null })
 

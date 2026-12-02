@@ -80,10 +80,18 @@ export class Registry {
       if (error instanceof StoreConflictError) throw new CollabError('ALREADY_REGISTERED', `${input.id} 已经注册过（吊销后也不能复用 id；要换令牌请先吊销再用新 id）`)
       throw error
     }
+    // 主人（「人」）还不存在就建一条，显示名默认等于编号；批准时给了显示名的话，调用方（设备码批准）已经先建好了
+    const people = (tx ?? this.store).people
+    if (!(await people.get(bot.owner))) await people.insert({ id: bot.owner, displayName: bot.owner, createdAt: created.toISOString(), updatedAt: created.toISOString() })
     // 新 bot 的名录可见范围按「新 bot 默认值」设（后台「设置」页）；默认的团队可见不用存。只影响这一个新 bot，已有的 bot 不变。
     const directory = await this.newBotDirectory(tx)
     if (directory !== 'team') await (tx ?? this.store).settings.put(bot.id, { directory }, created.toISOString())
     return { bot, token }
+  }
+
+  /** 主人编号 → 显示名（没设过的主人不在里面，调用方用编号兜底）。 */
+  async ownerNames(): Promise<Map<string, string>> {
+    return new Map((await this.store.people.list()).map(p => [p.id, p.displayName]))
   }
 
   /** 现在新 bot 的默认名录可见范围：后台改过的（数据库）→ 配置里的 → 团队可见。每次现读数据库，命令行（另一个进程）注册也认。 */

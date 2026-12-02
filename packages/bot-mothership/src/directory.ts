@@ -11,6 +11,8 @@ export interface DirectoryEntry {
   /** 头像：https 链接或 data:image；没设 = null。 */
   avatar: string | null
   owner: string
+  /** 主人的显示名（没设过 = 等于编号）。 */
+  ownerName: string
   /** 角色清单里的 key 和显示名。 */
   role: { key: string; label: string }
   trust: BotRow['trust']
@@ -49,6 +51,7 @@ export class Directory {
     const q = filter.q?.trim().toLowerCase()
     const visible = (await this.registry.listUsable()).filter(b => requester.trust !== 'external' || b.id === requester.id || b.trust === 'hosted')
     const labels = new Map((await this.registry.roles.list()).map(r => [r.key, r.label]))
+    const names = await this.registry.ownerNames()
     const bots: DirectoryEntry[] = []
     for (const b of visible) {
       // 收发设置（18.2）：隐藏的只有主人名下的 bot 和自己看得到；「仅同角色」的只有同角色和主人名下的看得到；隐身的显示离线
@@ -58,8 +61,8 @@ export class Directory {
       const invisible = !!theirs && !mine && theirs.presence === 'invisible'
       if (filter.role && b.role !== filter.role) continue
       if (filter.owner && b.owner !== filter.owner) continue
-      if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner].some(v => v.toLowerCase().includes(q))) continue
-      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: invisible ? false : await this.registry.isOnline(b), lastSeenAt: invisible ? null : b.lastSeenAt })
+      if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner, names.get(b.owner) ?? ''].some(v => v.toLowerCase().includes(q))) continue
+      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, ownerName: names.get(b.owner) ?? b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: invisible ? false : await this.registry.isOnline(b), lastSeenAt: invisible ? null : b.lastSeenAt })
       if (bots.length >= MAX_RESULTS) break
     }
     return { bots }

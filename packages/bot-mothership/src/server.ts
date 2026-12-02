@@ -26,6 +26,7 @@ import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
+import { People } from './people.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
 import { Social } from './social.ts'
@@ -192,9 +193,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const adminTokens = new AdminTokens(store, now)
   const limitSettings = new LimitSettings(store, mailbox, audit, now)
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
+  const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -457,7 +459,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (r.status === 'denied') return json(res, 403, { error: 'access_denied', message: '管理员拒绝了这次登录' }, noStore)
     if (r.status === 'expired') return json(res, 410, { error: 'expired_token', message: '登录请求已过期（或不存在），请重新发起' }, noStore)
     if (r.status === 'delivered') return json(res, 410, { error: 'already_delivered', message: '令牌已经交付过一次，不会再给第二次；要重新登录请重新发起' }, noStore)
-    return json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, noStore)
+    return json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: (await registry.ownerNames()).get(r.bot.owner) ?? r.bot.owner, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, noStore)
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -678,7 +680,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
           const lease = await registry.leaseOf(bot.id)
-          return json(res, 200, { id: bot.id, owner: bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
+          return json(res, 200, { id: bot.id, owner: bot.owner, ownerName: (await registry.ownerNames()).get(bot.owner) ?? bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
         }
         json(res, 404, { error: 'not found' })
       } catch (error) {

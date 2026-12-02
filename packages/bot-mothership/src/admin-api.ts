@@ -14,6 +14,8 @@ import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
 import type { LimitSettings } from './limit-settings.ts'
 import type { NewBotDefaults } from './new-bot-defaults.ts'
+import { parsePersonName } from './people.ts'
+import type { People } from './people.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
@@ -41,6 +43,7 @@ export interface AdminDeps {
   audit: MothershipAudit
   limitSettings: LimitSettings
   newBotDefaults: NewBotDefaults
+  people: People
   memoryApprovers: string[]
   now: () => Date
   /** 管理页面所在目录（admin-ui/public）；不存在就不提供 /admin/ 页面。 */
@@ -67,6 +70,7 @@ const notFound = (message: string) => new ApiFail(404, 'not_found', message)
 const CODE_STATUS: Record<string, [number, string]> = {
   UNKNOWN_BOT: [404, 'not_found'],
   UNKNOWN_OWNER: [404, 'not_found'],
+  UNKNOWN_PERSON: [404, 'not_found'],
   UNKNOWN_CODE: [404, 'not_found'],
   UNKNOWN_PROPOSAL: [404, 'not_found'],
   UNKNOWN_REQUEST: [404, 'not_found'],
@@ -119,8 +123,13 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 
 export function createAdminHandler(d: AdminDeps) {
   const bots = async () => d.registry.list()
+  /** 紧急停止状态里，按人停止的每一项多带 targetName（主人的显示名，没设过 = 编号）。 */
+  const withOwnerNames = async <K extends { owners: Array<{ target: string }> }>(k: K): Promise<K & { owners: Array<K['owners'][number] & { targetName: string }> }> => {
+    const names = await d.people.names()
+    return { ...k, owners: k.owners.map(o => ({ ...o, targetName: names.get(o.target) ?? o.target })) }
+  }
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }>; people: Map<string, string> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -130,6 +139,8 @@ export function createAdminHandler(d: AdminDeps) {
       displayName: b.displayName ?? '',
       description: b.description ?? '',
       owner: b.owner,
+      /** 主人的显示名（没设过 = 等于编号）；页面上统一显示「显示名（编号）」，两者相同只显示一个。 */
+      ownerName: ctx.people.get(b.owner) ?? b.owner,
       role: b.role,
       roleLabel: ctx.roleLabels.get(b.role) ?? b.role,
       avatar: b.avatar,
@@ -168,7 +179,7 @@ export function createAdminHandler(d: AdminDeps) {
       if (l) leases.set(b.id, l)
     }
     const roleLabels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending }
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending, people: await d.people.names() }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))
@@ -201,7 +212,11 @@ export function createAdminHandler(d: AdminDeps) {
   const breakerId = (b: { pairKey: string; workItem: string }) => `${b.pairKey}~${b.workItem}`
 
   // ---------- 文件 ----------
-  async function artifactView(m: Manifest, owners: Map<string, string>) {
+  const ownerNameOf = (m: Manifest, owners: Map<string, string>, names: Map<string, string>): string | null => {
+    const owner = m.author.kind === 'bot' ? (owners.get(m.author.id) ?? null) : m.author.kind === 'service' ? null : m.author.id
+    return owner === null ? null : (names.get(owner) ?? owner)
+  }
+  async function artifactView(m: Manifest, owners: Map<string, string>, names: Map<string, string>) {
     return {
       ref: formatRef(m.workItem, m.type, m.version),
       project: m.project,
@@ -215,6 +230,8 @@ export function createAdminHandler(d: AdminDeps) {
       format: m.format,
       author: m.author,
       authorOwner: m.author.kind === 'bot' ? (owners.get(m.author.id) ?? null) : m.author.kind === 'service' ? null : m.author.id,
+      /** authorOwner 的显示名（没设过 = 等于编号）；没有主人是 null */
+      authorOwnerName: ownerNameOf(m, owners, names),
       createdAt: m.createdAt,
       confirmedBy: m.confirmedBy ?? null,
       confirmedAt: m.confirmedAt ?? null,
@@ -386,7 +403,7 @@ export function createAdminHandler(d: AdminDeps) {
       breakers: breakers.length,
       inbox: { unread: unreadPersonMail.length },
       pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length },
-      kill: kills
+      kill: await withOwnerNames(kills)
     }
   }
 
@@ -473,6 +490,19 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, ...(await d.newBotDefaults.reset(admin, reason || undefined, ctx)) }
     }
 
+    // ---------- 人（bot 的主人）：编号不变，显示名可以改 ----------
+    if (is('GET', 'people')) {
+      const active = new Map<string, number>()
+      for (const b of await bots()) if (b.status === 'active') active.set(b.owner, (active.get(b.owner) ?? 0) + 1)
+      return { people: (await d.people.list()).map(p => ({ id: p.id, displayName: p.displayName, createdAt: p.createdAt, updatedAt: p.updatedAt, bots: active.get(p.id) ?? 0 })) }
+    }
+    if (is('PATCH', 'people', '*')) {
+      const b = await body()
+      const r = await d.people.rename(seg[1]!, b.displayName, admin, ctx)
+      const active = (await bots()).filter(x => x.status === 'active' && x.owner === seg[1]!).length
+      return { ok: true, changed: r.changed, person: { id: r.person.id, displayName: r.person.displayName, createdAt: r.person.createdAt, updatedAt: r.person.updatedAt, bots: active } }
+    }
+
     if (is('GET', 'artifacts')) {
       const filter = { ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}), ...(q.get('type') ? { type: q.get('type') as ArtifactType } : {}), ...(q.get('status') ? { status: q.get('status') as never } : {}) }
       const owners = await ownersMap()
@@ -480,8 +510,9 @@ export function createAdminHandler(d: AdminDeps) {
       if (q.get('author')) list = list.filter(m => m.author.id === q.get('author'))
       list.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.version - a.version)
       const limit = Math.min(Math.max(Number(q.get('limit') ?? 200) || 200, 1), 500)
+      const names = await d.people.names()
       const views = []
-      for (const m of list.slice(0, limit)) views.push(await artifactView(m, owners))
+      for (const m of list.slice(0, limit)) views.push(await artifactView(m, owners, names))
       return { artifacts: views }
     }
     if (is('GET', 'artifacts', '*', '*', '*')) {
@@ -490,9 +521,10 @@ export function createAdminHandler(d: AdminDeps) {
       const versions = (await d.collab.store.list({ workItem: m.workItem, type: m.type })).sort((a, b) => a.version - b.version)
       const refs = new Set(versions.map(v => formatRef(v.workItem, v.type, v.version)))
       const events = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => ['artifact.put', 'artifact.confirm', 'artifact.supersede', 'admin.artifact.viewed', 'admin.artifact.confirmed'].includes(e.kind) && refs.has(String(e.ref ?? ''))).reverse().slice(0, 100)
+      const names = await d.people.names()
       const mv = []
-      for (const v of versions) mv.push(await artifactView(v, owners))
-      return { artifact: await artifactView(m, owners), versions: mv, events }
+      for (const v of versions) mv.push(await artifactView(v, owners, names))
+      return { artifact: await artifactView(m, owners, names), versions: mv, events }
     }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'confirm') {
       const b = await body()
@@ -503,7 +535,7 @@ export function createAdminHandler(d: AdminDeps) {
       const ref = formatRef(m.workItem, m.type, m.version)
       const confirmed = await d.collab.store.confirm(ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层
       audit(admin, 'artifact.confirmed', { ref, ...(reason ? { reason } : {}) })
-      return { ok: true, artifact: await artifactView(confirmed, await ownersMap()) }
+      return { ok: true, artifact: await artifactView(confirmed, await ownersMap(), await d.people.names()) }
     }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
@@ -548,10 +580,11 @@ export function createAdminHandler(d: AdminDeps) {
       const limit = Math.min(Math.max(Number(q.get('limit') ?? 200) || 200, 1), 500)
       const rows = await d.store.messages.search({ toPerson: person ?? true, ...(unread ? { unread: true } : {}), limit })
       const everyone = await d.store.messages.search({ toPerson: true, limit: 10000 })
-      const tally = new Map<string, { person: string; unread: number; total: number }>()
+      const personNames = await d.people.names()
+      const tally = new Map<string, { person: string; personName: string; unread: number; total: number }>()
       for (const m of everyone) {
         const p = m.recipient.slice('person:'.length)
-        const t = tally.get(p) ?? { person: p, unread: 0, total: 0 }
+        const t = tally.get(p) ?? { person: p, personName: personNames.get(p) ?? p, unread: 0, total: 0 }
         t.total += 1
         if (m.status !== 'acked') t.unread += 1
         tally.set(p, t)
@@ -668,10 +701,11 @@ export function createAdminHandler(d: AdminDeps) {
       if (!['pending', 'approved', 'rejected', 'all'].includes(status)) throw bad('status 应为 pending / approved / rejected / all')
       const labels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
       const byId = new Map((await bots()).map(b => [b.id, b]))
+      const names = await d.people.names()
       const list = await d.profiles.listRequests(status as 'pending' | 'approved' | 'rejected' | 'all')
       return {
         requests: list
-          .map(r => ({ id: r.id, botId: r.botId, displayName: byId.get(r.botId)?.displayName ?? '', owner: byId.get(r.botId)?.owner ?? '', trust: byId.get(r.botId)?.trust ?? null, fromRole: byId.get(r.botId)?.role ?? '', toRole: r.role, toRoleLabel: labels.get(r.role) ?? r.role, reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }))
+          .map(r => ({ id: r.id, botId: r.botId, displayName: byId.get(r.botId)?.displayName ?? '', owner: byId.get(r.botId)?.owner ?? '', ownerName: names.get(byId.get(r.botId)?.owner ?? '') ?? byId.get(r.botId)?.owner ?? '', trust: byId.get(r.botId)?.trust ?? null, fromRole: byId.get(r.botId)?.role ?? '', toRole: r.role, toRoleLabel: labels.get(r.role) ?? r.role, reason: r.reason, status: r.status, createdAt: r.createdAt, decidedBy: r.decidedBy, decidedAt: r.decidedAt, decisionReason: r.decisionReason }))
           .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       }
     }
@@ -717,12 +751,13 @@ export function createAdminHandler(d: AdminDeps) {
       const b = await body()
       const botId = str(b.botId)
       const owner = str(b.owner)
+      const ownerName = typeof b.ownerName === 'string' && b.ownerName.trim() !== '' ? parsePersonName(b.ownerName) : undefined // 可不填：这个人已经存在就不动他的显示名；不存在就等于编号
       const role = str(b.role) as BotRole // 可以不填：用申请里带来的角色；填了 = 管理员改角色
       const trust = (str(b.trust) || 'local') as Trust
       if (!botId) throw bad('必须填 bot id')
       if (!owner) throw bad('必须填主人')
-      const r = await d.deviceLogin.approve(seg[1]!, { botId, owner, ...(role ? { role } : {}), trust, by: admin }, ctx)
-      audit(admin, 'device.approve', { userCode: r.request.userCode, botId, owner, role: r.bot.role, ...(r.request.role && r.request.role !== r.bot.role ? { requestedRole: r.request.role } : {}), trust, replaced: r.rotated })
+      const r = await d.deviceLogin.approve(seg[1]!, { botId, owner, ...(ownerName !== undefined ? { ownerName } : {}), ...(role ? { role } : {}), trust, by: admin }, ctx)
+      audit(admin, 'device.approve', { userCode: r.request.userCode, botId, owner, ...(ownerName !== undefined ? { ownerName } : {}), role: r.bot.role, ...(r.request.role && r.request.role !== r.bot.role ? { requestedRole: r.request.role } : {}), trust, replaced: r.rotated })
       return { ok: true, botId, replaced: r.rotated }
     }
     if (method === 'POST' && seg[0] === 'devices' && seg.length === 3 && seg[2] === 'deny') {
@@ -836,7 +871,7 @@ export function createAdminHandler(d: AdminDeps) {
     if (is('POST', 'kill')) {
       const b = await body()
       await d.kill.set(admin, b as { scope: unknown; target?: unknown; on: unknown; reason: unknown })
-      return { ok: true, kill: await d.kill.state() }
+      return { ok: true, kill: await withOwnerNames(await d.kill.state()) }
     }
     throw notFound('没有这个接口')
   }
