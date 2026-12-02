@@ -2,7 +2,8 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver]
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats]
+ *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
  */
@@ -11,7 +12,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildSampleState } from './fake-data.mjs'
+import { addSeatDemoBots, buildSampleState } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -37,6 +38,7 @@ export async function startFakeAdmin(options = {}) {
   const approvers = options.approvers ?? [adminName]
   const now = options.now ?? (() => new Date())
   const state = buildSampleState(now().getTime())
+  if (options.seats) addSeatDemoBots(state, now().getTime())
   const tokenHash = hash(token)
   /** 测试用：让下一个（或接下来 N 个）管理接口请求直接失败 / 变慢。 */
   const inject = { failNext: null, delayMs: 0 }
@@ -59,7 +61,12 @@ export async function startFakeAdmin(options = {}) {
   const view = bot => {
     const online = bot.status === 'active' && bot.lease !== null
     const open = (state.presence[bot.id] ?? []).find(x => x.to === null)
-    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot) }
+    const pending = {
+      devices: state.devices.filter(d => effectiveDevice(d).status === 'pending' && d.wantBotId === bot.id).length,
+      roleRequests: state.roleRequests.filter(r => r.status === 'pending' && r.botId === bot.id).length,
+      proposals: state.proposals.filter(p => p.status === 'pending' && p.via === bot.id).length
+    }
+    return { ...bot, avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending }
   }
   const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
@@ -798,6 +805,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     port: arg('port') ? Number(arg('port')) : 18701,
     token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
     admin: arg('admin'),
+    seats: process.argv.includes('--seats'),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })
   console.log(`假管理接口已启动（只在本机）：${fake.adminUrl}`)

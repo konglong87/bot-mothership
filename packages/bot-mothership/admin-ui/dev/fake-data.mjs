@@ -331,3 +331,41 @@ export function buildSampleState(nowMs) {
     kill: { global: null, owners: [], bots: [] }
   }
 }
+
+/**
+ * 座位视图演示用：在示例数据上再补 14 个 bot（共 21 个），覆盖在线 / 离线 / 紧急停止 / 自动隔离 / 已停用 / 有待批准的事，角色 5 个以上，还有一个没有角色清单里的角色（落到「未分角色」）。
+ * 只在 `startFakeAdmin({ seats: true })`（命令行 `--seats`）时才加，所以默认的示例数据和测试不受影响。
+ */
+export function addSeatDemoBots(state, nowMs) {
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const ahead = ms => new Date(nowMs + ms).toISOString()
+  const names = ['陈', '刘', '周', '吴', '郑', '孙', '马', '朱', '胡', '林', '何', '高', '罗', '梁']
+  // [id, 角色, 状态: on | off | disabled | kill | quarantine, 待批准: null | 'device' | 'role' | 'memory', 有头像]
+  const plan = [
+    ['chen-fe', 'frontend', 'on'], ['liu-fe', 'frontend', 'on', 'role'], ['zhou-fe', 'frontend', 'off'],
+    ['wu-be', 'backend', 'on'], ['zheng-be', 'backend', 'kill'], ['sun-be', 'backend', 'on', 'memory'], ['ma-be', 'backend', 'quarantine'],
+    ['zhu-qa', 'qa', 'on'], ['hu-qa', 'qa', 'off', 'device'],
+    ['lin-ui', 'ui-design', 'on'], ['he-ui', 'ui-design', 'disabled'],
+    ['gao-rv', 'review', 'on'], ['luo-rv', 'review', 'off'],
+    ['liang-x', 'intern', 'on'] // 角色清单里没有的角色
+  ]
+  plan.forEach(([id, role, mode, pending], i) => {
+    const online = mode === 'on' || mode === 'kill'
+    state.bots.push({
+      id, displayName: `${names[i]}${role === 'frontend' ? '的前端' : role === 'backend' ? '的后端' : role === 'qa' ? '的测试' : role === 'ui-design' ? '的设计' : role === 'review' ? '的评审' : '的实习'} bot`, description: '', owner: `${id.split('-')[0]}`, role, trust: i % 5 === 4 ? 'external' : 'local',
+      avatar: i % 4 === 0 ? 'data:image/svg+xml,' : undefined,
+      status: mode === 'disabled' ? 'disabled' : 'active', lastSeenAt: online ? at(15_000 + i * 1000) : at((2 + i) * 60 * MIN), createdAt: at((3 + i) * 24 * HOUR), expiresAt: null,
+      lease: online ? { instance: `host-${id}`, acquiredAt: at((1 + i) * 20 * MIN), expiresAt: ahead(40_000) } : null,
+      client: { name: 'dsh-mothership-plugin', version: '0.2.2' },
+      health: mode === 'disabled' ? null : { reportedAt: at((1 + (i % 3)) * MIN), plugin: '0.2.2', dsh: '0.2.1', dsBot: '0.4.3', binding: 'bound', wakeups1h: (i * 3) % 11, failures1h: mode === 'quarantine' ? 7 : i % 6 === 0 ? 1 : 0 }
+    })
+    if (online) state.presence[id] = [{ instance: `host-${id}`, from: at((1 + i) * 20 * MIN), to: null, endReason: null }]
+    if (mode === 'kill') state.kill.bots.push({ target: id, reason: '行为异常，先停一下', by: 'lilei', at: at(20 * MIN) })
+    if (mode === 'quarantine') state.kill.bots.push({ target: id, reason: '5 分钟内发了 40 条消息，疑似刷屏', by: 'system', at: at(8 * MIN) })
+    if (pending === 'role') state.roleRequests.push({ id: `RR-s${i}`, botId: id, reason: '换了岗位', toRole: 'backend', status: 'pending', createdAt: at(10 * MIN), decidedBy: null, decidedAt: null, decisionReason: null })
+    if (pending === 'memory') state.proposals.push({ id: `TMP-s${i}`, space: 'team', op: 'add', key: null, topic: '测试约定', text: '提测前先跑一遍冒烟用例。', by: `bot:${id}`, sourceKind: 'bot', via: id, localRef: null, status: 'pending', reason: null, decidedBy: null, decidedAt: null, createdAt: at(15 * MIN) })
+    if (pending === 'device')
+      state.devices.push({ userCode: `ZZ${i}K-77PQ`, clientName: 'dsh-mothership-plugin', clientVersion: '0.2.2', localBotId: id, displayName: `换电脑的 ${id}`, description: '', avatar: null, role: null, wantBotId: id, remote: '127.0.0.1', createdAt: at(4 * MIN), expiresAt: ahead(56 * MIN), status: 'pending', decidedBy: null, decidedAt: null, botId: null })
+  })
+  for (const b of state.bots) if (b.avatar === 'data:image/svg+xml,') b.avatar = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="#7a5cc9"/><circle cx="16" cy="13" r="6" fill="#fff"/><rect x="7" y="21" width="18" height="8" rx="4" fill="#fff"/></svg>`)}`
+}

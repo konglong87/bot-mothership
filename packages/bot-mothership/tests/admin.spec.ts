@@ -166,6 +166,20 @@ describe('管理操作都写审计，记下管理员', () => {
     expect(approved[0]).toMatchObject({ admin: 'lilei', botId: 'wang-dev', owner: 'wangwu' })
   })
 
+  it('名录里每个 bot 的 pending：想换发令牌的设备码、改角色申请、记忆提议各算各的，处理掉就清零', async () => {
+    const { rig, dev, design, admin } = await setup()
+    const pending = async (id: string) => (await adm(rig, admin, 'GET', 'bots')).body.bots.find((b: { id: string }) => b.id === id).pending
+    expect(await pending('li-dev')).toEqual({ devices: 0, roleRequests: 0, proposals: 0 })
+    await api(rig, 'POST', '/v1/memory/team/proposals', { token: dev, body: { space: 'team', op: 'add', topic: '提交规范', text: '提交信息用中文。', source: { kind: 'bot', id: 'li-dev' } } })
+    const start = await api(rig, 'POST', '/v1/device/start', { body: { client: { name: 'dsh-plugin', version: '0.1.0' }, localBotId: 'li-dev', displayName: '李雷', wantBotId: 'li-dev' } })
+    await api(rig, 'POST', '/v1/me/role-request', { token: design, body: { role: 'dev', reason: '换岗' } })
+    expect(await pending('li-dev')).toEqual({ devices: 1, roleRequests: 0, proposals: 1 })
+    expect(await pending('zhang-design')).toEqual({ devices: 0, roleRequests: 1, proposals: 0 })
+    expect((await adm(rig, admin, 'GET', 'bots/li-dev')).body.bot.pending).toEqual({ devices: 1, roleRequests: 0, proposals: 1 })
+    await adm(rig, admin, 'POST', `devices/${start.body.userCode}/deny`, { reason: '不是我' })
+    expect((await pending('li-dev')).devices).toBe(0)
+  })
+
   it('团队记忆提议：审批人能批准 / 拒绝，不在名单里的得到 403 not_approver；改动前后对照', async () => {
     const { rig, dev, admin, viewer } = await setup()
     const post = (body: unknown) => api(rig, 'POST', '/v1/memory/team/proposals', { token: dev, body })

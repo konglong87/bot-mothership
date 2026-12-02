@@ -110,6 +110,7 @@ export function describeAdminContract(vt, name, factory) {
           expect(isNullOr(b.expiresAt, isIso)).toBe(true)
           expect(isNullOr(b.lease, l => typeof l.instance === 'string' && isIso(l.expiresAt))).toBe(true)
           expect(isNullOr(b.paused, p => ['global', 'owner', 'bot'].includes(p.scope))).toBe(true)
+          for (const k of ['devices', 'roleRequests', 'proposals']) expect(Number.isInteger(b.pending?.[k]) && b.pending[k] >= 0, `${b.id}.pending.${k}`).toBe(true)
           expect(isNullOr(b.health, hl => isIso(hl.reportedAt) && ['bound', 'unbound', 'error'].includes(hl.binding))).toBe(true)
           expect(JSON.stringify(b)).not.toMatch(/token_hash|tokenHash|"token"/) // 令牌不出现在名录里
         }

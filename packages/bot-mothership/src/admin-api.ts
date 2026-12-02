@@ -110,7 +110,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 export function createAdminHandler(d: AdminDeps) {
   const bots = async () => d.registry.list()
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -133,20 +133,32 @@ export function createAdminHandler(d: AdminDeps) {
       expiresAt: b.expiresAt,
       lease: lease ? { instance: lease.instance, acquiredAt: lease.acquiredAt, expiresAt: new Date(lease.expiresAt).toISOString() } : null,
       paused,
+      /** 等管理员批准的事：想换发令牌的设备码、改角色申请、它提交的记忆提议（名录「座位」视图的黄点用） */
+      pending: ctx.pending.get(b.id) ?? { devices: 0, roleRequests: 0, proposals: 0 },
       client: b.clientName ? { name: b.clientName, version: b.clientVersion ?? '' } : null,
       health: h ? { reportedAt: h.reportedAt, plugin: h.plugin, dsh: h.dsh, dsBot: h.dsBot, binding: h.binding, wakeups1h: h.wakeups1h, failures1h: h.failures1h, ...(h.usage ? { usage: h.usage } : {}) } : null
     }
   }
 
   async function botViews(filter: Partial<Record<'owner' | 'role' | 'trust' | 'status', string>> = {}) {
-    const [all, kills, health, presence] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth(), d.store.admin.lastPresencePerBot()])
+    const [all, kills, health, presence, devices, roleRequests, proposals] = await Promise.all([bots(), d.kill.list(), d.store.admin.listHealth(), d.store.admin.lastPresencePerBot(), d.deviceLogin.list(false), d.profiles.listRequests('pending'), d.teamMemory.list('pending')])
+    const pending = new Map<string, { devices: number; roleRequests: number; proposals: number }>()
+    const bump = (id: string | null | undefined, k: 'devices' | 'roleRequests' | 'proposals') => {
+      if (!id) return
+      const c = pending.get(id) ?? { devices: 0, roleRequests: 0, proposals: 0 }
+      c[k] += 1
+      pending.set(id, c)
+    }
+    for (const v of devices) if (v.state === 'pending') bump(v.request.wantBotId, 'devices')
+    for (const r of roleRequests) bump(r.botId, 'roleRequests')
+    for (const p of proposals) bump(p.via, 'proposals')
     const leases = new Map<string, { instance: string; acquiredAt: string; expiresAt: number }>()
     for (const b of all) {
       const l = await d.registry.leaseOf(b.id)
       if (l) leases.set(b.id, l)
     }
     const roleLabels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels }
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))
