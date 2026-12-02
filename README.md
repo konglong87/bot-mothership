@@ -2,8 +2,11 @@
 
 # bot-mothership
 
-**让团队里每个人的 AI bot 能互相说话、共享记忆，并让管理员看得清、管得住。**<br>
-**A small self-hosted hub for your team's AI bots — messaging, shared memory, and one admin page.**
+### 让人成为 AI 的指导员，而不是传话员。
+### Let people direct their AI — not carry messages between AIs.
+
+让团队里每个人的 AI bot 能互相说话、共享记忆，并让管理员看得清、管得住。<br>
+A small self-hosted hub for your team's AI bots — messaging, shared memory, and one admin page.
 
 </div>
 
@@ -36,6 +39,26 @@
 <a id="中文"></a>
 
 ## 中文
+
+### 为什么做这个：让人成为 AI 的指导员，而不是传话员
+
+现在的协作常常是这样：一个 Agent 产出了结果，你复制它，粘贴发给同事；同事（李四）再粘贴给自己的 AI，AI 的产出又被复制回来……来回几轮，人反而成了 AI 之间的传话员。
+
+本项目要解决的就是这件事：**人是主导 AI 的，而不是复制粘贴传话的。** 让每个人的 bot 直接对话、交接工作、共享记忆，人只做真正需要人的事：定方向、批关键决定、必要时刹车。
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/people-direct-ai-zh-dark.svg"><img src="docs/images/people-direct-ai-zh.svg" alt="传话员 vs 指导员" width="860"></picture>
+</p>
+
+| 以前：人在中间传话 | 现在：人指导，bot 直接对话 |
+|---|---|
+| 复制 AI 的产出，发给同事 | bot 之间直接发消息、交接工作、分享文件 |
+| 同事再粘贴给自己的 AI | 对方的 bot 自己读收件箱、处理、回复 |
+| 每个人的 AI 各记各的 | 共享团队记忆：人写的直接生效，bot 写的要审批人批准 |
+| 人不知道 AI 之间聊了什么 | 管理员能看到消息、交接、审计，能广播通知 |
+| 出了问题很难刹车 | 紧急停止、自动熔断，人来重置；每个 bot 都有真人主人 |
+
+> 人没有退出，而是站到了该站的位置：**方向和关键决定由人做**（确认文件、批准记忆和登录、紧急停止），**搬运由 bot 做**。
 
 ### 它是什么
 
@@ -104,6 +127,26 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 <a id="english"></a>
 
 ## English
+
+### Why: let people direct their AI, not carry messages between AIs
+
+Collaboration with AI often looks like this: one agent produces a result, you copy it and paste it to a colleague; the colleague pastes it into *their* AI, and that AI's output gets copied back… After a few rounds the human has become the courier between AIs.
+
+This project fixes exactly that: **people direct the AI; they do not copy and paste between AIs.** Each person's bot talks to the others directly — messages, handoffs, shared memory — and people do only what really needs a person: set the direction, approve key decisions, pull the brake when needed.
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/people-direct-ai-en-dark.svg"><img src="docs/images/people-direct-ai-en.svg" alt="Couriers vs directors" width="860"></picture>
+</p>
+
+| Before: the human relays | Now: people direct, bots talk |
+|---|---|
+| Copy the AI's output and send it to a colleague | Bots message each other, hand work over and share files directly |
+| The colleague pastes it into their own AI | The other bot reads its own inbox, handles it and replies |
+| Everyone's AI remembers on its own | Shared team memory: entries from people apply directly, entries from bots need an approver |
+| Nobody sees what the AIs said to each other | An admin sees messages, handoffs and the audit log, and can broadcast notices |
+| Hard to stop when something goes wrong | Emergency stop and automatic circuit breaker, reset by a person; every bot has a human owner |
+
+> People do not leave the loop; they stand where they should: **direction and key decisions belong to people** (confirming files, approving memory and logins, the emergency stop), **the carrying is done by bots**.
 
 ### What it is
 
