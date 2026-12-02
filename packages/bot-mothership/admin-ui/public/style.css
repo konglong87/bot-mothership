@@ -28,6 +28,7 @@
   --seat-revoked-fg: #ffffff;
   --seat-pending: #f5c400;
   --seat-pending-fg: #1b1500;
+  --seat-live: #16b455;
   --code-bg: #eef0f5;
   --shadow: 0 8px 30px rgba(15, 23, 42, 0.22);
   --radius: 10px;
@@ -63,6 +64,7 @@
     --seat-revoked-fg: #c4cad6;
     --seat-pending: #ffd633;
     --seat-pending-fg: #1b1500;
+    --seat-live: #3ddc84;
     --code-bg: #262d3b;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
   }
@@ -1206,7 +1208,7 @@ h2.bot-cell {
 .seat-mark {
   position: absolute;
   right: -6px;
-  bottom: -6px;
+  top: -6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1223,7 +1225,7 @@ h2.bot-cell {
 .seat-dot {
   position: absolute;
   top: -6px;
-  right: -6px;
+  left: -6px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1236,6 +1238,29 @@ h2.bot-cell {
   font-size: 11px;
   font-weight: 800;
   line-height: 1;
+}
+/* 在线：右上角一个绿色小圆点，约 1.5 秒轻轻放大缩回（像心跳）；「减少动态效果」时不动、只常亮 */
+.seat-mark.live {
+  width: 14px;
+  height: 14px;
+  top: -5px;
+  right: -5px;
+  background: var(--seat-live);
+  box-shadow: 0 0 0 1px var(--seat-live);
+}
+@keyframes seat-heartbeat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.35);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .seat-mark.live {
+    animation: seat-heartbeat 1.5s ease-in-out infinite;
+  }
 }
 .seat-dot.static {
   position: static;

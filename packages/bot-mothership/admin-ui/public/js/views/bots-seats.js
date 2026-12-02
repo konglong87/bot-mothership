@@ -9,7 +9,7 @@ export const SEAT_STATES = [
   { key: 'disabled', label: '已停用', short: '停用', icon: '⊘' },
   { key: 'quarantine', label: '自动隔离', short: '隔离', icon: '⚠' },
   { key: 'killed', label: '紧急停止', short: '停止', icon: '■' },
-  { key: 'online', label: '在线', short: '在线', icon: '✓' },
+  { key: 'online', label: '在线', short: '在线', icon: '●' },
   { key: 'offline', label: '离线', short: '离线', icon: '○' }
 ]
 const STATE = Object.fromEntries(SEAT_STATES.map(s => [s.key, s]))
@@ -80,7 +80,8 @@ function seatEl(bot, state, pending, dim = false) {
       'aria-label': ariaLabel(bot, state)
     },
     seatFace(bot),
-    h('span', { class: 'seat-mark', 'aria-hidden': 'true' }, STATE[state].icon),
+    // 右上角的状态标记：在线 = 绿色心跳点（没有字，轻轻放大缩回）；离线没有标记；停止 / 隔离 / 停用 / 吊销用各自的小图标。文字信息在 aria-label 里
+    state === 'offline' ? null : h('span', { class: `seat-mark${state === 'online' ? ' live' : ''}`, 'data-mark': state, 'aria-hidden': 'true' }, state === 'online' ? null : STATE[state].icon),
     pending ? h('span', { class: 'seat-dot', 'aria-hidden': 'true', 'data-pending': 'true' }, '!') : null
   )
 }

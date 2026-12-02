@@ -104,7 +104,7 @@ describe('座位格：分排、计数、状态', () => {
 
   it('顶上的图例和计数：在线 · 离线 · 停止 · 隔离 · 停用（有吊销才多一项），再加有待批准的事的 bot 数', async () => {
     await open()
-    expect(legend()).toBe('✓ 在线 3 · ○ 离线 2 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 1 · ✕ 吊销 1')
+    expect(legend()).toBe('● 在线 3 · ○ 离线 2 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 1 · ✕ 吊销 1')
     expect($('.seat-key-pending').textContent).toContain('有待批准的事')
     expect($('.seat-key-pending b').textContent).toBe('2') // li-dev（设备码、记忆提议）、zhang-design（改角色、记忆提议）
     expect($$('.seat-dot[data-pending]').map(d => d.closest('.seat').dataset.botId).sort()).toEqual(['li-dev', 'zhang-design'])
@@ -114,8 +114,8 @@ describe('座位格：分排、计数、状态', () => {
     await open({ seats: true })
     expect(seats()).toHaveLength(21)
     const want = {
-      'li-dev': ['online', '✓', '在线'],
-      'wang-req': ['offline', '○', '离线'],
+      'li-dev': ['online', '', '在线'], // 在线：绿色心跳点，没有字
+      'wang-req': ['offline', null, '离线'], // 离线：没有标记
       'zheng-be': ['killed', '■', '紧急停止'],
       'ma-be': ['quarantine', '⚠', '自动隔离'],
       'he-ui': ['disabled', '⊘', '已停用'],
@@ -125,13 +125,15 @@ describe('座位格：分排、计数、状态', () => {
       const s = seat(id)
       expect(s.dataset.state, id).toBe(state)
       expect(s.classList.contains(`seat-${state}`), id).toBe(true)
-      expect($('.seat-mark', s).textContent, id).toBe(icon)
+      const mark = $('.seat-mark', s)
+      if (icon === null) expect(mark, id).toBeNull()
+      else expect(mark.textContent, id).toBe(icon)
       expect(s.getAttribute('aria-label'), id).toContain(label)
     }
     // 图例里每一项的数字加起来 = bot 总数
     const sum = $$('.seat-counts b').reduce((n, b) => n + Number(b.textContent), 0)
     expect(sum).toBe(21)
-    expect(legend()).toBe('✓ 在线 11 · ○ 离线 5 · ■ 停止 1 · ⚠ 隔离 1 · ⊘ 停用 2 · ✕ 吊销 1')
+    expect(legend()).toBe('● 在线 11 · ○ 离线 5 · ■ 停止 1 · ⚠ 隔离 1 · ⊘ 停用 2 · ✕ 吊销 1')
     // 5 个角色 + 没有角色的放最后一排「未分角色」
     const heads = $$('.seat-row-head').map(h => h.firstChild.textContent)
     expect(heads.at(-1)).toBe('未分角色')
@@ -266,7 +268,7 @@ describe('座位格：筛选和自动刷新', () => {
     await waitFor(() => seats().length === 1)
     expect(seat('review-1')).toBeTruthy()
     expect(env.fake.requests.at(-1).path).toContain('role=review')
-    expect(legend()).toBe('✓ 在线 1 · ○ 离线 0 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
+    expect(legend()).toBe('● 在线 1 · ○ 离线 0 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
     // 切到列表：同一个筛选，同一批 bot
     modeButton('list').click()
     expect($$('tbody tr')).toHaveLength(1)
@@ -404,7 +406,7 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
 
   it('颜色、图标、黄点、图例和计数和按职能一样', async () => {
     await open({ layout: null, seats: true })
-    expect(legend()).toBe('✓ 在线 11 · ○ 离线 5 · ■ 停止 1 · ⚠ 隔离 1 · ⊘ 停用 2 · ✕ 吊销 1')
+    expect(legend()).toBe('● 在线 11 · ○ 离线 5 · ■ 停止 1 · ⚠ 隔离 1 · ⊘ 停用 2 · ✕ 吊销 1')
     expect(seat('zheng-be').dataset.state).toBe('killed')
     expect($('.seat-mark', seat('ma-be')).textContent).toBe('⚠')
     expect($$('.seat-dot[data-pending]').map(d => d.closest('.seat').dataset.botId).sort()).toEqual(['hu-qa', 'li-dev', 'liu-fe', 'sun-be', 'zhang-design'])
@@ -428,7 +430,7 @@ describe('平铺视图（默认）：银幕 + 一整片座位', () => {
     }
     for (const id of lit) expect(seat(id).getAttribute('tabindex')).toBeNull()
     // 图例的计数跟着筛选走；银幕还是整个母体
-    expect(legend()).toBe('✓ 在线 2 · ○ 离线 1 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
+    expect(legend()).toBe('● 在线 2 · ○ 离线 1 · ■ 停止 0 · ⚠ 隔离 0 · ⊘ 停用 0')
     expect($('.seat-screen').textContent).toBe('母体 · 在线 11 / 共 21')
     // 平铺不用再向接口查（手上有全部 bot）
     expect(env.fake.requests.length).toBe(requestsBefore)
