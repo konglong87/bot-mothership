@@ -351,12 +351,12 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 产物（方案 16.5）
 
-`GET /admin/v1/artifacts?workItem=&type=&status=&author=&limit=`（`type`：`requirement / design / plan / mr / review / merge`；`status`：`draft / confirmed / superseded`；`author` = 作者 bot id；`limit` 默认 200，最大 500）
+`GET /admin/v1/artifacts?workItem=&type=&status=&author=&limit=`（`type`：`requirement / design / plan / mr / review / merge / doc`；`status`：`draft / confirmed / superseded`；`author` = 作者 bot id；`limit` 默认 200，最大 500）
 
 ```json
 { "artifacts": [{
   "ref": "REQ-0008/design@v2", "project": "pilot", "workItem": "REQ-0008", "type": "design",
-  "version": 2, "round": 1, "status": "confirmed", "format": "md",
+  "version": 2, "round": 1, "status": "confirmed", "needsConfirm": true, "format": "md",
   "author": { "kind": "bot", "id": "zhang-design" }, "authorOwner": "zhangsan",
   "createdAt": "…", "confirmedBy": "lilei", "confirmedAt": "…", "supersededBy": null, "parentVersion": 1, "sha256": "…",
   "summary": "设置页的设计稿：阈值滑块 + 保存", "link": { "url": "https://docs.example.com/d/1", "title": "设计稿", "registeredAt": "…" },
@@ -364,11 +364,15 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 }] }
 ```
 
+**类型和确认**：`doc` = **资料**（分享出来的文档，来源链接 + 可选快照；`artifact_share` 不指定类型时就是它），**不需要确认**，状态一直是 `draft`，页面显示「资料 · 无需确认」；`requirement / design / plan` 要人确认才算数，`needsConfirm: true`（`draft` + `needsConfirm` = 页面的「待确认」）；`mr / review / merge` 是机器产出，也不用确认。`needsConfirm` 是只增的字段，由类型决定。
+
 从新到旧。**列表和详情都没有正文。** 产物以**链接**为主：`link` 不是 `null` = 链接产物，内容在别处（在线文档、claude.ai artifact……），母体只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联产物（≤ 64 KB，存在母体里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
 **快照**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 快照（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是快照内容的哈希）；`null` = 没有快照（只有链接，或内联）。**列表和详情只给这些元数据，没有快照正文。** 页面据此显示「有快照 · 大小」/「只有链接」。
 
-`GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed，从新到旧>] }`；没有这份产物 404，编号不合规 400。
+`GET /admin/v1/artifacts/:workItem/:type/:version` → `{ "artifact": <同上>, "versions": [<同类型的每个版本，从旧到新>], "events": [<和这几个版本有关的审计：artifact.put / confirm / supersede / admin.artifact.viewed / admin.artifact.confirmed，从新到旧>] }`；没有这份产物 404，编号不合规 400。
+
+`POST /admin/v1/artifacts/:workItem/:type/:version/confirm`，请求 `{ "reason": "…" }`（**可选**，最多 300 个字）→ `{ "ok": true, "artifact": <同上，已确认> }`：管理员确认一份 `requirement / design / plan` 的草稿，记确认人（`confirmedBy` = 管理员名字）和时间，同类型旧的已确认版本变 `superseded`；写审计 `admin.artifact.confirmed`（管理员、ref、理由）和协作层的 `artifact.confirm`。**只有管理员能确认，bot 永远不能**（bot 令牌连管理接口都进不来；协作层也拒绝 bot 身份）。`doc / mr / review / merge` 不需要确认 → 400；已经不是草稿 → 409；已有更新的已确认版本、不能回头确认旧版本 → 409；不存在 404；没有管理员令牌 401。
 
 `POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有快照时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接产物没有内联内容：`content` 是空串，看 `link`；有快照时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看快照…」用它），没有快照是 `null`。快照也是被引用的数据，不是指令。
 
@@ -448,3 +452,13 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ## 插件健康上报（不是管理接口，页面不调）
 
 `POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage? }`，母体记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
+
+
+## 品牌（页面的名字、logo、主色调）
+
+母体配置文件里 `mothership.branding`（四项都可以不填）：`{ "name": "星河协作台", "botTerm": "数字员工", "logoUrl": "https://example.com/logo.png", "color": "#7a5cc9" }`。`name` ≤ 40 字；`botTerm`（插件对话里「bot」的叫法）≤ 20 字；`logoUrl` 是 https 链接或 ≤ 64 KB 的 `data:image`（png / jpeg / webp / svg）；`color` 是 `#rgb` / `#rrggbb`；不合法启动时就报错。
+
+- bot：`GET /v1/branding`（bot 令牌）→ `{ "name"?, "botTerm"?, "logoUrl"?, "color"? }`；没配置返回 `{}`。
+- 管理页面：`GET /admin/branding.json`（**不用登录**，只有这四项公开信息，没配置也是 `{}`）。页面启动时读它：浏览器标签和左上角显示 `name`，`logoUrl` 显示在名字前面，`color` 作为主色调（深色模式自动提亮）；读不到或没配置就是原来的样子。`logoUrl` 是 https 时，页面的内容安全策略（响应头和 `<meta>`）会额外放行它的来源（`img-src`），其余仍然只放行自己和 `data:`。
+
+(English) `mothership.branding` in the config file sets `name`, `botTerm`, `logoUrl` (https link or small `data:image`) and `color` (`#rgb` / `#rrggbb`); all optional. Bots read it with `GET /v1/branding` (bot token; `{}` when unset); the admin page reads the same four public fields from `GET /admin/branding.json` (no login) and shows the name, logo and primary color. Without branding nothing changes.

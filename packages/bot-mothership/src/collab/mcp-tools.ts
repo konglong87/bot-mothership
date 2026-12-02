@@ -67,7 +67,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
     {
       project: z.string().describe('项目名'),
       workItem: z.string().describe('工作项编号，例如 REQ-P001'),
-      type: ArtifactTypeSchema.exclude(['merge']).describe('requirement | design | plan | mr | review（merge 只由合并命令产出）'),
+      type: ArtifactTypeSchema.exclude(['merge']).describe('requirement | design | plan | doc（资料，不需要确认）| mr | review（merge 只由合并命令产出）'),
       content: z.string().optional().describe('内联正文（≤ 64 KB），和 link 二选一'),
       link: z.object({ url: z.string().describe('https 链接'), title: z.string().max(100).optional() }).optional().describe('内容在别处时给链接（和 content 二选一）；域名可能受白名单限制'),
       snapshot: SnapshotShape.optional().describe('链接的 Markdown 快照（≤ 256 KB，要和 link 一起给）。只有你真的读到了正文才给；读不到不要假装'),
@@ -99,7 +99,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
         return readArtifact(c, cx, r.workItem, r.type, { version: r.version }, a.project)
       }
       if (!a.workItem || !a.type) throw new CollabError('BAD_INPUT', '要么给 ref，要么给 workItem + type')
-      return readArtifact(c, cx, a.workItem, a.type, a.which === 'latest' ? { latest: true } : { latestConfirmed: true }, a.project)
+      return readArtifact(c, cx, a.workItem, a.type, a.which === 'latest' || a.type === 'doc' ? { latest: true } : { latestConfirmed: true }, a.project)
     }
   )
 

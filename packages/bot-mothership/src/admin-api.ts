@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
-import { ARTIFACT_TYPES, CollabError, SAFE_ID, formatRef } from './collab/types.ts'
+import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Manifest } from './collab/types.ts'
 import type { Collab } from './collab/collab.ts'
 import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
+import { logoOrigin } from './branding.ts'
+import type { Branding } from './branding.ts'
 import type { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
@@ -41,6 +43,8 @@ export interface AdminDeps {
   webDir: string
   /** 允许把管理页面嵌进来的网页来源（例如 DSH 管理面板插件所在的 http://127.0.0.1:3911）；默认空 = 谁都不能嵌（防点击劫持）。 */
   frameAncestors?: string[]
+  /** 品牌（名字、logo、主色调）：管理页面启动时从 /admin/branding.json 读（不用登录，只有这几项公开信息）。 */
+  branding?: Branding
 }
 
 class ApiFail extends Error {
@@ -68,6 +72,8 @@ const CODE_STATUS: Record<string, [number, string]> = {
   NOT_APPROVER: [403, 'not_approver'],
   NOT_PENDING: [409, 'conflict'],
   NOT_DEAD: [409, 'conflict'],
+  NOT_DRAFT: [409, 'conflict'],
+  NEWER_CONFIRMED: [409, 'conflict'],
   BOT_REVOKED: [409, 'conflict'],
   CODE_EXPIRED: [409, 'conflict'],
   KEY_NOT_FOUND: [409, 'conflict'],
@@ -75,8 +81,8 @@ const CODE_STATUS: Record<string, [number, string]> = {
 }
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' }
-const csp = (frameAncestors: readonly string[] = []) =>
-  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestors.length ? frameAncestors.join(' ') : "'none'"}`
+const csp = (frameAncestors: readonly string[] = [], imgOrigin?: string) =>
+  `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:${imgOrigin ? ` ${imgOrigin}` : ''}; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors ${frameAncestors.length ? frameAncestors.join(' ') : "'none'"}`
 const SECURITY = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
@@ -200,6 +206,8 @@ export function createAdminHandler(d: AdminDeps) {
       version: m.version,
       round: m.round,
       status: m.status,
+      /** 要人确认才算数的类型（requirement / design / plan）；doc、mr、review、merge 不用确认。草稿 + needsConfirm = 「待确认」。 */
+      needsConfirm: HUMAN_DECIDED_TYPES.includes(m.type),
       format: m.format,
       author: m.author,
       authorOwner: m.author.kind === 'bot' ? (owners.get(m.author.id) ?? null) : m.author.kind === 'service' ? null : m.author.id,
@@ -437,10 +445,21 @@ export function createAdminHandler(d: AdminDeps) {
       const owners = await ownersMap()
       const versions = (await d.collab.store.list({ workItem: m.workItem, type: m.type })).sort((a, b) => a.version - b.version)
       const refs = new Set(versions.map(v => formatRef(v.workItem, v.type, v.version)))
-      const events = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => ['artifact.put', 'artifact.confirm', 'artifact.supersede', 'admin.artifact.viewed'].includes(e.kind) && refs.has(String(e.ref ?? ''))).reverse().slice(0, 100)
+      const events = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => ['artifact.put', 'artifact.confirm', 'artifact.supersede', 'admin.artifact.viewed', 'admin.artifact.confirmed'].includes(e.kind) && refs.has(String(e.ref ?? ''))).reverse().slice(0, 100)
       const mv = []
       for (const v of versions) mv.push(await artifactView(v, owners))
       return { artifact: await artifactView(m, owners), versions: mv, events }
+    }
+    if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'confirm') {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
+      if (!HUMAN_DECIDED_TYPES.includes(m.type)) throw bad(`${m.type} 不需要确认（只有 ${HUMAN_DECIDED_TYPES.join(' / ')} 要人确认）`)
+      const ref = formatRef(m.workItem, m.type, m.version)
+      const confirmed = await d.collab.store.confirm(ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层
+      audit(admin, 'artifact.confirmed', { ref, ...(reason ? { reason } : {}) })
+      return { ok: true, artifact: await artifactView(confirmed, await ownersMap()) }
     }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
@@ -786,11 +805,15 @@ export function createAdminHandler(d: AdminDeps) {
     } catch {
       return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     }
+    if (rel === 'branding.json') return send(res, 200, d.branding ?? {})
     const file = resolve(join(root, rel))
     if (file !== root && !file.startsWith(root + sep)) return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     try {
-      const data = await readFile(file)
-      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...SECURITY, 'content-security-policy': csp(d.frameAncestors) })
+      let data: Buffer | string = await readFile(file)
+      // logo 是 https 链接时，页面（meta）和响应头里的内容安全策略都要放行它的来源；其余照旧只放行自己和 data:
+      const origin = logoOrigin(d.branding ?? {})
+      if (origin && file === join(root, 'index.html')) data = data.toString('utf8').replace("img-src 'self' data:", `img-src 'self' data: ${origin}`)
+      res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...SECURITY, 'content-security-policy': csp(d.frameAncestors, origin) })
       res.end(data)
     } catch {
       send(res, 404, { error: 'not_found', message: '没有这个页面' })

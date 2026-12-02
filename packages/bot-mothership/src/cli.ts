@@ -108,7 +108,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
 
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
-      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
       out(`母体已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()

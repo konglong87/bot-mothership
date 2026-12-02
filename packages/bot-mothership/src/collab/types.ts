@@ -27,11 +27,12 @@ export interface Ctx {
 
 // ---------- 产物 ----------
 
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge'] as const
+/** doc = 资料：分享出去的文档（来源链接 + 可选快照），不需要确认，bot 之间直接用。 */
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'] as const
 export const ArtifactTypeSchema = z.enum(ARTIFACT_TYPES)
 export type ArtifactType = z.infer<typeof ArtifactTypeSchema>
 
-/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge 是机器产出，不要求确认。 */
+/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge 是机器产出、doc 是分享的资料，都不要求确认。 */
 export const HUMAN_DECIDED_TYPES: readonly ArtifactType[] = ['requirement', 'design', 'plan']
 
 export const ArtifactStatusSchema = z.enum(['draft', 'confirmed', 'superseded'])

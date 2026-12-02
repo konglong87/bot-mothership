@@ -262,6 +262,21 @@ export function buildSampleState(nowMs) {
       link: { url: 'https://docs.example.com/req/export', title: '导出功能需求（在线文档）', registeredAt: at(9 * MIN) },
       snapshot: { format: 'markdown', sha256: 'c'.repeat(64), bytes: 2048, capturedAt: at(9 * MIN), sourceTitle: '导出功能需求' },
       snapshotContent: '# 导出功能需求\n\n1. 支持导出 PDF。\n2. 默认导出最近 30 天。'
+    },
+    // 资料（doc）：分享出来的文档，不需要确认
+    {
+      ...art('DOC-7f3a9c01', 'doc', 1, 'draft', { kind: 'bot', id: 'zhang-design' }, 25, ''),
+      format: 'md',
+      summary: '登录改版的用户调研结论：扫码登录的使用率、失败原因和三条改进建议。\n附原始问卷数据的链接，已脱敏。',
+      link: { url: 'https://docs.example.com/research/login-2026', title: '登录改版调研（共享文档）', registeredAt: at(25 * MIN) },
+      snapshot: { format: 'markdown', sha256: 'd'.repeat(64), bytes: 18_432, capturedAt: at(25 * MIN), sourceTitle: '登录改版调研结论' },
+      snapshotContent: '# 登录改版调研结论\n\n1. 扫码登录使用率 62%。\n2. 失败的主要原因是二维码过期。'
+    },
+    {
+      ...art('DOC-2b8e5d44', 'doc', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 70, ''),
+      format: 'md',
+      summary: '竞品的导出功能对比表。',
+      link: { url: 'https://docs.example.com/market/export-compare', registeredAt: at(70 * MIN) }
     }
   )
 

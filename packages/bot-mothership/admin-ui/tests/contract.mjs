@@ -205,6 +205,20 @@ export function describeAdminContract(vt, name, factory) {
       })
     })
 
+    describe('品牌', () => {
+      it('/admin/branding.json：不用登录，是只含 name / botTerm / logoUrl / color 的对象（没配置就是空对象）', async () => {
+        const res = await fetch(`${h.base}/admin/branding.json`)
+        expect(res.status).toBe(200)
+        expect(res.headers.get('content-type')).toMatch(/json/)
+        const b = await res.json()
+        expect(b !== null && typeof b === 'object' && !Array.isArray(b)).toBe(true)
+        for (const [k, v] of Object.entries(b)) {
+          expect(['name', 'botTerm', 'logoUrl', 'color'], k).toContain(k)
+          expect(typeof v, k).toBe('string')
+        }
+      })
+    })
+
     describe('产物、bot 详情、对话（方案 16.5）', () => {
       it('artifacts：形状齐全，没有正文；有产物时详情和看正文（要理由、写审计）管用', async () => {
         const { artifacts } = await ok('GET', 'artifacts')
@@ -215,9 +229,19 @@ export function describeAdminContract(vt, name, factory) {
           expect(a.author).toMatchObject({ kind: expect.stringMatching(/^(bot|person)$/), id: expect.any(String) })
           expect(isIso(a.createdAt)).toBe(true)
           expect(a).not.toHaveProperty('content')
+          expect(typeof a.needsConfirm, `${a.ref}.needsConfirm`).toBe('boolean')
+          expect(a.needsConfirm, a.ref).toBe(['requirement', 'design', 'plan'].includes(a.type))
         }
         expect((await call('GET', 'artifacts/NOPE-1/design/1')).status).toBe(404)
         expect((await call('GET', 'artifacts/NOPE-1/nope/1')).status).toBe(400)
+        // 确认（只有管理员，bot 永远不能）：这里只检查拒绝的情况，不会真的确认任何东西
+        expectError(await call('POST', 'artifacts/NOPE-1/design/1/confirm', { body: {} }), 404, 'not_found')
+        expectError(await call('POST', 'artifacts/NOPE-1/nope/1/confirm', { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', 'artifacts/NOPE-1/design/1/confirm', { token: null, body: {} }), 401, 'unauthorized')
+        for (const t of ['doc', 'mr', 'review']) {
+          const x = artifacts.find(a => a.type === t)
+          if (x) expectError(await call('POST', `artifacts/${encodeURIComponent(x.workItem)}/${t}/${x.version}/confirm`, { body: {} }), 400, 'bad_request') // 不需要确认
+        }
         if (artifacts.length === 0) return
         for (const x of artifacts) {
           expect(isNullOr(x.summary, v => typeof v === 'string' && [...v].length <= 500), `${x.ref}.summary`).toBe(true)

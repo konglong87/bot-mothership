@@ -121,7 +121,7 @@ describe('artifact_share：一步写快照产物 + 通知一组 bot / 角色', (
     const { author, dev, other } = await setup()
     const r = await author.call('artifact_share', { to: ['zhang-dev', 'role:backend'], link: LINK, snapshot: { content: '# 需求\n正文' }, summary: '登录改版', note: '请看第 2 节' })
     expect(r.isError).toBe(false)
-    expect(r.data.ref).toMatch(/^DOC-[0-9a-f]{8}\/design@v1$/)
+    expect(r.data.ref).toMatch(/^DOC-[0-9a-f]{8}\/doc@v1$/)
     expect(r.data.manifest).toMatchObject({ status: 'draft', author: { kind: 'bot', id: 'wang-pm' }, snapshot: { bytes: expect.any(Number) } })
     expect(r.data.failed).toEqual([])
     expect(r.data.sent.map((s: { to: string }) => s.to).sort()).toEqual(['bot:other-bot', 'bot:zhang-dev'])

@@ -2,7 +2,7 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats]
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
@@ -545,8 +545,9 @@ export async function startFakeAdmin(options = {}) {
   })
 
   // ---------- 产物、bot 详情、对话（方案 16.5） ----------
-  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
-  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
+  const NEED_CONFIRM = ['requirement', 'design', 'plan']
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id })
+  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('产物编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这份产物：${workItem}/${type}@v${version}`) })()
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
     for (const k of ['workItem', 'type', 'status']) if (query.get(k)) list = list.filter(a => a[k] === query.get(k))
@@ -565,6 +566,20 @@ export async function startFakeAdmin(options = {}) {
     }
     events.sort((x, y) => y.at.localeCompare(x.at))
     return { artifact: artifactView(a), versions: versions.map(artifactView), events }
+  })
+  route('POST', '/artifacts/:workItem/:type/:version/confirm', ({ params, body }) => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    const a = findArtifact(params.workItem, params.type, params.version)
+    if (!NEED_CONFIRM.includes(a.type)) throw bad(`${a.type} 不需要确认（只有 ${NEED_CONFIRM.join(' / ')} 要人确认）`)
+    if (a.status !== 'draft') throw conflict(`${a.ref} 当前是 ${a.status}，只有草稿能确认`)
+    const same = state.artifacts.filter(x => x.workItem === a.workItem && x.type === a.type)
+    const newer = same.find(x => x.status === 'confirmed' && x.version > a.version)
+    if (newer) throw conflict(`已有更新的已确认版本 v${newer.version}，不能确认旧版本 v${a.version}`)
+    for (const old of same.filter(x => x.status === 'confirmed')) Object.assign(old, { status: 'superseded', supersededBy: a.version })
+    Object.assign(a, { status: 'confirmed', confirmedBy: adminName, confirmedAt: iso() })
+    writeAudit('admin.artifact.confirmed', { ref: a.ref, ...(reason ? { reason } : {}) })
+    return { ok: true, artifact: artifactView(a) }
   })
   route('POST', '/artifacts/:workItem/:type/:version/content', ({ params, body }) => {
     const reason = String(body?.reason ?? '').trim()
@@ -721,13 +736,22 @@ export async function startFakeAdmin(options = {}) {
     return m !== null && timingSafeEqual(hash(m[1]), tokenHash)
   }
 
+  /** 品牌：和母体一样，管理页面启动时从 /admin/branding.json 读（不用登录）；logo 是 https 时，页面的内容安全策略放行它的来源。 */
+  const branding = options.branding ?? {}
+  const logoOrigin = /^https:/i.test(branding.logoUrl ?? '') ? new URL(branding.logoUrl).origin : undefined
   async function serveStatic(res, pathname) {
+    if (pathname === '/admin/branding.json') return sendJson(res, 200, branding)
     const rel = pathname === '/admin' || pathname === '/admin/' ? 'index.html' : decodeURIComponent(pathname.slice('/admin/'.length))
     const file = resolve(join(PUBLIC_DIR, rel))
     if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) return sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
     try {
-      const data = await readFile(file)
-      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', ...securityHeaders })
+      let data = await readFile(file)
+      let headers = securityHeaders
+      if (logoOrigin && file === join(PUBLIC_DIR, 'index.html')) {
+        data = data.toString('utf8').replace("img-src 'self' data:", `img-src 'self' data: ${logoOrigin}`)
+        headers = { ...securityHeaders, 'Content-Security-Policy': String(securityHeaders['Content-Security-Policy']).replace("img-src 'self' data:", `img-src 'self' data: ${logoOrigin}`) }
+      }
+      res.writeHead(200, { 'Content-Type': MIME[extname(file)] ?? 'application/octet-stream', 'Cache-Control': 'no-store', ...headers })
       res.end(data)
     } catch {
       sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })
@@ -806,6 +830,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
     admin: arg('admin'),
     seats: process.argv.includes('--seats'),
+    ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })
   console.log(`假管理接口已启动（只在本机）：${fake.adminUrl}`)

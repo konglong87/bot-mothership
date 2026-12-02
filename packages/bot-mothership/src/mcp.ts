@@ -137,11 +137,11 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
       note: z.string().max(300).optional().describe('给收件人的一句话说明（≤300 字）'),
       workItem: z.string().optional().describe('工作项编号；不填 = 自动生成 DOC-xxxxxxxx'),
       project: z.string().optional().describe('项目名；不填 = shared'),
-      type: z.enum(['requirement', 'design', 'plan']).optional().describe('产物类型，默认 design')
+      type: z.enum(['doc', 'requirement', 'design', 'plan']).optional().describe('产物类型，默认 doc（资料，不需要确认）；需求 / 设计 / 方案（requirement / design / plan）要人确认后才算数')
     },
     async (a, cx) => {
       const workItem = a.workItem ?? `DOC-${randomBytes(4).toString('hex')}`
-      const m = await deps.collab.store.put(cx, { project: a.project ?? 'shared', workItem, type: a.type ?? 'design', link: a.link, ...(a.snapshot ? { snapshot: a.snapshot } : {}), ...(a.summary ? { summary: a.summary } : {}) })
+      const m = await deps.collab.store.put(cx, { project: a.project ?? 'shared', workItem, type: a.type ?? 'doc', link: a.link, ...(a.snapshot ? { snapshot: a.snapshot } : {}), ...(a.summary ? { summary: a.summary } : {}) })
       const ref = formatRef(m.workItem, m.type, m.version)
       const title = m.link?.title ?? m.link!.url
       const text = `分享了一份文档《${title}》（${ref}）${m.snapshot ? `，附 Markdown 快照（${Math.ceil(m.snapshot.bytes / 1024)} KB），用 artifact_get 读取` : '，只有来源链接，没有快照（链接可能要登录才能打开）'}。${a.note ? `\n${a.note}` : a.summary ? `\n${a.summary}` : ''}`

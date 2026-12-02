@@ -19,7 +19,7 @@ const go = async (hash, selector) => {
 describe('产物页', () => {
   it('列表：工作项、类型、版本、状态、作者和他的主人、确认人；没有正文；能筛选', async () => {
     await env.view('artifacts')
-    expect(rows()).toHaveLength(8)
+    expect(rows()).toHaveLength(10)
     const design = rows().find(tr => tr.textContent.includes('REQ-0008/design@v1'))
     expect(design.textContent).toContain('已确认')
     expect(design.textContent).toContain('zhang-design')

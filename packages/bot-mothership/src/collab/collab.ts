@@ -31,11 +31,12 @@ export function createCollab(config: CollabConfig, now: () => Date = () => new D
 }
 
 /**
- * 读权限：人都能读；已确认（含后来被取代）的所有人能读；
+ * 读权限：人都能读；已确认（含后来被取代）的所有人能读；资料（doc，带链接或快照）的 manifest 所有人能读；
  * 草稿只有作者本人、以及被交接授权的 bot（产物引用出现在派给它的交接里）能读。
  */
 export async function canRead(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean> {
   if (ctx.actor.kind !== 'bot') return true // 人和服务身份（服务是受信的基础设施）都能读
+  if (m.type === 'doc' && (m.link || m.snapshot)) return true // 资料（分享出来的文档）：manifest 大家都能看，正文（快照）另有规则
   if (m.snapshot) return true // 带快照的产物：manifest（标题、摘要、来源链接、快照大小）大家都能看，正文另有规则（canReadSnapshot）
   if (m.status !== 'draft') return true
   if (m.author.kind === ctx.actor.kind && m.author.id === ctx.actor.id) return true

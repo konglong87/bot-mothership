@@ -76,6 +76,8 @@
 | `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
+| 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带产物引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是快照的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的产物不出现），不含正文。重连补推的门铃一样带。周知不带 |
+| `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
 | 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
 
 错误一律 `{ "error": "<snake_case>", "message": "…" }`：400 `bad_request` / `unsupported_space`、401 `unauthorized`、403 `forbidden`（external 碰团队记忆）、409 `idempotency_conflict` / `token_superseded`、413、429 `rate_limited` / `quota_exceeded`。
