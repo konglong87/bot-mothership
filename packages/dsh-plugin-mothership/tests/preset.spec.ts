@@ -124,7 +124,7 @@ describe('release/build-installer.mjs --mothership-url', () => {
     const out = mkdtempSync(join(tmpdir(), 'installer-test-'))
     const work = mkdtempSync(join(tmpdir(), 'bsdtar-'))
     try {
-      execFileSync('node', [script, '--out', out, '--mothership-url', 'http://172.16.0.122:18700'], { stdio: 'pipe' })
+      execFileSync('node', [script, '--out', out, '--mothership-url', 'http://mothership.example.com:18700'], { stdio: 'pipe' })
       const tgzs = readdirSync(out).filter(n => n.endsWith('.tgz'))
       expect(tgzs).toHaveLength(2)
       for (const f of tgzs) {
