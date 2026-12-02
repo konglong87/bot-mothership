@@ -233,7 +233,7 @@ export function buildSampleState(nowMs) {
   push(5 * MIN, 'device.start', { kind: 'bot', id: '-' }, { userCode: 'H4TN-9ZCA', localBotId: 'li-dev' })
   audit.sort((a, b) => a.at.localeCompare(b.at))
 
-  // ---------- 产物 ----------
+  // ---------- 文件（共享空间） ----------
   const art = (workItem, type, version, status, author, ago, content, extra = {}) => ({
     ref: `${workItem}/${type}@v${version}`, project: 'pilot', workItem, type, version, round: 1, status, format: type === 'review' ? 'json' : 'md',
     author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null, summary: null, link: null,
@@ -258,7 +258,7 @@ export function buildSampleState(nowMs) {
     {
       ...art('REQ-0012', 'requirement', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 9, ''),
       format: 'md',
-      summary: '导出功能的需求说明（在线文档，附 Markdown 快照）。',
+      summary: '导出功能的需求说明（在线文档，附 Markdown 内容副本）。',
       link: { url: 'https://docs.example.com/req/export', title: '导出功能需求（在线文档）', registeredAt: at(9 * MIN) },
       snapshot: { format: 'markdown', sha256: 'c'.repeat(64), bytes: 2048, capturedAt: at(9 * MIN), sourceTitle: '导出功能需求' },
       snapshotContent: '# 导出功能需求\n\n1. 支持导出 PDF。\n2. 默认导出最近 30 天。'
@@ -331,7 +331,7 @@ export function buildSampleState(nowMs) {
     { key: 'frontend', label: '前端', description: '写页面和交互代码', step: 'dev' },
     { key: 'backend', label: '后端', description: '写服务端和接口', step: 'dev' },
     { key: 'qa', label: '测试', description: '写测试、验证功能', step: null },
-    { key: 'review', label: '审核', description: '审代码和产物', step: 'review' },
+    { key: 'review', label: '审核', description: '审代码和文件', step: 'review' },
     { key: 'assistant', label: '个人助手', description: '只服务自己的主人，不参与协作路由', step: null }
   ]
   const roleRequests = [

@@ -198,7 +198,7 @@ export function createAdminHandler(d: AdminDeps) {
 
   const breakerId = (b: { pairKey: string; workItem: string }) => `${b.pairKey}~${b.workItem}`
 
-  // ---------- 产物 ----------
+  // ---------- 文件 ----------
   async function artifactView(m: Manifest, owners: Map<string, string>) {
     return {
       ref: formatRef(m.workItem, m.type, m.version),
@@ -220,20 +220,20 @@ export function createAdminHandler(d: AdminDeps) {
       parentVersion: m.parentVersion ?? null,
       sha256: m.sha256,
       summary: m.summary ?? null,
-      /** 链接产物：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
+      /** 链接文件：内容在别处，母体只记了链接（不会去读）；null = 内容存在母体里。 */
       link: m.link ?? null,
-      /** 有快照：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，正文要「看快照」写理由，记审计）；null = 只有链接 / 内联。 */
+      /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */
       snapshot: m.snapshot ?? null
     }
   }
   const ownersMap = async () => new Map((await bots()).map(b => [b.id, b.owner]))
 
   async function findManifest(workItem: string, type: string, version: string): Promise<Manifest> {
-    if (!(ARTIFACT_TYPES as readonly string[]).includes(type) || !/^[1-9][0-9]*$/.test(version) || !SAFE_ID.test(workItem)) throw bad('产物编号不合法')
+    if (!(ARTIFACT_TYPES as readonly string[]).includes(type) || !/^[1-9][0-9]*$/.test(version) || !SAFE_ID.test(workItem)) throw bad('文件编号不合法')
     try {
       return await d.collab.store.find(workItem, type as ArtifactType, { version: Number(version) })
     } catch {
-      throw notFound(`没有这份产物：${workItem}/${type}@v${version}`)
+      throw notFound(`没有这份文件：${workItem}/${type}@v${version}`)
     }
   }
 
@@ -300,7 +300,7 @@ export function createAdminHandler(d: AdminDeps) {
       case 'handoff.transition':
         return mine ? { type: e.kind, summary: e.kind === 'handoff.create' ? `创建交接 ${String(e.handoffId ?? '')}` : `交接 ${String(e.handoffId ?? '')}：${String(e.from ?? '?')} → ${String(e.to ?? '?')}`, data: { handoffId: e.handoffId ?? null } } : undefined
       case 'artifact.put':
-        return mine ? { type: e.kind, summary: `写产物 ${String(e.ref ?? '')}`, data: { ref: e.ref ?? null } } : undefined
+        return mine ? { type: e.kind, summary: `写文件 ${String(e.ref ?? '')}`, data: { ref: e.ref ?? null } } : undefined
       case 'memory.propose':
         return mine ? { type: e.kind, summary: `提议团队记忆（${String(e.op ?? '')}）`, data: { proposalId: e.proposalId ?? null } } : undefined
       case 'memory.apply':
@@ -482,12 +482,12 @@ export function createAdminHandler(d: AdminDeps) {
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
       const reason = str(b.reason)
-      if ([...reason].length < 2) throw bad('看产物正文要写理由（至少 2 个字）')
+      if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       const ref = formatRef(m.workItem, m.type, m.version)
       const snapshot = await d.collab.store.snapshotContent(m)
       audit(admin, 'artifact.viewed', { ref, reason, ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
-      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接产物没有内联内容（content 是空串），看 link
+      return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接文件没有内联内容（content 是空串），看 link
     }
 
     if (is('GET', 'conversations')) {

@@ -21,8 +21,8 @@ const field = name => $(`[name="${name}"]`, dialog())
 const closed = () => waitFor(() => !dialog())
 const text = el => el.textContent.replace(/\s+/g, ' ')
 
-describe('产物页：卡片', () => {
-  it('每份产物一张卡片：标题醒目（快照来源标题 → 链接标题 → 摘要首行 → 编号），类型和状态是小徽标', async () => {
+describe('共享空间：文件卡片', () => {
+  it('每个文件一张卡片：标题醒目（内容副本的来源标题 → 链接标题 → 摘要首行 → 编号），类型和状态是小徽标', async () => {
     await open()
     expect(cards()).toHaveLength(10)
     expect($('.ac-title', cardOf('REQ-0012/requirement@v1')).textContent).toBe('导出功能需求') // 快照的 sourceTitle
@@ -34,8 +34,8 @@ describe('产物页：卡片', () => {
     expect(badges('REQ-0012/requirement@v1')).toEqual(['需求', '待确认'])
     expect(badges('BUG-3454/plan@v1')).toEqual(['方案', '待确认'])
     expect(badges('REQ-0008/design@v1')).toEqual(['设计', '已确认'])
-    expect(badges('REQ-0008/requirement@v1')).toEqual(['需求', '已取代'])
-    expect(badges('REQ-0008/mr@v1')).toEqual(['合并请求', '草稿']) // 机器产出，不用确认
+    expect(badges('REQ-0008/requirement@v1')).toEqual(['需求', '旧版本'])
+    expect(badges('REQ-0008/mr@v1')).toEqual(['MR', '草稿']) // 机器产出，不用确认
     expect(badges('DOC-7f3a9c01/doc@v1')).toEqual(['资料', '资料 · 无需确认'])
   })
 
@@ -75,10 +75,10 @@ describe('产物页：卡片', () => {
     expect($('.ac-summary', fromSummary)).toBeNull()
   })
 
-  it('快照大小和原文链接放在一行（新窗口、不带 opener）；只有链接的标「只有链接」；内联的两样都没有', async () => {
+  it('内容大小和原文链接放在一行（新窗口、不带 opener）；只有链接的标「只有链接」；内联的两样都没有', async () => {
     await open()
     const meta = $('.ac-meta', cardOf('DOC-7f3a9c01/doc@v1'))
-    expect(text(meta)).toContain('有快照 · 18.0 KB')
+    expect(text(meta)).toContain('有内容 · 18.0 KB')
     const a = $('a', meta)
     expect(a.textContent).toBe('原文链接')
     expect(a.getAttribute('href')).toBe('https://docs.example.com/research/login-2026')
@@ -101,16 +101,16 @@ describe('产物页：卡片', () => {
     expect(cards().every(c => text(c).includes('资料'))).toBe(true)
   })
 
-  it('没有符合条件的产物：空状态和引导', async () => {
+  it('没有符合条件的文件：空状态和引导', async () => {
     await open()
     $('input[name="workItem"]').value = 'NOPE-9'
     $('.filter-bar button[type="submit"]').click()
     await waitFor(() => $('.empty'))
-    expect($('.empty').textContent).toContain('没有符合条件的产物')
+    expect($('.empty').textContent).toContain('没有符合条件的文件')
     expect(cards()).toHaveLength(0)
   })
 
-  it('名录读不到也不影响产物列表（头像退回首字）', async () => {
+  it('名录读不到也不影响文件列表（头像退回首字）', async () => {
     await open()
     env.fake.inject.failNext = null
     const real = env.fake.state.bots.splice(0, env.fake.state.bots.length)
@@ -121,8 +121,8 @@ describe('产物页：卡片', () => {
   })
 })
 
-describe('产物页：管理员确认', () => {
-  it('只有需求 / 设计 / 方案的草稿有「确认…」；资料、已确认、已取代、MR 没有', async () => {
+describe('共享空间：管理员确认', () => {
+  it('只有需求 / 设计 / 方案的草稿有「确认…」；资料、已确认、旧版本、MR 没有', async () => {
     await open()
     const has = ref => Boolean(byText('button', '确认…', cardOf(ref)))
     expect(has('REQ-0012/requirement@v1')).toBe(true)
@@ -154,7 +154,7 @@ describe('产物页：管理员确认', () => {
     expect(env.fake.state.artifacts.find(a => a.ref === 'REQ-0011/design@v1')).toMatchObject({ status: 'confirmed', confirmedBy: 'demo-admin' })
   })
 
-  it('带理由确认：理由记进审计；同类型旧的已确认版本变已取代', async () => {
+  it('带理由确认：理由记进审计；同类型旧的已确认版本变旧版本', async () => {
     await open()
     // REQ-0012 是需求的第 1 版；先造一个更早已确认的版本让它取代
     const first = env.fake.state.artifacts.find(a => a.ref === 'REQ-0012/requirement@v1')
@@ -238,7 +238,7 @@ describe('品牌：名字、logo、主色调', () => {
     expect($('.topbar .brand strong').textContent).toBe('星河协作台')
     expect($('.topbar .brand img.brand-logo').getAttribute('src')).toBe(PNG)
     await env.view('artifacts')
-    expect(document.title).toBe('产物 · 星河协作台')
+    expect(document.title).toBe('共享空间 · 星河协作台')
   })
 
   it('浅色的主色用深色字（按亮度挑）；#abc 三位写法也行', async () => {

@@ -54,7 +54,7 @@ export class HandoffDispatcher {
           {
             kind: 'handoff',
             to: h.assignee.kind === 'person' ? to : h.assignee.id,
-            body: `交接 ${h.id}（工作项 ${h.workItem}，第 ${h.round} 轮）已派给你。先用 handoff_get 看详情，再按交接里的产物引用工作；做完用 handoff_transition 汇报。`,
+            body: `交接 ${h.id}（工作项 ${h.workItem}，第 ${h.round} 轮）已派给你。先用 handoff_get 看详情，再按交接里的文件引用工作；做完用 handoff_transition 汇报。`,
             workItem: h.workItem,
             refs: h.artifactRefs,
             idempotencyKey: dedupeKey

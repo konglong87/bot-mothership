@@ -21,13 +21,13 @@ import type { ArtifactFormat, ArtifactStatus, ArtifactType, Ctx, Manifest, MrRef
 
 /** 内联内容（存在母体的）最大 64 KB：大内容请用链接（link）。 */
 export const MAX_CONTENT_BYTES = 64 * 1024
-/** 快照（link 的 Markdown 正文副本）单独的上限 256 KB；超过请拆成几份分别分享。 */
+/** 内容副本（link 的 Markdown 内容副本）单独的上限 256 KB；超过请拆成几份分别分享。 */
 export const MAX_SNAPSHOT_BYTES = 256 * 1024
 export const MAX_SUMMARY_CHARS = 500
 const SNAPSHOT_FILE = 'snapshot.md'
 const MAX_SOURCE_TITLE = 100
 
-/** 快照：读得到文档的人在分享时抓下来的 Markdown。必须和 link（来源）一起给。 */
+/** 内容副本：读得到文档的人在分享时抓下来的 Markdown。必须和 link（来源）一起给。 */
 export interface SnapshotInput {
   content: string
   /** 抓取时间（ISO）；不给 = 母体收到的时间。 */
@@ -44,7 +44,7 @@ export interface PutInput {
   content?: string
   /** 链接：内容在别处，母体只记 url 和登记时间，不会去抓取。review 和 merge 要机器校验，必须内联。 */
   link?: ArtifactLink
-  /** 快照：和 link 配套的 Markdown 正文副本（≤ 256 KB）。读不到正文就不要给。 */
+  /** 内容副本：和 link 配套的 Markdown 内容副本（≤ 256 KB）。读不到内容就不要给。 */
   snapshot?: SnapshotInput
   /** ≤ 500 字的摘要。 */
   summary?: string
@@ -71,8 +71,8 @@ function validateContent(type: ArtifactType, format: ArtifactFormat, content: st
   if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) throw new CollabError('CONTENT_TOO_LARGE', `内联内容最多 ${MAX_CONTENT_BYTES / 1024} KB，大内容请放在文档里，用 link（链接）登记 / Inline content is limited to ${MAX_CONTENT_BYTES / 1024} KB; for large content register a link instead`)
   if (content.trim() === '') throw new CollabError('EMPTY_CONTENT', '内容不能为空')
   if ((type === 'review' || type === 'merge') && format !== 'json') throw new CollabError('BAD_CONTENT', `${type} 的内容必须是 JSON`)
-  if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 产物必须带 ref：{repo, mrId, sourceSha}')
-  if (type !== 'mr' && type !== 'review' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 产物可以带 ref')
+  if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 文件必须带 ref：{repo, mrId, sourceSha}')
+  if (type !== 'mr' && type !== 'review' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 文件可以带 ref')
   if (format === 'json') {
     let parsed: unknown
     try {
@@ -83,7 +83,7 @@ function validateContent(type: ArtifactType, format: ArtifactFormat, content: st
     const schema = type === 'review' ? ReviewContentSchema : type === 'merge' ? MergeContentSchema : undefined
     const result = schema?.safeParse(parsed)
     if (result && !result.success) throw new CollabError('BAD_CONTENT', `${type} 内容格式不对：${result.error.message}`)
-    // review 带 ref 时，ref 必须和内容里的 MR、sourceSha 一致（ref 是给人和别的 bot 快速看的，不能和正文说两样的话）
+    // review 带 ref 时，ref 必须和内容里的 MR、sourceSha 一致（ref 是给人和别的 bot 快速看的，不能和内容说两样的话）
     if (type === 'review' && ref && result?.success) {
       const review = result.data as { mr: string; sourceSha: string }
       const norm = (mr: string) => mr.trim().replace(/^!/, '')
@@ -151,7 +151,7 @@ export class ArtifactStore {
     return out.sort((a, b) => a.version - b.version || a.id.localeCompare(b.id))
   }
 
-  /** 当前最大轮次（没有产物时为 1）。 */
+  /** 当前最大轮次（没有文件时为 1）。 */
   async currentRound(project: string, workItem: string): Promise<number> {
     const all = await this.manifestsOf(project, workItem)
     return all.reduce((max, m) => Math.max(max, m.round), 1)
@@ -167,15 +167,15 @@ export class ArtifactStore {
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
     let snapshot: Manifest['snapshot']
     if (input.snapshot !== undefined) {
-      if (input.link === undefined) throw new CollabError('BAD_INPUT', '快照要和 link（来源链接）一起给：snapshot 是那个链接内容的 Markdown 副本')
+      if (input.link === undefined) throw new CollabError('BAD_INPUT', '内容副本要和 link（来源链接）一起给：snapshot 是那个链接内容的 Markdown 副本')
       snapshot = this.checkSnapshot(input.snapshot)
     }
     let link: { url: string; title?: string; registeredAt: string } | undefined
     if (input.link !== undefined) {
       // review / merge 的内容要机器校验（合并规则要看结论和 SHA），只给链接没法验：必须内联
       if (type === 'review' || type === 'merge') throw new CollabError('LINK_NOT_ALLOWED', `${type} 要机器校验，必须内联（content），不能只给链接`)
-      if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 产物必须带 ref：{repo, mrId, sourceSha}')
-      if (type !== 'mr' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 产物可以带 ref')
+      if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 文件必须带 ref：{repo, mrId, sourceSha}')
+      if (type !== 'mr' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 文件可以带 ref')
       link = { ...checkLink(input.link, this.linkAllowlist), registeredAt: this.now().toISOString() }
     }
     const format = link ? 'md' : (input.format ?? defaultFormat(type))
@@ -212,7 +212,7 @@ export class ArtifactStore {
         format,
         author: ctx.actor,
         createdAt: this.now().toISOString(),
-        // 链接产物的 sha256 是链接地址的哈希（母体看不到链接那头的内容）
+        // 链接文件的 sha256 是链接地址的哈希（母体看不到链接那头的内容）
         sha256: createHash('sha256').update(content ?? link!.url, 'utf8').digest('hex'),
         ...(parentVersion ? { parentVersion } : {}),
         ...(ref ? { ref } : {}),
@@ -230,11 +230,11 @@ export class ArtifactStore {
   }
 
   private checkSnapshot(s: SnapshotInput): NonNullable<Manifest['snapshot']> {
-    if (!s || typeof s !== 'object' || typeof s.content !== 'string') throw new CollabError('BAD_INPUT', 'snapshot 要是 { content, capturedAt?, sourceTitle? }，content 是 Markdown 正文')
-    if (s.format !== undefined && s.format !== 'markdown') throw new CollabError('BAD_INPUT', '快照目前只支持 markdown')
-    if (s.content.trim() === '') throw new CollabError('EMPTY_CONTENT', '快照内容不能为空；读不到正文就不要给快照，只给链接，并告诉主人需要导出成 Markdown / PDF 发给你')
+    if (!s || typeof s !== 'object' || typeof s.content !== 'string') throw new CollabError('BAD_INPUT', 'snapshot 要是 { content, capturedAt?, sourceTitle? }，content 是 Markdown 内容')
+    if (s.format !== undefined && s.format !== 'markdown') throw new CollabError('BAD_INPUT', '内容副本目前只支持 markdown')
+    if (s.content.trim() === '') throw new CollabError('EMPTY_CONTENT', '内容副本不能为空；读不到内容就不要给内容副本，只给链接，并告诉主人需要导出成 Markdown / PDF 发给你')
     const bytes = Buffer.byteLength(s.content, 'utf8')
-    if (bytes > MAX_SNAPSHOT_BYTES) throw new CollabError('SNAPSHOT_TOO_LARGE', `快照最多 ${MAX_SNAPSHOT_BYTES / 1024} KB（这份 ${Math.ceil(bytes / 1024)} KB），请拆成几份（例如按章节）分别分享 / A snapshot is limited to ${MAX_SNAPSHOT_BYTES / 1024} KB; split it into several parts (e.g. by chapter) and share them separately`)
+    if (bytes > MAX_SNAPSHOT_BYTES) throw new CollabError('SNAPSHOT_TOO_LARGE', `内容副本最多 ${MAX_SNAPSHOT_BYTES / 1024} KB（这份 ${Math.ceil(bytes / 1024)} KB），请拆成几份（例如按章节）分别分享 / A snapshot is limited to ${MAX_SNAPSHOT_BYTES / 1024} KB; split it into several parts (e.g. by chapter) and share them separately`)
     let capturedAt = this.now().toISOString()
     if (s.capturedAt !== undefined) {
       const t = Date.parse(s.capturedAt)
@@ -246,7 +246,7 @@ export class ArtifactStore {
     return { format: 'markdown', sha256: createHash('sha256').update(s.content, 'utf8').digest('hex'), bytes, capturedAt, ...(title ? { sourceTitle: title } : {}) }
   }
 
-  /** 快照正文；没有快照返回 undefined。调用方先过读权限（canReadSnapshot）。 */
+  /** 内容副本；没有内容副本返回 undefined。调用方先过读权限（canReadSnapshot）。 */
   async snapshotContent(m: Manifest): Promise<string | undefined> {
     if (!m.snapshot) return undefined
     return readFile(join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, SNAPSHOT_FILE), 'utf8')
@@ -258,7 +258,7 @@ export class ArtifactStore {
     if (!allowed) return
     if (ctx.actor.kind === 'service' && allowed.includes(ctx.actor.id)) return
     await this.audit.append('artifact.put.denied', ctx, { type, workItem: input.workItem, project: input.project, allowedServices: allowed, reason: 'service_only' })
-    throw new CollabError('SERVICE_ONLY', `${type} 产物只能由服务身份（${allowed.join('、') || '无'}）写入，${ctx.actor.kind}:${ctx.actor.id} 不行`)
+    throw new CollabError('SERVICE_ONLY', `${type} 文件只能由服务身份（${allowed.join('、') || '无'}）写入，${ctx.actor.kind}:${ctx.actor.id} 不行`)
   }
 
   async find(workItem: string, type: ArtifactType, selector: Selector, project?: string): Promise<Manifest> {
@@ -270,7 +270,7 @@ export class ArtifactStore {
     else hit = sameType.at(-1)
     if (!hit) {
       const what = 'version' in selector ? `v${selector.version}` : 'latestConfirmed' in selector ? '最新已确认版本' : '最新版本'
-      throw new CollabError('ARTIFACT_NOT_FOUND', `找不到产物：${workItem}/${type} 的${what}`)
+      throw new CollabError('ARTIFACT_NOT_FOUND', `找不到文件：${workItem}/${type} 的${what}`)
     }
     return hit
   }
@@ -280,7 +280,7 @@ export class ArtifactStore {
     return this.find(ref.workItem, ref.type, { version: ref.version })
   }
 
-  /** 内联内容；链接产物没有内联内容，返回空串（链接在 manifest.link 里）。 */
+  /** 内联内容；链接文件没有内联内容，返回空串（链接在 manifest.link 里）。 */
   async content(m: Manifest): Promise<string> {
     if (m.link) return ''
     const path = join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, `content.${m.format}`)
@@ -315,8 +315,8 @@ export class ArtifactStore {
   async confirm(ctx: Ctx, refText: string): Promise<Manifest> {
     const ref = parseRef(refText)
     if (ctx.actor.kind !== 'person') {
-      await this.audit.append('artifact.confirm.denied', ctx, { ref: refText, reason: '只有人能确认产物' })
-      throw new CollabError('CONFIRM_DENIED', `只有人能确认产物，${ctx.actor.kind}:${ctx.actor.id} 不行`)
+      await this.audit.append('artifact.confirm.denied', ctx, { ref: refText, reason: '只有人能确认文件' })
+      throw new CollabError('CONFIRM_DENIED', `只有人能确认文件，${ctx.actor.kind}:${ctx.actor.id} 不行`)
     }
     const project = await this.requireProject(ref.workItem)
     const dir = this.workItemDir(project, ref.workItem)
@@ -324,7 +324,7 @@ export class ArtifactStore {
     const confirmed = await withLock(join(dir, '.lock'), async () => {
       const sameType = (await this.manifestsOf(project, ref.workItem)).filter(m => m.type === ref.type)
       const target = sameType.find(m => m.version === ref.version)
-      if (!target) throw new CollabError('ARTIFACT_NOT_FOUND', `找不到产物：${refText}`)
+      if (!target) throw new CollabError('ARTIFACT_NOT_FOUND', `找不到文件：${refText}`)
       if (target.status !== 'draft') throw new CollabError('NOT_DRAFT', `${refText} 当前是 ${target.status}，只有草稿能确认`)
       const newer = sameType.find(m => m.status === 'confirmed' && m.version > target.version)
       if (newer) throw new CollabError('NEWER_CONFIRMED', `已有更新的已确认版本 v${newer.version}，不能确认旧版本 v${target.version}`)
