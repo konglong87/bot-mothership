@@ -101,6 +101,7 @@ One JSON file, default `~/.bot-mothership/config.json` (or `<data dir>/config.js
 | `mothership.pluginPackagePath` | local plugin package (`.tgz`) offered by the "Download plugin" button on the `/join` page; without it there is no button |
 | `mothership.publicUrl` | public address of the mothership (used in invite links), e.g. `https://mothership.example.com`; set it behind a reverse proxy, otherwise it is derived from the request's Host |
 | `mothership.extraHosts` | extra accepted Host headers besides `127.0.0.1:port` / `localhost:port` (use the domain name when behind a reverse proxy) |
+| `mothership.trustProxy` | trusted proxies (single IPs or CIDRs, e.g. `["127.0.0.1", "172.17.0.0/16"]`): when the connection comes from one of them, the client address is the right-most `X-Forwarded-For` entry that is not itself trusted (else `X-Real-IP`); rate limits, audit and device applications use it. Default empty = these headers are ignored. Required behind a reverse proxy, otherwise everyone shares the proxy's quota |
 | `mothership.adminFrameAncestors` | page origins allowed to embed the admin page (e.g. for the embedded mode of the admin DSH plugin); empty = nobody may embed it |
 | `mothership.teamMemory` | team-memory length and daily proposal limits |
 
@@ -120,6 +121,7 @@ For platforms and containers where a config file is awkward:
 | `MOTHERSHIP_CONFIG` | config file, default `<data dir>/config.json` |
 | `MOTHERSHIP_ROOT` | overrides `root` in the config (artifact directory) |
 | `MOTHERSHIP_EXTRA_HOSTS` | comma-separated extra accepted Host headers |
+| `MOTHERSHIP_TRUST_PROXY` | same as `mothership.trustProxy`, comma-separated (the variable wins; empty = trust nothing). Invalid entries fail at startup. Installed directly on the host with nginx on the same machine: `127.0.0.1`; Docker port mapping with nginx on the host: the container sees the Docker bridge gateway as peer (`docker network inspect bridge`, usually `172.17.0.1`). Make nginx *set* `X-Forwarded-For` to `$remote_addr` (overwrite, not append) unless another proxy sits in front |
 | `MOTHERSHIP_USER` | default for "who am I" in the CLI, default: system user name |
 
 Behind a reverse proxy (nginx etc.): the doorbell (`GET /v1/push`, SSE) answers with `X-Accel-Buffering: no`, so nginx does not buffer it; the server sends a heartbeat every 15 s, below the usual 60 s read timeout. Still prefer a longer proxy read timeout (e.g. `proxy_read_timeout 1h`) and `proxy_buffering off` for that path.

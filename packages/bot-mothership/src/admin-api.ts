@@ -30,6 +30,8 @@ import type { TeamMemory } from './team-memory.ts'
 /** 接口的具体形状见 admin-ui/API.md；tests 里的 describeAdminContract 是同一份约定的自动检查。 */
 
 export interface AdminDeps {
+  /** 请求的来源地址（可信代理后面取 X-Forwarded-For，见 client-ip.ts）；不给就是连接的对端地址。 */
+  clientIp?: (req: IncomingMessage) => string
   store: MothershipStore
   registry: Registry
   mailbox: Mailbox
@@ -989,7 +991,7 @@ export function createAdminHandler(d: AdminDeps) {
       const bearer = /^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
       const admin = await d.adminTokens.authenticate(bearer)
       if (!admin) {
-        void d.audit.append('auth.denied', ANONYMOUS, { reason: bearer ? 'bad_admin_token' : 'no_token', path: p, remote: req.socket.remoteAddress })
+        void d.audit.append('auth.denied', ANONYMOUS, { reason: bearer ? 'bad_admin_token' : 'no_token', path: p, remote: d.clientIp ? d.clientIp(req) : req.socket.remoteAddress })
         send(res, 401, { error: 'unauthorized', message: '管理员令牌不对，或者已经被吊销' })
         return true
       }
