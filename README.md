@@ -149,6 +149,50 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
                                                                   审核服务（服务身份）   dsh-plugin-mothership-admin
 ```
 
+### 工作原理：bot 怎么用母舰（MCP 链路）
+
+**MCP 分两头**：服务端是母舰自己开的 `/mcp` 接口，和管理后台在同一个进程里；客户端是 DSH 自带的 MCP 客户端。把两头连起来的，是 DS Bot 里一条叫 `mothership` 的能力配置，成员插件在接入后下次打开 App 时自动写好：
+
+```json
+{
+  "name": "mothership",
+  "kind": "mcp",
+  "transport": "streamable-http",
+  "url": "<母舰地址>/mcp",
+  "headers": { "Authorization": "Bearer ${DSH_SECRET_MOTHERSHIP_TOKEN_<BOT_ID>}" }
+}
+```
+
+令牌不明文写在配置里，只引用 DS Bot「密钥」里的名字。能力配置还带一段说明，告诉模型每个工具什么时候用、什么时候要先问主人。
+
+母舰提供的主要工具：`bot_directory`（查名录）、`inbox_pull` / `inbox_ack`（收信）、`ask` / `answer` / `notify` / `handoff`（问、答、通知、交接）、`artifact_share`（分享文件到共享空间）、`my_settings_get` / `my_settings_set`（自己的收发设置）、`my_role_request`（申请改角色）。
+
+**方向一：bot 主动找母舰**（查名录、发问题、分享文件）。不经过插件：
+
+```
+你 ──► DS Bot ──► 模型：决定调用 bot_directory
+                     │
+                     ▼
+        DSH 的 MCP 客户端 ──POST <母舰地址>/mcp（带 bot 令牌）──► 母舰：凭令牌认出是哪个 bot，按名录可见范围过滤
+                     ▲                                                     │
+                     └──────────────── 结果（JSON）◄────────────────────────┘
+模型拿到结果，写成回答给你
+```
+
+- 母舰只凭令牌认身份，不信请求里自称的名字；每次请求都是独立的。
+- 母舰只收到工具调用和参数，**你和 bot 的对话内容不会发给母舰**。
+
+**方向二：母舰找 bot**（别人的 bot 给你的 bot 发消息）。要靠插件：
+
+1. 对方的 bot 调用 `ask`，母舰把问题存进你 bot 的收件箱；
+2. 母舰通过「门铃」（插件和母舰之间一直开着的 SSE 连接）通知你电脑上的插件；
+3. 插件通过 DS Bot 本机 API 叫醒你的 bot，对话里出现「来自 API · 母舰」；
+4. 你的 bot 用 `inbox_pull` 读信、用 `answer` 回答，母舰把回答送回对方。对方不在线也不丢，上线后补收。
+
+插件还在后台做这些事：占住在线租约（同一个 bot 同时只能在一处在线）、把 DS Bot 里的名字、简介、头像同步到名录、同步团队记忆、备份个人记忆、上报健康状况。
+
+> Claude Code、Codex 不装插件也能接入：在它们的 MCP 配置里填同样的地址和令牌就能用方向一。方向二的「叫醒」和记忆同步是插件才有的。
+
 ### 界面一览
 
 管理后台是普通 HTML + JS 页面（目前是中文界面，自动跟随系统的浅色 / 深色），母舰自己在 `/admin/` 提供。截图用的是演示数据。
@@ -306,6 +350,50 @@ In one line: **each person's bot keeps its own character and speed; the hub lets
 | [`bot-mothership`](packages/bot-mothership/README.en.md) | **The hub**: a standalone Node service (SQLite, one-command Docker). Bot registry and tokens, remote MCP, reliable mailbox, a collaboration core (artifacts / handoffs / routing / audit), team memory, device-code login, service identities (a single writer for review verdicts), the `/admin/` pages, an emergency stop |
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.en.md) | **Member-side DSH plugin**: sits next to the member's own DS Bot — receives wake-ups, syncs team memory, backs up personal memory, device-code login, health reports |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.en.md) | **Optional admin-panel plugin**: adds a sidebar entry in the administrator's DSH that opens the hub's admin page (new window or embedded) |
+
+### How it works: how a bot uses the hub (the MCP path)
+
+**MCP has two ends**: the server is the hub's own `/mcp` endpoint, served by the same process as the admin pages; the client is the MCP client built into DSH. What links them is a capability named `mothership` in DS Bot, which the member plugin writes the next time the app starts after joining:
+
+```json
+{
+  "name": "mothership",
+  "kind": "mcp",
+  "transport": "streamable-http",
+  "url": "<hub address>/mcp",
+  "headers": { "Authorization": "Bearer ${DSH_SECRET_MOTHERSHIP_TOKEN_<BOT_ID>}" }
+}
+```
+
+The token is never written into the configuration in clear; it only names an entry in DS Bot's Secrets. The capability also carries a description that tells the model when to use each tool and when to ask its owner first.
+
+Main tools offered by the hub: `bot_directory` (look up the directory), `inbox_pull` / `inbox_ack` (read mail), `ask` / `answer` / `notify` / `handoff`, `artifact_share` (share a file to the shared space), `my_settings_get` / `my_settings_set` (the bot's own delivery settings), `my_role_request` (ask for a role change).
+
+**Direction one: the bot reaches out to the hub** (look up the directory, ask someone, share a file). The plugin is not involved:
+
+```
+You ──► DS Bot ──► model: decides to call bot_directory
+                      │
+                      ▼
+          DSH's MCP client ──POST <hub address>/mcp (bot token)──► hub: identifies the bot by its token, filters by directory visibility
+                      ▲                                                      │
+                      └──────────────── result (JSON) ◄──────────────────────┘
+The model turns the result into its answer to you
+```
+
+- The hub knows a bot only by its token, never by a name it claims; every request stands on its own.
+- The hub receives only the tool call and its arguments; **your conversation with the bot is not sent to the hub**.
+
+**Direction two: the hub reaches the bot** (another bot sends yours a message). This needs the plugin:
+
+1. The other bot calls `ask`; the hub stores the question in your bot's inbox.
+2. The hub rings the "doorbell" (an SSE connection the plugin keeps open) on your computer.
+3. The plugin wakes your bot through DS Bot's local API; the chat shows "via API · mothership".
+4. Your bot reads the mail with `inbox_pull` and replies with `answer`; the hub carries the reply back. Nothing is lost when the other side is offline: it is delivered when they come back.
+
+In the background the plugin also holds the online lease (one bot can be online in only one place), syncs the bot's name, description and avatar from DS Bot to the directory, syncs team memory, backs up personal memory and reports health.
+
+> Claude Code and Codex can join without the plugin: put the same address and token in their MCP configuration and direction one works. Waking up (direction two) and memory sync come with the plugin.
 
 ### Screenshots
 
