@@ -8,6 +8,7 @@ import type { ResolvedConfig } from './config.ts'
 import { createApprovalWatcher } from './approval.ts'
 import { applyPendingCapability, createConnector, reconcileAtStart } from './connect.ts'
 import { readPreset } from './preset.ts'
+import { connectHostGate } from './hostgate.ts'
 import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
@@ -51,7 +52,8 @@ interface CordisContext {
   effect?: (fn: () => () => void, label?: string) => unknown
   logger?: (name: string) => Record<string, ((line: string) => void) | undefined>
   /** Cordis 的可选依赖：webServer 在（网页版 / 桌面版）就回调，不在（无界面的 profile）就什么也不做。 */
-  inject?: (deps: string[], callback: (ctx: CordisContext) => void) => unknown
+  inject?: (deps: string[], callback: (ctx: CordisContext) => void | (() => void)) => unknown
+  get?: (name: string) => unknown
   webServer?: WebServerLike
 }
 
@@ -124,8 +126,9 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
 
   let watcher: ReturnType<typeof createApprovalWatcher> | undefined
   const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset() })
+  const hostGate = connectHostGate(ctx)
   const routes = (webServer: WebServerLike) => {
-    const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector) }))
+    const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector, hostGate.check) }))
     return () => disposers.forEach(d => d())
   }
   if (typeof ctx.inject === 'function') {
@@ -145,6 +148,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     watcher.kick() // 上次关 App 时还在等审核的，接着等
     return () => {
       stoppedAll = true
+      hostGate.dispose()
       void watcher?.stop()
       void shutdown().then(() => log({ ev: 'plugin.stop' }))
     }

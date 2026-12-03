@@ -6,7 +6,7 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（0.4.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
+> 状态：试点版本（0.4.1）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
 
 ## 版本要求
 
@@ -74,8 +74,8 @@ dsh plugin --profile <profile> add ds-bot@0.4.3
 **2. 构建并装上本插件**（在这个目录）
 
 ```bash
-pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.4.0.tgz
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.0.tgz
+pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.4.1.tgz
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.1.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 

@@ -9,7 +9,8 @@
  *   POST /plugins-config/mothership-connect/disconnect {}                          断开母舰（下次启动时清理）
  *   POST /plugins-config/mothership-connect/finish    {}                           接入时没写成的，再试一次
  *
- * 鉴权：DSH 0.2.3 的 webServer 默认要求已登录（auth: required，桌面版靠私有 cookie、网页版靠启动令牌）；
+ * 鉴权：先过 DSH 自己的准入检查（hostgate.ts：connection.requestRejection / admit，有就必须过）；再加下面我们自己的。
+ * DSH 0.2.3 的 webServer 默认要求已登录（auth: required，桌面版靠私有 cookie、网页版靠启动令牌）；
  * 0.2.1-rc.3 的 webServer 没有这一层，所以这里自己再把关一遍，两个版本都一样严：
  *   只收本机连接；Host 必须是回环地址（防 DNS 重绑定）；有 Origin 就必须和 Host 同源（防别的网页偷偷提交）；
  *   POST 必须是 application/json（跨站的 JSON 请求要先预检，我们不放行）；请求体 ≤ 64 KB；
@@ -98,13 +99,17 @@ function readJson(req) {
     });
 }
 /** 一条路由的处理函数（注册到 webServer 上用）。 */
-export function routeHandler(name, connector) {
+export function routeHandler(name, connector, hostGate) {
     const method = name === 'status' ? 'GET' : 'POST';
     return (req, res) => {
         void (async () => {
             const verdict = admit(req);
             if (!verdict.ok)
                 return send(res, verdict.status, { ok: false, message: verdict.message });
+            // 再问 DSH 自己的准入检查（Host / Origin 围栏 + 浏览器登录）；没有这个检查就只靠上面我们自己的
+            const rejection = hostGate ? hostGate(req) : undefined;
+            if (rejection !== undefined)
+                return send(res, rejection, { ok: false, message: rejection === 401 ? '需要先登录 DSH：请重新打开 DSH 的网址。' : '这个请求来自不受信任的地址，已拒绝。' });
             if (req.method !== method && !(method === 'GET' && req.method === 'HEAD'))
                 return send(res, 405, { ok: false, message: '不支持这种请求。' }, { allow: method });
             try {

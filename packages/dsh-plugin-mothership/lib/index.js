@@ -5,6 +5,7 @@ import { parseConfig } from "./config.js";
 import { createApprovalWatcher } from "./approval.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
+import { connectHostGate } from "./hostgate.js";
 import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
@@ -99,8 +100,9 @@ export function apply(ctx, rawConfig) {
     let stoppedAll = false;
     let watcher;
     const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset() });
+    const hostGate = connectHostGate(ctx);
     const routes = (webServer) => {
-        const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector) }));
+        const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector, hostGate.check) }));
         return () => disposers.forEach(d => d());
     };
     if (typeof ctx.inject === 'function') {
@@ -121,6 +123,7 @@ export function apply(ctx, rawConfig) {
         watcher.kick(); // 上次关 App 时还在等审核的，接着等
         return () => {
             stoppedAll = true;
+            hostGate.dispose();
             void watcher?.stop();
             void shutdown().then(() => log({ ev: 'plugin.stop' }));
         };
