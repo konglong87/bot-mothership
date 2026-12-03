@@ -14,6 +14,8 @@ import { dirname, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { AdminTokens } from './admin-auth.ts'
+import { makeClientIp } from './client-ip.ts'
+import type { BootstrapAdmin } from './admin-auth.ts'
 import { createAdminHandler } from './admin-api.ts'
 import { Broadcasts } from './broadcast.ts'
 import type { Branding } from './branding.ts'
@@ -58,6 +60,8 @@ export interface MothershipOptions {
   host?: string
   /** 除 127.0.0.1:端口 和 localhost:端口 之外还接受的 Host 头（挡 DNS 重绑定）。 */
   extraHosts?: string[]
+  /** 可信代理（单个 IP 或 CIDR；配置文件 mothership.trustProxy / 环境变量 MOTHERSHIP_TRUST_PROXY）：对端在列表里才读 X-Forwarded-For / X-Real-IP 当来源地址。默认空 = 不信任，来源就是连接的对端。 */
+  trustProxy?: string[]
   now?: () => Date
   /** 租约有效期，常驻实例要在这之内续租（推送通道的心跳会自动续）。 */
   leaseTtlMs?: number
@@ -88,6 +92,10 @@ export interface MothershipOptions {
   adminFrameAncestors?: string[]
   /** 每个请求一行日志（方法、路径、协议版本头、JSON-RPC 方法、状态码、认证的 bot），排查客户端协商用；不记请求体和令牌。 */
   trace?: (line: string) => void
+  /** 首次启动建管理员（环境变量 MOTHERSHIP_BOOTSTRAP_ADMIN_*，命令行读好传进来）：库里还没有管理员才建，之后忽略。 */
+  bootstrapAdmin?: BootstrapAdmin
+  /** 启动时的一次性说明（建了管理员、忽略了引导变量）；不给就不输出。 */
+  log?: (line: string) => void
 }
 
 export interface Mothership {
@@ -125,6 +133,8 @@ const PACKAGE_VERSION = ((): string => {
   }
 })()
 
+/** 门铃（SSE）心跳间隔：要明显小于常见反向代理的 60 秒读超时（nginx proxy_read_timeout 默认 60 秒）。 */
+export const DEFAULT_HEARTBEAT_MS = 15_000
 const MAX_BODY_BYTES = 1_000_000
 /** 没登录就能调的接口（设备码）只收很小的请求体。 */
 const MAX_PUBLIC_BODY_BYTES = 16_384
@@ -196,6 +206,7 @@ const bearer = (req: IncomingMessage): string | undefined => {
 
 export async function startMothership(opts: MothershipOptions): Promise<Mothership> {
   const now = opts.now ?? (() => new Date())
+  const clientIp = makeClientIp(opts.trustProxy)
   const store = opts.store ?? new SqliteStore(opts.dbPath ?? ':memory:')
   const registry = new Registry(store, now)
   if (opts.newBotDirectory) registry.baseNewBotDirectory = opts.newBotDirectory
@@ -220,18 +231,26 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
+  if (opts.bootstrapAdmin) {
+    if (await adminTokens.bootstrap(opts.bootstrapAdmin)) {
+      await audit.append('admin.bootstrap', { actor: { kind: 'person', id: opts.bootstrapAdmin.name } }, { admin: opts.bootstrapAdmin.name, via: 'env' })
+      opts.log?.(`已用 MOTHERSHIP_BOOTSTRAP_ADMIN_* 建出第一个管理员 ${opts.bootstrapAdmin.name}（库里只存令牌的哈希）；之后可以把这两个变量删掉。`)
+    } else {
+      opts.log?.('库里已经有管理员，忽略 MOTHERSHIP_BOOTSTRAP_ADMIN_*（可以把这两个变量删掉）。')
+    }
+  }
   const limitSettings = new LimitSettings(store, mailbox, audit, now)
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
   mailbox.events.on('quarantine', (c: KillChange) => kill.events.emit('change', c))
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
-  const heartbeatMs = opts.heartbeatMs ?? 15_000
+  const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
 
   const refreshRoles = async () => {
     for (const step of ROLES) collab.config.bots[step] = await registry.botsInStep(step)
@@ -318,7 +337,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       await store.admin.addPresence({ botId: bot.id, instance: prev.instance, event: 'disconnect', at: now().toISOString(), reason: 'replaced' })
     }
     await store.admin.addPresence({ botId: bot.id, instance, event: 'connect', at: now().toISOString(), reason: null })
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive', 'x-accel-buffering': 'no' }) // x-accel-buffering：经过 nginx 反向代理时不缓冲，门铃才能即时到达
     pushConns.set(bot.id, { instance, res })
     // 推送只是「门铃」：不带正文，bot 收到后用 inbox_pull 读（读取才会写投递审计、才受 hop/信任等级约束）
     let paused = await pausedOf(store.admin, bot)
@@ -477,7 +496,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 没登录就能调的两个接口：设备码登录（start 发起，token 轮询领令牌）。 */
   async function handleDevice(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
-    const remote = req.socket.remoteAddress ?? 'unknown'
+    const remote = clientIp(req)
     const noStore = { 'cache-control': 'no-store' }
     if (url.pathname === '/v1/device/start') {
       return json(res, 200, await deviceLogin.start(await readJson(req, MAX_DEVICE_START_BYTES), remote), noStore)
@@ -497,7 +516,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
    */
   async function handleRedeem(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
-    const remote = req.socket.remoteAddress ?? 'unknown'
+    const remote = clientIp(req)
     const r = await invites.redeem(await readJson(req, MAX_DEVICE_START_BYTES), remote, { actor: { kind: 'bot', id: 'mothership' } })
     if (r.approval) return json(res, 202, { deviceCode: r.result.deviceCode, interval: r.result.interval, expiresIn: r.result.expiresIn }, { 'cache-control': 'no-store' })
     json(res, 200, { token: r.token, botId: r.bot.id, owner: r.bot.owner, ownerName: r.ownerName, role: r.bot.role, trust: r.bot.trust, expiresAt: r.bot.expiresAt }, { 'cache-control': 'no-store' })
@@ -686,7 +705,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
     if (!service) {
-      void audit.append('auth.denied', ANONYMOUS, { reason: 'bad_service_token', path: url.pathname, remote: req.socket.remoteAddress })
+      void audit.append('auth.denied', ANONYMOUS, { reason: 'bad_service_token', path: url.pathname, remote: clientIp(req) })
       return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership-service"' })
     }
     const who: Ctx = { actor: { kind: 'service', id: service.name } }
@@ -722,6 +741,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   }
 
   const hosts = new Set<string>(opts.extraHosts ?? [])
+  if (opts.publicUrl) hosts.add(new URL(opts.publicUrl).host.toLowerCase()) // 对外地址的 host 自动算允许的 Host（反向代理后面用域名访问）
   const http: Server = createServer((req, res) => {
     if (opts.trace) {
       const t0 = Date.now()
@@ -751,7 +771,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         const auth = await registry.authenticate(bearer(req))
         if (!auth.ok) {
           // 原因（没带 / 不存在 / 已吊销 / 已过期）只写审计，不告诉调用方
-          void audit.append('auth.denied', ANONYMOUS, { reason: auth.reason, path: url.pathname, remote: req.socket.remoteAddress })
+          void audit.append('auth.denied', ANONYMOUS, { reason: auth.reason, path: url.pathname, remote: clientIp(req) })
           return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
         }
         const bot = auth.bot

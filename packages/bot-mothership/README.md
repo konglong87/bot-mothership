@@ -67,7 +67,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 ## 配置
 
-一个 JSON 文件，默认 `~/.bot-mothership/config.json`（可用 `--config` 或 `MOTHERSHIP_CONFIG`；不存在就全用默认值，显式指定了却不存在会报错）。
+一个 JSON 文件，默认 `~/.bot-mothership/config.json`（或 `<数据目录>/config.json`，见下面的环境变量；可用 `--config` 或 `MOTHERSHIP_CONFIG`；不存在就全用默认值，显式指定了却不存在会报错）。
 
 ```json
 {
@@ -101,12 +101,30 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `mothership.pluginPackagePath` | `/join` 页「下载插件」要给的本地插件包（`.tgz`）路径；不填就没有这个按钮 |
 | `mothership.publicUrl` | 对外的母舰地址（邀请链接用），例如 `https://mothership.example.com`；放在反向代理后面时填，不填就按请求的 Host 推出来 |
 | `mothership.extraHosts` | 除 `127.0.0.1:端口` / `localhost:端口` 外还接受的 Host 头（放在反向代理后面时填域名） |
+| `mothership.trustProxy` | 可信代理（单个 IP 或 CIDR，例如 `["127.0.0.1", "172.17.0.0/16"]`）：连接来自它们时，来源地址取 `X-Forwarded-For` 最右侧第一个不在列表里的地址（没有就取 `X-Real-IP`），限流、审计、设备码申请都用它；默认空 = 不信任这些头。放在反向代理后面必须配，否则所有人共用代理那一个来源的额度 |
 | `mothership.adminFrameAncestors` | 允许把管理页面嵌进去的网页来源（例如管理员 DSH 面板插件的嵌入模式要填 DSH 的地址）；默认空 = 谁都不能嵌 |
 | `mothership.teamMemory` | 团队记忆的字数和每日提议上限 |
 
 其余配置键会原样保留，业务层可以放自己的设置（`examples/git-merge` 就把合并设置放在同一个文件里）。
 
-环境变量：`MOTHERSHIP_DB`（SQLite 文件，默认 `~/.bot-mothership/mothership.db`）、`MOTHERSHIP_CONFIG`、`MOTHERSHIP_ROOT`（覆盖 `root`）、`MOTHERSHIP_USER`（命令行里「你是谁」的默认值，默认系统用户名）、`MOTHERSHIP_EXTRA_HOSTS`。
+## 环境变量
+
+放到托管平台、容器里这类不方便放配置文件的地方，都用环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `HOST` / `PORT` | `serve` 的监听地址和端口（命令行 `--host` / `--port` 优先；默认 `127.0.0.1`、`18700`）。容器里设 `HOST=0.0.0.0` |
+| `MOTHERSHIP_DATA_DIR` | 数据目录，默认 `~/.bot-mothership`。SQLite（`mothership.db`）、产物（`artifacts/`）、审计日志（`audit.jsonl`）、默认的 `config.json` 都放在它下面；单独设了 `MOTHERSHIP_DB` / `MOTHERSHIP_ROOT` / `MOTHERSHIP_CONFIG` 的以单独的为准 |
+| `MOTHERSHIP_PUBLIC_URL` | 等价于配置里的 `mothership.publicUrl`（同时给了以环境变量为准），例如 `https://mothership.example.com`；它的 host 会自动加进允许的 Host 列表，不用再写 `extraHosts` |
+| `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME`、`MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` | 首次启动建管理员：**库里还没有任何管理员**时，用这两个变量建一个（令牌以 `msa_` 开头、后面至少 32 个字母数字 / `_` / `-`；库里只存哈希；写审计 `admin.bootstrap`）。之后再启动一律忽略，只在日志里说明；建好后可以把这两个变量删掉。令牌是密钥，放在平台的「密钥变量」里，不要写进镜像、仓库或日志 |
+| `MOTHERSHIP_DB` | SQLite 文件，默认 `<数据目录>/mothership.db` |
+| `MOTHERSHIP_CONFIG` | 配置文件，默认 `<数据目录>/config.json` |
+| `MOTHERSHIP_ROOT` | 覆盖配置里的 `root`（产物目录） |
+| `MOTHERSHIP_EXTRA_HOSTS` | 逗号分隔，额外接受的 Host 头 |
+| `MOTHERSHIP_TRUST_PROXY` | 等价于配置里的 `mothership.trustProxy`，逗号分隔（同时给了以环境变量为准，设成空 = 不信任）。写错启动就报错。直接装在主机上、nginx 在本机：`127.0.0.1`；Docker 端口映射、nginx 在宿主机：容器看到的对端是 Docker 网关（`docker network inspect bridge` 里的 Gateway，常见 `172.17.0.1`）。nginx 要把 `X-Forwarded-For` 设成 `$remote_addr`（覆盖，不是追加），除非前面还有别的代理 |
+| `MOTHERSHIP_USER` | 命令行里「你是谁」的默认值，默认系统用户名 |
+
+放在反向代理（nginx 等）后面时：门铃（`GET /v1/push`，SSE）的响应带 `X-Accel-Buffering: no`，nginx 不会缓冲；服务每 15 秒发一次心跳，小于常见的 60 秒读超时。仍然建议把代理的读超时设得更长（例如 `proxy_read_timeout 1h`）、对这个路径 `proxy_buffering off`。
 
 ## 命令行
 

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { defaultConfigPath } from './collab/config.ts'
+import { parseTrustProxy } from './client-ip.ts'
 import { BrandingSchema, parseBranding } from './branding.ts'
 import type { Branding } from './branding.ts'
 import { CollabError, SAFE_ID } from './collab/types.ts'
@@ -17,6 +18,8 @@ const SettingsSchema = z.object({
   memoryApprovers: z.array(z.string().regex(SAFE_ID)).default([]),
   /** 除 127.0.0.1:端口 / localhost:端口 之外还接受的 Host 头（放在反向代理后面、用域名访问时填，例如 "mothership.example.com"）。 */
   extraHosts: z.array(z.string().min(1)).default([]),
+  /** 可信代理（单个 IP 或 CIDR，例如 ["127.0.0.1", "172.17.0.0/16"]）：连接来自它们时，来源地址取 X-Forwarded-For 最右侧第一个不在列表里的地址（或 X-Real-IP），限流、审计、设备码申请都用它；默认空 = 不信任这些头。环境变量 MOTHERSHIP_TRUST_PROXY（逗号分隔）优先。 */
+  trustProxy: z.array(z.string().min(1)).default([]),
   /** 允许把管理页面嵌进去的网页来源，例如 "http://127.0.0.1:3911"（DSH 管理面板插件的嵌入模式要用）；默认谁都不能嵌。 */
   adminFrameAncestors: z.array(z.string().regex(/^https?:\/\/[^\s;,'"]+$/, '要写成 http(s)://主机:端口')).default([]),
   /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，后台「收件箱」里能看到）。 */
@@ -50,6 +53,7 @@ const SettingsSchema = z.object({
 export interface MothershipSettings {
   memoryApprovers: string[]
   extraHosts: string[]
+  trustProxy: string[]
   adminFrameAncestors: string[]
   adminInbox: string
   branding: Branding
@@ -71,12 +75,19 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   const explicit = opts.configPath ?? env.MOTHERSHIP_CONFIG
   let file: { mothership?: unknown } = {}
   try {
-    file = JSON.parse(readFileSync(explicit ?? defaultConfigPath(), 'utf8')) as { mothership?: unknown }
+    file = JSON.parse(readFileSync(explicit ?? defaultConfigPath(env), 'utf8')) as { mothership?: unknown }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new CollabError('BAD_CONFIG', `配置文件读不了：${(error as Error).message}`)
     if (explicit) throw new CollabError('BAD_CONFIG', `指定的配置文件不存在：${explicit}`)
   }
-  const parsed = SettingsSchema.safeParse(file.mothership ?? {})
+  // 环境变量 MOTHERSHIP_PUBLIC_URL 等价于配置里的 mothership.publicUrl，同时给了以环境变量为准（部署平台上改配置文件不方便）
+  const parsed = SettingsSchema.safeParse({ ...((file.mothership ?? {}) as object), ...(env.MOTHERSHIP_PUBLIC_URL ? { publicUrl: env.MOTHERSHIP_PUBLIC_URL } : {}) })
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
+  const trustProxy = env.MOTHERSHIP_TRUST_PROXY !== undefined ? env.MOTHERSHIP_TRUST_PROXY.split(',').map(h => h.trim()).filter(Boolean) : parsed.data.trustProxy
+  try {
+    parseTrustProxy(trustProxy)
+  } catch (error) {
+    throw new CollabError('BAD_CONFIG', (error as Error).message)
+  }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, trustProxy, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }

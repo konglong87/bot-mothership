@@ -1,14 +1,14 @@
 import { chmodSync, writeFileSync } from 'node:fs'
-import { homedir, userInfo } from 'node:os'
+import { userInfo } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { runCli as runCollabCli, terminalIo } from './collab/cli.ts'
 import { createCollab } from './collab/collab.ts'
-import { loadConfig } from './collab/config.ts'
+import { dataDir, loadConfig } from './collab/config.ts'
 import { CollabError, SAFE_ID } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { isMain } from './collab/is-main.ts'
-import { AdminTokens } from './admin-auth.ts'
+import { AdminTokens, bootstrapAdminFromEnv } from './admin-auth.ts'
 import { ServiceTokens } from './service-auth.ts'
 import { MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
@@ -25,10 +25,11 @@ import { TeamMemory } from './team-memory.ts'
 
 export const USAGE = `用法：bot-mothership <命令> [参数]
 
-全局参数：--db <SQLite 文件>（默认 $MOTHERSHIP_DB 或 ~/.bot-mothership/mothership.db）  --config <配置文件>（默认 $MOTHERSHIP_CONFIG 或 ~/.bot-mothership/config.json）  --by <你的名字>（默认 $MOTHERSHIP_USER 或系统用户名）
+全局参数：--db <SQLite 文件>（默认 $MOTHERSHIP_DB 或 <数据目录>/mothership.db）  --config <配置文件>（默认 $MOTHERSHIP_CONFIG 或 <数据目录>/config.json）；数据目录默认 $MOTHERSHIP_DATA_DIR 或 ~/.bot-mothership  --by <你的名字>（默认 $MOTHERSHIP_USER 或系统用户名）
 
 母舰：
-  serve [--port 18700] [--host 127.0.0.1] [--trace]             启动母舰（默认只监听 127.0.0.1；端点 /mcp、/v1/*、/admin/ 管理页面）
+  serve [--port 18700] [--host 127.0.0.1] [--trace]             启动母舰（默认只监听 127.0.0.1，也可用环境变量 PORT / HOST；端点 /mcp、/v1/*、/admin/ 管理页面）
+                                                        还没有管理员时，环境变量 MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN（msa_ 开头）+ MOTHERSHIP_BOOTSTRAP_ADMIN_NAME 会建出第一个管理员
   register --id <bot id> --owner <主人> --role <角色> --trust hosted|local|external [--ttl-days n] [--token-file <文件>] [--display-name <名字>] [--description <说明>]
                                                         注册一个 bot，令牌只打印一次（或写进 0600 文件）；external 默认 30 天有效；名字和说明显示在名录里
   revoke <bot id>                                       吊销（立即生效，也释放租约）
@@ -62,7 +63,7 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
                                                         详细用法：bot-mothership artifact --help
 `
 
-const defaultDb = () => process.env.MOTHERSHIP_DB ?? join(homedir(), '.bot-mothership', 'mothership.db')
+const defaultDb = () => process.env.MOTHERSHIP_DB ?? join(dataDir(), 'mothership.db')
 
 export async function runCli(argv: string[], out: (line: string) => void = console.log): Promise<number> {
   if (['artifact', 'handoff', 'route', 'audit'].includes(argv[0] ?? '')) {
@@ -122,8 +123,10 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
 
     if (cmd === 'serve') {
       const settings = loadMothershipSettings(values.config ? { configPath: values.config } : {})
-      const m = await startMothership({ dbPath, collab: config, port: values.port ? Number(values.port) : 18700, ...(values.host ? { host: values.host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, ...(settings.publicUrl ? { publicUrl: settings.publicUrl } : {}), ...(settings.pluginPackagePath ? { pluginPackagePath: settings.pluginPackagePath } : {}), deviceLimits: { applyEnabled: settings.applyEnabled, applyTtlMs: settings.applyTtlHours * 3_600_000, applyMaxPending: settings.applyMaxPending, applyPerIpPerHour: settings.applyPerIpPerHour, applyPerIpPerMinute: settings.applyPerIpPerMinute }, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, ...(values.trace ? { trace: line => console.error(line) } : {}) })
-      out(`母舰已启动：${m.url}/mcp（监听 ${values.host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
+      const host = values.host ?? (process.env.HOST || undefined)
+      const bootstrapAdmin = bootstrapAdminFromEnv()
+      const m = await startMothership({ dbPath, collab: config, port: Number(values.port ?? process.env.PORT ?? 18700), ...(host ? { host } : {}), adminFrameAncestors: settings.adminFrameAncestors, adminInbox: settings.adminInbox, branding: settings.branding, newBotDirectory: settings.newBotDirectory, ...(settings.publicUrl ? { publicUrl: settings.publicUrl } : {}), ...(settings.pluginPackagePath ? { pluginPackagePath: settings.pluginPackagePath } : {}), deviceLimits: { applyEnabled: settings.applyEnabled, applyTtlMs: settings.applyTtlHours * 3_600_000, applyMaxPending: settings.applyMaxPending, applyPerIpPerHour: settings.applyPerIpPerHour, applyPerIpPerMinute: settings.applyPerIpPerMinute }, limits: settings.limits, extraHosts: [...settings.extraHosts, ...(process.env.MOTHERSHIP_EXTRA_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean)], memoryApprovers: settings.memoryApprovers, teamMemory: settings.teamMemory, trustProxy: settings.trustProxy, ...(bootstrapAdmin ? { bootstrapAdmin } : {}), log: out, ...(values.trace ? { trace: line => console.error(line) } : {}) })
+      out(`母舰已启动：${m.url}/mcp（监听 ${host ?? '127.0.0.1'}）  db=${dbPath}  audit=${config.auditPath}`)
       const stop = async () => {
         await m.close()
         process.exit(0)
