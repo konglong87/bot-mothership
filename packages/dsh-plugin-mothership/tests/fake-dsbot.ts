@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 
 /**
- * 假 DS Bot 本机 API（0.4.3 的公开面）：bots、messages（task / chat、幂等键、payload 指纹冲突 409）、runs、个人记忆、团队记忆。
+ * 假 DS Bot 本机 API（0.4.3 的公开面；retireTask: true = 0.4.5 的行为，mode=task 返回 410 bot/unsupported）：bots、messages（task / chat、幂等键、payload 指纹冲突 409）、runs、个人记忆、团队记忆。
  * 和真的一样：API 写记忆会在 <home>/memory/journal.jsonl 里留下一行（actor 是 user），条目 id 按（范围、主题、正文）算，改正文 id 就变。
  * humanWrite() 模拟人或 bot 直接在 DS Bot 里写记忆（同样写 journal）。
  */
@@ -50,7 +50,7 @@ export interface FakeDsBot {
 
 const entryId = (scope: string, topic: string | null, text: string) => `mem_${createHash('sha256').update(`${scope}\0${topic ?? ''}\0${text}`).digest('hex').slice(0, 16)}`
 
-export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string }): Promise<FakeDsBot> {
+export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string; retireTask?: boolean }): Promise<FakeDsBot> {
   const token = opts.token ?? 'fake-ds-bot-api-token'
   const bots = opts.bots ?? [{ id: 'bot-1', name: '审核员' }]
   const journalPath = join(opts.home, 'memory', 'journal.jsonl')
@@ -130,6 +130,7 @@ export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: st
           }
           const botId = seg[2]!
           if (!bots.some(x => x.id === botId)) return err(res, 404, 'bot/not-found', 'no such bot')
+          if (b.mode === 'task' && opts.retireTask) return err(res, 410, 'bot/unsupported', 'External API mode="task" was retired because per-Bot background task sessions were removed (#2808). Use mode="chat" instead.')
           const mode = b.mode === 'task' ? 'task' : 'chat'
           const key = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined
           const fingerprint = JSON.stringify([botId, mode, b.text, b.title ?? null])

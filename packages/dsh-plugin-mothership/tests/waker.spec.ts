@@ -61,6 +61,33 @@ describe('唤醒分流（方案 15.2 第 5 条）', () => {
     expect(ds.sent.map(s => s.mode)).toEqual(['task', 'task'])
   })
 
+  it('DS Bot 0.4.5：mode=task 被退役（410 bot/unsupported）→ ask、handoff 改放进对话，记住了就不再试 task', async () => {
+    await ds.close()
+    ds = await startFakeDsBot({ home: tmp(), retireTask: true })
+    makeDsState(ds.home, [{ id: 'bot-1', name: '审核员' }])
+    const w = make({ waitSeconds: 60 })
+    w.onBell(bell('m1', 'ask'))
+    await w.idle()
+    // 第一次：试 task 被拒（没有记成发出去），马上改 chat；文字同一段，不带 task 的标题和 wait
+    expect(ds.sent).toHaveLength(1)
+    expect(ds.sent[0]).toMatchObject({ botId: 'bot-1', mode: 'chat' })
+    expect(ds.sent[0]!.text).toContain('请读取收件箱里的消息并处理')
+    expect(ds.sent[0]!.title).toBeUndefined()
+    expect(ds.sent[0]!.wait).toBeUndefined()
+    expect(logs.filter(l => l.ev === 'wake.task-retired')).toHaveLength(1)
+    expect(logs.find(l => l.ev === 'wake' && l.ok === true)).toMatchObject({ mode: 'chat' })
+    expect(runsSeen.map(r => r.mode)).toEqual(['chat'])
+    // 记住了：第二次直接 chat，不再碰 task，也不再记「退役」
+    w.onBell(bell('m2', 'handoff'))
+    await w.idle()
+    expect(ds.sent.map(s => s.mode)).toEqual(['chat', 'chat'])
+    expect(logs.filter(l => l.ev === 'wake.task-retired')).toHaveLength(1)
+    // 通知照旧
+    w.onBell(bell('m3', 'notify'))
+    await w.idle()
+    expect(ds.sent.map(s => s.mode)).toEqual(['chat', 'chat', 'chat'])
+  })
+
   it('answer、notify → 放进 bot 和主人的对话（mode=chat），不起任务', async () => {
     const w = make()
     w.onBell(bell('m1', 'answer'))

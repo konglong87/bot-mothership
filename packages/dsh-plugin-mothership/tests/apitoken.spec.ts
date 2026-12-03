@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { API_TOKEN_NAME, API_TOKEN_SCOPES, provisionApiToken, removeProvisionedToken, tokenUsable } from '../src/apitoken.ts'
+import { API_TOKEN_NAME, API_TOKEN_SCOPES, VERIFIED_DS_BOT, provisionApiToken, removeProvisionedToken, tokenUsable } from '../src/apitoken.ts'
 import { reconcileAtStart } from '../src/connect.ts'
 import { parseConfig } from '../src/config.ts'
 import { defaultSecretName } from '../src/dsfiles.ts'
@@ -19,7 +19,7 @@ const run = (e: Env, over: { dsBotVersion?: string | null } = {}) => provisionAp
 const tokens = (e: Env) => JSON.parse(readFileSync(join(e.dsHome, 'api-tokens.json'), 'utf8')) as Array<Record<string, unknown>>
 const tokenFile = (e: Env) => join(e.stateDir, 'ds-bot-api.token')
 
-describe('自动建 DS Bot 本机 API 令牌（只在 ds-bot 0.4.3、启动时 DS Bot 还没拿 state.lock）', () => {
+describe('自动建 DS Bot 本机 API 令牌（只在验证过的 ds-bot 版本 0.4.3 / 0.4.5、启动时 DS Bot 还没拿 state.lock）', () => {
   it('没有就建：打开 API、加一个叫「母舰」的令牌（read / message / memory:write，scrypt 哈希，DS Bot 自己的格式），明文只在 stateDir（0600）', async () => {
     const env = await mk()
     expect(run(env)).toBe('created')
@@ -86,9 +86,23 @@ describe('自动建 DS Bot 本机 API 令牌（只在 ds-bot 0.4.3、启动时 D
     expect(run(env)).toBe('created')
   })
 
-  it('DS Bot 不是 0.4.3（或读不到版本）：不改它的文件，退回让成员手动建', async () => {
+  it('验证过的版本名单是 0.4.3 和 0.4.5；0.4.5 和 0.4.3 一样自动建（格式逐项对照过：api-config、api-tokens）', async () => {
+    expect(VERIFIED_DS_BOT).toEqual(['0.4.3', '0.4.5'])
+    for (const v of ['0.4.3', '0.4.5']) {
+      const env = await mk()
+      expect(run(env, { dsBotVersion: v })).toBe('created')
+      const list = tokens(env)
+      expect(list).toHaveLength(1)
+      expect(list[0]).toMatchObject({ name: API_TOKEN_NAME, hashAlgo: 'scrypt', scopes: [...API_TOKEN_SCOPES] })
+      expect(tokenUsable(env.dsHome, readFileSync(tokenFile(env), 'utf8').trim())).toBe(true)
+      await env.close()
+      holder = undefined
+    }
+  })
+
+  it('DS Bot 不在验证过的名单里（含 0.4.4、0.4.6、读不到版本）：不改它的文件，退回让成员手动建', async () => {
     const env = await mk()
-    for (const v of ['0.5.0', '0.4.2', null]) expect(run(env, { dsBotVersion: v })).toBe('unsupported')
+    for (const v of ['0.5.0', '0.4.2', '0.4.4', '0.4.6', '0.4.5-beta.1', null]) expect(run(env, { dsBotVersion: v })).toBe('unsupported')
     expect(() => readFileSync(join(env.dsHome, 'api-config.json'))).toThrow()
     expect(() => readFileSync(join(env.dsHome, 'api-tokens.json'))).toThrow()
     expect(env.logs.some(l => l.ev === 'apitoken.unsupported')).toBe(true)

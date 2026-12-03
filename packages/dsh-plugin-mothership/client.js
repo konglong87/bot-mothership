@@ -42,7 +42,7 @@ const TEXT = {
     roleNone: '（不选）',
     botLabel: '要接入的 bot',
     tokenLabel: 'DS Bot 的令牌',
-    tokenHelp: '这个版本的 DS Bot 需要你自己建一个令牌：在 DS Bot 里：设置 → Connect → API，打开 API，新建令牌，名字填「母舰」，权限勾 read、message、memory:write，把令牌粘贴到这里。令牌只保存在这台电脑上，以后不会再显示。',
+    tokenHelp: (cur, sup) => `这个版本的 DS Bot（${cur || '版本未知'}）插件还没验证过，不能自动建令牌；已验证的版本：${(sup && sup.length ? sup.join('、') : '无')}。请你自己建一个令牌：在 DS Bot 里：设置 → Connect → API，打开 API，新建令牌，名字填「母舰」，权限勾 read、message、memory:write，把令牌粘贴到这里。令牌只保存在这台电脑上，以后不会再显示。`,
     tokenPlaceholder: '粘贴令牌',
     autoNote: '插件会在 DS Bot 里开启本机 API、建一个叫「母舰」的令牌，在设置里能看到和删除。',
     connect: '接入',
@@ -124,7 +124,7 @@ const TEXT = {
     roleNone: '(none)',
     botLabel: 'Bot to connect',
     tokenLabel: 'DS Bot token',
-    tokenHelp: 'This version of DS Bot needs you to create a token yourself: in DS Bot go to Settings → Connect → API, turn the API on, create a token named "Mothership" with permissions read, message and memory:write, and paste it here. It is stored on this computer only and never shown again.',
+    tokenHelp: (cur, sup) => `This version of DS Bot (${cur || 'unknown version'}) has not been verified with the plugin, so the token cannot be created automatically. Verified versions: ${(sup && sup.length ? sup.join(', ') : 'none')}. Please create a token yourself: in DS Bot go to Settings → Connect → API, turn the API on, create a token named "Mothership" with permissions read, message and memory:write, and paste it here. It is stored on this computer only and never shown again.`,
     tokenPlaceholder: 'Paste the token',
     autoNote: 'The plugin turns on the local API in DS Bot and creates a token named "Mothership"; you can see and delete it in the settings.',
     connect: 'Connect',
@@ -286,7 +286,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'msc-field' },
         h('label', { className: 'msc-label', htmlFor: 'msc-token' }, t.tokenLabel),
         h('input', { id: 'msc-token', className: 'msc-input', type: 'password', value: token, autoComplete: 'off', spellCheck: false, placeholder: t.tokenPlaceholder, onChange: (e) => setToken(e.target.value) }),
-        h('p', { className: 'msc-note' }, t.tokenHelp));
+        h('p', { className: 'msc-note' }, t.tokenHelp(status.versions && status.versions.dsBot, status.supportedDsBot)));
     }
 
     function useBot(status) {

@@ -8,14 +8,15 @@ import type { Log } from './types.ts'
 /**
  * 不让成员自己去 DS Bot 里建本机 API 令牌：插件在「下次启动、DS Bot 还没拿到 state.lock」时（和挂能力同一时机），
  * 直接改 DS Bot 自己的两个文件——api-config.json（打开本机 API）和 api-tokens.json（加一个叫「母舰」的令牌，哈希存储，格式和 DS Bot 自己建的一样）。
- * 明文只存插件的 stateDir（ds-bot-api.token，0600）。这是上游没有正式接口前的做法（只对 ds-bot 0.4.3 做，别的版本不动它的文件，退回让成员手动建）。
+ * 明文只存插件的 stateDir（ds-bot-api.token，0600）。这是上游没有正式接口前的做法（只对验证过的 ds-bot 版本做，见 VERIFIED_DS_BOT；别的版本不动它的文件，退回让成员手动建）。
  * 令牌在 DS Bot 设置 → Connect → API 里看得到、能删。
  */
 
 export const API_TOKEN_NAME = '母舰'
 export const API_TOKEN_SCOPES = ['read', 'message', 'memory:write'] as const
-/** 只在这个版本上改 DS Bot 的文件（格式是照它验证过的）。 */
-export const SUPPORTED_DS_BOT = '0.4.3'
+/** 只在这些版本上改 DS Bot 的文件（格式是逐项照它们验证过的：0.4.3、0.4.5 的 api-config / api-tokens / state.json / secrets.json 格式一致）。新版本验证后再加进来。 */
+export const VERIFIED_DS_BOT: readonly string[] = ['0.4.3', '0.4.5']
+export const isVerifiedDsBot = (v: string | null | undefined): boolean => v !== null && v !== undefined && VERIFIED_DS_BOT.includes(v)
 const TOKEN_PREFIX = 'dsb_live_'
 const DEFAULT_PORT = 17830
 
@@ -68,7 +69,7 @@ export type ProvisionResult = 'exists' | 'created' | 'running' | 'unsupported' |
 /**
  * 保证有一个插件能用的 DS Bot 本机 API 令牌（明文在 stateDir/ds-bot-api.token）：
  *   已经有（文件里的令牌在 api-tokens.json 里还认）→ 只保证 API 是开着的；
- *   没有 → 打开 API、建「母舰」令牌。DS Bot 已经在跑（state.lock 有效）就不动（它内存里有一份，改了会被覆盖）；版本不是 0.4.3 也不动。
+ *   没有 → 打开 API、建「母舰」令牌。DS Bot 已经在跑（state.lock 有效）就不动（它内存里有一份，改了会被覆盖）；版本不在验证过的名单里也不动。
  * 调用方负责：配置里已经给了令牌来源（apiTokenFile / apiTokenEnv）时不要调。
  */
 export function provisionApiToken(o: { dsHome: string; stateDir: string; dsBotVersion: string | null; store: PluginStore; log: Log; now?: () => number }): ProvisionResult {
@@ -78,8 +79,8 @@ export function provisionApiToken(o: { dsHome: string; stateDir: string; dsBotVe
   const usable = have !== '' && tokenUsable(o.dsHome, have, now)
   if (usable && apiEnabled(o.dsHome)) return 'exists'
   if (dsHostRunning(o.dsHome, now)) return 'running'
-  if (o.dsBotVersion !== SUPPORTED_DS_BOT) {
-    o.log({ ev: 'apitoken.unsupported', dsBot: o.dsBotVersion, hint: `只在 ds-bot ${SUPPORTED_DS_BOT} 上自动建本机 API 令牌；这个版本请在 DS Bot 里手动建（设置 → Connect → API）` })
+  if (!isVerifiedDsBot(o.dsBotVersion)) {
+    o.log({ ev: 'apitoken.unsupported', dsBot: o.dsBotVersion, verified: [...VERIFIED_DS_BOT], hint: `只在 ds-bot ${VERIFIED_DS_BOT.join('、')} 上自动建本机 API 令牌；这个版本请在 DS Bot 里手动建（设置 → Connect → API）` })
     return 'unsupported'
   }
   try {

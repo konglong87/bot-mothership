@@ -118,7 +118,11 @@ describe('页面状态：bot 来自 state.json，不用问 DS Bot 本机 API', (
     expect((await setup({ preset: 'ftp://nope' })).connector.status()).not.toHaveProperty('presetUrl')
   })
 
-  it('DS Bot 不是 0.4.3 又没有可用令牌：才让成员自己填令牌；有可用令牌就不用', async () => {
+  it('DS Bot 不在验证过的名单（0.4.3、0.4.5）里又没有可用令牌：才让成员自己填令牌；有可用令牌就不用；状态带验证过的版本名单', async () => {
+    expect((await setup({ dsBotVersion: '0.4.3' })).connector.status().needsApiToken).toBe(false)
+    expect((await setup({ dsBotVersion: '0.4.5' })).connector.status().needsApiToken).toBe(false)
+    expect((await setup({ dsBotVersion: '0.4.6' })).connector.status().needsApiToken).toBe(true)
+    expect((await setup({ dsBotVersion: '0.4.5' })).connector.status().supportedDsBot).toEqual(['0.4.3', '0.4.5'])
     expect((await setup({ dsBotVersion: '0.5.0' })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: null })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: '0.5.0', withToken: true })).connector.status().needsApiToken).toBe(false)
@@ -285,7 +289,7 @@ describe('用邀请链接接入', () => {
   })
 })
 
-describe('手动令牌（DS Bot 不是 0.4.3、不能自动建）', () => {
+describe('手动令牌（DS Bot 版本不在验证过的名单里、不能自动建）', () => {
   it('要填令牌：没填 / 不对 / DS Bot 的接口没开 各一句人话；对了才接入并存进 stateDir（0600）', async () => {
     const { e, connector, reload } = await setup({ dsBotVersion: '0.5.0' })
     const go = (apiToken?: string) => connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main', ...(apiToken ? { apiToken } : {}) })

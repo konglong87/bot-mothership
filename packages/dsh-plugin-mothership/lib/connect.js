@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { SUPPORTED_DS_BOT, provisionApiToken, removeProvisionedToken, tokenUsable } from "./apitoken.js";
+import { VERIFIED_DS_BOT, isVerifiedDsBot, provisionApiToken, removeProvisionedToken, tokenUsable } from "./apitoken.js";
 import { addMcpCapability, capabilityHealth, capabilityState, defaultSecretName, deleteSecret, dsHostRunning, listLocalBots, removeMcpCapability, writeSecret } from "./dsfiles.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
@@ -161,8 +161,8 @@ export function createConnector(deps) {
         const t = savedToken();
         return t !== undefined && (cfg.dsBot.apiTokenGiven || tokenUsable(cfg.dsHome, t, now));
     };
-    /** 要不要让成员自己填令牌：能自动建（DS Bot 0.4.3）就不要；没有可用令牌又不能自动建才要。 */
-    const needsApiToken = () => !cfg.dsBot.apiTokenGiven && !haveUsableToken() && dsBotVersion() !== SUPPORTED_DS_BOT;
+    /** 要不要让成员自己填令牌：能自动建（DS Bot 版本验证过）就不要；没有可用令牌又不能自动建才要。 */
+    const needsApiToken = () => !cfg.dsBot.apiTokenGiven && !haveUsableToken() && !isVerifiedDsBot(dsBotVersion());
     const connection = () => (cfg.configured ? undefined : store.loadConnection());
     function capabilityStatus(conn, token) {
         const botId = store.loadLocalId(conn.localBotId) ?? conn.localBotId; // 配置里写的可能是名字，state.json 里按 DS Bot 的 bot id 找
@@ -173,7 +173,7 @@ export function createConnector(deps) {
         const stored = connection();
         const runtime = deps.runtimeStatus();
         const bots = listLocalBots(cfg.dsHome) ?? [];
-        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true };
+        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true };
         const out = (o) => {
             const r = { ...base, ...o };
             if (presetUrl)

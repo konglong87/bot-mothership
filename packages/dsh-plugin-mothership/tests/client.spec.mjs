@@ -11,7 +11,7 @@ const require_ = createRequire(import.meta.url)
 const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 const BOTS = [{ id: 'bot-main', name: '主助手', isMain: true }, { id: 'bot-1', name: '审核员', isMain: false }]
-const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
+const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: ['0.4.3', '0.4.5'], disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
 const binding = (over = {}) => ({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
 const CONNECTED = (over = {}) => ({ ...PENDING, mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com' })
 const AWAITING = (approval = {}) => ({ ...PENDING, mode: 'awaiting', mothershipUrl: 'https://ms.example.com', approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com', ...approval } })
@@ -198,13 +198,15 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(container.querySelector('#msc-invite')).not.toBeNull()
     })
 
-    it('不能自动建令牌（DS Bot 不是 0.4.3）：才出现令牌栏（密码框）和怎么建的说明；没填不能提交', async () => {
-      const calls = fakeRoutes({ status: () => ({ ...PENDING, needsApiToken: true }), connect: () => ({ ok: true, message: '', status: CONNECTED() }) })
+    it('不能自动建令牌（DS Bot 版本没验证过）：才出现令牌栏（密码框）和怎么建的说明（写明当前版本和验证过的版本）；没填不能提交', async () => {
+      const calls = fakeRoutes({ status: () => ({ ...PENDING, versions: { ...PENDING.versions, dsBot: '0.4.6' }, needsApiToken: true }), connect: () => ({ ok: true, message: '', status: CONNECTED() }) })
       const { registered } = load()
       await render(registered[1].component)
       await click($btn('我有邀请链接'))
       expect(container.querySelector('#msc-token').type).toBe('password')
       const t = visible()
+      expect(t).toContain('这个版本的 DS Bot（0.4.6）插件还没验证过')
+      expect(t).toContain('已验证的版本：0.4.3、0.4.5')
       expect(t).toContain('设置 → Connect → API')
       expect(t).toContain('名字填「母舰」')
       expect(t).toContain('read、message、memory:write')

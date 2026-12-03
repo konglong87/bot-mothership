@@ -71,13 +71,30 @@ export function startWaker(opts) {
                 opts.onActivity?.();
         }
     }
-    async function deliverOnce(mode, text, key, title, fields) {
+    /** DS Bot 退役了独立任务（0.4.5：mode=task → 410 bot/unsupported）：知道了就不再试，ask / handoff 改放进对话（mode=chat，同一段文字）。 */
+    let taskRetired = false;
+    const taskRetiredBy = (e) => e instanceof HttpFailure && e.status === 410 && e.body?.code === 'bot/unsupported';
+    async function deliverOnce(want, text, wantKey, wantTitle, fields) {
         for (let attempt = 1; attempt <= retries && !stopped; attempt += 1) {
             const t0 = now();
             let delay = retryBase * attempt;
+            let mode = want === 'task' && taskRetired ? 'chat' : want;
             try {
                 const botId = await opts.resolveLocalBot();
-                const { run, http } = await opts.dsBot.send(botId, { text, mode, ...(title ? { title } : {}), ...(mode === 'task' && opts.waitSeconds > 0 ? { waitSeconds: opts.waitSeconds } : {}) }, key);
+                const send = (m) => opts.dsBot.send(botId, { text, mode: m, ...(m === 'task' && wantTitle ? { title: wantTitle } : {}), ...(m === 'task' && opts.waitSeconds > 0 ? { waitSeconds: opts.waitSeconds } : {}) }, m === want ? wantKey : `${wantKey}-chat`);
+                let sent;
+                try {
+                    sent = await send(mode);
+                }
+                catch (error) {
+                    if (mode !== 'task' || !taskRetiredBy(error))
+                        throw error;
+                    taskRetired = true;
+                    log({ ev: 'wake.task-retired', hint: 'DS Bot 已不支持 mode=task（0.4.5 起），ask / handoff 改放进对话' });
+                    mode = 'chat';
+                    sent = await send(mode);
+                }
+                const { run, http } = sent;
                 opts.onRun?.(run, mode);
                 log({ ev: 'wake', mode, ok: true, http, attempt, ...fields, runId: run.runId, status: run.status, ms: now() - t0 });
                 record(true);

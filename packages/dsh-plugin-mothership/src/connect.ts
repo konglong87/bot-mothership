@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { SUPPORTED_DS_BOT, provisionApiToken, removeProvisionedToken, tokenUsable } from './apitoken.ts'
+import { VERIFIED_DS_BOT, isVerifiedDsBot, provisionApiToken, removeProvisionedToken, tokenUsable } from './apitoken.ts'
 import type { BindingStatus } from './binding.ts'
 import type { ResolvedConfig } from './config.ts'
 import { addMcpCapability, capabilityHealth, capabilityState, defaultSecretName, deleteSecret, dsHostRunning, listLocalBots, removeMcpCapability, writeSecret } from './dsfiles.ts'
@@ -165,8 +165,10 @@ export interface ConnectStatus {
   /** DS Bot 里的 bot（读 state.json）和默认选哪个（主 bot）。只有一个时页面不显示选择。 */
   bots: BotChoice[]
   defaultBotId: string
-  /** 页面要不要让成员自己填 DS Bot 令牌：只在不能自动建令牌（DS Bot 不是 0.4.3）又没有可用令牌时。 */
+  /** 页面要不要让成员自己填 DS Bot 令牌：只在不能自动建令牌（DS Bot 版本不在验证过的名单里）又没有可用令牌时。 */
   needsApiToken: boolean
+  /** 验证过、能自动建令牌的 DS Bot 版本（页面在要成员自己建令牌时写明）。 */
+  supportedDsBot: string[]
   /** 断开已经确认，等下次启动清理。 */
   disconnecting: boolean
   apiUrl: string
@@ -268,8 +270,8 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const t = savedToken()
     return t !== undefined && (cfg.dsBot.apiTokenGiven || tokenUsable(cfg.dsHome, t, now))
   }
-  /** 要不要让成员自己填令牌：能自动建（DS Bot 0.4.3）就不要；没有可用令牌又不能自动建才要。 */
-  const needsApiToken = (): boolean => !cfg.dsBot.apiTokenGiven && !haveUsableToken() && dsBotVersion() !== SUPPORTED_DS_BOT
+  /** 要不要让成员自己填令牌：能自动建（DS Bot 版本验证过）就不要；没有可用令牌又不能自动建才要。 */
+  const needsApiToken = (): boolean => !cfg.dsBot.apiTokenGiven && !haveUsableToken() && !isVerifiedDsBot(dsBotVersion())
 
   const connection = (): StoredConnection | undefined => (cfg.configured ? undefined : store.loadConnection())
 
@@ -283,7 +285,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const stored = connection()
     const runtime = deps.runtimeStatus()
     const bots = listLocalBots(cfg.dsHome) ?? []
-    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true }
+    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true }
     const out = <T extends object>(o: T): T & typeof base => {
       const r = { ...base, ...o }
       if (presetUrl) r.presetUrl = presetUrl

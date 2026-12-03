@@ -98,7 +98,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 - **不太需要**：一两个人，或者很少需要对方信息的团队，用本地 agent 就够了。
 - **现在的不足**：
   - 接入后要重开一次 App（DS Bot 只在启动时读密钥）；
-  - 插件自动开启 DS Bot 本机 API、自动建令牌，依赖 DS Bot 0.4.3 的文件格式，等上游提供正式接口后会换掉；
+  - 插件自动开启 DS Bot 本机 API、自动建令牌，依赖 DS Bot 的文件格式（验证过 0.4.3、0.4.5），等上游提供正式接口后会换掉；
   - 母舰目前只有单实例 SQLite；
   - 项目还在试点阶段。
 
@@ -307,7 +307,7 @@ Bots cannot simply talk peer to peer either: they sit on different networks, go 
 - **Probably not needed**: one or two people, or teams that rarely need each other's information; a local agent is enough.
 - **Current limits**:
   - after joining, the app has to be restarted once (DS Bot reads secrets only at start);
-  - the plugin turns on DS Bot's local API and creates its token by editing DS Bot 0.4.3's files, until upstream offers a supported interface;
+  - the plugin turns on DS Bot's local API and creates its token by editing DS Bot's files (verified with 0.4.3 and 0.4.5), until upstream offers a supported interface;
   - the hub runs as a single SQLite instance;
   - the project is still a pilot.
 
