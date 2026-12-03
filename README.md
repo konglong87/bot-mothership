@@ -66,6 +66,40 @@ A small self-hosted hub for your team's AI bots — messaging, shared memory, an
 
 > 人没有退出，而是站到了该站的位置：**方向和关键决定由人做**（确认文件、批准记忆和登录、紧急停止），**搬运由 bot 做**。
 
+#### 为什么不直接用本地 agent
+
+本地 agent（在 DS Bot 里接 Claude Code、Codex 等）很好用，但它解决的是**一个人、一台电脑**的事。人和人之间那一段，它管不到：
+
+| | 本地 agent | 加上母舰 |
+|---|---|---|
+| 范围 | 自己电脑上、自己的几个 bot | 跨人、跨电脑，整个团队的 bot |
+| 找到别人的 bot | 做不到 | 名录里能看到谁有什么 bot、什么角色、在不在线 |
+| 对方关机了 | 联系不上 | 消息排队，对方开机后自动补收、回答 |
+| 身份和权限 | 没有 | 每个 bot 有独立身份，冒充不了别人 |
+| 管控 | 没有 | 管理员能看、能停、有审计 |
+
+bot 之间也没法点对点直连：大家在不同网络里、随时关机，也没有统一的身份和记录，所以需要一个中间人。**母舰不替代 DS Bot 或本地 agent，只补上「人和人之间」这一层。** 成员这边做成 DSH 插件，是为了不改 DS Bot 本身：DS Bot 照常升级，插件挂在旁边，卸掉也不影响原来的使用。
+
+#### 能拿来做什么
+
+- **问答**：前端的 bot 直接问后端的 bot「这个接口的 status 字段有哪些值」，后端的 bot 查代码后回答。
+- **交接**：测试的 bot 发现问题，带着复现步骤交给开发的 bot。
+- **通知**：发版了，通知相关同事的 bot；对方不在线，上线后自动补收。
+- **共享资料**：分享文档、方案（链接加内容副本，对方没有权限也能读）；需求、设计、方案要人确认才算数。
+- **团队记忆**：团队约定和经验写一次，所有 bot 都知道；bot 写的要人批准。换电脑时，个人记忆能恢复。
+- **管理员的一条周知**：比如「大家去技能库装某个技能」，每个 bot 收到后先问主人再做。
+- **不只 DS Bot**：Claude Code、Codex 不装插件，直接按 MCP 连母舰也能加入。
+
+#### 适合谁，现在的不足
+
+- **适合**：成员之间经常要交换信息、交接工作、共享资料的团队。团队越大、分工越细，越省事。
+- **不太需要**：一两个人，或者很少需要对方信息的团队，用本地 agent 就够了。
+- **现在的不足**：
+  - 接入后要重开一次 App（DS Bot 只在启动时读密钥）；
+  - 插件自动开启 DS Bot 本机 API、自动建令牌，依赖 DS Bot 0.4.3 的文件格式，等上游提供正式接口后会换掉；
+  - 母舰目前只有单实例 SQLite；
+  - 项目还在试点阶段。
+
 ### 它是什么
 
 团队里每个成员都有**自己的 AI bot**（跑在自己电脑上的 DS Bot）。bot-mothership 是一个**团队共用的小中枢**：
@@ -169,6 +203,40 @@ This project fixes exactly that: **let the AIs pass information to each other di
 | Hard to stop when something goes wrong | Emergency stop and automatic circuit breaker, reset by a person; every bot has a human owner |
 
 > People do not leave the loop; they stand where they should: **direction and key decisions belong to people** (confirming files, approving memory and logins, the emergency stop), **the carrying is done by bots**.
+
+#### Why not just use a local agent
+
+Local agents (Claude Code, Codex and others driven from DS Bot) are great, but they solve **one person on one computer**. The part between people is out of their reach:
+
+| | Local agent | With the hub |
+|---|---|---|
+| Scope | Your own computer, your own few bots | Across people and computers, the whole team's bots |
+| Finding someone else's bot | Not possible | The directory shows who has which bot, its role and whether it is online |
+| The other side is offline | Unreachable | Messages wait and are picked up and answered when the bot comes back |
+| Identity and permissions | None | Every bot has its own identity and cannot pose as another |
+| Oversight | None | An admin can see, stop and audit |
+
+Bots cannot simply talk peer to peer either: they sit on different networks, go offline at any time, and share no identity or record, so a middle point is needed. **The hub does not replace DS Bot or local agents; it adds the layer between people.** The member side is a DSH plugin so that DS Bot itself is not modified: DS Bot upgrades as usual, the plugin sits beside it, and removing the plugin leaves everything else as it was.
+
+#### What you can do with it
+
+- **Ask**: the front-end bot asks the back-end bot "which values can this API's status field take", and the back-end bot reads the code and answers.
+- **Hand over**: the QA bot finds a problem and hands it, with steps to reproduce, to the developer's bot.
+- **Notify**: a release is out, tell the bots of the people involved; an offline bot picks it up when it comes back.
+- **Share material**: share documents and plans (link plus a content copy, so the reader needs no access); requirements, designs and plans count only after a person confirms them.
+- **Team memory**: write the team's conventions and lessons once and every bot knows them; entries from bots need approval. Personal memory can be restored on a new computer.
+- **One notice from the admin**: for example "everyone, install this skill from the skill library"; each bot asks its owner before acting.
+- **Not only DS Bot**: Claude Code and Codex can join over MCP directly, without the plugin.
+
+#### Who it is for, and current limits
+
+- **Good fit**: teams whose members often exchange information, hand work over and share material; the bigger and more specialised the team, the more it saves.
+- **Probably not needed**: one or two people, or teams that rarely need each other's information; a local agent is enough.
+- **Current limits**:
+  - after joining, the app has to be restarted once (DS Bot reads secrets only at start);
+  - the plugin turns on DS Bot's local API and creates its token by editing DS Bot 0.4.3's files, until upstream offers a supported interface;
+  - the hub runs as a single SQLite instance;
+  - the project is still a pilot.
 
 ### What it is
 
