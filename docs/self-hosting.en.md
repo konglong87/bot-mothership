@@ -23,7 +23,7 @@ This page shows how to run the **mothership service** (`packages/bot-mothership`
 The mothership service is **not published to npm and there is no prebuilt Docker image**; build it from source (Docker or Node):
 
 ```bash
-git clone --branch v0.4.2 https://github.com/konglong87/bot-mothership.git
+git clone --branch v0.4.3 https://github.com/konglong87/bot-mothership.git
 cd bot-mothership/packages/bot-mothership
 ```
 
@@ -95,10 +95,22 @@ One JSON file, `~/.bot-mothership/config.json` by default (in Docker: `/data/.bo
 |---|---|
 | `mothership.publicUrl` | The public address. **Invite links are built from it**; if unset it is guessed from the request's `Host` and `X-Forwarded-Proto`, which is easy to get wrong behind a proxy. |
 | `mothership.extraHosts` | `Host` values accepted besides `127.0.0.1:port` and `localhost:port`. Required to reach the service by domain name, otherwise 403. The environment variable `MOTHERSHIP_EXTRA_HOSTS` (comma separated) is merged with it. |
+| `mothership.trustProxy` | Trusted proxies (single IPs or CIDRs). **Required behind a proxy**: when the connection comes from one of them, the source address is taken from `X-Forwarded-For`, and the join-application rate limit, the audit log and device-code applications use it; without it the proxy is the only source and everyone shares one allowance. The environment variable `MOTHERSHIP_TRUST_PROXY` (comma separated) takes precedence. See section 4. |
 | `mothership.memoryApprovers` | Who can approve team memory. Empty = nobody can. |
 | `mothership.adminInbox` | Who receives notices for the administrator (circuit breaker, reports); default `admin`. |
 | `mothership.pluginPackagePath` | Path of the `.tgz` behind the "Download plugin" button on the invite page; without it there is no button. |
 | `mothership.adminFrameAncestors` | Set to your DSH address to embed the admin page in the administrator's DSH panel (the admin-panel plugin's embed mode); by default nobody may embed it. |
+
+On hosting platforms and in containers, where a config file is awkward, these environment variables also work (command-line flags beat environment variables, which beat the config file):
+
+| Variable | Effect |
+|---|---|
+| `HOST` / `PORT` | Listen address and port (default `127.0.0.1`, `18700`; `0.0.0.0` in the container) |
+| `MOTHERSHIP_DATA_DIR` | Data directory, default `~/.bot-mothership` (`/data/.bot-mothership` in Docker); database, `artifacts/`, `audit.jsonl` and `config.json` live under it |
+| `MOTHERSHIP_PUBLIC_URL` | Same as `mothership.publicUrl` |
+| `MOTHERSHIP_EXTRA_HOSTS` | Same as `mothership.extraHosts` (merged with the file) |
+| `MOTHERSHIP_TRUST_PROXY` | Same as `mothership.trustProxy` |
+| `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME` + `MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` | Creates the first administrator at first start (the token must start with `msa_` followed by at least 32 letters, digits, underscores or dashes); ignored once an administrator exists. Remove both variables afterwards |
 
 Two ways to put the config file into Docker:
 
@@ -117,7 +129,7 @@ Behind a proxy, get four things right:
 
 1. **Forward `Host`**: the mothership checks it, and the domain must be in `extraHosts` (or `MOTHERSHIP_EXTRA_HOSTS`).
 2. **Send `X-Forwarded-Proto: https`** and set `publicUrl`, so invite links start with `https://`.
-3. **Turn response buffering off and raise the read timeout**: bots receive "doorbells" over the SSE long connection `GET /v1/push`, and the mothership sends a heartbeat every 15 seconds. Proxy buffering delays or loses doorbells.
+3. **Do not buffer SSE, and keep the read timeout well above 15 seconds**: bots receive "doorbells" over the SSE long connection `GET /v1/push`, and the mothership sends a heartbeat every 15 seconds together with `X-Accel-Buffering: no` (Nginx then does not buffer it by default); other proxies need buffering turned off by hand.
 4. **Expose nothing else**: the proxy forwards to `127.0.0.1:18700` only; the mothership port itself is not open to the outside.
 
 Nginx example (use your own certificate; not run in the author's environment for this page, adjust as needed):
@@ -135,6 +147,7 @@ server {
     proxy_set_header Connection "";
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # the mothership takes the real source from it (see below)
     proxy_buffering off;            # SSE doorbell
     proxy_read_timeout 1h;          # long connection
   }
@@ -151,9 +164,15 @@ mothership.example.com {
 }
 ```
 
-Then in the config file: `"publicUrl": "https://mothership.example.com"` and `"extraHosts": ["mothership.example.com"]`, and restart.
+Then in the config file: `"publicUrl": "https://mothership.example.com"`, `"extraHosts": ["mothership.example.com"]` and `"trustProxy"` (see below), and restart.
 
-> **Note: the rate limit for join applications is per source address**, and the mothership reads the connection's peer address, **not `X-Forwarded-For`**. Behind a proxy every request comes from the proxy, so everyone shares one allowance (30 per hour and 10 per minute by default). For a bigger team raise `mothership.applyPerIpPerHour` / `applyPerIpPerMinute`, or rate-limit in the proxy yourself.
+> **Set `trustProxy`, or everyone shares one source address.** The join-application rate limit, the source in the audit log and device-code applications all go by the source address. By default the mothership looks only at the connection's peer address (it does not trust `X-Forwarded-For`, which anyone can write), so behind a proxy the peer is always the proxy and everyone shares one allowance (30 per hour and 10 per minute by default). Put the proxy's address in `trustProxy`: only when the connection comes from one of them does the mothership take the right-most address in `X-Forwarded-For` that is not in the list (or `X-Real-IP`).
+>
+> - Proxy and mothership on the same machine, no Docker: `"trustProxy": ["127.0.0.1"]`
+> - Mothership in Docker, proxy on the host: the peer the container sees is the Docker bridge address (`172.17.0.1` when checked locally), so give the bridge's range, for example `"trustProxy": ["172.16.0.0/12"]`
+> - A malformed address makes the mothership fail at start-up instead of silently not working.
+>
+> For a very large team you can also raise `mothership.applyPerIpPerHour` / `applyPerIpPerMinute`.
 
 ### Only the team network
 
@@ -168,6 +187,7 @@ admin token list                      # which exist, whether valid
 admin token revoke <name>             # revoke
 ```
 
+- **First start on a hosting platform**: set `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME` and `MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` (generate an `msa_…` token yourself first) to create the first administrator without entering the container; they are ignored once an administrator exists, so remove them afterwards.
 - **Lost the token**: run `admin token create` again on the server, sign in with the new one, then revoke the lost one. Anyone who can log in to the server can create an admin token, so **access to the server is the highest privilege**.
 - **How members connect**: the administrator creates an invite link on the "Invites" page and sends it, or a colleague presses "Apply to join" in the plugin and the administrator approves on the "Pending" page. The command-line equivalent is `invite create`.
 - **Letting members download the plugin**: put `dsh-plugin-mothership-<version>.tgz` on the server and set `mothership.pluginPackagePath` (in Docker, mount it into the container first); the invite page then shows a "Download plugin" button. Easier still is an offline installer with the address preset: `node release/build-installer.mjs --mothership-url https://mothership.example.com` (see [INSTALL.md](../release/INSTALL.md)); after installing, members' "Connect to Mothership" page uses that address by default.
@@ -215,7 +235,7 @@ cd packages/bot-mothership && docker compose up -d --build
 | Is it running? | `docker compose ps`, `curl http://127.0.0.1:18700/healthz`, `docker compose logs mothership` |
 | `/admin/` returns 403 in the browser | `Host` is not allowed: add the domain (with port) to `extraHosts` or `MOTHERSHIP_EXTRA_HOSTS`; in Docker the published port must equal the container port. |
 | Invite link is `http://` or has the wrong address | Set `mothership.publicUrl` and make the proxy send `X-Forwarded-Proto`. |
-| Members get messages late or not at all | The proxy buffers SSE: `proxy_buffering off`, raise the read timeout. |
+| Members get messages late or not at all | The proxy buffers SSE (proxies other than Nginx need buffering turned off by hand), or the read timeout is too short. |
 | Want request details | Start with `serve --trace` (in Docker change the compose `command`); requests go to standard error. |
 | Who failed to sign in or was refused | Read `audit.jsonl` for `auth.denied` (tokens are never written to the log). |
 
@@ -226,9 +246,9 @@ cd packages/bot-mothership && docker compose up -d --build
 - [ ] `publicUrl` and `extraHosts` are set; invite links start with `https://`
 - [ ] The admin token is in a password manager, not in chat or documents
 - [ ] You have done one backup and restore drill
-- [ ] The proxy has response buffering off (SSE works)
-- [ ] The join-application rate limit is sized for the team (one shared source address behind the proxy)
+- [ ] The proxy does not buffer SSE and its read timeout is long enough
+- [ ] `trustProxy` is set and `remote` in the audit log is the real source, not the proxy's address
 
 ## What was verified
 
-These were **actually run** in a Node 24 Docker image: build, start, `/healthz`, creating an admin token, the files in the data directory, `extraHosts` in `config.json` (another Host on `/admin/` gets 403, the configured domain gets 200), online backup, and restoring a backup into a new volume. The Nginx, Caddy and systemd examples follow their own documentation and were **not run here**; try them in your environment. Database migrations on upgrade are covered by each release's tests, but the rollback steps are derived from migrations being irreversible and were not rehearsed.
+These were **actually run** in a Node 24 Docker image: build, start, `/healthz`, creating an admin token, the files in the data directory, `extraHosts` in `config.json` (another Host on `/admin/` gets 403, the configured domain gets 200), online backup, restoring a backup into a new volume, creating the first administrator from environment variables (`MOTHERSHIP_BOOTSTRAP_ADMIN_*`), and `trustProxy` set to `172.16.0.0/12` making the audit log record the `X-Forwarded-For` address (without it the log records the bridge address `172.17.0.1` the container sees). The Nginx, Caddy and systemd examples follow their own documentation and were **not run here**; try them in your environment. Database migrations on upgrade are covered by each release's tests, but the rollback steps are derived from migrations being irreversible and were not rehearsed.

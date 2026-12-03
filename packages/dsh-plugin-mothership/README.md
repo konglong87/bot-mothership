@@ -6,7 +6,7 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（0.4.2）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
+> 状态：试点版本（0.4.3）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
 
 ## 版本要求
 
@@ -74,8 +74,8 @@ dsh plugin --profile <profile> add ds-bot@0.4.3
 **2. 构建并装上本插件**（在这个目录）
 
 ```bash
-pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.4.2.tgz
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.2.tgz
+pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.4.3.tgz
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.3.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 
@@ -337,7 +337,7 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 
 ## 已知限制
 
-- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.3，、DSH 0.2.2-rc.5 + ds-bot 0.4.5，以及桌面版 DSH 0.2.3-alpha.2 + ds-bot 0.4.3 / 0.4.6。
+- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.3、DSH 0.2.2-rc.5 + ds-bot 0.4.5，以及桌面版 DSH 0.2.3-alpha.2 + ds-bot 0.4.3 / 0.4.6。
 - ds-bot 0.4.5 起（0.4.6 同）`POST /v1/bots/:id/messages` 不再支持 `mode: task`（返回 410 `bot/unsupported`）：ask / handoff 的唤醒自动改成 `mode: chat`（放进 bot 和主人的对话，文字不变），插件第一次碰到 410 就记住，之后直接用 chat。
 - 给 bot 挂母舰能力要在 DSH 停着时改 `state.json`，所以每个成员装好后要停一次 DSH。
 - 开了 DS Bot「静态加密」的 Secrets，插件写不了，要成员手动加同名 Secret。

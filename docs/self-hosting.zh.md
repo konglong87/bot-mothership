@@ -23,7 +23,7 @@
 母舰服务**不发 npm，也没有现成的 Docker 镜像**，要从源码构建（Docker 或 Node 都可以）：
 
 ```bash
-git clone --branch v0.4.2 https://github.com/konglong87/bot-mothership.git
+git clone --branch v0.4.3 https://github.com/konglong87/bot-mothership.git
 cd bot-mothership/packages/bot-mothership
 ```
 
@@ -95,10 +95,22 @@ Restart=on-failure
 |---|---|
 | `mothership.publicUrl` | 对外的地址。**邀请链接用它生成**；不填就按请求的 `Host` 和 `X-Forwarded-Proto` 推，放在代理后面时容易推错。 |
 | `mothership.extraHosts` | 除 `127.0.0.1:端口`、`localhost:端口` 外还接受的 `Host`。通过域名访问必须写进去，否则 403。也可以用环境变量 `MOTHERSHIP_EXTRA_HOSTS`（逗号分隔，两处合并）。 |
+| `mothership.trustProxy` | 可信代理（单个 IP 或 CIDR）。母舰在代理后面时**必须配**：连接来自它们时，来源地址取 `X-Forwarded-For`，限流（申请加入）、审计、设备码申请都用这个地址；不配就把代理当成唯一的来源，所有人共用一份限额。也可以用环境变量 `MOTHERSHIP_TRUST_PROXY`（逗号分隔，优先）。写法见第 4 节。 |
 | `mothership.memoryApprovers` | 谁能批准团队记忆。不填 = 谁都批不了。 |
 | `mothership.adminInbox` | 熔断、举报这类要管理员看的通知发给谁（默认 `admin`）。 |
 | `mothership.pluginPackagePath` | 邀请页「下载插件」按钮给的 `.tgz` 的路径；不填就没有这个按钮。 |
 | `mothership.adminFrameAncestors` | 要把管理页面嵌进管理员 DSH 面板（管理面板插件的嵌入模式）时，填 DSH 的地址；默认谁都不能嵌。 |
+
+放到托管平台、容器这类不方便放配置文件的地方，下面这些环境变量也能配（命令行参数优先于环境变量，环境变量优先于配置文件）：
+
+| 变量 | 作用 |
+|---|---|
+| `HOST` / `PORT` | 监听地址和端口（默认 `127.0.0.1`、`18700`；容器里是 `0.0.0.0`） |
+| `MOTHERSHIP_DATA_DIR` | 数据目录，默认 `~/.bot-mothership`（Docker 里是 `/data/.bot-mothership`）；数据库、`artifacts/`、`audit.jsonl`、`config.json` 都在它下面 |
+| `MOTHERSHIP_PUBLIC_URL` | 等同 `mothership.publicUrl` |
+| `MOTHERSHIP_EXTRA_HOSTS` | 等同 `mothership.extraHosts`（和配置文件里的合并） |
+| `MOTHERSHIP_TRUST_PROXY` | 等同 `mothership.trustProxy` |
+| `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME` + `MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` | 首次启动时建出第一个管理员（令牌要以 `msa_` 开头、后面至少 32 个字母数字下划线或短横线）；库里已经有管理员就忽略。建好后可以删掉这两个变量 |
 
 Docker 里放配置文件的办法（任选一种）：
 
@@ -117,7 +129,7 @@ docker compose restart mothership
 
 1. **转发 `Host`**，母舰靠它做检查，域名要写进 `extraHosts`（或 `MOTHERSHIP_EXTRA_HOSTS`）。
 2. **带上 `X-Forwarded-Proto: https`**，并且配置 `publicUrl`，邀请链接才是 `https://…`。
-3. **关掉响应缓冲、把读超时调大**：bot 靠 `GET /v1/push` 这条 SSE 长连接收「门铃」，母舰每 15 秒发一次心跳。代理缓冲会让门铃迟到甚至收不到。
+3. **别缓冲 SSE、读超时别太短**：bot 靠 `GET /v1/push` 这条 SSE 长连接收「门铃」，母舰每 15 秒发一次心跳，并带 `X-Accel-Buffering: no`（Nginx 默认就不会缓冲它）；别的代理要自己关缓冲，读超时设得比 15 秒大得多。
 4. **别暴露多余的东西**：代理只转发到 `127.0.0.1:18700`，母舰端口本身不对外开。
 
 Nginx 示例（证书用你自己的；没有在本文作者的环境里实际跑过，按需调整）：
@@ -135,6 +147,7 @@ server {
     proxy_set_header Connection "";
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;   # 母舰按它取真实来源（见下）
     proxy_buffering off;            # SSE 门铃
     proxy_read_timeout 1h;          # 长连接
   }
@@ -151,9 +164,15 @@ mothership.example.com {
 }
 ```
 
-配好后的配置文件：`"publicUrl": "https://mothership.example.com"`、`"extraHosts": ["mothership.example.com"]`，重启母舰。
+配好后的配置文件：`"publicUrl": "https://mothership.example.com"`、`"extraHosts": ["mothership.example.com"]`、`"trustProxy"`（见下），重启母舰。
 
-> **注意：申请加入的限速按「来源地址」算**，母舰读的是连接的对端地址，**不看 `X-Forwarded-For`**。放在代理后面时，所有人的来源都是代理，会共用同一份限额（默认每小时 30 次、每分钟 10 次）。团队大就在配置里调高 `mothership.applyPerIpPerHour` / `applyPerIpPerMinute`，或者在代理上自己做限流。
+> **配 `trustProxy`，否则所有人共用一个来源地址。** 申请加入的限速、审计日志里的来源、设备码申请都按「来源地址」算。母舰默认只看连接的对端地址（不信任 `X-Forwarded-For`，因为任何人都能自己写），放在代理后面时对端永远是代理，所有人共用同一份限额（默认每小时 30 次、每分钟 10 次）。把代理的地址写进 `trustProxy`：只有连接来自它们时，母舰才从 `X-Forwarded-For` 里取最右边第一个不在列表里的地址（没有就取 `X-Real-IP`）。
+>
+> - 代理和母舰在同一台机器、母舰不用 Docker：`"trustProxy": ["127.0.0.1"]`
+> - 母舰在 Docker 里、代理在宿主机：容器看到的对端是 Docker 网桥地址（本机验证过是 `172.17.0.1`），写网桥所在的网段，例如 `"trustProxy": ["172.16.0.0/12"]`
+> - 写错的地址会让母舰启动时直接报错，不会悄悄不生效。
+>
+> 团队很大时，也可以调高 `mothership.applyPerIpPerHour` / `applyPerIpPerMinute`。
 
 ### 只让团队网络访问
 
@@ -168,6 +187,7 @@ admin token list                      # 看有哪些、是否有效
 admin token revoke <名字>             # 吊销
 ```
 
+- **托管平台上第一次启动**：用环境变量 `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME` 和 `MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN`（先自己生成一个 `msa_…` 令牌）建出第一个管理员，不用进容器；已经有管理员时这两个变量会被忽略，建好后删掉。
 - **令牌丢了**：在服务器上再 `admin token create` 一个新的，用它登录，再把丢的那个吊销。能登录服务器的人就能建管理员令牌，所以**服务器本身的访问权限就是最高权限**。
 - **成员怎么接入**：管理员在后台「邀请」页生成链接发给同事，或同事在插件里「申请加入」、管理员在「待批准」页点批准。命令行等价的是 `invite create`。
 - **给成员下载插件**：把 `dsh-plugin-mothership-<版本>.tgz` 放到服务器上，配置 `mothership.pluginPackagePath`（Docker 里要先挂载进容器），邀请页就有「下载插件」按钮。更省事的是预置地址的离线安装包：`node release/build-installer.mjs --mothership-url https://mothership.example.com`（见 [INSTALL.md](../release/INSTALL.md)），成员装好后「接入母舰」页面默认就用这个地址，不用填。
@@ -215,7 +235,7 @@ cd packages/bot-mothership && docker compose up -d --build
 | 服务起没起来 | `docker compose ps`、`curl http://127.0.0.1:18700/healthz`、`docker compose logs mothership` |
 | 浏览器打开 `/admin/` 是 403 | `Host` 不在允许列表里：把域名（带端口）写进 `extraHosts` 或 `MOTHERSHIP_EXTRA_HOSTS`；Docker 映射端口要和容器内一致。 |
 | 邀请链接是 `http://` 或地址不对 | 配置 `mothership.publicUrl`，并让代理带 `X-Forwarded-Proto`。 |
-| 成员收不到消息、总是延迟 | 代理缓冲了 SSE：`proxy_buffering off`、调大读超时。 |
+| 成员收不到消息、总是延迟 | 代理缓冲了 SSE（Nginx 以外的代理要自己关缓冲）、读超时太短。 |
 | 想看请求细节 | 用 `serve --trace` 启动（Docker 里改 compose 的 `command`），请求会打到标准错误。 |
 | 谁登录失败、谁被拒绝 | 看 `audit.jsonl`，里面有 `auth.denied`（令牌从不写进日志）。 |
 
@@ -226,9 +246,9 @@ cd packages/bot-mothership && docker compose up -d --build
 - [ ] `publicUrl`、`extraHosts` 已配置，邀请链接是 `https://…`
 - [ ] 管理员令牌已保存在密码管理器，没有写进聊天记录或文档
 - [ ] 已做过一次备份和恢复演练
-- [ ] 代理关闭了响应缓冲（SSE 正常）
-- [ ] 申请加入的限速已按团队规模调整（代理后面共用一个来源地址）
+- [ ] 代理没有缓冲 SSE，读超时够长
+- [ ] 已配 `trustProxy`，审计日志里 `remote` 是真实来源，不是代理的地址
 
 ## 验证说明
 
-本文里下面这些在 Node 24 的 Docker 镜像里**实际跑过**：构建、启动、`/healthz`、建管理员令牌、数据目录的文件、`config.json` 里的 `extraHosts`（别的 Host 访问 `/admin/` 得到 403，配置的域名得到 200）、在线备份、把备份恢复到新卷。Nginx、Caddy 和 systemd 的示例按各自的文档写成，**没有在这里跑过**，请按你的环境试一遍；升级的数据库迁移已由每次发版的测试覆盖，但「回滚」是按迁移不可逆的设计推出的步骤，没有演练。
+本文里下面这些在 Node 24 的 Docker 镜像里**实际跑过**：构建、启动、`/healthz`、建管理员令牌、数据目录的文件、`config.json` 里的 `extraHosts`（别的 Host 访问 `/admin/` 得到 403，配置的域名得到 200）、在线备份、把备份恢复到新卷、用环境变量建第一个管理员（`MOTHERSHIP_BOOTSTRAP_ADMIN_*`）、`trustProxy` 设为 `172.16.0.0/12` 后审计日志里记下 `X-Forwarded-For` 的地址（不设时记下的是容器看到的网桥地址 `172.17.0.1`）。Nginx、Caddy 和 systemd 的示例按各自的文档写成，**没有在这里跑过**，请按你的环境试一遍；升级的数据库迁移已由每次发版的测试覆盖，但「回滚」是按迁移不可逆的设计推出的步骤，没有演练。

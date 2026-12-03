@@ -53,7 +53,7 @@ describe('DS Bot 里给 bot 改名：绑定靠记下的 id 认得它', () => {
     env.store.saveLocalId(BOT.local, 'bot-已删除') // 记录的 id 已经不存在
     env.start()
     await waitFor(() => env!.store.loadLocalId(BOT.local) === BOT.localId, '更新记录')
-    expect(env.logs.some(l => l.ev === 'local-bot.relinked')).toBe(true)
+    await waitFor(() => env!.logs.some(l => l.ev === 'local-bot.relinked'), '记下 relinked 日志') // 记录先写、日志后写：机器忙时中间有空档
   })
 
   it('id 和名字都找不到：status 的 lastError 说明原因（不再只在日志里重试）；bot 回来后自动恢复', async () => {
