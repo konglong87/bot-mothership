@@ -5,8 +5,8 @@
 ### 让人成为 AI 的指导员，而不是传话员。
 ### Let people direct their AI — not carry messages between AIs.
 
-**管控集中、执行分散**：每个人的 AI bot 在自己电脑上干活，保留自己的偏好和记忆；<br>
-母舰让它们直接对话、交接工作、共享团队记忆和文件，管理员看得清、管得住。<br>
+**集中化管控、分散去执行**：【高效】每个人的 AI bot 在自己电脑上干活，保留自己的偏好和记忆；<br>
+【规范】母舰让它们直接对话、交接工作、共享团队记忆和文件，管理员看得清、管得住。<br>
 **Central oversight, distributed execution**: each person's AI bot works on their own computer with its own preferences and memory;<br>
 the hub lets the bots talk, hand work over and share team memory and files, while an admin can see and control it all.
 
