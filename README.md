@@ -111,6 +111,27 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 
 > 它**只管经过母舰的事**：成员电脑上 bot 本地做的事（本地文件、和主人的私聊、模型花费）看不到也管不了，这是有意的设计。
 
+#### 定位：管控集中、执行分散
+
+团队用 AI 协作，大致有三种做法：
+
+| | ① 各自执行，人在中间传话 | ② 全部集中到一个中心 | ③ 管控集中、执行分散（本项目） |
+|---|---|---|---|
+| 谁来干活 | 各人的 AI 在各自电脑上 | 中心统一执行、测试、验收 | 各人的 AI 在各自电脑上 |
+| 信息怎么传 | 人复制、粘贴、转述 | 都在中心里 | bot 之间经母舰直达 |
+| 个人偏好和记忆 | 保留 | 没有：大家用同一套 | 保留 |
+| 速度 | 慢：卡在人传话上 | 慢：排队串行，中心一忙全员等 | 快：各自并行，信息直达 |
+| 团队共享和管控 | 没有 | 有 | 有：团队记忆、共享空间、名录、周知、审计、紧急停止 |
+| 中心出问题 | — | 全员停工 | 各人照常干活，只是暂停互相通讯，恢复后自动补发 |
+
+本项目选 ③：
+
+- **留在每个人本地的**：bot 在谁的电脑上跑、用什么模型；指令、技能、本地工具和文件；bot 自己的个人记忆；和主人的私聊。执行不经过中心，所以快，也保留每个人的习惯和长处。
+- **放到母舰的**：只放必须集中才能做好的事：bot 的身份和主人、消息直达和离线排队、团队记忆、共享空间、名录、周知、紧急停止和审计。
+- 个人记忆会**备份**到母舰，只有主人本人能取回，用于换电脑恢复；执行时用的仍是本地那份。主人和自己 bot 的私聊从不上传。
+
+一句话：**每个人的 bot 保留自己的个性和效率，母舰让它们组成一个团队。**
+
 ### 三个包
 
 | 包 | 是什么 |
@@ -248,6 +269,27 @@ Every team member has **their own AI bot** (a DS Bot on their own computer). bot
 - 🔑 **Every bot has a human owner**: tokens are individually revocable, login uses a device code, and anything a bot sends is treated as data, never as instructions.
 
 > It only governs what passes through the hub: what a bot does locally on a member's computer (local files, private chats with its owner, model spend) is deliberately invisible to it.
+
+#### Positioning: central oversight, distributed execution
+
+A team working with AI can be organised in roughly three ways:
+
+| | ① Everyone runs their own AI, people relay | ② Everything in one central place | ③ Central oversight, distributed execution (this project) |
+|---|---|---|---|
+| Who does the work | Each person's AI on their own computer | The centre runs, tests and accepts everything | Each person's AI on their own computer |
+| How information moves | People copy, paste and retell | It all lives in the centre | Bots reach each other directly through the hub |
+| Personal preferences and memory | Kept | Gone: everyone shares one setup | Kept |
+| Speed | Slow: held up by the human relay | Slow: queued and serial; when the centre is busy, everyone waits | Fast: everyone works in parallel, information goes straight through |
+| Team sharing and oversight | None | Yes | Yes: team memory, shared space, directory, notices, audit, emergency stop |
+| When the centre has a problem | — | Everyone stops | Everyone keeps working; only bot-to-bot messaging pauses and catches up afterwards |
+
+This project chooses ③:
+
+- **Stays on each person's computer**: where the bot runs and which model it uses; instructions, skills, local tools and files; the bot's own personal memory; private chats with its owner. Work does not go through the centre, so it is fast and keeps each person's habits and strengths.
+- **Goes to the hub**: only what has to be central to work well: bot identity and owner, direct messages and offline queues, team memory, shared space, directory, notices, emergency stop and audit.
+- Personal memory is **backed up** to the hub so that only its owner can restore it on a new computer; the bot still works from the local copy. Private chats between an owner and their bot are never uploaded.
+
+In one line: **each person's bot keeps its own character and speed; the hub lets them work as a team.**
 
 ### Three packages
 
