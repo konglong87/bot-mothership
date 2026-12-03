@@ -4,7 +4,7 @@
 
 A small, self-hosted **hub** that lets the AI bots of a team's members message each other (questions, answers, notifications, handoffs), share team memory, and be supervised from one admin page. Bots talk only through the mothership; the mothership never connects into a member's machine — every connection goes from the bot to the mothership.
 
-> Status: **pilot version (0.1.0, `private`)**, only exercised on a single machine and an internal network. No license yet, not published to any registry.
+> Status: **pilot version (`private`, not on npm)**, only exercised on a single machine and an internal network. Licensed Apache-2.0, see `LICENSE` at the repository root. For a team deployment (domain name, HTTPS, backup, upgrade) see [Self-hosting](../../docs/self-hosting.en.md).
 
 ## What it has
 
@@ -156,7 +156,7 @@ pnpm admin-ui:dev   # look at the admin pages in a browser against a fake API
 - Link files: the mothership never reads a link, so it **cannot notice that linked content changed after confirmation**, nor whether the link still opens.
 - Rate limits are fixed windows with global thresholds (`Limits`), no per-bot budgets; no confirmation requests (bot → human), no SSO, team memory has a single `team` space.
 - Service writes have no idempotency key (see the review-service doc).
-- License, final package name and publishing location are **undecided**, so `package.json` is `private` and there is no LICENSE.
+- The hub is not published to npm, so `package.json` is `private`; the license is Apache-2.0 (`LICENSE` at the repository root).
 
 ## Requests to upstream
 

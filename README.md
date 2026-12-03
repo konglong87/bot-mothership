@@ -169,11 +169,13 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 **母舰：**
 
 ```bash
-cd packages/bot-mothership
-docker compose up -d     # 或：pnpm install && pnpm build && node bin/bot-mothership.js serve
+git clone https://github.com/konglong87/bot-mothership.git && cd bot-mothership/packages/bot-mothership
+docker compose up -d --build     # 或：pnpm install && pnpm build && node bin/bot-mothership.js serve
 docker compose exec mothership node bin/bot-mothership.js admin token create --name admin
 # 管理页面：http://127.0.0.1:18700/admin/
 ```
+
+母舰服务从源码构建（不发 npm，也没有现成镜像）。给团队用的部署（域名、HTTPS 反向代理、备份、升级）见 **[私有化部署](docs/self-hosting.zh.md)**。
 
 安装 DSH 插件（任选一种，详见 [`market/README.md`](market/README.md)）：
 
@@ -321,11 +323,13 @@ The admin pages are plain HTML + JS served by the hub at `/admin/` (the UI is cu
 **The hub:**
 
 ```bash
-cd packages/bot-mothership
-docker compose up -d     # or: pnpm install && pnpm build && node bin/bot-mothership.js serve
+git clone https://github.com/konglong87/bot-mothership.git && cd bot-mothership/packages/bot-mothership
+docker compose up -d --build     # or: pnpm install && pnpm build && node bin/bot-mothership.js serve
 docker compose exec mothership node bin/bot-mothership.js admin token create --name admin
 # admin page: http://127.0.0.1:18700/admin/
 ```
+
+The hub is built from source (not on npm, no prebuilt image). For a team deployment (domain name, HTTPS reverse proxy, backup, upgrade) see **[Self-hosting](docs/self-hosting.en.md)**.
 
 Install the DSH plugins (pick one, see [`market/README.md`](market/README.md)):
 
