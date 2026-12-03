@@ -94,6 +94,10 @@ const TEXT = {
     capError: (why) => `你的 bot 的母舰工具有问题${why ? `：${why}` : ''}。点「再试一次」，然后重开一次 App；还不行请联系管理员。`,
     capUnknown: '暂时无法确认你的 bot 的母舰工具是否就绪。',
     reconnectNote: '重新接入需要一个新的邀请链接。',
+    pluginVersion: '插件版本',
+    runtimeVersions: 'DSH / DS Bot',
+    unknown: '未知',
+    footerVersion: (v) => `插件版本 ${v}`,
   },
   en: {
     label: 'Connect to Mothership',
@@ -172,6 +176,10 @@ const TEXT = {
     capError: (why) => `Your bot's mothership tools have a problem${why ? `: ${why}` : ''}. Press "Try again", then reopen the app once; if it persists, ask your admin.`,
     capUnknown: 'Cannot tell right now whether your bot\'s mothership tools are ready.',
     reconnectNote: 'Connecting again needs a new invite link.',
+    pluginVersion: 'Plugin version',
+    runtimeVersions: 'DSH / DS Bot',
+    unknown: 'unknown',
+    footerVersion: (v) => `Plugin version ${v}`,
   },
 };
 
@@ -439,7 +447,9 @@ window.__ModuleLoader__.load({
           h('dt', null, t.botIdLabel), h('dd', null, b.motherBotId),
           h('dt', null, t.owner), h('dd', null, b.ownerName || b.owner),
           h('dt', null, t.role), h('dd', null, b.role),
-          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft))) : null,
+          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft)),
+          h('dt', null, t.pluginVersion), h('dd', null, (status.versions && status.versions.plugin) || t.unknown),
+          h('dt', null, t.runtimeVersions), h('dd', null, `${(status.versions && status.versions.dsh) || t.unknown} / ${(status.versions && status.versions.dsBot) || t.unknown}`)) : null,
         managed ? h('p', { className: 'msc-note' }, t.managedNote)
           : confirming ? h('div', { className: 'msc-warn', role: 'alertdialog' },
             h('p', { style: { margin: '0 0 8px' } }, t.disconnectAsk),
@@ -501,7 +511,9 @@ window.__ModuleLoader__.load({
         intro ? h('p', { className: 'msc-note' }, reconnecting ? t.reconnectNote : t.intro) : null,
         note && status && status.mode === 'pending' ? h('p', { className: 'msc-note', role: 'status' }, note) : null,
         status && status.mode === 'pending' && status.disconnecting && !note ? h('p', { className: 'msc-note', role: 'status' }, t.disconnected) : null,
-        body);
+        body,
+        // 没有信息表的状态（待接入、等审核、重新接入表单）：底部小字写插件版本，方便排查
+        status && status.versions && (status.mode === 'pending' || status.mode === 'awaiting' || reconnecting) ? h('p', { className: 'msc-note msc-footer', style: { fontSize: 12, opacity: .55 } }, t.footerVersion(status.versions.plugin)) : null);
     }
 
     return {

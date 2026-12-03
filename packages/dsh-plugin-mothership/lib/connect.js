@@ -141,6 +141,11 @@ export function createConnector(deps) {
     const machineName = deps.machine ?? (() => hostname());
     const machine = () => [...machineName().replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()].slice(0, 60).join('');
     const dsBotVersion = deps.dsBotVersion ?? (() => detectVersions({ dsHome: cfg.dsHome }).dsBot);
+    let detected;
+    const versions = deps.versions ?? (() => {
+        detected ??= detectVersions({ dsHome: cfg.dsHome });
+        return { plugin: PLUGIN_VERSION, dsh: process.env.DSH_VERSION || detected.dsh || cfg.settings.health.dsh || null, dsBot: detected.dsBot || cfg.settings.health.dsBot || null };
+    });
     const presetUrl = cleanMothershipUrl(deps.preset?.mothershipUrl);
     const apiUrl = () => cfg.dsBot.apiUrlNow();
     const savedToken = () => {
@@ -168,7 +173,7 @@ export function createConnector(deps) {
         const stored = connection();
         const runtime = deps.runtimeStatus();
         const bots = listLocalBots(cfg.dsHome) ?? [];
-        const base = { presetUrl: undefined, bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true };
+        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true };
         const out = (o) => {
             const r = { ...base, ...o };
             if (presetUrl)
@@ -179,10 +184,13 @@ export function createConnector(deps) {
         };
         const one = (b, mothershipUrl) => {
             const c = store.loadCredentials(b.localBotId);
+            // 显示 DS Bot 里现在的名字（成员改过名，接入时记下的就旧了）：按记下的 bot id 找；找不到再用记下的名字
+            const botId = store.loadLocalId(b.localBotId) ?? b.localBotId;
+            const current = bots.find(x => x.id === botId || x.id === b.localBotId || x.name === b.localBotId)?.name;
             const left = c?.expiresAt ? Math.max(0, Math.ceil((Date.parse(c.expiresAt) - now()) / 86_400_000)) : null;
             return {
                 localBotId: b.localBotId,
-                localBotName: b.localBotName ?? b.localBotId,
+                localBotName: current ?? b.localBotName ?? b.localBotId,
                 motherBotId: b.motherBotId,
                 owner: c?.owner ?? '',
                 ownerName: c?.ownerName ?? c?.owner ?? '',

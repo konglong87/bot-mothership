@@ -7,6 +7,7 @@ import type { Connector } from '../src/connect.ts'
 import { defaultSecretName, discoverApiUrl } from '../src/dsfiles.ts'
 import { provisionApiToken } from '../src/apitoken.ts'
 import { HttpFailure } from '../src/types.ts'
+import { PLUGIN_VERSION } from '../src/version.ts'
 import { BOT, makeEnv } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
@@ -43,7 +44,7 @@ async function setup(o: { config?: Record<string, unknown>; dsBotVersion?: strin
   if (o.withToken) provisionApiToken({ dsHome: e.dsHome, stateDir: e.stateDir, dsBotVersion: '0.4.3', store: e.store, log: () => {} })
   const reload = vi.fn()
   const kick = vi.fn()
-  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, kickApproval: kick, runtimeStatus: () => [], dsBotVersion: () => (o.dsBotVersion === undefined ? '0.4.3' : o.dsBotVersion), machine: () => '小王的MacBook', ...(o.preset ? { preset: { mothershipUrl: o.preset } } : { preset: {} }) })
+  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, kickApproval: kick, runtimeStatus: () => [], dsBotVersion: () => (o.dsBotVersion === undefined ? '0.4.3' : o.dsBotVersion), machine: () => '小王的MacBook', versions: () => ({ plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }), ...(o.preset ? { preset: { mothershipUrl: o.preset } } : { preset: {} }) })
   return { e, connector, reload, kick }
 }
 
@@ -121,6 +122,46 @@ describe('页面状态：bot 来自 state.json，不用问 DS Bot 本机 API', (
     expect((await setup({ dsBotVersion: '0.5.0' })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: null })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: '0.5.0', withToken: true })).connector.status().needsApiToken).toBe(false)
+  })
+})
+
+describe('页面上的版本和 bot 名字', () => {
+  it('状态里带插件、DSH、DS Bot 的版本（拿不准是 null）；默认取插件版本常量', async () => {
+    const { e, connector } = await setup()
+    expect(connector.status().versions).toEqual({ plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' })
+    const cfg = parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: e.ds.url }, logFile: false }, {})
+    const real = createConnector({ cfg, store: e.store, log: () => {}, reload: () => {}, runtimeStatus: () => [], preset: {} }).status().versions
+    expect(real.plugin).toBe(PLUGIN_VERSION)
+    expect(real.dsBot).toBeNull() // 测试环境里没有装 ds-bot：不乱猜
+  })
+
+  it('「本机 bot」显示 DS Bot 里现在的名字：成员改名后跟着变（按记下的 bot id 找）；找不到 bot / 读不了 state.json 才用接入时记下的名字', async () => {
+    const { e, connector } = await setup()
+    await connector.connect({ invite: LINK(e.ms.url), botId: 'bot-main' })
+    const shown = () => connector.status().bindings[0]!.localBotName
+    expect(shown()).toBe('主助手')
+    const path = join(e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(path, 'utf8'))
+    state.bots['bot-main'].name = '主助手-001' // 成员在 DS Bot 里改了名
+    writeFileSync(path, JSON.stringify(state))
+    expect(shown()).toBe('主助手-001')
+    expect(e.store.loadConnection()!.localBotName).toBe('主助手') // 记下的没动，只是显示用现在的
+    delete state.bots['bot-main'] // bot 被删了
+    writeFileSync(path, JSON.stringify(state))
+    expect(shown()).toBe('主助手')
+    writeFileSync(path, '{broken') // 读不了
+    expect(shown()).toBe('主助手')
+  })
+
+  it('配置文件管理的（localBotId 写的是名字）也显示现在的名字', async () => {
+    const m = await setup({ config: { mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] } })
+    expect(m.connector.status().bindings[0]!.localBotName).toBe(BOT.local)
+    m.e.store.saveLocalId(BOT.local, BOT.localId)
+    const path = join(m.e.dsHome, 'state.json')
+    const state = JSON.parse(readFileSync(path, 'utf8'))
+    state.bots[BOT.localId].name = '审核员-新'
+    writeFileSync(path, JSON.stringify(state))
+    expect(m.connector.status().bindings[0]!.localBotName).toBe('审核员-新')
   })
 })
 

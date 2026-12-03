@@ -11,7 +11,7 @@ const require_ = createRequire(import.meta.url)
 const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 const BOTS = [{ id: 'bot-main', name: '主助手', isMain: true }, { id: 'bot-1', name: '审核员', isMain: false }]
-const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
+const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
 const binding = (over = {}) => ({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
 const CONNECTED = (over = {}) => ({ ...PENDING, mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com' })
 const AWAITING = (approval = {}) => ({ ...PENDING, mode: 'awaiting', mothershipUrl: 'https://ms.example.com', approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com', ...approval } })
@@ -86,6 +86,41 @@ describe('接入母舰页面（浏览器那一半）', () => {
     expect(zh.registered.map(r => [r.opts.name, r.opts.id ?? r.opts.key])).toEqual([['sidebar.panellist', 'mothership-connect'], ['main', 'mothership-connect']])
     expect(zh.registered[0].opts.label()).toBe('接入母舰')
     expect(load('en').registered[0].opts.label()).toBe('Connect to Mothership')
+  })
+
+  describe('底部小字：插件版本（没有信息表的状态）', () => {
+    it('待接入首页、申请表单、等审核、重新接入：底部都写「插件版本 0.4.1」', async () => {
+      fakeRoutes({ status: () => PENDING })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect(visible()).toContain('插件版本 0.4.1')
+      expect(container.querySelector('.msc-footer')).not.toBeNull()
+      await click($btn('申请加入'))
+      expect(visible()).toContain('插件版本 0.4.1')
+      if (root) await act(async () => root.unmount())
+      root = undefined
+      container.replaceChildren()
+      fakeRoutes({ status: () => AWAITING() })
+      const w = load()
+      await render(w.registered[1].component)
+      expect(visible()).toContain('插件版本 0.4.1')
+      if (root) await act(async () => root.unmount())
+      root = undefined
+      container.replaceChildren()
+      fakeRoutes({ status: () => CONNECTED() })
+      const c = load()
+      await render(c.registered[1].component)
+      expect(container.querySelector('.msc-footer')).toBeNull() // 已接入有信息表，不重复
+      await click($btn('重新接入'))
+      expect(visible()).toContain('插件版本 0.4.1')
+    })
+
+    it('英文界面：Plugin version', async () => {
+      fakeRoutes({ status: () => PENDING })
+      const { registered } = load('en')
+      await render(registered[1].component)
+      expect(visible()).toContain('Plugin version 0.4.1')
+    })
   })
 
   describe('首页：两个大按钮', () => {
@@ -333,6 +368,31 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(t).not.toContain('重开')
       expect($btn('重新接入')).toBeTruthy()
       expect($btn('断开母舰')).toBeTruthy()
+    })
+
+    it('信息表里有「插件版本」和「DSH / DS Bot」；拿不准的写「未知」', async () => {
+      fakeRoutes({ status: () => CONNECTED() })
+      const { registered } = load()
+      await render(registered[1].component)
+      const t = visible()
+      expect(t).toContain('插件版本')
+      expect(t).toContain('0.4.1')
+      expect(t).toContain('DSH / DS Bot')
+      expect(t).toContain('0.2.3-alpha.2 / 0.4.3')
+      fakeRoutes({ status: () => ({ ...CONNECTED(), versions: { plugin: '0.4.1', dsh: null, dsBot: null } }) })
+      if (root) await act(async () => root.unmount())
+      root = undefined
+      container.replaceChildren()
+      const again = load()
+      await render(again.registered[1].component)
+      expect(visible()).toContain('未知 / 未知')
+    })
+
+    it('重开 App 之前（已接入）：信息表里也有插件版本', async () => {
+      fakeRoutes({ status: () => CONNECTED({ capability: 'pending-restart' }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect(visible()).toContain('插件版本')
     })
 
     it('重开 App 之前：标签「插件已连上 · 等你重开 App」，不写「在线」；那句说明只出现一次（运行时还没起也一样）', async () => {

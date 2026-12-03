@@ -158,6 +158,8 @@ export interface ConnectStatus {
   mothershipUrl: string
   /** 等审核时：状态和结果（拒绝的理由）。 */
   approval?: { kind: 'apply' | 'invite'; state: 'waiting' | 'denied' | 'expired' | 'delivered'; reason?: string; personName?: string; submittedAt: string; mothershipUrl: string }
+  /** 版本：页面的信息表和各状态页底部的小字用。 */
+  versions: { plugin: string; dsh: string | null; dsBot: string | null }
   /** 打包时预置的母舰地址（没有就没有这个字段）：页面默认用它，不显示。 */
   presetUrl?: string
   /** DS Bot 里的 bot（读 state.json）和默认选哪个（主 bot）。只有一个时页面不显示选择。 */
@@ -194,6 +196,8 @@ export interface ConnectorDeps {
   fetch?: typeof fetch
   /** 预置的母舰地址（preset.json）。 */
   preset?: { mothershipUrl?: string }
+  /** 页面显示的版本：插件、DSH、DS Bot（拿不准的是 null，页面写「未知」）。默认：插件版本常量；DSH 先看 DSH_VERSION 环境变量再看正在运行的那一份，DS Bot 读 profile 里的。 */
+  versions?: () => { plugin: string; dsh: string | null; dsBot: string | null }
   /** 本机电脑名（申请里带给管理员认人）。 */
   machine?: () => string
   /** DS Bot（ds-bot 包）的版本；默认从 profile 里读。 */
@@ -244,6 +248,11 @@ export function createConnector(deps: ConnectorDeps): Connector {
   const machineName = deps.machine ?? (() => hostname())
   const machine = (): string => [...machineName().replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()].slice(0, 60).join('')
   const dsBotVersion = deps.dsBotVersion ?? (() => detectVersions({ dsHome: cfg.dsHome }).dsBot)
+  let detected: ReturnType<typeof detectVersions> | undefined
+  const versions = deps.versions ?? (() => {
+    detected ??= detectVersions({ dsHome: cfg.dsHome })
+    return { plugin: PLUGIN_VERSION, dsh: process.env.DSH_VERSION || detected.dsh || cfg.settings.health.dsh || null, dsBot: detected.dsBot || cfg.settings.health.dsBot || null }
+  })
   const presetUrl = cleanMothershipUrl(deps.preset?.mothershipUrl)
 
   const apiUrl = (): string => cfg.dsBot.apiUrlNow()
@@ -274,7 +283,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const stored = connection()
     const runtime = deps.runtimeStatus()
     const bots = listLocalBots(cfg.dsHome) ?? []
-    const base = { presetUrl: undefined as string | undefined, bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true }
+    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true }
     const out = <T extends object>(o: T): T & typeof base => {
       const r = { ...base, ...o }
       if (presetUrl) r.presetUrl = presetUrl
@@ -283,10 +292,13 @@ export function createConnector(deps: ConnectorDeps): Connector {
     }
     const one = (b: { localBotId: string; motherBotId: string; capability: string; tokenSecret: string; localBotName?: string }, mothershipUrl: string) => {
       const c = store.loadCredentials(b.localBotId)
+      // 显示 DS Bot 里现在的名字（成员改过名，接入时记下的就旧了）：按记下的 bot id 找；找不到再用记下的名字
+      const botId = store.loadLocalId(b.localBotId) ?? b.localBotId
+      const current = bots.find(x => x.id === botId || x.id === b.localBotId || x.name === b.localBotId)?.name
       const left = c?.expiresAt ? Math.max(0, Math.ceil((Date.parse(c.expiresAt) - now()) / 86_400_000)) : null
       return {
         localBotId: b.localBotId,
-        localBotName: b.localBotName ?? b.localBotId,
+        localBotName: current ?? b.localBotName ?? b.localBotId,
         motherBotId: b.motherBotId,
         owner: c?.owner ?? '',
         ownerName: c?.ownerName ?? c?.owner ?? '',
