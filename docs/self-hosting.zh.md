@@ -6,6 +6,10 @@
 
 > 母舰是试点版本，只在本机和内网验证过。它**没有 TLS、没有单点登录**，令牌是明文 Bearer：给本机以外的人用，一定要放在做 HTTPS 的反向代理后面，最好再限制只有团队网络（内网 / VPN）能访问。
 
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="images/deployment-zh-dark.svg"><img src="images/deployment-zh.svg" alt="部署架构" width="860"></picture>
+</p>
+
 ## 0. 先想清楚三件事
 
 | 问题 | 建议 |

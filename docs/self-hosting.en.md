@@ -6,6 +6,10 @@ This page shows how to run the **mothership service** (`packages/bot-mothership`
 
 > The mothership is a pilot version, exercised only on a single machine and an internal network. It has **no TLS and no single sign-on**, and tokens are plain Bearer tokens. For anyone beyond the local machine, put it behind an HTTPS reverse proxy, and preferably only reachable from your team network (intranet / VPN).
 
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="images/deployment-en-dark.svg"><img src="images/deployment-en.svg" alt="Deployment architecture" width="860"></picture>
+</p>
+
 ## 0. Decide three things first
 
 | Question | Advice |

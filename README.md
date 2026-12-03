@@ -175,7 +175,11 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 # 管理页面：http://127.0.0.1:18700/admin/
 ```
 
-母舰服务从源码构建（不发 npm，也没有现成镜像）。给团队用的部署（域名、HTTPS 反向代理、备份、升级）见 **[私有化部署](docs/self-hosting.zh.md)**。
+母舰服务从源码构建（不发 npm，也没有现成镜像）。给团队用的部署（域名、HTTPS 反向代理、备份、升级）见 **[私有化部署](docs/self-hosting.zh.md)**。部署架构：
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/deployment-zh-dark.svg"><img src="docs/images/deployment-zh.svg" alt="部署架构" width="860"></picture>
+</p>
 
 安装 DSH 插件（任选一种，详见 [`market/README.md`](market/README.md)）：
 
@@ -329,7 +333,11 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 # admin page: http://127.0.0.1:18700/admin/
 ```
 
-The hub is built from source (not on npm, no prebuilt image). For a team deployment (domain name, HTTPS reverse proxy, backup, upgrade) see **[Self-hosting](docs/self-hosting.en.md)**.
+The hub is built from source (not on npm, no prebuilt image). For a team deployment (domain name, HTTPS reverse proxy, backup, upgrade) see **[Self-hosting](docs/self-hosting.en.md)**. Deployment architecture:
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/deployment-en-dark.svg"><img src="docs/images/deployment-en.svg" alt="Deployment architecture" width="860"></picture>
+</p>
 
 Install the DSH plugins (pick one, see [`market/README.md`](market/README.md)):
 
