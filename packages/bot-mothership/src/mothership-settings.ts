@@ -71,12 +71,13 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   const explicit = opts.configPath ?? env.MOTHERSHIP_CONFIG
   let file: { mothership?: unknown } = {}
   try {
-    file = JSON.parse(readFileSync(explicit ?? defaultConfigPath(), 'utf8')) as { mothership?: unknown }
+    file = JSON.parse(readFileSync(explicit ?? defaultConfigPath(env), 'utf8')) as { mothership?: unknown }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new CollabError('BAD_CONFIG', `配置文件读不了：${(error as Error).message}`)
     if (explicit) throw new CollabError('BAD_CONFIG', `指定的配置文件不存在：${explicit}`)
   }
-  const parsed = SettingsSchema.safeParse(file.mothership ?? {})
+  // 环境变量 MOTHERSHIP_PUBLIC_URL 等价于配置里的 mothership.publicUrl，同时给了以环境变量为准（部署平台上改配置文件不方便）
+  const parsed = SettingsSchema.safeParse({ ...((file.mothership ?? {}) as object), ...(env.MOTHERSHIP_PUBLIC_URL ? { publicUrl: env.MOTHERSHIP_PUBLIC_URL } : {}) })
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `mothership 配置不合法：${parsed.error.message}`)
   return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }

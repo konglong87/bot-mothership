@@ -67,7 +67,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 ## 配置
 
-一个 JSON 文件，默认 `~/.bot-mothership/config.json`（可用 `--config` 或 `MOTHERSHIP_CONFIG`；不存在就全用默认值，显式指定了却不存在会报错）。
+一个 JSON 文件，默认 `~/.bot-mothership/config.json`（或 `<数据目录>/config.json`，见下面的环境变量；可用 `--config` 或 `MOTHERSHIP_CONFIG`；不存在就全用默认值，显式指定了却不存在会报错）。
 
 ```json
 {
@@ -106,7 +106,23 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 其余配置键会原样保留，业务层可以放自己的设置（`examples/git-merge` 就把合并设置放在同一个文件里）。
 
-环境变量：`MOTHERSHIP_DB`（SQLite 文件，默认 `~/.bot-mothership/mothership.db`）、`MOTHERSHIP_CONFIG`、`MOTHERSHIP_ROOT`（覆盖 `root`）、`MOTHERSHIP_USER`（命令行里「你是谁」的默认值，默认系统用户名）、`MOTHERSHIP_EXTRA_HOSTS`。
+## 环境变量
+
+放到托管平台、容器里这类不方便放配置文件的地方，都用环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `HOST` / `PORT` | `serve` 的监听地址和端口（命令行 `--host` / `--port` 优先；默认 `127.0.0.1`、`18700`）。容器里设 `HOST=0.0.0.0` |
+| `MOTHERSHIP_DATA_DIR` | 数据目录，默认 `~/.bot-mothership`。SQLite（`mothership.db`）、产物（`artifacts/`）、审计日志（`audit.jsonl`）、默认的 `config.json` 都放在它下面；单独设了 `MOTHERSHIP_DB` / `MOTHERSHIP_ROOT` / `MOTHERSHIP_CONFIG` 的以单独的为准 |
+| `MOTHERSHIP_PUBLIC_URL` | 等价于配置里的 `mothership.publicUrl`（同时给了以环境变量为准），例如 `https://mothership.example.com`；它的 host 会自动加进允许的 Host 列表，不用再写 `extraHosts` |
+| `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME`、`MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` | 首次启动建管理员：**库里还没有任何管理员**时，用这两个变量建一个（令牌以 `msa_` 开头、后面至少 32 个字母数字 / `_` / `-`；库里只存哈希；写审计 `admin.bootstrap`）。之后再启动一律忽略，只在日志里说明；建好后可以把这两个变量删掉。令牌是密钥，放在平台的「密钥变量」里，不要写进镜像、仓库或日志 |
+| `MOTHERSHIP_DB` | SQLite 文件，默认 `<数据目录>/mothership.db` |
+| `MOTHERSHIP_CONFIG` | 配置文件，默认 `<数据目录>/config.json` |
+| `MOTHERSHIP_ROOT` | 覆盖配置里的 `root`（产物目录） |
+| `MOTHERSHIP_EXTRA_HOSTS` | 逗号分隔，额外接受的 Host 头 |
+| `MOTHERSHIP_USER` | 命令行里「你是谁」的默认值，默认系统用户名 |
+
+放在反向代理（nginx 等）后面时：门铃（`GET /v1/push`，SSE）的响应带 `X-Accel-Buffering: no`，nginx 不会缓冲；服务每 15 秒发一次心跳，小于常见的 60 秒读超时。仍然建议把代理的读超时设得更长（例如 `proxy_read_timeout 1h`）、对这个路径 `proxy_buffering off`。
 
 ## 命令行
 

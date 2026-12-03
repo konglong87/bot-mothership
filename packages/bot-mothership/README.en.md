@@ -67,7 +67,7 @@ The published port must equal the container port (`127.0.0.1:18700:18700`), othe
 
 ## Configuration
 
-One JSON file, default `~/.bot-mothership/config.json` (override with `--config` or `MOTHERSHIP_CONFIG`; a missing default file means all defaults, an explicitly named file that is missing is an error).
+One JSON file, default `~/.bot-mothership/config.json` (or `<data dir>/config.json`, see Environment variables below; override with `--config` or `MOTHERSHIP_CONFIG`; a missing default file means all defaults, an explicitly named file that is missing is an error).
 
 ```json
 {
@@ -106,7 +106,23 @@ One JSON file, default `~/.bot-mothership/config.json` (override with `--config`
 
 Other keys are kept as-is so a business layer can keep its own settings in the same file (`examples/git-merge` does).
 
-Environment variables: `MOTHERSHIP_DB` (SQLite file, default `~/.bot-mothership/mothership.db`), `MOTHERSHIP_CONFIG`, `MOTHERSHIP_ROOT` (overrides `root`), `MOTHERSHIP_USER` (default for "who am I" in the CLI, default: system user name), `MOTHERSHIP_EXTRA_HOSTS`.
+## Environment variables
+
+For platforms and containers where a config file is awkward:
+
+| Variable | Effect |
+| --- | --- |
+| `HOST` / `PORT` | listen address and port of `serve` (the `--host` / `--port` flags win; defaults `127.0.0.1`, `18700`). Set `HOST=0.0.0.0` in a container |
+| `MOTHERSHIP_DATA_DIR` | data directory, default `~/.bot-mothership`. SQLite (`mothership.db`), artifacts (`artifacts/`), the audit log (`audit.jsonl`) and the default `config.json` all live under it; an explicit `MOTHERSHIP_DB` / `MOTHERSHIP_ROOT` / `MOTHERSHIP_CONFIG` still wins |
+| `MOTHERSHIP_PUBLIC_URL` | same as `mothership.publicUrl` in the config (the variable wins if both are set), e.g. `https://mothership.example.com`; its host is added to the accepted Host headers automatically, so `extraHosts` is not needed |
+| `MOTHERSHIP_BOOTSTRAP_ADMIN_NAME`, `MOTHERSHIP_BOOTSTRAP_ADMIN_TOKEN` | create the first admin on first start: when the database has **no admin at all**, these two create one (token starts with `msa_`, followed by at least 32 letters, digits, `_` or `-`; only its hash is stored; audited as `admin.bootstrap`). Every later start ignores them and only logs that; remove them once the admin exists. The token is a secret: keep it in your platform's secret variables, never in an image, a repository or a log |
+| `MOTHERSHIP_DB` | SQLite file, default `<data dir>/mothership.db` |
+| `MOTHERSHIP_CONFIG` | config file, default `<data dir>/config.json` |
+| `MOTHERSHIP_ROOT` | overrides `root` in the config (artifact directory) |
+| `MOTHERSHIP_EXTRA_HOSTS` | comma-separated extra accepted Host headers |
+| `MOTHERSHIP_USER` | default for "who am I" in the CLI, default: system user name |
+
+Behind a reverse proxy (nginx etc.): the doorbell (`GET /v1/push`, SSE) answers with `X-Accel-Buffering: no`, so nginx does not buffer it; the server sends a heartbeat every 15 s, below the usual 60 s read timeout. Still prefer a longer proxy read timeout (e.g. `proxy_read_timeout 1h`) and `proxy_buffering off` for that path.
 
 ## Commands
 

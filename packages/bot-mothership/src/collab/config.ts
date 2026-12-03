@@ -20,7 +20,7 @@ const BotsSchema = z.object({
  */
 export const ConfigSchema = z.looseObject({
   /** 产物根目录。 */
-  root: z.string().default(() => join(homedir(), '.bot-mothership', 'artifacts')),
+  root: z.string().default(() => join(dataDir(), 'artifacts')),
   /** 审计日志；默认放在 root 的上一级，避免 root 下出现「项目」之外的东西。 */
   auditPath: z.string().optional(),
   /** 每个角色可派的 bot，按顺序挑；改派时挑下一个。母舰运行时由注册表覆盖。 */
@@ -47,8 +47,13 @@ export const ConfigSchema = z.looseObject({
 })
 export type CollabConfig = z.infer<typeof ConfigSchema> & { auditPath: string }
 
-export function defaultConfigPath(): string {
-  return join(homedir(), '.bot-mothership', 'config.json')
+/** 数据目录：环境变量 MOTHERSHIP_DATA_DIR，没设就是 ~/.bot-mothership。SQLite、产物、审计日志、配置文件默认都放在它下面。 */
+export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
+  return env.MOTHERSHIP_DATA_DIR || join(homedir(), '.bot-mothership')
+}
+
+export function defaultConfigPath(env: NodeJS.ProcessEnv = process.env): string {
+  return join(dataDir(env), 'config.json')
 }
 
 export interface LoadConfigOptions {
@@ -62,13 +67,13 @@ export interface LoadConfigOptions {
 }
 
 /**
- * 读配置。优先级：显式参数 > 环境变量 MOTHERSHIP_ROOT > 配置文件 > defaults > 内置默认值。
+ * 读配置。优先级：显式参数 > 环境变量 MOTHERSHIP_ROOT > 配置文件 > defaults > MOTHERSHIP_DATA_DIR 下的 artifacts > 内置默认值。
  * 配置文件不存在不算错（全用默认值）；显式指定了（参数或 MOTHERSHIP_CONFIG）却不存在才报错。
  */
 export function loadConfig(opts: LoadConfigOptions = {}): CollabConfig {
   const env = opts.env ?? process.env
   const explicit = opts.configPath ?? env.MOTHERSHIP_CONFIG
-  const path = explicit ?? opts.defaultPath ?? defaultConfigPath()
+  const path = explicit ?? opts.defaultPath ?? defaultConfigPath(env)
   let fromFile: Record<string, unknown> = {}
   try {
     fromFile = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
@@ -80,11 +85,11 @@ export function loadConfig(opts: LoadConfigOptions = {}): CollabConfig {
   if (env.MOTHERSHIP_ROOT) envOverrides.root = env.MOTHERSHIP_ROOT
   const defaults = opts.defaults ?? {}
   const fileBots = (fromFile.bots ?? {}) as object
-  const merged = { ...defaults, ...fromFile, ...envOverrides, ...opts.overrides, ...(defaults.bots ? { bots: { ...defaults.bots, ...fileBots, ...opts.overrides?.bots } } : {}) }
+  const merged = { ...(env.MOTHERSHIP_DATA_DIR ? { root: join(dataDir(env), 'artifacts') } : {}), ...defaults, ...fromFile, ...envOverrides, ...opts.overrides, ...(defaults.bots ? { bots: { ...defaults.bots, ...fileBots, ...opts.overrides?.bots } } : {}) }
   const parsed = ConfigSchema.safeParse(merged)
   if (!parsed.success) throw new CollabError('BAD_CONFIG', `配置不合法：${parsed.error.message}`)
   const config = parsed.data
-  return { ...config, auditPath: config.auditPath ?? join(dirname(config.root), 'audit.jsonl') }
+  return { ...config, auditPath: config.auditPath ?? (env.MOTHERSHIP_DATA_DIR ? join(dataDir(env), 'audit.jsonl') : join(dirname(config.root), 'audit.jsonl')) }
 }
 
 export function botsFor(config: CollabConfig, role: Role): string[] {
