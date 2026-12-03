@@ -10,8 +10,8 @@ import { dsHostRunning } from "./dsfiles.js";
  */
 export const API_TOKEN_NAME = '母舰';
 export const API_TOKEN_SCOPES = ['read', 'message', 'memory:write'];
-/** 只在这些版本上改 DS Bot 的文件（格式是逐项照它们验证过的：0.4.3、0.4.5 的 api-config / api-tokens / state.json / secrets.json 格式一致）。新版本验证后再加进来。 */
-export const VERIFIED_DS_BOT = ['0.4.3', '0.4.5'];
+/** 只在这些版本上改 DS Bot 的文件（格式是逐项照它们验证过的：0.4.3、0.4.5、0.4.6 的 api-config / api-tokens / state.json / secrets.json 格式一致）。0.4.7 是按要求预先加入的（0.4.6 起 api-tokens / secrets / home-lock 的代码和 0.4.5 逐行一致，没有实测过 0.4.7）；再新的版本验证后再加进来。 */
+export const VERIFIED_DS_BOT = ['0.4.3', '0.4.5', '0.4.6', '0.4.7'];
 export const isVerifiedDsBot = (v) => v !== null && v !== undefined && VERIFIED_DS_BOT.includes(v);
 const TOKEN_PREFIX = 'dsb_live_';
 const DEFAULT_PORT = 17830;

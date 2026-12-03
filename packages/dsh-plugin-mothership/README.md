@@ -13,7 +13,7 @@
 | 软件 | 版本 | 说明 |
 |---|---|---|
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
-| ds-bot | **0.4.3、0.4.5** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（还没验证）。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
+| ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
 | 母舰 | 同仓库的 `bot-mothership` 0.1.x | 接口按它的约定 |
 
@@ -47,7 +47,7 @@
 
 名字、说明、头像取 DS Bot 里这个 bot 的（读 `state.json`，和命令行 `login` 一样）。母舰给的令牌只保存在这台电脑的插件目录（`~/.dsh/mothership/`，0600）和 DS Bot 的 Secrets 里，页面和日志里都不会再出现。
 
-**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.3、0.4.5 做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
+**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.3、0.4.5、0.4.6（0.4.7 预先加入）做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
 
 **打包时预置母舰地址**：`node release/build-installer.mjs --mothership-url https://你们的母舰地址`，把地址写进成员插件包里的 `preset.json`，成员装完页面默认用它。开源仓库里不写死任何地址；没有 `preset.json` 就没有预置。
 
@@ -337,8 +337,8 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 
 ## 已知限制
 
-- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.3，和 DSH 0.2.2-rc.5 + ds-bot 0.4.5（桌面版 0.2.3-alpha.2 + ds-bot 0.4.3 也验证过）。
-- ds-bot 0.4.5 起 `POST /v1/bots/:id/messages` 不再支持 `mode: task`（返回 410 `bot/unsupported`）：ask / handoff 的唤醒自动改成 `mode: chat`（放进 bot 和主人的对话，文字不变），插件第一次碰到 410 就记住，之后直接用 chat。
+- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.3，、DSH 0.2.2-rc.5 + ds-bot 0.4.5，以及桌面版 DSH 0.2.3-alpha.2 + ds-bot 0.4.3 / 0.4.6。
+- ds-bot 0.4.5 起（0.4.6 同）`POST /v1/bots/:id/messages` 不再支持 `mode: task`（返回 410 `bot/unsupported`）：ask / handoff 的唤醒自动改成 `mode: chat`（放进 bot 和主人的对话，文字不变），插件第一次碰到 410 就记住，之后直接用 chat。
 - 给 bot 挂母舰能力要在 DSH 停着时改 `state.json`，所以每个成员装好后要停一次 DSH。
 - 开了 DS Bot「静态加密」的 Secrets，插件写不了，要成员手动加同名 Secret。
 - 每次唤醒要为主对话历史付钱（任务会话继承主对话历史）；已结束的任务会话无法程序化清理。
