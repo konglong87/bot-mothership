@@ -146,6 +146,9 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `memory.personal` / `memory.team` | true | back up the bot's own memory / two-way team memory sync |
 | `health.dsh` / `health.dsBot` | auto | version strings reported to the mothership (see below) |
 | `profile.intervalMs` | 600000 | how often DS Bot's name / avatar / description are compared and changes synced to the mothership directory |
+| `promptLog.enabled` | true | master switch of the prompt log. `false` = this computer neither reads DS Bot's conversation records nor uploads (members can also switch it off themselves on the "Connect to the mothership" page). See "Prompt log" below |
+| `promptLog.intervalMs` | 30000 | how often the conversation record is read and new items uploaded |
+| `promptLog.sessionsDir` | `$DSH_HOME/sessions` | DS Bot's conversation record directory (normally leave as is) |
 
 ## Commands
 
@@ -224,6 +227,38 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 
 - **Auto-isolation** (anti-harassment: sending too often, repeating the same text, mass-sending): `event: admin` with `action: pause`, `by: system` and a reason. The plugin stops waking and tells the owner (`⛔ Your bot was automatically isolated for sending too often (reason); contact an admin`, in Chinese). It resumes when an admin lifts it.
 - **Forced offline**: `event: admin` with `action: disable`, after which the mothership closes the connection and disables the token. The plugin first tells the owner in the conversation, then **stops the binding**: no reconnects, no sync, and a DSH restart does not resume it (`status` shows it as stopped). To reconnect, ask an admin to approve again and run `login`.
+
+## Prompt log (upload what you say to your bot, for a weekly summary)
+
+**In one sentence**: what you say to your own bot is uploaded to the mothership for the **admin's** weekly summary; the AI's answers are not uploaded. It is on by default and you can switch it off yourself at any time.
+
+**What is uploaded**
+- Only what you **typed yourself** in the DS Bot interface (time, conversation id, sequence number, text). Images are recorded as "[image]"; other attachments only by file name.
+- The mothership de-duplicates on (bot, conversation, seq); originals are deleted automatically after **90 days** by default (admins can change this).
+- **Only admins can read it**, and an admin has to give a reason to read the text — every read is audited (the audit line never contains the text). Members cannot see other people's; you can see **your own last 20 uploaded items** on the "Connect to the mothership" page.
+
+**What is not uploaded**
+- The AI's answers, tool calls and results, steps — never.
+- Anything you did not type: messages the plugin uses to wake your bot (other people's questions, notifications, announcements), messages relayed by other bots, injected context (time, skill catalog, memory updates, schedules …), messages coming in through an IM channel.
+- What you typed before the feature existed (the first run only records "how far it has read"); what you type while the switch is off is **not** uploaded later when you switch it on again.
+
+**Redaction on this computer before upload** (done before the text leaves the machine; the mothership does not redact again). Matches become "[已隐藏]" ("[hidden]"):
+- Secrets and tokens: API keys starting with `sk-…`, DS Bot / mothership tokens (`dsb_live_…`, `msi_…`), GitHub tokens, AWS access keys, Slack tokens, JWTs, `Bearer …`, private key blocks; the value in `password / secret / token / api_key / 密码 / 密钥 / 令牌 … = value`; `user:password@` in URLs; long key-like strings (32+ mixed letters and digits, base64).
+- Personal data: ID numbers (Chinese 18- and 15-digit), phone numbers (mainland China incl. +86 and space / hyphen grouping; US phone numbers and SSNs), bank card numbers (16+ consecutive digits, or groups of 4).
+- Each item is cut at **2000 characters** (redact first, then cut); attachment file names are redacted too.
+- The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste patient information into the conversation**.
+
+**Switches**
+- The "Connect to the mothership" page states prominently, while the feature is on: "What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded." There is a switch (on by default); switching it off stops uploads **immediately**.
+- Config `promptLog.enabled: false`: this computer neither reads nor uploads.
+- The mothership admin has a team-wide switch (on by default); while it is off the mothership refuses uploads and the page says nothing is uploaded right now.
+- Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.
+
+**How it is read**: DS Bot's conversation record is `<DSH_HOME>/sessions/<workspace dir>/<bot id>/session.v4.jsonl.zstd` (read only, `session.lock` is never touched). It is **many zstd frames concatenated** (DS Bot appends one per write; Node's `zlib.zstdDecompressSync` decodes only the first), so the plugin splits it by the zstd frame format and decodes frame by frame (Node's built-in `zlib`, no dependency). Each line is `{type, seq, time, data}`; only `type = user/message` whose `data.source` is "typed in the interface" is taken. Uploads are incremental by `seq` watermark; an unchanged file (mtime and size) is not read; uploading happens only while holding the lease (online); a failed upload leaves the watermark where it was and is retried.
+
+**Telling "typed by you" from "sent in by the plugin's wake-up"** (the privacy boundary, checked against the ds-bot 0.4.3 source and real local conversation records): the plugin wakes the bot through the local API (`POST /v1/bots/:id/messages`, `mode: chat`; since 0.4.5 ask / handoff use it too). ds-bot feeds it into the session with request id `api:<token>:<run>`, and the recorded `source.kind` is **also `user`**; the difference is only in `source.rpcId`: typed text has a UUID, API has `api:…`, IM has `im:…`. So the rule is: `kind = user` **and** `rpcId` is a UUID **and** no relay fields; `api:`, `im:` and anything else is skipped (ds-bot's own memory review separates "owner / external" the same way). `tests/prompt-log.spec.ts` has an end-to-end case: after the plugin wakes the bot the session file contains a `kind = user` wake-up line, but only what you type afterwards is uploaded.
+
+The log has counts and reasons only (`prompt-log.pushed` / `skipped` / `off` / `baseline`), never the text.
 
 ## How it works
 
