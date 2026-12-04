@@ -55,34 +55,27 @@ describe('「接入母舰」页面：提示词记录的状态和开关', () => {
   })
 })
 
-describe('promptLog()：最近被上传的内容（只返回自己的）', () => {
-  it('取最近的（新的在前）和团队总开关', async () => {
+describe('promptLog()：只问团队总开关，不取上传过的内容', () => {
+  it('团队总开关开着 / 关着', async () => {
     const { c, e } = await connector()
-    e.ms.setLeaseHolder(BOT.mother, 'inst-test')
-    await e.mothership.promptsPush(e.creds.token, 'inst-test', 'conv', [{ seq: 1, at: '2026-12-01T01:00:00.000Z', text: '第一条' }, { seq: 2, at: '2026-12-01T02:00:00.000Z', text: '第二条' }])
-    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: true, items: [{ at: '2026-12-01T02:00:00.000Z', text: '第二条' }, { at: '2026-12-01T01:00:00.000Z', text: '第一条' }] })
-  })
-
-  it('最多 20 条', async () => {
-    const { c, e } = await connector()
-    e.ms.setLeaseHolder(BOT.mother, 'inst-test')
-    await e.mothership.promptsPush(e.creds.token, 'inst-test', 'conv', Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, at: `2026-12-01T00:00:${String(i).padStart(2, '0')}.000Z`, text: `第 ${i + 1} 条` })))
-    const r = await c.promptLog()
-    expect(r.items).toHaveLength(20)
-    expect(r.items[0]!.text).toBe('第 30 条')
-  })
-
-  it('团队总开关关着：teamEnabled = false，不再取内容', async () => {
-    const { c, e } = await connector()
+    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: true })
     e.ms.setPromptLog(false)
-    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: false, items: [] })
-    expect(e.ms.requests.some(r => r.path === '/v1/me/prompts')).toBe(false)
+    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: false })
+  })
+
+  it('永远不请求 /v1/me/prompts（上传过的内容是私密的，页面不显示）', async () => {
+    const { c, e } = await connector()
+    e.ms.setLeaseHolder(BOT.mother, 'inst-test')
+    await e.mothership.promptsPush(e.creds.token, 'inst-test', 'conv', [{ seq: 1, at: '2026-12-01T01:00:00.000Z', text: '私密的话' }])
+    const r = await c.promptLog()
+    expect(JSON.stringify(r)).not.toContain('私密的话')
+    expect(e.ms.requests.some(x => x.path === '/v1/me/prompts')).toBe(false)
   })
 
   it('老母舰（/v1/me 里没有 promptLog）：supported = false', async () => {
     const { c, e } = await connector()
     e.ms.setPromptLog(undefined)
-    expect(await c.promptLog()).toEqual({ ok: true, supported: false, items: [] })
+    expect(await c.promptLog()).toEqual({ ok: true, supported: false })
   })
 
   it('母舰出错：ok = false，一句人话，不带细节', async () => {
@@ -126,6 +119,6 @@ describe('路由', () => {
     expect(c.status().promptLog.enabled).toBe(false)
     expect((await call('prompt-log', 'GET')).status).toBe(405)
     expect((await call('prompts', 'POST', {})).status).toBe(405)
-    expect((await call('prompts', 'GET')).json).toMatchObject({ ok: true, supported: true })
+    expect((await call('prompts', 'GET')).json).toMatchObject({ ok: true, supported: true, teamEnabled: true })
   })
 })

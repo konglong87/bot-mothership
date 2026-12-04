@@ -397,20 +397,16 @@ export function createConnector(deps) {
     async function promptLog() {
         const target = firstBinding();
         if (!target)
-            return { ok: false, supported: false, items: [], message: '还没有接入凭据。' };
-        const client = new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+            return { ok: false, supported: false, message: '还没有接入凭据。' };
         try {
-            const me = await client.me(target.token);
-            if (typeof me.promptLog !== 'boolean')
-                return { ok: true, supported: false, items: [] };
-            const recent = me.promptLog ? await client.promptsRecent(target.token, 20) : { items: [] };
-            return { ok: true, supported: true, teamEnabled: me.promptLog, items: recent.items.slice(0, 20).map(i => ({ at: String(i.at), text: String(i.text) })) };
+            const me = await new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).me(target.token);
+            return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog } : { ok: true, supported: false };
         }
         catch (error) {
             if (error instanceof HttpFailure && (error.status === 404 || error.status === 405))
-                return { ok: true, supported: false, items: [] };
+                return { ok: true, supported: false };
             log({ ev: 'prompt-log.page-failed', error: error.message });
-            return { ok: false, supported: true, items: [], message: '暂时取不到最近上传的内容，稍后再看。' };
+            return { ok: false, supported: true, message: '暂时问不到母舰，稍后再看。' };
         }
     }
     function setPromptLog(input) {

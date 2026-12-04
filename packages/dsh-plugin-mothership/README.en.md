@@ -235,7 +235,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 **What is uploaded**
 - Only what you **typed yourself** in the DS Bot interface (time, conversation id, sequence number, text). Images are recorded as "[image]"; other attachments only by file name.
 - The mothership de-duplicates on (bot, conversation, seq); originals are deleted automatically after **90 days** by default (admins can change this).
-- **Only admins can read it**, and an admin has to give a reason to read the text — every read is audited (the audit line never contains the text). Members cannot see other people's; you can see **your own last 20 uploaded items** on the "Connect to the mothership" page.
+- **Only admins can read it**, and an admin has to give a reason to read the text — every read is audited (the audit line never contains the text). Members cannot see other people's; the "Connect to the mothership" page does **not** show what was uploaded either (it is private) — it has a single switch row.
 
 **What is not uploaded**
 - The AI's answers, tool calls and results, steps — never.
@@ -249,7 +249,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste patient information into the conversation**.
 
 **Switches**
-- The "Connect to the mothership" page states prominently, while the feature is on: "What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded." There is a switch (on by default); switching it off stops uploads **immediately**.
+- The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log  Yes / No**" (default Yes), with a small line under it while on: "What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded." Switching it to No stops uploads **immediately**.
 - Config `promptLog.enabled: false`: this computer neither reads nor uploads.
 - The mothership admin has a team-wide switch (on by default); while it is off the mothership refuses uploads and the page says nothing is uploaded right now.
 - Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.

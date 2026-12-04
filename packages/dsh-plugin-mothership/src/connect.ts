@@ -181,14 +181,13 @@ export interface ConnectStatus {
   promptLog: { configEnabled: boolean; enabled: boolean; dsBotVerified: boolean; dsBotVersion: string | null }
 }
 
-/** 页面「最近被上传的内容」和团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。 */
+/** 页面那一行要知道的团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。页面不显示、也不取上传过的内容（私密）。 */
 export interface PromptLogView {
   ok: boolean
   message?: string
   supported: boolean
   /** 团队总开关；supported = false 时没有。 */
   teamEnabled?: boolean
-  items: Array<{ at: string; text: string }>
 }
 
 export interface ConnectResult {
@@ -229,7 +228,7 @@ export interface Connector {
   cancel: () => ConnectResult
   finish: () => Promise<ConnectResult>
   disconnect: () => ConnectResult
-  /** 页面的「最近被上传的内容」（最近 20 条）和团队总开关：问母舰，只返回自己的。 */
+  /** 页面那一行的团队总开关：问母舰。 */
   promptLog: () => Promise<PromptLogView>
   /** 成员在页面里开 / 关「上传我对 bot 说的话」：马上生效（运行时每次上传前都读）。 */
   setPromptLog: (input: { enabled?: unknown }) => ConnectResult
@@ -510,17 +509,14 @@ export function createConnector(deps: ConnectorDeps): Connector {
 
   async function promptLog(): Promise<PromptLogView> {
     const target = firstBinding()
-    if (!target) return { ok: false, supported: false, items: [], message: '还没有接入凭据。' }
-    const client = new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    if (!target) return { ok: false, supported: false, message: '还没有接入凭据。' }
     try {
-      const me = await client.me(target.token)
-      if (typeof me.promptLog !== 'boolean') return { ok: true, supported: false, items: [] }
-      const recent = me.promptLog ? await client.promptsRecent(target.token, 20) : { items: [] }
-      return { ok: true, supported: true, teamEnabled: me.promptLog, items: recent.items.slice(0, 20).map(i => ({ at: String(i.at), text: String(i.text) })) }
+      const me = await new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).me(target.token)
+      return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog } : { ok: true, supported: false }
     } catch (error) {
-      if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return { ok: true, supported: false, items: [] }
+      if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return { ok: true, supported: false }
       log({ ev: 'prompt-log.page-failed', error: (error as Error).message })
-      return { ok: false, supported: true, items: [], message: '暂时取不到最近上传的内容，稍后再看。' }
+      return { ok: false, supported: true, message: '暂时问不到母舰，稍后再看。' }
     }
   }
 
