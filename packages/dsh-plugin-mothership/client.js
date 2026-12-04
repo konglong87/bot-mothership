@@ -263,7 +263,7 @@ const css = `
 .msc-banner { margin: 0; padding: 10px 14px; border-radius: 8px; background: rgba(36,123,191,.14); border: 1px solid rgba(36,123,191,.45); font-size: 14px; font-weight: 600; line-height: 1.5; }
 .msc-check { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
 .msc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
-.msc-list li { display: grid; grid-template-columns: 10em 1fr; gap: 10px; font-size: 13px; line-height: 1.5; }
+.msc-list li { display: grid; grid-template-columns: 13em 1fr; gap: 10px; font-size: 13px; line-height: 1.5; }
 .msc-list time { opacity: .65; white-space: nowrap; }
 .msc-list span { word-break: break-word; white-space: pre-wrap; }
 .msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
