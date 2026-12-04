@@ -100,7 +100,7 @@ const TEXT = {
     runtimeVersions: 'DSH / DS Bot',
     unknown: '未知',
     footerVersion: (v) => `插件版本 ${v}`,
-    plLabel: '同步会话记录',
+    plLabel: '同步会话日志',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
     plUnverified: (v) => `你的 DS Bot 版本（${v || '未知'}）还没有验证过，不会开启：不读取你的对话，也不会上传。`,
     plTeamOff: '母舰管理员关闭了团队的提示词记录，现在不会上传。',
@@ -482,7 +482,7 @@ window.__ModuleLoader__.load({
             h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
     }
 
-    /** 信息表里的一行「同步会话记录」+ 开关（默认开）；正常时只有这一行，不加说明；有异常（版本没验证过、配置关了、团队关了）才在下面写一行小字。不显示上传过的内容（私密）。 */
+    /** 信息表里的一行「同步会话日志」+ 开关（默认开）；正常时只有这一行，不加说明；有异常（版本没验证过、配置关了、团队关了）才在下面写一行小字。不显示上传过的内容（私密）。 */
     function PromptRow({ t, status }) {
       const pl = status.promptLog;
       const [team, setTeam] = React.useState(null);

@@ -501,7 +501,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     await render(() => registered[0].component({ size: 28 }))
     expect(container.querySelector('svg').getAttribute('width')).toBe('28')
   })
-  describe('同步会话记录（信息表里的一行）', () => {
+  describe('同步会话日志（信息表里的一行）', () => {
     const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5', ...over })
     const connected = (pl = {}) => ({ ...CONNECTED(), promptLog: PL(pl) })
     const TEAM = { ok: true, supported: true, teamEnabled: true }
@@ -509,12 +509,12 @@ describe('接入母舰页面（浏览器那一半）', () => {
     const sw = () => container.querySelector('[data-testid="prompt-log-switch"]')
     const isOn = () => sw().getAttribute('aria-checked')
 
-    it('就一行「同步会话记录」加一个开关，在已接入的信息表里；默认开；正常时没有说明小字', async () => {
+    it('就一行「同步会话日志」加一个开关，在已接入的信息表里；默认开；正常时没有说明小字', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load().registered[1].component)
       const dl = container.querySelector('dl.msc-kv')
       expect(dl.contains(row())).toBe(true)
-      expect(row().previousElementSibling.textContent).toBe('同步会话记录')
+      expect(row().previousElementSibling.textContent).toBe('同步会话日志')
       expect(sw().getAttribute('role')).toBe('switch')
       expect(isOn()).toBe('true')
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
