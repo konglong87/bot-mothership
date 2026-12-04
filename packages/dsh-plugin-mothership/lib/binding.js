@@ -1,7 +1,10 @@
+import { dirname, join } from 'node:path';
+import { VERIFIED_DS_BOT, isVerifiedDsBot } from "./apitoken.js";
 import { brandResolver } from "./branding.js";
 import { capabilityHealth, writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
 import { pushPersonal } from "./personal-memory.js";
+import { pushPrompts } from "./prompt-log.js";
 import { avatarHash, currentProfile } from "./profile.js";
 import { sseEvents } from "./sse.js";
 import { TeamMemorySync } from "./team-memory.js";
@@ -270,7 +273,7 @@ export function startBinding(deps) {
             ? new TeamMemorySync({ store, stateKey: binding.localBotId, motherBotId: binding.motherBotId, owner: c.owner, dsHome: deps.dsHome, ds: dsBot, dsBotId: resolveLocal, mothership, getToken, proposeExisting: settings.memory.proposeExisting, log, onRejected: info => waker.notifyLocal(`rejected-${info.proposalId}`, proposalRejectedText(info)), onApproved: info => waker.notifyLocal(`approved-${info.proposalId}`, proposalApprovedText(info)) })
             : undefined;
         /** 一个周期任务出错只记日志；401 = 被吊销。 */
-        const NEEDS_DS = new Set(['memory.personal', 'memory.team', 'memory.team.proposals', 'janitor', 'profile', 'health']);
+        const NEEDS_DS = new Set(['memory.personal', 'memory.team', 'memory.team.proposals', 'janitor', 'profile', 'health', 'prompt-log']);
         const guarded = async (name, fn) => {
             try {
                 if (NEEDS_DS.has(name))
@@ -360,6 +363,68 @@ export function startBinding(deps) {
         });
         reportHealth = () => void healthJob();
         /**
+         * 提示词记录：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
+         * 什么时候不读、不传：配置里关了；DS Bot 版本不在验证过的名单里（不读它的文件，写日志说明）；母舰太旧（没有接口）；
+         * 成员在页面里关了 / 团队总开关关着（只把水位推到末尾，关着期间打的字，打开后也不补传）。
+         */
+        const sessionsDir = deps.sessionsDir ?? join(dirname(deps.dsHome), 'sessions');
+        let promptWhy = '';
+        const promptOff = (why, extra = {}) => {
+            if (promptWhy === why)
+                return;
+            promptWhy = why;
+            log({ ev: 'prompt-log.off', why, ...extra });
+        };
+        let teamSwitch;
+        /** 团队总开关：问 GET /v1/me 的 promptLog（老母舰没有这个字段 = undefined = 不支持）；缓存 5 分钟。 */
+        const promptTeamSwitch = async () => {
+            if (!teamSwitch || now() - teamSwitch.at > 300_000) {
+                const me = await mothership.me(getToken());
+                teamSwitch = { at: now(), value: typeof me.promptLog === 'boolean' ? me.promptLog : undefined };
+            }
+            return teamSwitch.value;
+        };
+        let promptPausedUntil = 0;
+        const promptJob = () => guarded('prompt-log', async () => {
+            if (!online || now() < promptPausedUntil)
+                return;
+            if (!settings.promptLog.enabled)
+                return promptOff('config', { hint: '配置里 promptLog.enabled = false：不读会话文件，不上传' });
+            const ds = await dsBot.info();
+            const version = ds.version || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsBot;
+            if (!isVerifiedDsBot(version))
+                return promptOff('ds-bot-version-unverified', { version, verified: [...VERIFIED_DS_BOT], hint: '这个 DS Bot 版本没验证过会话文件的格式：不读、不上传提示词（别的功能不受影响）' });
+            const team = await promptTeamSwitch();
+            if (team === undefined)
+                return promptOff('mothership-unsupported', { hint: '母舰没有提示词记录功能（/v1/me 里没有 promptLog）：不读、不上传；母舰升级后会自动恢复' });
+            const pref = store.loadPromptPref();
+            const memberOn = pref?.enabled ?? true;
+            if (!memberOn)
+                promptOff('member-off', { hint: '成员在「接入母舰」页面关了：不上传（打字记录只往前推进，关着期间打的字不会补传）' });
+            else if (!team)
+                promptOff('team-off', { hint: '母舰管理员关了团队的提示词记录：不上传' });
+            else
+                promptWhy = '';
+            try {
+                await pushPrompts({ store, stateKey: binding.localBotId, dsBotId: await resolveLocal(), sessionsDir, mothership, getToken, instance, mode: memberOn && team ? 'upload' : 'skip', ...(pref?.enabled ? { since: pref.at } : {}), log });
+            }
+            catch (error) {
+                if (error instanceof HttpFailure && error.status === 403 && error.body?.error === 'prompt_log_disabled') {
+                    teamSwitch = { at: now(), value: false };
+                    return promptOff('team-off', { hint: '母舰拒收（管理员刚关了团队的提示词记录）' });
+                }
+                if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
+                    promptPausedUntil = now() + 3_600_000;
+                    return log({ ev: 'prompt-log.unsupported', hint: '母舰没有 /v1/prompts 接口，提示词记录暂停 1 小时；母舰升级后会自动恢复' });
+                }
+                if (error instanceof HttpFailure && error.status === 429) {
+                    promptPausedUntil = now() + (error.retryAfterMs ?? 60_000);
+                    return log({ ev: 'prompt-log.rate-limited', waitMs: promptPausedUntil - now() });
+                }
+                throw error;
+            }
+        });
+        /**
          * 名录资料同步：DS Bot 里这个 bot 的名字 / 简介 / 头像变了，就 PATCH /v1/me/profile（不需要审批）。
          * 比较的是「DS Bot 里上次看到的值」（存在状态文件里），不是母舰那边的值：login 时 --name 覆盖过的名字，DS Bot 里没改就不会被改回去。
          * 第一次没有记录（老版本登录的）只记下当前值，不改母舰。头像被去掉 / 太大 / 只剩内置形象时不动母舰那边的头像。
@@ -411,6 +476,7 @@ export function startBinding(deps) {
             await guarded('token', maybeRefresh);
             await memoryJobs();
             await janitorJob();
+            await promptJob();
         };
         const every = (ms, fn) => {
             let busy = false;
@@ -425,6 +491,7 @@ export function startBinding(deps) {
         };
         every(settings.token.checkIntervalMs, () => guarded('token', maybeRefresh));
         every(settings.memory.intervalMs, memoryJobs);
+        every(settings.promptLog.intervalMs, promptJob);
         if (team)
             every(settings.memory.teamPullIntervalMs, async () => (online ? teamJob('memory.team', () => team.pull()) : undefined)); // 门铃丢了的兜底
         if (team)
@@ -514,6 +581,7 @@ export function startBinding(deps) {
                             void guarded('token', maybeRefresh).then(() => memoryJobs());
                             void healthJob();
                             void profileJob();
+                            void promptJob();
                             // 插件常比 DS Bot 本机 API 先起来：第一次可能报 error，隔一会儿再报一次纠正
                             const settle = setTimeout(() => void healthJob(), settings.health.settleMs);
                             settle.unref();

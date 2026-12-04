@@ -139,7 +139,8 @@ export class MothershipClient {
     return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' })
   }
 
-  me(token: string): Promise<{ id: string; owner: string; role: string; trust: string; expiresAt: string | null }> {
+  /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持提示词记录）。 */
+  me(token: string): Promise<{ id: string; owner: string; role: string; trust: string; expiresAt: string | null; promptLog?: boolean }> {
     return this.call('me', '/v1/me', { token })
   }
 
@@ -158,6 +159,17 @@ export class MothershipClient {
 
   async syncFetch(token: string, since: number): Promise<{ rows: Array<JournalRow & { seq: number }>; last: number }> {
     return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token })
+  }
+
+  // ---- 提示词记录 ----
+  /** 上传成员亲手打的字（已在本机脱敏、截断）：按（bot、对话、seq）去重。团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。 */
+  promptsPush(token: string, instance: string, conversation: string, items: Array<{ seq: number; at: string; text: string }>): Promise<{ accepted: number; duplicates: number }> {
+    return this.call('prompts', '/v1/prompts', { method: 'POST', token, instance, body: JSON.stringify({ conversation, items }) })
+  }
+
+  /** 自己最近被上传的（新的在前）：「接入母舰」页面显示给成员看。 */
+  promptsRecent(token: string, limit = 20): Promise<{ items: Array<{ conversation: string; seq: number; at: string; text: string }> }> {
+    return this.call('me/prompts', `/v1/me/prompts?limit=${limit}`, { token })
   }
 
   // ---- 健康上报 ----

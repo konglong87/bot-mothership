@@ -63,6 +63,8 @@ export class PluginStore {
     statePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.json`);
     localIdPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.local.json`);
     profilePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`);
+    promptCursorPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`);
+    promptPrefPath = () => join(this.dir, 'prompt-log.json');
     echoPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`);
     // ---- 凭据 ----
     loadCredentials(localBotId) {
@@ -260,6 +262,25 @@ export class PluginStore {
     }
     saveProfile(localBotId, snap) {
         writeAtomic(this.profilePath(localBotId), `${JSON.stringify(snap)}\n`);
+    }
+    // ---- 提示词记录 ----
+    /** 读到会话文件的哪里了。单独一个文件（理由同名录资料快照：不能被别的周期任务用旧内容盖掉）。 */
+    loadPromptCursor(localBotId) {
+        const c = readJson(this.promptCursorPath(localBotId));
+        return c && typeof c.conversation === 'string' && typeof c.seq === 'number' && typeof c.offset === 'number' && typeof c.mtimeMs === 'number' && typeof c.size === 'number' ? c : undefined;
+    }
+    savePromptCursor(localBotId, cursor) {
+        writeAtomic(this.promptCursorPath(localBotId), `${JSON.stringify(cursor)}\n`);
+    }
+    /** 成员在「接入母舰」页面里对「上传我对 bot 说的话」的选择：没选过 = undefined（默认打开）。at = 改的时刻（毫秒）：重新打开之前打的字不传。 */
+    loadPromptPref() {
+        const v = readJson(this.promptPrefPath());
+        return v && typeof v.enabled === 'boolean' ? { enabled: v.enabled, at: typeof v.at === 'number' ? v.at : 0 } : undefined;
+    }
+    savePromptPref(enabled) {
+        const pref = { enabled, at: this.now().getTime() };
+        writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`);
+        return pref;
     }
     // ---- 防回环登记簿 ----
     /** 在「向本机 DS Bot 写一条记忆」之前登记：这条写入会在 journal 里留下一行，扫描时认出来就不当成新提议。 */

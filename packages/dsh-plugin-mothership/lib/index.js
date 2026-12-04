@@ -1,7 +1,7 @@
 import { appendFileSync, chmodSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { startBinding } from "./binding.js";
-import { parseConfig } from "./config.js";
+import { expandHome, parseConfig } from "./config.js";
 import { createApprovalWatcher } from "./approval.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
@@ -19,7 +19,7 @@ export function startRuntime(cfg, opts) {
     const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now()) : undefined);
     const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrlNow, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
+    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
     return {
         bindings,
         status: () => bindings.map(b => b.status()),

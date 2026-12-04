@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
+import type { PromptCursor } from './prompt-log.ts'
 import type { Credentials } from './types.ts'
 
 /**
@@ -169,6 +170,8 @@ export class PluginStore {
   private statePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.json`)
   private localIdPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.local.json`)
   private profilePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`)
+  private promptCursorPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`)
+  private promptPrefPath = () => join(this.dir, 'prompt-log.json')
   private echoPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`)
 
   // ---- 凭据 ----
@@ -380,6 +383,29 @@ export class PluginStore {
 
   saveProfile(localBotId: string, snap: ProfileSnapshot): void {
     writeAtomic(this.profilePath(localBotId), `${JSON.stringify(snap)}\n`)
+  }
+
+  // ---- 提示词记录 ----
+  /** 读到会话文件的哪里了。单独一个文件（理由同名录资料快照：不能被别的周期任务用旧内容盖掉）。 */
+  loadPromptCursor(localBotId: string): PromptCursor | undefined {
+    const c = readJson<Partial<PromptCursor>>(this.promptCursorPath(localBotId))
+    return c && typeof c.conversation === 'string' && typeof c.seq === 'number' && typeof c.offset === 'number' && typeof c.mtimeMs === 'number' && typeof c.size === 'number' ? (c as PromptCursor) : undefined
+  }
+
+  savePromptCursor(localBotId: string, cursor: PromptCursor): void {
+    writeAtomic(this.promptCursorPath(localBotId), `${JSON.stringify(cursor)}\n`)
+  }
+
+  /** 成员在「接入母舰」页面里对「上传我对 bot 说的话」的选择：没选过 = undefined（默认打开）。at = 改的时刻（毫秒）：重新打开之前打的字不传。 */
+  loadPromptPref(): { enabled: boolean; at: number } | undefined {
+    const v = readJson<{ enabled?: unknown; at?: unknown }>(this.promptPrefPath())
+    return v && typeof v.enabled === 'boolean' ? { enabled: v.enabled, at: typeof v.at === 'number' ? v.at : 0 } : undefined
+  }
+
+  savePromptPref(enabled: boolean): { enabled: boolean; at: number } {
+    const pref = { enabled, at: this.now().getTime() }
+    writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`)
+    return pref
   }
 
   // ---- 防回环登记簿 ----

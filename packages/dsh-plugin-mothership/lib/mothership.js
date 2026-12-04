@@ -126,6 +126,7 @@ export class MothershipClient {
     refresh(token) {
         return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' });
     }
+    /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持提示词记录）。 */
     me(token) {
         return this.call('me', '/v1/me', { token });
     }
@@ -143,6 +144,15 @@ export class MothershipClient {
     }
     async syncFetch(token, since) {
         return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token });
+    }
+    // ---- 提示词记录 ----
+    /** 上传成员亲手打的字（已在本机脱敏、截断）：按（bot、对话、seq）去重。团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。 */
+    promptsPush(token, instance, conversation, items) {
+        return this.call('prompts', '/v1/prompts', { method: 'POST', token, instance, body: JSON.stringify({ conversation, items }) });
+    }
+    /** 自己最近被上传的（新的在前）：「接入母舰」页面显示给成员看。 */
+    promptsRecent(token, limit = 20) {
+        return this.call('me/prompts', `/v1/me/prompts?limit=${limit}`, { token });
     }
     // ---- 健康上报 ----
     /** 每 5 分钟一次：版本、绑定状态、最近一小时唤醒和失败次数；母舰在管理后台的名录里显示。 */

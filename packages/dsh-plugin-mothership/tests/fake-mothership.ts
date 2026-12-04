@@ -74,6 +74,9 @@ export interface FakeMothership {
   pushConnections: (botId: string) => number
   leaseHolder: (botId: string) => string | undefined
   setLeaseHolder: (botId: string, instance: string | undefined) => void
+  /** 提示词记录：团队总开关（默认开；undefined = 老母舰，/v1/me 里没有 promptLog、/v1/prompts 返回 404）和母舰存的行。 */
+  setPromptLog: (on: boolean | undefined) => void
+  prompts: (botId: string) => Array<{ conversation: string; seq: number; at: string; text: string }>
   /** 个人记忆：母舰存的行。 */
   journal: (botId: string) => Array<JournalRow & { seq: number }>
   /** 预置母舰里已有的个人记忆行（restore 测试用）。 */
@@ -94,6 +97,8 @@ export interface FakeMothership {
 }
 
 export async function startFakeMothership(): Promise<FakeMothership> {
+  let promptLogOn: boolean | undefined = true
+  const promptRows = new Map<string, Array<{ conversation: string; seq: number; at: string; text: string }>>()
   const tokens = new Map<string, TokenInfo>()
   const botToken = new Map<string, string>()
   const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown>; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string; reason?: string } }>()
@@ -302,7 +307,30 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           botToken.set(info.botId, token)
           return json(res, 200, { token, expiresAt: tokens.get(token)!.expiresAt })
         }
-        if (path === '/v1/me') return json(res, 200, { id: auth.botId, owner: auth.owner, role: auth.role, trust: auth.trust, expiresAt: auth.expiresAt })
+        if (path === '/v1/me') return json(res, 200, { id: auth.botId, owner: auth.owner, role: auth.role, trust: auth.trust, expiresAt: auth.expiresAt, ...(promptLogOn === undefined ? {} : { promptLog: promptLogOn }) })
+
+        if (path === '/v1/prompts' && req.method === 'POST') {
+          if (promptLogOn === undefined) return json(res, 404, { error: 'not_found' })
+          if (!promptLogOn) return json(res, 403, { error: 'prompt_log_disabled' })
+          if (leases.get(auth.botId) !== instance) return json(res, 409, { code: 'LEASE_REQUIRED' })
+          const b = body as { conversation?: string; items?: Array<{ seq: number; at: string; text: string }> }
+          const list = promptRows.get(auth.botId) ?? []
+          const out = { accepted: 0, duplicates: 0 }
+          for (const it of b.items ?? []) {
+            if (list.some(r => r.conversation === b.conversation && r.seq === it.seq)) out.duplicates += 1
+            else {
+              list.push({ conversation: String(b.conversation), seq: it.seq, at: it.at, text: it.text })
+              out.accepted += 1
+            }
+          }
+          promptRows.set(auth.botId, list)
+          return json(res, 200, out)
+        }
+        if (path === '/v1/me/prompts' && req.method === 'GET') {
+          if (promptLogOn === undefined) return json(res, 404, { error: 'not_found' })
+          const limit = Number(url.searchParams.get('limit') ?? 20)
+          return json(res, 200, { items: (promptRows.get(auth.botId) ?? []).slice().reverse().slice(0, limit) })
+        }
 
         if (path === '/v1/push' && req.method === 'GET') {
           if (!instance) return json(res, 400, { code: 'BAD_INSTANCE' })
@@ -455,6 +483,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     pushConnections: botId => (pushes.get(botId) ?? []).length,
     leaseHolder: botId => leases.get(botId),
     setLeaseHolder: (botId, instance) => (instance ? leases.set(botId, instance) : leases.delete(botId)),
+    setPromptLog: on => void (promptLogOn = on),
+    prompts: botId => promptRows.get(botId) ?? [],
     journal: botId => journals.get(botId) ?? [],
     seedJournal: (botId, rows) => journals.set(botId, [...(journals.get(botId) ?? []), ...rows.map(r => ({ ...r, seq: ++seq }))]),
     team,

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
+import { apiSent, appendBatch, header, sessionPath, writeSession } from './session-fixture.ts'
 
 /**
  * 假 DS Bot 本机 API（0.4.3 的公开面；retireTask: true = 0.4.5 的行为，mode=task 返回 410 bot/unsupported）：bots、messages（task / chat、幂等键、payload 指纹冲突 409）、runs、个人记忆、团队记忆。
@@ -50,7 +51,7 @@ export interface FakeDsBot {
 
 const entryId = (scope: string, topic: string | null, text: string) => `mem_${createHash('sha256').update(`${scope}\0${topic ?? ''}\0${text}`).digest('hex').slice(0, 16)}`
 
-export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string; retireTask?: boolean }): Promise<FakeDsBot> {
+export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; token?: string; runStatus?: string; version?: string; retireTask?: boolean; /** 给了就像真 DS Bot 一样：chat 模式的消息会在 <sessionsDir>/…/<bot id>/session.v4.jsonl.zstd 里记成一行 user/message（rpcId = api:…）。 */ sessionsDir?: string }): Promise<FakeDsBot> {
   const token = opts.token ?? 'fake-ds-bot-api-token'
   const bots = opts.bots ?? [{ id: 'bot-1', name: '审核员' }]
   const journalPath = join(opts.home, 'memory', 'journal.jsonl')
@@ -144,6 +145,11 @@ export async function startFakeDsBot(opts: { home: string; bots?: Array<{ id: st
           runs.push(run)
           if (key) idemRuns.set(key, { fingerprint, run })
           sent.push({ botId, text: String(b.text), mode, ...(b.title ? { title: String(b.title) } : {}), ...(b.wait ? { wait: Number(b.wait) } : {}), ...(key ? { idempotencyKey: key } : {}), replayed: false })
+          if (opts.sessionsDir && mode === 'chat') {
+            const path = sessionPath(opts.sessionsDir, botId)
+            if (!existsSync(path)) writeSession(opts.sessionsDir, botId, [[header(botId)]])
+            appendBatch(path, [apiSent(900_000 + counter, String(b.text), run.runId)])
+          }
           return json(res, run.status === 'completed' ? 200 : 202, run)
         }
         if (seg[1] === 'runs' && seg.length === 2 && method === 'GET') {

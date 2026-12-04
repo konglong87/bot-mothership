@@ -43,6 +43,7 @@ export const fastSettings = (over: { [K in keyof Settings]?: Settings[K] extends
   health: { ...DEFAULT_SETTINGS.health, intervalMs: 3_600_000, ...over.health },
   push: { backoffInitialMs: 20, backoffMaxMs: 100, leaseHeldWaitMs: 60, ...over.push },
   profile: { intervalMs: 3_600_000, ...over.profile },
+  promptLog: { ...DEFAULT_SETTINGS.promptLog, intervalMs: 3_600_000, ...over.promptLog },
   dsApi: { retryInitialMs: 20, retryMaxMs: 50, waitMs: 3000, ...over.dsApi },
   credentialPollMs: over.credentialPollMs ?? 40,
   mirrorCheckMs: over.mirrorCheckMs ?? 3_600_000,
@@ -53,6 +54,8 @@ export interface Env {
   dir: string
   stateDir: string
   dsHome: string
+  /** DS Bot 的对话记录目录（提示词记录读它）。 */
+  sessionsDir: string
   ms: FakeMothership
   ds: FakeDsBot
   store: PluginStore
@@ -68,14 +71,15 @@ export interface Env {
 export const BOT = { local: '审核员', localId: 'bot-1', role: '审查 MR 的本机 bot', mother: 'review-alice', secret: 'MOTHERSHIP_TOKEN_REVIEW_ALICE', capability: 'mothership' }
 
 /** 起一个假母舰 + 假 DS Bot + 已登录的凭据；start() 才真正启动绑定。 */
-export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }> } = {}): Promise<Env> {
+export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; /** 假 DS Bot 自报的版本（提示词记录只在验证过的版本上开）。 */ dsVersion?: string } = {}): Promise<Env> {
   const dir = tmp()
   const stateDir = join(dir, 'plugin')
   const dsHome = join(dir, 'dsbot-home')
+  const sessionsDir = join(dir, 'sessions')
   const bots = [{ id: BOT.localId, name: BOT.local, role: BOT.role }, ...(o.extraBots ?? [])]
   makeDsState(dsHome, bots)
   const ms = await startFakeMothership()
-  const ds = await startFakeDsBot({ home: dsHome, bots })
+  const ds = await startFakeDsBot({ home: dsHome, bots, sessionsDir, ...(o.dsVersion ? { version: o.dsVersion } : {}) })
   const store = new PluginStore(stateDir)
   const token = ms.issue(BOT.mother, { owner: 'alice', ttlMs: o.ttlMs === undefined ? 30 * 86_400_000 : o.ttlMs })
   const now = Date.now()
@@ -101,6 +105,7 @@ export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; l
     dir,
     stateDir,
     dsHome,
+    sessionsDir,
     ms,
     ds,
     store,
@@ -116,6 +121,7 @@ export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; l
         mothership,
         dsBot: opts?.dsBot ?? dsClient,
         dsHome,
+        sessionsDir,
         settings: opts?.settings ?? o.settings ?? fastSettings(),
         teamCarrier: opts?.teamCarrier ?? true,
         log: e => logs.push(e)
