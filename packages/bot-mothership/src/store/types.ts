@@ -1,4 +1,4 @@
-import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -119,6 +119,31 @@ export interface JournalRepo {
   insert(row: { botId: string; rowId: string; rowTime: string | null; op: string; file: string | null; rowJson: string; receivedAt: string }): Promise<boolean>
   since(botId: string, seq: number, limit: number): Promise<Array<{ seq: number; row: JournalRow }>>
   count(botId: string): Promise<number>
+}
+
+/** 提示词记录：成员亲手对自己 bot 打的字。时间都是 ISO 字符串；since 含、until 不含。 */
+export interface PromptRepo {
+  /** 返回 false 表示（bot, 对话, seq）已经有了（幂等，不覆盖）。 */
+  insert(row: PromptRow): Promise<boolean>
+  /** 某个 bot 最近的，新的在前（成员看自己上传了什么）。 */
+  recentByBot(botId: string, limit: number): Promise<PromptRecord[]>
+  /** 管理后台查：按时间（at）从新到旧，同一时间按 id 从新到旧；q 是正文里的关键词（不分大小写，% 和 _ 当普通字符）。 */
+  search(filter: PromptFilter): Promise<PromptRecord[]>
+  /** 周报用：这段时间内的，从旧到新，有上限。 */
+  listRange(sinceIso: string, untilIso: string, limit: number): Promise<PromptRecord[]>
+  /** 按人（主人）统计条数和最近一条的时间，条数多的在前。 */
+  countByOwner(filter: { since?: string; until?: string }): Promise<PromptOwnerCount[]>
+  /** 删掉 at 早于 beforeIso 的，返回删了几条。 */
+  purgeBefore(beforeIso: string): Promise<number>
+}
+
+/** 每周总结：week（周一的日期）唯一。 */
+export interface PromptSummaryRepo {
+  /** 返回 false 表示这一周已经有了（不覆盖）。 */
+  insert(row: PromptSummaryRow): Promise<boolean>
+  get(week: string): Promise<PromptSummaryRow | undefined>
+  /** 从新到旧。 */
+  list(limit: number): Promise<PromptSummaryRow[]>
 }
 
 export interface DeviceRepo {
@@ -327,6 +352,8 @@ export interface Tx {
   messages: MessageRepo
   broadcasts: BroadcastRepo
   journal: JournalRepo
+  prompts: PromptRepo
+  promptSummaries: PromptSummaryRepo
   devices: DeviceRepo
   limits: LimitRepo
   teamMemory: TeamMemoryRepo

@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -461,6 +461,35 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       CREATE INDEX idx_invite_uses_invite ON invite_uses (invite_id, used_at);
       CREATE INDEX idx_invite_uses_device ON invite_uses (device_request_id);
       INSERT INTO invite_uses (id, invite_id, person_name, bot_id, device_request_id, used_at) SELECT 'USE-' || id, id, NULL, used_bot_id, NULL, used_at FROM invites WHERE used_at IS NOT NULL;
+    `
+  },
+  {
+    // 提示词记录（成员亲手对自己 bot 打的字，不含 AI 的回答）和每周总结。
+    version: 15,
+    sql: `
+      CREATE TABLE prompt_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        text TEXT NOT NULL,
+        UNIQUE (bot_id, conversation, seq)
+      );
+      CREATE INDEX idx_prompt_log_at ON prompt_log (at);
+      CREATE INDEX idx_prompt_log_owner ON prompt_log (owner, at);
+      CREATE TABLE prompt_summaries (
+        week TEXT PRIMARY KEY,
+        week_start TEXT NOT NULL,
+        week_end TEXT NOT NULL,
+        method TEXT NOT NULL CHECK (method IN ('ai','stats')),
+        prompt_count INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        overview TEXT NOT NULL,
+        people_json TEXT NOT NULL
+      );
     `
   }
 ]
@@ -956,6 +985,92 @@ class SqliteJournal implements JournalRepo {
   }
 }
 
+
+class SqlitePrompts implements PromptRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  private static of(r: Record<string, string | number>): PromptRecord {
+    return { id: Number(r.id), botId: String(r.bot_id), owner: String(r.owner), conversation: String(r.conversation), seq: Number(r.seq), at: String(r.at), receivedAt: String(r.received_at), text: String(r.text) }
+  }
+  insert(row: PromptRow): Promise<boolean> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO prompt_log (bot_id, owner, conversation, seq, at, received_at, text) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.botId, row.owner, row.conversation, row.seq, row.at, row.receivedAt, row.text)
+        return true
+      } catch (error) {
+        if (isUnique(error)) return false
+        throw error
+      }
+    })
+  }
+  recentByBot(botId: string, limit: number): Promise<PromptRecord[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM prompt_log WHERE bot_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(botId, limit) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
+  }
+  private static where(f: { owner?: string; since?: string; until?: string; q?: string; id?: number }): { sql: string; args: Array<string | number> } {
+    const parts: string[] = []
+    const args: Array<string | number> = []
+    if (f.id !== undefined) (parts.push('id = ?'), args.push(f.id))
+    if (f.owner !== undefined) (parts.push('owner = ?'), args.push(f.owner))
+    if (f.since !== undefined) (parts.push('at >= ?'), args.push(f.since))
+    if (f.until !== undefined) (parts.push('at < ?'), args.push(f.until))
+    if (f.q) (parts.push("text LIKE ? ESCAPE '\\'"), args.push(`%${f.q.replace(/[\\%_]/g, c => `\\${c}`)}%`))
+    return { sql: parts.length ? ` WHERE ${parts.join(' AND ')}` : '', args }
+  }
+  search(filter: PromptFilter): Promise<PromptRecord[]> {
+    return this.wrap(() => {
+      const w = SqlitePrompts.where(filter)
+      return (this.db.prepare(`SELECT * FROM prompt_log${w.sql} ORDER BY at DESC, id DESC LIMIT ? OFFSET ?`).all(...w.args, filter.limit, filter.offset ?? 0) as Array<Record<string, string | number>>).map(SqlitePrompts.of)
+    })
+  }
+  listRange(sinceIso: string, untilIso: string, limit: number): Promise<PromptRecord[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM prompt_log WHERE at >= ? AND at < ? ORDER BY at, id LIMIT ?').all(sinceIso, untilIso, limit) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
+  }
+  countByOwner(filter: { since?: string; until?: string }): Promise<PromptOwnerCount[]> {
+    return this.wrap(() => {
+      const w = SqlitePrompts.where(filter)
+      return (this.db.prepare(`SELECT owner, COUNT(*) AS n, MAX(at) AS last_at FROM prompt_log${w.sql} GROUP BY owner ORDER BY n DESC, owner`).all(...w.args) as unknown as Array<{ owner: string; n: number; last_at: string }>).map(r => ({ owner: r.owner, count: Number(r.n), lastAt: r.last_at }))
+    })
+  }
+  purgeBefore(beforeIso: string): Promise<number> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM prompt_log WHERE at < ?').run(beforeIso).changes))
+  }
+}
+
+class SqlitePromptSummaries implements PromptSummaryRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  private static of(r: Record<string, string | number>): PromptSummaryRow {
+    return { week: String(r.week), weekStart: String(r.week_start), weekEnd: String(r.week_end), method: r.method as 'ai' | 'stats', promptCount: Number(r.prompt_count), createdAt: String(r.created_at), overview: String(r.overview), people: JSON.parse(String(r.people_json)) as PromptSummaryPerson[] }
+  }
+  insert(row: PromptSummaryRow): Promise<boolean> {
+    return this.wrap(() => {
+      try {
+        this.db.prepare('INSERT INTO prompt_summaries (week, week_start, week_end, method, prompt_count, created_at, overview, people_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(row.week, row.weekStart, row.weekEnd, row.method, row.promptCount, row.createdAt, row.overview, JSON.stringify(row.people))
+        return true
+      } catch (error) {
+        if (isUnique(error)) return false
+        throw error
+      }
+    })
+  }
+  get(week: string): Promise<PromptSummaryRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM prompt_summaries WHERE week = ?').get(week) as Record<string, string | number> | undefined
+      return r ? SqlitePromptSummaries.of(r) : undefined
+    })
+  }
+  list(limit: number): Promise<PromptSummaryRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM prompt_summaries ORDER BY week DESC LIMIT ?').all(limit) as Array<Record<string, string | number>>).map(SqlitePromptSummaries.of))
+  }
+}
 
 const DEVICE_COLUMNS: Record<keyof Omit<DeviceRequestRow, 'id'>, string> = {
   deviceCodeHash: 'device_code_hash',
@@ -1577,6 +1692,8 @@ export class SqliteStore implements MothershipStore {
   readonly messages: MessageRepo
   readonly broadcasts: BroadcastRepo
   readonly journal: JournalRepo
+  readonly prompts: PromptRepo
+  readonly promptSummaries: PromptSummaryRepo
   readonly devices: DeviceRepo
   readonly limits: LimitRepo
   readonly teamMemory: TeamMemoryRepo
@@ -1607,6 +1724,8 @@ export class SqliteStore implements MothershipStore {
     this.messages = new SqliteMessages(this.db, queued)
     this.broadcasts = new SqliteBroadcasts(this.db, queued)
     this.journal = new SqliteJournal(this.db, queued)
+    this.prompts = new SqlitePrompts(this.db, queued)
+    this.promptSummaries = new SqlitePromptSummaries(this.db, queued)
     this.devices = new SqliteDevices(this.db, queued)
     this.limits = new SqliteLimits(this.db, queued)
     this.teamMemory = new SqliteTeamMemory(this.db, queued)
@@ -1623,6 +1742,8 @@ export class SqliteStore implements MothershipStore {
       messages: new SqliteMessages(this.db, direct),
       broadcasts: new SqliteBroadcasts(this.db, direct),
       journal: new SqliteJournal(this.db, direct),
+      prompts: new SqlitePrompts(this.db, direct),
+      promptSummaries: new SqlitePromptSummaries(this.db, direct),
       devices: new SqliteDevices(this.db, direct),
       limits: new SqliteLimits(this.db, direct),
       teamMemory: new SqliteTeamMemory(this.db, direct),

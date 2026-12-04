@@ -192,6 +192,57 @@ export interface JournalRow {
   [key: string]: unknown
 }
 
+/** 提示词记录：成员亲手对自己 bot 打的字（不含 AI 的回答）。（bot, conversation, seq）唯一。 */
+export interface PromptRow {
+  botId: string
+  /** 写入那一刻 bot 的主人（人的编号）。 */
+  owner: string
+  /** 成员电脑上 DS Bot 的对话编号。 */
+  conversation: string
+  /** 这条在对话里的序号（插件按它做水位）。 */
+  seq: number
+  /** 成员打字的时间（ISO，UTC）。 */
+  at: string
+  receivedAt: string
+  text: string
+}
+export interface PromptRecord extends PromptRow {
+  id: number
+}
+/** 查询条件：since 含、until 不含；q 是正文里的关键词（不分大小写）；id 只看这一条。 */
+export interface PromptFilter {
+  owner?: string
+  since?: string
+  until?: string
+  q?: string
+  id?: number
+  offset?: number
+  limit: number
+}
+export interface PromptOwnerCount {
+  owner: string
+  count: number
+  lastAt: string
+}
+export interface PromptSummaryPerson {
+  owner: string
+  ownerName: string
+  count: number
+  activeDays: number
+  summary: string
+}
+/** 每周总结：week = 这一周周一的日期（服务器本地时间，YYYY-MM-DD），每周只有一份。 */
+export interface PromptSummaryRow {
+  week: string
+  weekStart: string
+  weekEnd: string
+  method: 'ai' | 'stats'
+  promptCount: number
+  createdAt: string
+  overview: string
+  people: PromptSummaryPerson[]
+}
+
 export interface BreakerRow {
   pairKey: string
   workItem: string

@@ -85,4 +85,30 @@ describe('SQLite 实现自己的事', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('第 14 版库升级（提示词记录）：旧数据原样保留，新表可用，（bot, 对话, seq）唯一', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-test-'))
+    try {
+      const path = join(dir, 'v14.db')
+      const { DatabaseSync } = await import('node:sqlite')
+      const old = new DatabaseSync(path)
+      for (const m of MIGRATIONS.filter(x => x.version <= 14)) old.exec(m.sql)
+      old.exec('PRAGMA user_version = 14')
+      old.prepare("INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at) VALUES ('old-bot', 'lilei', 'dev', 'local', 'hash-old', 'active', '2026-11-30T00:00:00.000Z')").run()
+      old.close()
+
+      const store = new SqliteStore(path)
+      expect((await store.bots.get('old-bot'))?.owner).toBe('lilei')
+      expect(await store.prompts.search({ limit: 10 })).toEqual([])
+      const row = { botId: 'old-bot', owner: 'lilei', conversation: 'c1', seq: 1, at: '2026-12-01T00:00:00.000Z', receivedAt: '2026-12-01T00:00:01.000Z', text: '你好' }
+      expect(await store.prompts.insert(row)).toBe(true)
+      expect(await store.prompts.insert(row)).toBe(false)
+      await store.close()
+      const user = new DatabaseSync(path)
+      expect(Number((user.prepare('PRAGMA user_version').get() as { user_version: number }).user_version)).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version)
+      user.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { BotRow, DeviceRequestRow, NewMessage, TeamProposalRow } from '../src/model.ts'
+import type { BotRow, DeviceRequestRow, NewMessage, PromptRow, PromptSummaryRow, TeamProposalRow } from '../src/model.ts'
 import { StoreConflictError } from '../src/store/types.ts'
 import type { MothershipStore } from '../src/store/types.ts'
 
@@ -486,6 +486,76 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         // 新哈希和别的 bot 重复 → 冲突
         await s.bots.insert(bot('b'), 'hb')
         await expect(s.bots.replaceToken('a', 'hb', { retireOldUntil: null, expiresAt: null, nowIso: at(0) })).rejects.toBeInstanceOf(StoreConflictError)
+      })
+    )
+
+    it(
+      'prompts：按 (bot, 对话, seq) 幂等；按时间从新到旧、能按人 / 时间 / 关键词筛、分页；各 bot 隔离；清理旧的；按人统计',
+      withStore(async s => {
+        const row = (over: Partial<PromptRow> = {}): PromptRow => ({ botId: 'a', owner: 'lilei', conversation: 'session-1', seq: 1, at: at(0), receivedAt: at(10), text: '帮我看看这个迁移脚本', ...over })
+        expect(await s.prompts.insert(row())).toBe(true)
+        expect(await s.prompts.insert(row({ text: '同一个 seq 再来一次' }))).toBe(false) // 幂等：不覆盖
+        expect(await s.prompts.insert(row({ seq: 2, at: at(1000), text: '100% 的覆盖率_够吗' }))).toBe(true)
+        expect(await s.prompts.insert(row({ conversation: 'session-2' }))).toBe(true) // 别的对话同一个 seq 不冲突
+        expect(await s.prompts.insert(row({ botId: 'b', owner: 'zhangsan', seq: 1, at: at(2000), text: '写一份周报模板' }))).toBe(true) // 别的 bot 同一个 (对话, seq) 不冲突
+        expect(await s.prompts.insert(row({ botId: 'a', seq: 3, at: at(3000), text: 'Hello World' }))).toBe(true)
+
+        const all = await s.prompts.search({ limit: 50 })
+        expect(all.map(r => r.text)).toEqual(['Hello World', '写一份周报模板', '100% 的覆盖率_够吗', '帮我看看这个迁移脚本', '帮我看看这个迁移脚本']) // at 从新到旧；同一时间按 id 从新到旧
+        expect(all[0]).toMatchObject({ botId: 'a', owner: 'lilei', conversation: 'session-1', seq: 3, at: at(3000), receivedAt: at(10) })
+        expect(typeof all[0]!.id).toBe('number')
+        expect((await s.prompts.search({ owner: 'zhangsan', limit: 50 })).map(r => r.text)).toEqual(['写一份周报模板'])
+        expect((await s.prompts.search({ since: at(1000), until: at(3000), limit: 50 })).map(r => r.text)).toEqual(['写一份周报模板', '100% 的覆盖率_够吗']) // since 含、until 不含
+        expect((await s.prompts.search({ q: 'hello', limit: 50 })).map(r => r.text)).toEqual(['Hello World']) // 不分大小写
+        expect((await s.prompts.search({ q: '100%', limit: 50 })).map(r => r.text)).toEqual(['100% 的覆盖率_够吗']) // % 和 _ 当普通字符
+        expect((await s.prompts.search({ q: '%', limit: 50 })).length).toBe(1)
+        expect((await s.prompts.search({ q: '_', limit: 50 })).length).toBe(1)
+        expect((await s.prompts.search({ q: '迁移', owner: 'lilei', limit: 1, offset: 1 })).length).toBe(1) // 分页
+        expect((await s.prompts.search({ id: all[1]!.id, limit: 50 })).map(r => r.text)).toEqual(['写一份周报模板'])
+
+        // 成员看自己的：只有这个 bot 的，新的在前
+        expect((await s.prompts.recentByBot('a', 2)).map(r => r.text)).toEqual(['Hello World', '100% 的覆盖率_够吗'])
+        expect((await s.prompts.recentByBot('b', 20)).map(r => r.text)).toEqual(['写一份周报模板'])
+        expect(await s.prompts.recentByBot('nobody', 20)).toEqual([])
+
+        expect(await s.prompts.countByOwner({})).toEqual([
+          { owner: 'lilei', count: 4, lastAt: at(3000) },
+          { owner: 'zhangsan', count: 1, lastAt: at(2000) }
+        ])
+        expect(await s.prompts.countByOwner({ since: at(2000) })).toEqual([
+          { owner: 'lilei', count: 1, lastAt: at(3000) },
+          { owner: 'zhangsan', count: 1, lastAt: at(2000) }
+        ])
+        expect((await s.prompts.listRange(at(0), at(2000), 100)).map(r => r.text)).toEqual(['帮我看看这个迁移脚本', '帮我看看这个迁移脚本', '100% 的覆盖率_够吗']) // 周报用：从旧到新
+
+        expect(await s.prompts.purgeBefore(at(1000))).toBe(2) // 早于 at(1000) 的两条（at(0)）
+        expect(await s.prompts.purgeBefore(at(1000))).toBe(0)
+        expect((await s.prompts.search({ limit: 50 })).length).toBe(3)
+        expect(await s.prompts.insert(row())).toBe(true) // 删掉后同一个 (bot, 对话, seq) 可以重新写入
+      })
+    )
+
+    it(
+      'promptSummaries：每周一份（week 唯一，重复写入不覆盖）；按 week 取；从新到旧列出；people 原样存取',
+      withStore(async s => {
+        const sum = (week: string, over: Partial<PromptSummaryRow> = {}): PromptSummaryRow => ({
+          week,
+          weekStart: `${week}T00:00:00.000Z`,
+          weekEnd: `${week}T23:59:59.000Z`,
+          method: 'stats',
+          promptCount: 3,
+          createdAt: at(0),
+          overview: '全队概览',
+          people: [{ owner: 'lilei', ownerName: '示例成员甲', count: 3, activeDays: 2, summary: '这周主要在做迁移' }],
+          ...over
+        })
+        expect(await s.promptSummaries.insert(sum('2026-11-16'))).toBe(true)
+        expect(await s.promptSummaries.insert(sum('2026-11-16', { overview: '不该覆盖' }))).toBe(false)
+        expect(await s.promptSummaries.insert(sum('2026-11-23', { method: 'ai' }))).toBe(true)
+        expect(await s.promptSummaries.get('2026-11-16')).toEqual(sum('2026-11-16'))
+        expect(await s.promptSummaries.get('2026-01-01')).toBeUndefined()
+        expect((await s.promptSummaries.list(10)).map(r => r.week)).toEqual(['2026-11-23', '2026-11-16'])
+        expect((await s.promptSummaries.list(1)).map(r => r.week)).toEqual(['2026-11-23'])
       })
     )
 
