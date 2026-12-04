@@ -24,6 +24,8 @@ const SettingsSchema = z.object({
   adminFrameAncestors: z.array(z.string().regex(/^https?:\/\/[^\s;,'"]+$/, '要写成 http(s)://主机:端口')).default([]),
   /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，后台「收件箱」里能看到）。 */
   adminInbox: z.string().regex(SAFE_ID).default('admin'),
+  /** 每周一几点（0～23，服务器本地时间，容器里用环境变量 TZ 指定时区）出上周的提示词总结，默认 8（周一 08:00）。 */
+  promptSummaryHour: z.number().int().min(0).max(23).default(8),
   /** 品牌：名字、「bot」的叫法、logo、主色调（见 branding.ts）；不填就是现在的样子。 */
   branding: BrandingSchema.default({}),
   /** 对外的母舰地址（邀请链接 `<地址>/join/<code>` 用），例如 "https://mothership.example.com"；不填就按请求的 Host 推出来（命令行生成邀请时用 --url 或 http://127.0.0.1:18700）。 */
@@ -56,6 +58,7 @@ export interface MothershipSettings {
   trustProxy: string[]
   adminFrameAncestors: string[]
   adminInbox: string
+  promptSummaryHour: number
   branding: Branding
   newBotDirectory: 'team' | 'role' | 'hidden'
   publicUrl?: string
@@ -89,5 +92,5 @@ export function loadMothershipSettings(opts: { configPath?: string; env?: NodeJS
   } catch (error) {
     throw new CollabError('BAD_CONFIG', (error as Error).message)
   }
-  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, trustProxy, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
+  return { memoryApprovers: parsed.data.memoryApprovers, extraHosts: parsed.data.extraHosts, trustProxy, adminFrameAncestors: parsed.data.adminFrameAncestors, adminInbox: parsed.data.adminInbox, promptSummaryHour: parsed.data.promptSummaryHour, branding: parseBranding(parsed.data.branding), newBotDirectory: parsed.data.newBotDirectory, ...(parsed.data.publicUrl ? { publicUrl: parsed.data.publicUrl } : {}), applyEnabled: parsed.data.applyEnabled, applyTtlHours: parsed.data.applyTtlHours, applyMaxPending: parsed.data.applyMaxPending, applyPerIpPerHour: parsed.data.applyPerIpPerHour, applyPerIpPerMinute: parsed.data.applyPerIpPerMinute, ...(parsed.data.pluginPackagePath ? { pluginPackagePath: parsed.data.pluginPackagePath } : {}), limits: parsed.data.limits, teamMemory: parsed.data.teamMemory }
 }

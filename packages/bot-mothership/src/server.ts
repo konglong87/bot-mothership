@@ -36,6 +36,8 @@ import { People } from './people.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
 import { DEFAULT_MINE_LIMIT, MAX_MINE_LIMIT, PromptLog } from './prompt-log.ts'
+import { PromptSummaries, summaryConfigFromEnv } from './prompt-summary.ts'
+import type { SummaryConfig } from './prompt-summary.ts'
 import { Social } from './social.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
@@ -71,6 +73,12 @@ export interface MothershipOptions {
   sweepIntervalMs?: number
   /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
   promptMaintainMs?: number
+  /** 每周总结用的模型接口（OpenAI 兼容）。不给就读环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL；false = 不用模型（只出统计摘要）。密钥不会进日志、审计、周报。 */
+  promptSummary?: SummaryConfig | false
+  /** 总结用的 fetch（测试里注入）。 */
+  promptSummaryFetch?: typeof fetch
+  /** 周一几点（服务器本地时间）出上周的总结，默认 8。 */
+  promptSummaryHour?: number
   limits?: Partial<Limits>
   /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 admin；配置文件 mothership.adminInbox）。 */
   adminInbox?: string
@@ -113,6 +121,7 @@ export interface Mothership {
   social: Social
   journal: JournalStore
   promptLog: PromptLog
+  promptSummaries: PromptSummaries
   audit: MothershipAudit
   dispatcher: HandoffDispatcher
   deviceLogin: DeviceLogin
@@ -229,6 +238,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const journal = new JournalStore(store, audit, now)
   const promptLog = new PromptLog(store, audit, now)
   await promptLog.load() // 管理员在后台改过的团队总开关和保留天数（存在库里），启动时读进来
+  const summaryConfig = opts.promptSummary === false ? undefined : (opts.promptSummary ?? summaryConfigFromEnv(process.env))
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
   deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
@@ -253,7 +263,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ clientIp, promptLog, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -866,7 +877,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       opts.sweepIntervalMs ?? 5000
     )
   ]
-  if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void promptLog.maintain().catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
+  if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void Promise.all([promptLog.maintain(), promptSummaries.maintain()]).catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
   for (const t of timers) t.unref()
 
   return {
@@ -881,6 +892,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     social,
     journal,
     promptLog,
+    promptSummaries,
     audit,
     dispatcher,
     deviceLogin,

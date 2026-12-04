@@ -23,6 +23,7 @@ import type { Mailbox } from './mailbox.ts'
 import type { Profiles } from './profile.ts'
 import { parseAdminFilter } from './prompt-log.ts'
 import type { PromptLog } from './prompt-log.ts'
+import type { PromptSummaries } from './prompt-summary.ts'
 import type { Social } from './social.ts'
 import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } from './model.ts'
 import type { Registry } from './registry.ts'
@@ -48,6 +49,7 @@ export interface AdminDeps {
   audit: MothershipAudit
   limitSettings: LimitSettings
   promptLog: PromptLog
+  promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
   people: People
   invites: Invites
@@ -430,7 +432,7 @@ export function createAdminHandler(d: AdminDeps) {
 
   /** 提示词记录的设置页数据。 */
   async function promptSettingsView() {
-    return d.promptLog.view()
+    return { ...d.promptLog.view(), summary: { configured: d.promptSummaries.configured(), hour: d.promptSummaries.hour } }
   }
 
   async function route(method: string, path: string, q: URLSearchParams, req: IncomingMessage, admin: string): Promise<unknown> {
@@ -517,6 +519,23 @@ export function createAdminHandler(d: AdminDeps) {
     }
 
     // ---------- 提示词记录：成员亲手对自己 bot 打的字。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词） ----------
+    // ---------- 每周总结（周一早上自动出；这里能看历史、也能手动补生成，生成过的周不会重复） ----------
+    if (is('GET', 'prompts', 'summaries')) {
+      return { summaries: (await d.promptSummaries.list(200)).map(({ overview: _o, people, ...meta }) => ({ ...meta, people: people.length })) }
+    }
+    if (is('GET', 'prompts', 'summaries', '*')) {
+      const row = await d.promptSummaries.get(seg[2]!)
+      if (!row) throw notFound(`没有这一周的总结：${seg[2]}`)
+      return { summary: row }
+    }
+    if (is('POST', 'prompts', 'summaries', 'generate')) {
+      const b = await body()
+      const week = str(b.week)
+      const r = await d.promptSummaries.generate(week ? { week } : {})
+      audit(admin, 'prompts.summary.generate', { ...(week ? { week } : {}), created: r?.created ?? false, ...(r ? { resultWeek: r.summary.week, method: r.summary.method } : {}) })
+      return { created: r?.created ?? false, summary: r?.summary ?? null }
+    }
+
     if (is('GET', 'prompts')) {
       const filter = parseAdminFilter(q)
       if (filter.q || filter.id) throw bad('列表只给元数据，不能按关键词或编号查；要搜正文请用「查看正文」（要写理由）')
