@@ -44,12 +44,12 @@ describe('自动编号（ids.ts）', () => {
   })
 })
 
-describe('GET /v1/public/info：不用令牌，只有名字、角色、是否开放申请、版本', () => {
+describe('GET /v1/public/info：不用令牌，只有名字、角色、是否开放申请、提示词记录开关、版本', () => {
   it('默认名字「母舰」；角色只有 key 和 label；版本是包版本；POST 405', async () => {
     const rig = await startRig()
     const r = await api(rig, 'GET', '/v1/public/info')
     expect(r.status).toBe(200)
-    expect(Object.keys(r.body).sort()).toEqual(['applyEnabled', 'name', 'roles', 'version'])
+    expect(Object.keys(r.body).sort()).toEqual(['applyEnabled', 'name', 'promptLog', 'roles', 'version'])
     expect(r.body).toMatchObject({ name: '母舰', applyEnabled: true, version: pkg.version })
     expect(r.body.roles.length).toBeGreaterThan(0)
     for (const role of r.body.roles) expect(Object.keys(role).sort()).toEqual(['key', 'label'])
@@ -610,7 +610,7 @@ describe('迁移 v14', () => {
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(14)
+      expect(MIGRATIONS.at(-1)!.version).toBe(15)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })

@@ -21,6 +21,8 @@ import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
 import type { Profiles } from './profile.ts'
+import { parseAdminFilter } from './prompt-log.ts'
+import type { PromptLog } from './prompt-log.ts'
 import type { Social } from './social.ts'
 import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } from './model.ts'
 import type { Registry } from './registry.ts'
@@ -45,6 +47,7 @@ export interface AdminDeps {
   collab: Collab
   audit: MothershipAudit
   limitSettings: LimitSettings
+  promptLog: PromptLog
   newBotDefaults: NewBotDefaults
   people: People
   invites: Invites
@@ -425,6 +428,11 @@ export function createAdminHandler(d: AdminDeps) {
   /** 每个管理操作写一条审计，带 admin（管理员名字）。 */
   const audit = (admin: string, kind: string, data: Record<string, unknown>) => void d.audit.append(`admin.${kind}`, { actor: { kind: 'person', id: admin } }, { admin, ...data })
 
+  /** 提示词记录的设置页数据。 */
+  async function promptSettingsView() {
+    return d.promptLog.view()
+  }
+
   async function route(method: string, path: string, q: URLSearchParams, req: IncomingMessage, admin: string): Promise<unknown> {
     const ctx: Ctx = { actor: { kind: 'person', id: admin } }
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent)
@@ -488,6 +496,45 @@ export function createAdminHandler(d: AdminDeps) {
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
       return { ok: true, ...(await d.limitSettings.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)) }
+    }
+
+    // ---------- 设置：提示词记录（团队总开关、保留天数；存在库里，马上生效） ----------
+    if (is('GET', 'settings', 'prompt-log')) return promptSettingsView()
+    if (is('PATCH', 'settings', 'prompt-log')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const r = await d.promptLog.update(admin, b.values, reason || undefined, ctx)
+      return { ok: true, ...(await promptSettingsView()), changed: r.changed }
+    }
+    if (is('POST', 'settings', 'prompt-log', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+      const r = await d.promptLog.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)
+      return { ok: true, ...(await promptSettingsView()), changed: r.changed }
+    }
+
+    // ---------- 提示词记录：成员亲手对自己 bot 打的字。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词） ----------
+    if (is('GET', 'prompts')) {
+      const filter = parseAdminFilter(q)
+      if (filter.q || filter.id) throw bad('列表只给元数据，不能按关键词或编号查；要搜正文请用「查看正文」（要写理由）')
+      const names = await d.registry.ownerNames()
+      const r = await d.promptLog.adminList(filter)
+      const nameOf = (owner: string) => names.get(owner) ?? owner
+      return { prompts: r.rows.map(p => ({ ...p, ownerName: nameOf(p.owner) })), people: r.people.map(p => ({ ...p, ownerName: nameOf(p.owner) })), next: r.next }
+    }
+    if (is('POST', 'prompts', 'view')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length < 2) throw bad('看提示词正文要写理由（至少 2 个字）')
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const filter = parseAdminFilter(b)
+      const names = await d.registry.ownerNames()
+      const r = await d.promptLog.adminView(filter)
+      audit(admin, 'prompts.viewed', { reason, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
+      return { prompts: r.rows.map(({ receivedAt: _r, ...p }) => ({ ...p, ownerName: names.get(p.owner) ?? p.owner })), count: r.rows.length, next: r.next }
     }
 
     // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------

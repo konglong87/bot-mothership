@@ -35,6 +35,7 @@ import { JOIN_ASSETS, JOIN_CSP, JOIN_PATH, pluginPackage, readJoinAsset, renderJ
 import { People } from './people.ts'
 import { Mailbox } from './mailbox.ts'
 import { Profiles } from './profile.ts'
+import { DEFAULT_MINE_LIMIT, MAX_MINE_LIMIT, PromptLog } from './prompt-log.ts'
 import { Social } from './social.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
@@ -68,6 +69,8 @@ export interface MothershipOptions {
   heartbeatMs?: number
   scanIntervalMs?: number
   sweepIntervalMs?: number
+  /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
+  promptMaintainMs?: number
   limits?: Partial<Limits>
   /** 管理员收件箱：举报、自动隔离这类要管理员看的通知发给谁（人的名字，默认 admin；配置文件 mothership.adminInbox）。 */
   adminInbox?: string
@@ -109,6 +112,7 @@ export interface Mothership {
   profiles: Profiles
   social: Social
   journal: JournalStore
+  promptLog: PromptLog
   audit: MothershipAudit
   dispatcher: HandoffDispatcher
   deviceLogin: DeviceLogin
@@ -140,6 +144,8 @@ const MAX_BODY_BYTES = 1_000_000
 const MAX_PUBLIC_BODY_BYTES = 16_384
 /** 登录请求带头像（data:image，解码后最大 64 KB，base64 后约 87 KB）：放宽到 128 KB。 */
 const MAX_DEVICE_START_BYTES = 131_072
+/** 提示词上传：一次最多 200 条、每条最多 2000 字（汉字 3 字节），比普通请求体大一点。 */
+const MAX_PROMPTS_BODY_BYTES = 2_500_000
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
 
 /** 业务错误码 → HTTP 状态和 error 字符串（给新增的 REST 接口用；其余错误还是 500）。 */
@@ -159,6 +165,7 @@ const API_ERRORS: Record<string, { status: number; error: string }> = {
   QUOTA_EXCEEDED: { status: 429, error: 'quota_exceeded' },
   IDEMPOTENCY_CONFLICT: { status: 409, error: 'idempotency_conflict' },
   BAD_ROLE: { status: 400, error: 'bad_request' },
+  PROMPT_LOG_DISABLED: { status: 403, error: 'prompt_log_disabled' },
   UNKNOWN_BOT: { status: 404, error: 'not_found' },
   TRUST_ROLE_MISMATCH: { status: 400, error: 'bad_request' }
 }
@@ -220,6 +227,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const broadcasts = new Broadcasts(store, registry, mailbox, audit, now)
   const profiles = new Profiles(store, registry, mailbox, audit, now)
   const journal = new JournalStore(store, audit, now)
+  const promptLog = new PromptLog(store, audit, now)
+  await promptLog.load() // 管理员在后台改过的团队总开关和保留天数（存在库里），启动时读进来
   const dispatcher = new HandoffDispatcher(collab, mailbox)
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
   deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
@@ -244,7 +253,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const serviceTokens = new ServiceTokens(store, now)
-  const adminHandler = createAdminHandler({ clientIp, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
@@ -492,6 +501,38 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, await journal.append(bot.id, rows, who, instance))
   }
 
+  /** 提示词记录：POST 上传成员亲手打的字（和记忆同步一样，只有持有租约的实例能写、只能写自己）。团队总开关关着 → 403 prompt_log_disabled。 */
+  async function handlePrompts(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'POST（上传）；看自己上传了什么用 GET /v1/me/prompts' }, { allow: 'POST' })
+    const who: Ctx = { actor: { kind: 'bot', id: bot.id } }
+    if (!promptLog.enabled()) throw new CollabError('PROMPT_LOG_DISABLED', '管理员关闭了提示词记录（团队总开关），母舰不收这类上传')
+    const header = req.headers['x-bot-instance']
+    const instance = typeof header === 'string' ? header : ''
+    const held = await registry.leaseOf(bot.id)
+    if (!held || held.instance !== instance) {
+      void audit.append('sync.denied', who, { instance, heldBy: held?.instance ?? null, via: 'prompts' })
+      return json(res, 409, { code: 'LEASE_REQUIRED', message: '只有持有租约的常驻实例才能上传（先 POST /v1/lease）；同一个 bot 同一时间只有一个写入方' })
+    }
+    let body: unknown
+    try {
+      body = JSON.parse(await readBody(req, MAX_PROMPTS_BODY_BYTES))
+    } catch (error) {
+      if (error instanceof HttpError) throw error
+      return json(res, 400, { error: 'bad_request', code: 'BAD_JSON', message: '请求体不是合法的 JSON' })
+    }
+    const result = await promptLog.append(bot, body, who, instance)
+    await registry.acquireLease(bot.id, instance, leaseTtlMs) // 上传也算一次续租
+    json(res, 200, result)
+  }
+
+  /** 成员看自己最近被上传了什么（只有自己 bot 的）。 */
+  async function handleMyPrompts(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    const raw = url.searchParams.get('limit')
+    const limit = raw === null ? DEFAULT_MINE_LIMIT : /^\d+$/.test(raw) ? Number(raw) : Number.NaN
+    if (!Number.isInteger(limit) || limit < 1) return json(res, 400, { error: 'bad_request', message: 'limit 要是 ≥ 1 的整数' })
+    json(res, 200, { items: await promptLog.mine(bot.id, Math.min(limit, MAX_MINE_LIMIT)) })
+  }
 
   /** 没登录就能调的两个接口：设备码登录（start 发起，token 轮询领令牌）。 */
   async function handleDevice(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -561,7 +602,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 公开信息（不用令牌）：插件在接入页先问这个，知道这个母舰叫什么、有哪些角色、开不开放申请。只有这四项，没有 bot、没有人。 */
   async function handlePublicInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, version: PACKAGE_VERSION }, { 'cache-control': 'no-store' })
+    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION }, { 'cache-control': 'no-store' })
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -779,6 +820,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/push' && req.method === 'GET') return await handlePush(req, res, bot)
         if (url.pathname === '/v1/lease') return await handleLease(req, res, bot)
         if (url.pathname === '/v1/sync/journal') return await handleSync(req, res, bot, url)
+        if (url.pathname === '/v1/prompts') return await handlePrompts(req, res, bot)
+        if (url.pathname === '/v1/me/prompts') return await handleMyPrompts(req, res, bot, url)
         if (url.pathname === '/v1/token/refresh') return await handleRefresh(req, res, bot, auth.viaGrace)
         if (url.pathname === '/v1/health') return await handleHealth(req, res, bot)
         if (url.pathname === '/v1/directory') return await handleDirectory(req, res, bot, url)
@@ -792,7 +835,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
           const lease = await registry.leaseOf(bot.id)
-          return json(res, 200, { id: bot.id, owner: bot.owner, ownerName: (await registry.ownerNames()).get(bot.owner) ?? bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust) })
+          return json(res, 200, { id: bot.id, owner: bot.owner, ownerName: (await registry.ownerNames()).get(bot.owner) ?? bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust), promptLog: promptLog.enabled() })
         }
         json(res, 404, { error: 'not found' })
       } catch (error) {
@@ -823,6 +866,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       opts.sweepIntervalMs ?? 5000
     )
   ]
+  if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void promptLog.maintain().catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
   for (const t of timers) t.unref()
 
   return {
@@ -836,6 +880,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     profiles,
     social,
     journal,
+    promptLog,
     audit,
     dispatcher,
     deviceLogin,
