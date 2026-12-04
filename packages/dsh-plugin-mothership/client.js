@@ -254,10 +254,12 @@ const css = `
 .msc-bigbtn:hover { background: var(--dsw-alias-color-hover, rgba(127,127,127,.12)); }
 .msc-bigbtn strong { font-size: 16px; }
 .msc-bigbtn span { font-size: 13px; opacity: .75; line-height: 1.5; }
-.msc-seg { display: inline-flex; border: 1px solid var(--dsw-alias-color-border, rgba(127,127,127,.4)); border-radius: 8px; overflow: hidden; }
-.msc-seg button { font: inherit; font-size: 13px; padding: 3px 16px; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.msc-seg button[aria-pressed="true"] { background: var(--dsw-alias-color-accent, #247bbf); color: #fff; }
-.msc-seg button:disabled { opacity: .5; cursor: default; }
+.msc-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(127,127,127,.12); }
+.msc-seg button { font: inherit; font-size: 12px; line-height: 1.4; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; opacity: .55; cursor: pointer; }
+.msc-seg button:hover:not(:disabled) { opacity: .85; }
+.msc-seg button[aria-pressed="true"] { background: rgba(127,127,127,.22); opacity: 1; }
+.msc-seg button:disabled { cursor: default; opacity: .4; }
+.msc-seg button:disabled[aria-pressed="true"] { opacity: .6; }
 .msc-sub { margin: 4px 0 0; font-size: 12px; opacity: .7; line-height: 1.5; }
 .msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
 `;
