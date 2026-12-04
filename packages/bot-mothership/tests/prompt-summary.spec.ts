@@ -8,7 +8,7 @@ import type { Rig } from './helpers.ts'
 
 // 全部用本机时区的日期构造：周一 00:00 ～ 周日 24:00 按服务器本地时间算，和时区无关地测
 const local = (y: number, mo: number, d: number, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi)
-const KEY = 'sk-test-SECRET-1234567890abcdef'
+const KEY = 'not-a-real-key-0123456789abcdef'
 const CONFIG: SummaryConfig = { baseUrl: 'https://llm.example.com/v1/', apiKey: KEY, model: 'demo-chat' }
 
 describe('weekWindow：哪一周该出总结', () => {
@@ -280,7 +280,7 @@ describe('PromptSummaries.generate：配置了模型 → AI 总结', () => {
       expect(audit[0], why).toMatchObject({ method: 'stats', fallback: expect.any(String) })
       const everything = [lines.join('\n'), JSON.stringify(await rig.m.audit.read()), JSON.stringify(await rig.m.store.promptSummaries.get(win.week)), notified.join('\n')].join('\n')
       expect(everything, why).not.toContain(KEY)
-      expect(everything, why).not.toContain('SECRET')
+      expect(everything, why).not.toContain('not-a-real-key')
       expect(JSON.stringify(audit), why).not.toMatch(/迁移|upstream/) // 审计里没有模型返回的内容，也没有原文
     }
   })

@@ -64,7 +64,7 @@
 
 ## 接口
 
-已有的：`POST /mcp`（无状态 MCP，Bearer 令牌）、`GET /v1/push`（SSE 门铃，要 `X-Bot-Instance` 头，同时占租约）、`/v1/lease`、`/v1/sync/journal`（个人记忆日志推送 / 取回）、`GET /v1/me`、`/healthz`。
+已有的：`POST /mcp`（无状态 MCP，Bearer 令牌）、`GET /v1/push`（SSE 门铃，要 `X-Bot-Instance` 头，同时占租约）、`/v1/lease`、`/v1/sync/journal`（个人记忆日志推送 / 取回）、`POST /v1/prompts` 和 `GET /v1/me/prompts`（提示词记录的上传 / 成员看自己的，见 README「提示词记录」一节）、`GET /v1/me`（带 `promptLog`）、`/healthz`。
 
 **第 3 步新增**（给 DSH 插件用；约定见 `docs/plans/2026-12-01-bot-mothership.md` 第 15.3 节）：
 
@@ -79,7 +79,7 @@
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
 | 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带文件引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是内容副本的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的文件不出现），不含正文。重连补推的门铃一样带。周知不带 |
-| `GET /v1/public/info` | 无 | 公开信息：`{ name, roles: [{ key, label }], applyEnabled, version }`，只有这四项，没有 bot 和人 |
+| `GET /v1/public/info` | 无 | 公开信息：`{ name, roles: [{ key, label }], applyEnabled, promptLog, version }`，只有这五项，没有 bot 和人（`promptLog` = 提示词记录的团队总开关） |
 | `POST /v1/invites/redeem` | 无 | 兑换邀请：200 令牌；多人邀请带 `personName`；要审核的返回 202 `{ deviceCode, interval, expiresIn }`，插件按设备码轮询 |
 | `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
 | 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |

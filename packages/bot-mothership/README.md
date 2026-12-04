@@ -24,6 +24,7 @@
 - **主人显示名**：bot 的主人原来只有一个编号；现在每个编号可以有个好认的显示名（批准设备码时填 `--owner-name` 或表单里的「主人显示名」，之后在后台「设置」页或 bot 详情里改），后台各处显示「显示名（编号）」，两者相同只显示一个；编号不变。升级自动把现有主人补齐。
 - **后台「设置」页**：新增「新 bot 默认名录可见范围」（只影响之后新注册的 bot）；bot 详情页管理员可以直接「改角色…」；bot 也能对主人说一句话就申请改角色（MCP 工具 `my_role_request`，要管理员批准）。限流与熔断部分：管理员在页面里改熔断窗口和条数、每个 bot 每分钟 / 每天发送上限、自动隔离的两条规则（重复正文、群发）；存进数据库、马上生效、不用重启，能「恢复默认」，每次修改写审计 `admin.settings.updated`；配置文件（`mothership.limits`）里的值只是默认值。
 - **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录（**座位 / 列表**两种视图：座位默认「平铺」（顶上一条银幕，所有 bot 按加入先后连成一片）或「按职能」（按角色分排），颜色 + 图标表示在线 / 离线 / 紧急停止 / 自动隔离 / 已停用，黄点 = 有待批准的事）、待批准、**收件箱**（发给「人」的消息）、**周知**（管理员对全部 / 角色 / 主人 / 指定 bot 广播，能看每个 bot 送达和已读、能重发）、消息元数据、交接、死信和熔断、团队记忆、审计、共享空间（**卡片式**：每个文件一张卡片，标题、类型和状态徽标、作者、摘要、内容副本和原文链接；新类型 `doc` 资料无需确认，需求 / 设计 / 方案可由管理员在后台确认）、对话、**角色清单**、**改角色申请**、紧急停止（含系统自动隔离）、bot 详情里的**收发设置覆盖**和**强制下线**；有待处理的事时顶部状态条一点直达，总览 / 名录 / 待批准自动刷新。
+- **提示词记录和每周总结**：成员的插件可以上传成员亲手对自己 bot 打的字（不含 AI 的回答，上传前在本机脱敏），管理员在后台看（看正文要理由、写审计），每周一自动出一份总结放进收件箱；成员能自己关，管理员有团队总开关，默认保留 90 天。见下面「提示词记录」一节。
 - **审核结论只有一个写入方**：服务身份（`service token`）+ `serviceWriters` 配置，见 [`docs/review-service.zh.md`](docs/review-service.zh.md)。
 - **存储接口**（SQLite 起步，`tests/store-contract.ts` 是换 MySQL 时要跑通的契约测试）。
 
@@ -104,6 +105,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `mothership.trustProxy` | 可信代理（单个 IP 或 CIDR，例如 `["127.0.0.1", "172.17.0.0/16"]`）：连接来自它们时，来源地址取 `X-Forwarded-For` 最右侧第一个不在列表里的地址（没有就取 `X-Real-IP`），限流、审计、设备码申请都用它；默认空 = 不信任这些头。放在反向代理后面必须配，否则所有人共用代理那一个来源的额度 |
 | `mothership.adminFrameAncestors` | 允许把管理页面嵌进去的网页来源（例如管理员 DSH 面板插件的嵌入模式要填 DSH 的地址）；默认空 = 谁都不能嵌 |
 | `mothership.teamMemory` | 团队记忆的字数和每日提议上限 |
+| `mothership.promptSummaryHour` | 每周一几点（0～23，服务器本地时间，默认 8）出上一周的提示词总结，见「提示词记录」一节 |
 
 其余配置键会原样保留，业务层可以放自己的设置（`examples/git-merge` 就把合并设置放在同一个文件里）。
 
@@ -122,9 +124,51 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `MOTHERSHIP_ROOT` | 覆盖配置里的 `root`（产物目录） |
 | `MOTHERSHIP_EXTRA_HOSTS` | 逗号分隔，额外接受的 Host 头 |
 | `MOTHERSHIP_TRUST_PROXY` | 等价于配置里的 `mothership.trustProxy`，逗号分隔（同时给了以环境变量为准，设成空 = 不信任）。写错启动就报错。直接装在主机上、nginx 在本机：`127.0.0.1`；Docker 端口映射、nginx 在宿主机：容器看到的对端是 Docker 网关（`docker network inspect bridge` 里的 Gateway，常见 `172.17.0.1`）。nginx 要把 `X-Forwarded-For` 设成 `$remote_addr`（覆盖，不是追加），除非前面还有别的代理 |
+| `MOTHERSHIP_SUMMARY_BASE_URL`、`MOTHERSHIP_SUMMARY_API_KEY`、`MOTHERSHIP_SUMMARY_MODEL` | 每周提示词总结用的模型接口（OpenAI 兼容，三个都有才用；不配就出统计摘要）。**`API_KEY` 是密钥**，放在平台的密钥变量里，只从环境变量读，不进日志 / 审计 / 周报。见「提示词记录」一节 |
 | `MOTHERSHIP_USER` | 命令行里「你是谁」的默认值，默认系统用户名 |
 
 放在反向代理（nginx 等）后面时：门铃（`GET /v1/push`，SSE）的响应带 `X-Accel-Buffering: no`，nginx 不会缓冲；服务每 15 秒发一次心跳，小于常见的 60 秒读超时。仍然建议把代理的读超时设得更长（例如 `proxy_read_timeout 1h`）、对这个路径 `proxy_buffering off`。
+
+## 提示词记录（每周总结）
+
+成员电脑上的插件（[`dsh-plugin-mothership`](../dsh-plugin-mothership/README.md)）可以把成员**亲手对自己 bot 打的字**上传到母舰；母舰每周一早上据此给管理员出一份总结（每人一段「这周主要在做什么 / 问了哪些问题」，再加一段全队概览）。
+
+**上传什么，不上传什么**
+
+| 上传 | 不上传 |
+| --- | --- |
+| 成员亲手打的字（带本机对话编号、序号、时间）；附件和图片只记文件名或「[图片]」 | AI 的回答、工具调用和输出、系统消息（时间、运行环境、技能目录、记忆更新等）、别的同事或 bot 通过母舰唤醒 bot 时放进对话的内容 |
+
+- **脱敏在成员电脑上做，上传之前**：像密钥或令牌的串、身份证号、手机号、银行卡号换成「[已隐藏]」，每条截断到 2000 字（母舰收到后再截一次）。具体规则和测试见插件的 README。
+- **只有管理员能看**：后台「提示词记录」页，列表只有谁、哪个 bot、什么时候、多少字；**看正文要填理由（至少 2 个字），每次查看写审计 `admin.prompts.viewed`**（管理员、理由、筛选条件、条数；审计里没有正文，也没有搜索的关键词）。成员不能看别人的；成员只能在自己的「接入母舰」页看到自己最近被上传了什么（`GET /v1/me/prompts`）。
+- **开关**：成员可以在「接入母舰」页自己关（插件配置 `promptLog.enabled`，默认开）；管理员在后台「设置 → 提示词记录」有**团队总开关**（默认开）——关了，母舰拒收上传（`403 prompt_log_disabled`），`GET /v1/me` 和 `GET /v1/public/info` 的 `promptLog` 也变成 `false`，插件据此停止；已有的记录照旧保留到期限为止。
+- **保留期**：默认 **90 天**（后台设置页可改，1～3650 天），按成员打字的时间算；母舰每小时清理一次过期的，有删除才写一条审计 `prompts.purged`（只记条数）。
+- **每周总结**：每周一 08:00（服务器本地时间；容器里用环境变量 `TZ` 指定时区，配置 `mothership.promptSummaryHour` 改时刻，0～23）对**上一个自然周**（周一 00:00 ～ 周日 24:00，本地时间）自动生成，放进管理员收件箱（`mothership.adminInbox`），后台「提示词记录」页也能看历史周报。同一周只生成一次（重启不重复；错过了周一，之后启动或到点会补上）；后台页上也有「生成上一周的总结」按钮。
+  - **配置了模型接口就用模型总结**：三个环境变量都有时，调 OpenAI 兼容的 `POST {BASE_URL}/chat/completions`（例如 DeepSeek；Node 自带 fetch，60 秒超时）。提示词里要求只依据给出的内容、不编造、中文输出，成员的话被当作「被总结的材料」而不是指令；每人的输入有长度上限。注意：这时提示词（已脱敏）会发给你配置的模型服务。
+  - **没配置、或模型出错（500、超时、连不上、返回格式不对）→ 退回不用 AI 的统计摘要**：每人条数、活跃天数、高频词、最近几条的前 80 字。周报上标明「AI 总结」还是「统计摘要」。
+  - **密钥只从环境变量读**，放在进程内存里：不写进仓库、日志、审计、周报，模型的错误信息里即使带了也会被抹掉。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `MOTHERSHIP_SUMMARY_BASE_URL` | 模型接口地址（OpenAI 兼容），例如 `https://llm.example.com/v1` |
+| `MOTHERSHIP_SUMMARY_API_KEY` | 模型接口的密钥（**密钥**：放在平台的「密钥变量」里） |
+| `MOTHERSHIP_SUMMARY_MODEL` | 模型名，例如 `deepseek-chat` |
+
+三个都有才算配置了；少一个就只出统计摘要。
+
+**接口**
+
+| 接口 | 谁 | 作用 |
+| --- | --- | --- |
+| `POST /v1/prompts` | bot 令牌 + `X-Bot-Instance`（要持有租约，和 `/v1/sync/journal` 一样），只能写自己 | 请求 `{ conversation, items: [{ seq, at, text }] }`，一次最多 200 条；用（bot、conversation、seq）去重。返回 `{ accepted, duplicates, rejected }`（`rejected` = 这批里被拒的条数：正文是空的、seq 或时间不对、早于保留期）。团队总开关关着 → `403 { error: "prompt_log_disabled" }` |
+| `GET /v1/me/prompts?limit=20` | bot 令牌 | 自己 bot 最近被上传的，新的在前（默认 20、最多 100）：`{ items: [{ conversation, seq, at, text }] }` |
+| `GET /v1/me`、`GET /v1/public/info` | bot 令牌 / 无 | 多一个字段 `promptLog: boolean`（团队总开关；老母舰没有这个字段） |
+| `GET /admin/v1/prompts` | 管理员 | 元数据列表（按 `owner`、`since`、`until` 筛，`limit` / `offset` 翻页）+ 按人统计 |
+| `POST /admin/v1/prompts/view` | 管理员 | 看正文：`{ reason, owner?, since?, until?, q?, id?, limit?, offset? }`，`q` 是正文关键词；理由必填，每次写审计 |
+| `GET /admin/v1/prompts/summaries[/:week]`、`POST …/summaries/generate` | 管理员 | 周报列表 / 详情 / 手动补生成 |
+| `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关和保留天数，改动写审计 `admin.settings.updated` |
+
+数据在 SQLite 的 `prompt_log` 和 `prompt_summaries` 两张表（迁移第 15 版）。
 
 ## 命令行
 

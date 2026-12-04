@@ -494,6 +494,53 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 (English) Admins can change the circuit-breaker window and count, the per-bot per-minute / per-day send limits, and the two auto-quarantine rules (repeated text, fan-out) on the admin "Settings" page. Changes are stored in the database and apply immediately; values in the config file (`mothership.limits`) are only the defaults, and "restore default" goes back to them. The breaker is now a sliding window: more than `maxMessages` (default 20) messages between the same pair of bots on the same work item within `windowMinutes` (default 10) trips it. Every change writes an `admin.settings.updated` audit entry with before / after and the admin.
 
 
+## 提示词记录和每周总结
+
+成员亲手对自己 bot 打的字（不含 AI 的回答）由插件脱敏后上传；**只有管理员能看，列表只有元数据，看正文要写理由、每次写审计，审计里没有正文和关键词**。上传和成员自查的接口（bot 令牌，不是管理接口）见 README「提示词记录」一节。
+
+### 列表（只有元数据）
+
+`GET /admin/v1/prompts?owner=&since=&until=&limit=50&offset=0` → 200
+
+```json
+{ "prompts": [{ "id": 12, "owner": "jia", "ownerName": "示例成员甲", "botId": "jia-bot", "conversation": "session-jia-bot", "seq": 7, "at": "2026-12-01T02:00:00.000Z", "chars": 18 }],
+  "people": [{ "owner": "jia", "ownerName": "示例成员甲", "count": 6, "lastAt": "2026-12-01T02:00:00.000Z" }],
+  "next": null }
+```
+
+按时间（`at` = 成员打字的时间）从新到旧；`since` 含、`until` 不含（ISO 时间）；`limit` 1～200，默认 50；`next` 是下一页的 `offset`（没有更多是 `null`）。`people` 是这段时间里每个人的条数（不受 `owner` 影响，给页面的「按人」用）。**没有正文**；带 `q`（关键词）或 `id` → 400（要搜正文请用下面的「看正文」）。筛选条件不合法 → 400。
+
+### 看正文（要理由，写审计）
+
+`POST /admin/v1/prompts/view`，请求 `{ "reason": "做每周总结前核对", "owner"?, "since"?, "until"?, "q"?, "id"?, "limit"?, "offset"? }` → 200 `{ "prompts": [{ …同上, "text": "…" }], "count": 3, "next": null }`。`reason` 至少 2 个字（≤300），不给 / 太短 → 400，不返回正文、不写 viewed 审计。`q` 是正文关键词（不分大小写，≤100 字）；`id` 只看一条。**每次查看（包括没查到东西的）写一条审计 `admin.prompts.viewed`**：`{ admin, reason, owner?, since?, until?, hasKeyword?, keywordChars?, promptId?, offset?, count }`——没有正文，也没有关键词本身。
+
+### 每周总结
+
+- `GET /admin/v1/prompts/summaries` → `{ "summaries": [{ "week": "2026-11-23", "weekStart", "weekEnd", "method": "ai" | "stats", "promptCount": 8, "createdAt", "people": 3 }] }`，从新到旧；`week` = 这一周周一的日期（服务器本地时间），每周一份。`weekEnd` 是下周一 00:00（不含）。
+- `GET /admin/v1/prompts/summaries/:week` → `{ "summary": { …同上（`people` 换成数组）, "overview": "全队概览", "people": [{ "owner", "ownerName", "count", "activeDays", "summary" }] } }`；没有这一周 → 404。
+- `POST /admin/v1/prompts/summaries/generate`，请求 `{ "week"?: "2026-11-23" }`（不给 = 现在该出的那一周；给了要是已经过完的周一）→ `{ "created": true | false, "summary": {…} | null }`：这一周已经有了 → `created: false` 原样返回；那一周没有提示词 → `summary: null`；`week` 不合法 → 400。每次调用写审计 `admin.prompts.summary.generate`。
+- 自动生成：每周一 `promptSummaryHour`:00（默认 8 点，服务器本地时间）之后后台自己生成上一个自然周的（同一周只一次，错过了会补），写审计 `prompts.summary.generated`（周、人数、条数、方式；模型失败退回统计摘要时带 `fallback` 原因，没有内容和密钥），并把总结（不是原文整段）放进管理员收件箱。生成方式：配了 `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` 就用模型（`method: "ai"`），否则或失败退回统计摘要（`"stats"`）。
+
+### 设置：提示词记录
+
+`GET /admin/v1/settings/prompt-log` →
+
+```json
+{ "settings": [
+  { "key": "enabled", "label": "收集成员的提示词（团队总开关）", "type": "boolean", "value": true, "default": true, "overridden": false },
+  { "key": "retentionDays", "label": "提示词保留天数", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 90, "default": 90, "overridden": false }
+], "summary": { "configured": false, "hour": 8 }, "updatedAt": null, "updatedBy": null }
+```
+
+`summary.configured` = 三个模型环境变量是否都配了，`hour` = 周一几点出总结。
+
+- `PATCH /admin/v1/settings/prompt-log`，请求 `{ "values": { "enabled": false, "retentionDays": 30 }, "reason"?: "…" }`（`null` = 这一项恢复默认；一批里有不合法的整批 400）→ `{ "ok": true, …同上, "changed": ["enabled"] }`。
+- `POST /admin/v1/settings/prompt-log/reset`，请求 `{ "keys"?: ["retentionDays"], "reason"? }`（不给 `keys` = 全部）→ 同上。
+- 真的有变化就写 `admin.settings.updated`（`section: "prompt-log"`，`before` / `after` 只含变了的项，`reason?`）。团队总开关关着时，成员的上传 → `403 prompt_log_disabled`，已有记录保留到期限。保留天数过了的行每小时清一次，有删除才写审计 `prompts.purged`（只记条数）。
+
+(English) Prompt log: members' own typed prompts (never the AI's answers), uploaded by the plugin after local redaction. Only admins can read them; the list is metadata only (`GET /admin/v1/prompts`), reading the text needs a reason (`POST /admin/v1/prompts/view`, ≥ 2 characters) and writes `admin.prompts.viewed` on every call (no text, no keyword in the audit). Weekly summaries (`GET /admin/v1/prompts/summaries[/:week]`, `POST …/generate`) are produced every Monday for the previous calendar week — by an OpenAI-compatible model when `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` are all set, otherwise (or on failure) as a statistical summary — and posted to the admin inbox. Settings: `GET/PATCH /admin/v1/settings/prompt-log` (team-wide switch, retention days; default on / 90 days).
+
+
 ## 设置：新 bot 默认值（名录可见范围）
 
 后台「设置」页的第二块：**新 bot 刚注册时**的初始设置，现在只有一项——名录可见范围（`directory`）。改动存进数据库、马上生效、可以恢复默认、写审计；配置文件 `mothership.newBotDirectory`（`team` / `role` / `hidden`，默认 `team`）只是默认值。**只影响之后新注册的 bot**：母舰注册新 bot（命令行 `register`、设备码批准）那一刻，按这个值写进那个 bot 自己的收发设置；已有的 bot 不变，它们的主人 / 管理员照常能改。默认的「团队可见」不用存。
@@ -587,10 +634,10 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 `GET /v1/public/info` → 200
 
 ```json
-{ "name": "母舰", "roles": [{ "key": "frontend", "label": "前端" }], "applyEnabled": true, "version": "0.4.0" }
+{ "name": "母舰", "roles": [{ "key": "frontend", "label": "前端" }], "applyEnabled": true, "promptLog": true, "version": "0.4.0" }
 ```
 
-插件在「接入母舰」页先问这个：这个母舰叫什么（`mothership.branding.name`，没配就是「母舰」）、有哪些角色（`key` 和 `label`，申请时 `profile.role` 填 `key`）、开不开放申请（`mothership.applyEnabled`，默认 `true`）、母舰的版本。**只有这四项**：没有 bot、没有人、没有主人、没有邀请。`Cache-Control: no-store`；非 GET → 405。
+插件在「接入母舰」页先问这个：这个母舰叫什么（`mothership.branding.name`，没配就是「母舰」）、有哪些角色（`key` 和 `label`，申请时 `profile.role` 填 `key`）、开不开放申请（`mothership.applyEnabled`，默认 `true`）、母舰的版本。**只有这五项**（`promptLog` = 提示词记录的团队总开关）：没有 bot、没有人、没有主人、没有邀请。`Cache-Control: no-store`；非 GET → 405。
 
 ### 申请加入（不用邀请）
 
