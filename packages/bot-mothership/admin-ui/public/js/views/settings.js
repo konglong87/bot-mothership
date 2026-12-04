@@ -171,13 +171,91 @@ export default {
       )
     }
 
+    /** 提示词记录：团队总开关（默认开）和保留天数（默认 90）。成员亲手打的字，不含 AI 的回答；只有管理员能看。 */
+    function promptLogForm(data) {
+      const byKey = Object.fromEntries(data.settings.map(x => [x.key, x]))
+      const enabled = byKey.enabled
+      const retention = byKey.retentionDays
+      const checkbox = h('input', { id: 'promptlog-enabled', name: 'enabled', type: 'checkbox', 'aria-describedby': 'promptlog-hint' })
+      checkbox.checked = enabled.value
+      const days = h('input', { id: 'promptlog-days', name: 'retentionDays', type: 'text', inputmode: 'numeric', autocomplete: 'off', value: String(retention.value), class: 'setting-input' })
+      const reason = h('input', { id: 'promptlog-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：合规要求只留一个月' })
+      const error = h('p', { class: 'form-error', role: 'alert' })
+      const saveButton = button('保存', { tone: 'primary', small: false, disabled: true })
+      const resetAll = button('全部恢复默认', { small: false, disabled: !data.settings.some(x => x.overridden) })
+      const dirty = () => ({ ...(checkbox.checked !== enabled.value ? { enabled: checkbox.checked } : {}), ...(days.value.trim() !== String(retention.value) ? { retentionDays: days.value.trim() } : {}) })
+      const sync = () => {
+        saveButton.disabled = Object.keys(dirty()).length === 0
+      }
+      checkbox.addEventListener('change', sync)
+      days.addEventListener('input', sync)
+      saveButton.addEventListener('click', async () => {
+        error.textContent = ''
+        const values = {}
+        const d = dirty()
+        if ('enabled' in d) values.enabled = d.enabled
+        if ('retentionDays' in d) {
+          const text = d.retentionDays
+          const n = /^\d+$/.test(text) ? Number(text) : Number.NaN
+          if (!Number.isInteger(n) || n < retention.min || n > retention.max) {
+            error.textContent = `保留天数要是 ${retention.min}～${retention.max} 之间的整数`
+            days.focus()
+            return
+          }
+          values.retentionDays = n
+        }
+        saveButton.disabled = true
+        try {
+          const r = await ctx.api.patch('settings/prompt-log', { values, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+          ctx.toast(r.changed.length ? `已保存（${r.changed.length} 项），马上生效` : '没有变化')
+          reload({ silent: true })
+        } catch (e) {
+          error.textContent = e.message
+          sync()
+        }
+      })
+      resetAll.addEventListener('click', async () => {
+        const done = await runAction(ctx, {
+          title: '恢复默认：提示词记录',
+          intro: '团队总开关恢复成「开」、保留天数恢复成 90 天，马上生效，写进审计（admin.settings.updated）。',
+          fields: [reasonField()],
+          confirmLabel: '恢复默认',
+          path: 'settings/prompt-log/reset',
+          buildBody: v => (v.reason ? { reason: v.reason } : {}),
+          success: r => (r.changed.length ? `已恢复默认（${r.changed.length} 项）` : '本来就是默认值')
+        })
+        if (done) reload({ silent: true })
+      })
+      const row = (x, control, meta) => h('div', { class: `setting-row${x.overridden ? ' overridden' : ''}`, 'data-key': x.key }, h('label', { for: control.id, class: 'setting-label' }, x.label), h('div', { class: 'setting-control' }, control, x.unit ? h('span', null, x.unit) : null), h('div', { class: 'setting-meta' }, h('span', { class: 'muted' }, meta), x.overridden ? badge('已修改', 'warn', '和默认值不一样') : null))
+      const hh = String(data.summary?.hour ?? 8).padStart(2, '0')
+      return h(
+        'div',
+        { class: 'promptlog-form' },
+        h('p', { class: 'muted intro' }, '成员电脑上的插件会把成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出和系统消息）脱敏、截断后上传，用来做每周总结。只有管理员能看，看正文要写理由、写审计；成员能在自己的「接入母舰」页看到被上传了什么，也能自己关掉。'),
+        h(
+          'div',
+          { class: 'setting-group' },
+          h('h3', null, '收集与保留'),
+          h('p', { class: 'setting-summary', id: 'promptlog-hint' }, enabled.value ? `已开启：成员的插件会上传提示词；超过 ${retention.value} 天的自动删除。` : '已关闭：成员的 bot 不会再上传（母舰拒收），已有的记录保留到期限为止。'),
+          row(enabled, checkbox, '默认 开'),
+          row(retention, days, `默认 ${retention.default} ${retention.unit} · 范围 ${retention.min}～${retention.max}`)
+        ),
+        h('p', { class: 'setting-summary' }, `每周总结：每周一 ${hh}:00（服务器本地时间）自动出上一周的，放进管理员收件箱，也能在「提示词记录」页看。`, data.summary?.configured ? '已配置模型接口：用 AI 总结（模型出错时退回统计摘要）。' : '没有配置模型接口（环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL）：出统计摘要（每人条数、活跃天数、高频词、最近几条）。'),
+        h('div', { class: 'field' }, h('label', { for: 'promptlog-reason' }, '修改理由（可不填）'), reason),
+        error,
+        h('div', { class: 'actions' }, resetAll, saveButton),
+        h('p', { class: 'muted small-text' }, data.updatedAt ? `最近一次修改：${data.updatedBy} · ${fmtTime(data.updatedAt)}` : '还没有人改过，现在用的是默认值。')
+      )
+    }
+
     reload = asyncPanel(host, async () => {
-      const [limits, newBot, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('people')])
+      const [limits, newBot, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
       return h(
         'div',
         { class: 'settings-page' },
         section('限流与熔断', {}, form(limits)),
         section('新 bot 默认值', {}, newBotForm(newBot)),
+        section('提示词记录', {}, promptLogForm(promptLog)),
         section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))
       )
     })

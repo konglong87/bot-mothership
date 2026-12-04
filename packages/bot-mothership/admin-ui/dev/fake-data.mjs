@@ -413,3 +413,43 @@ export function buildApplyDemo(nowMs) {
   ]
   return { devices, invites }
 }
+
+/**
+ * 提示词记录的示例数据：三位成员这两周里对自己 bot 打的字（假的），和两份周报（一份 AI 总结、一份统计摘要）。
+ * 其中一条里带 HTML 标签，用来确认页面只把它当文字显示。
+ */
+export function buildPromptDemo(nowMs) {
+  const DAY = 24 * HOUR
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const rows = [
+    ['lilei', 'li-dev', 'c-li-1', 1, 6 * DAY + 3 * HOUR, '帮我看看这个迁移脚本有没有问题'],
+    ['lilei', 'li-dev', 'c-li-1', 2, 6 * DAY + 2 * HOUR, '迁移脚本需要回滚步骤吗？怎么写比较稳'],
+    ['lilei', 'li-dev', 'c-li-1', 3, 4 * DAY, '把 <b>订单表</b> 的索引方案列出来，别忘了 100% 覆盖的测试'],
+    ['lilei', 'li-dev', 'c-li-2', 1, 1 * DAY + 2 * HOUR, '今天的评审意见帮我整理成三条'],
+    ['zhangsan', 'zhang-design', 'c-zh-1', 1, 5 * DAY, '写一份设计评审模板'],
+    ['zhangsan', 'zhang-design', 'c-zh-1', 2, 2 * DAY, '登录页的按钮颜色对比度够吗'],
+    ['wangwu', 'wang-req', 'c-wa-1', 1, 3 * DAY, '把这个需求拆成可以验收的小条目'],
+    ['wangwu', 'wang-req', 'c-wa-1', 2, 2 * HOUR, '周五之前要给客户的需求说明，帮我列提纲']
+  ].map(([owner, botId, conversation, seq, ago, text], i) => ({ id: i + 1, owner, botId, conversation, seq, at: at(ago), text }))
+  const monday = weeksAgo => {
+    const d = new Date(nowMs)
+    const back = (d.getDay() + 6) % 7
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - back - 7 * weeksAgo)
+  }
+  const key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  const week = (weeksAgo, method, overview, people) => {
+    const start = monday(weeksAgo)
+    return { week: key(start), weekStart: start.toISOString(), weekEnd: new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7).toISOString(), method, promptCount: people.reduce((n, p) => n + p.count, 0), createdAt: new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7, 8).toISOString(), overview, people }
+  }
+  const summaries = [
+    week(1, 'ai', '全队这周主要在做数据库迁移和设计评审：开发在打磨迁移脚本和回滚方案，设计在整理评审模板，需求在拆分验收条目。', [
+      { owner: 'lilei', ownerName: 'lilei', count: 5, activeDays: 3, summary: '【这周主要在做什么】推进订单表的迁移脚本。【问了哪些问题】迁移脚本要不要回滚步骤、索引方案怎么列。' },
+      { owner: 'zhangsan', ownerName: 'zhangsan', count: 2, activeDays: 2, summary: '【这周主要在做什么】整理设计评审模板。【问了哪些问题】登录页按钮颜色的对比度。' }
+    ]),
+    week(2, 'stats', '本周共 4 条提示词，来自 2 人；最活跃的是 lilei（3 条、2 天）。', [
+      { owner: 'lilei', ownerName: 'lilei', count: 3, activeDays: 2, summary: '共 3 条，活跃 2 天；高频词：脚本、迁移；最近：「帮我看看这个脚本」「迁移要注意什么」' },
+      { owner: 'wangwu', ownerName: 'wangwu', count: 1, activeDays: 1, summary: '共 1 条，活跃 1 天；最近：「把这个需求拆开」' }
+    ])
+  ]
+  return { prompts: rows, summaries }
+}

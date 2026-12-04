@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildSampleState } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildSampleState } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -726,6 +726,122 @@ export async function startFakeAdmin(options = {}) {
     return setNewBot(next ?? 'team', reason)
   })
   route('POST', '/settings/new-bot/reset', ({ body }) => setNewBot('team', limitReason(body)))
+
+  // ---------- 提示词记录（成员亲手对自己 bot 打的字）：列表只有元数据，看正文要写理由、写审计（审计里没有正文） ----------
+  const promptDemo = buildPromptDemo(now().getTime())
+  const prompts = promptDemo.prompts
+  const summaries = promptDemo.summaries
+  const promptSettings = { enabled: true, retentionDays: 90, updatedAt: null, updatedBy: null }
+  const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90 }
+  const promptSettingsView = () => ({
+    settings: [
+      { key: 'enabled', label: '收集成员的提示词（团队总开关）', type: 'boolean', value: promptSettings.enabled, default: true, overridden: promptSettings.enabled !== true },
+      { key: 'retentionDays', label: '提示词保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 }
+    ],
+    summary: { configured: options.summaryConfigured === true, hour: 8 },
+    updatedAt: promptSettings.updatedAt,
+    updatedBy: promptSettings.updatedBy
+  })
+  function commitPromptSettings(next, touched, reason) {
+    const changed = [...new Set(touched)].filter(k => promptSettings[k] !== next[k])
+    if (changed.length) {
+      const pick = o => Object.fromEntries(changed.map(k => [k, o[k]]))
+      const before = pick(promptSettings)
+      Object.assign(promptSettings, next)
+      const overridden = promptSettings.enabled !== true || promptSettings.retentionDays !== 90
+      Object.assign(promptSettings, overridden ? { updatedAt: iso(), updatedBy: adminName } : { updatedAt: null, updatedBy: null })
+      writeAudit('admin.settings.updated', { section: 'prompt-log', before, after: pick(promptSettings), ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...promptSettingsView(), changed }
+  }
+  route('GET', '/settings/prompt-log', () => promptSettingsView())
+  route('PATCH', '/settings/prompt-log', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30 }（null = 恢复默认）')
+    const entries = Object.entries(v)
+    if (entries.length === 0) throw bad('没有要改的项')
+    const next = { enabled: promptSettings.enabled, retentionDays: promptSettings.retentionDays }
+    for (const [key, raw] of entries) {
+      if (!(key in PROMPT_DEFAULTS)) throw bad(`不认识的设置项：${key}`)
+      if (raw === null) next[key] = PROMPT_DEFAULTS[key]
+      else if (key === 'enabled') {
+        if (typeof raw !== 'boolean') throw bad('enabled 要是 true 或 false')
+        next.enabled = raw
+      } else {
+        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`保留天数要是整数（1～3650 天），收到：${JSON.stringify(raw)}`)
+        if (raw < 1 || raw > 3650) throw bad(`保留天数要在 1～3650 天之间，收到：${raw}`)
+        next.retentionDays = raw
+      }
+    }
+    return commitPromptSettings(next, entries.map(([k]) => k), reason)
+  })
+  route('POST', '/settings/prompt-log/reset', ({ body }) => {
+    const reason = limitReason(body)
+    if (body?.keys !== undefined && (!Array.isArray(body.keys) || body.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
+    const keys = body?.keys ?? Object.keys(PROMPT_DEFAULTS)
+    for (const k of keys) if (!(k in PROMPT_DEFAULTS)) throw bad(`不认识的设置项：${k}`)
+    return commitPromptSettings({ ...promptSettings, ...Object.fromEntries(keys.map(k => [k, PROMPT_DEFAULTS[k]])) }, keys, reason)
+  })
+
+  const promptFilter = src => {
+    const read = key => (typeof src.get === 'function' ? (src.get(key) ?? undefined) : src[key])
+    const f = { limit: 50, offset: 0 }
+    const owner = read('owner')
+    if (owner) f.owner = String(owner)
+    for (const key of ['since', 'until']) {
+      const v = read(key)
+      if (!v) continue
+      if (Number.isNaN(Date.parse(v))) throw bad(`${key} 要是时间（ISO 格式，例如 2026-12-01T00:00:00Z）`)
+      f[key] = new Date(Date.parse(v)).toISOString()
+    }
+    for (const [key, min, max] of [['limit', 1, 200], ['offset', 0, 1_000_000], ['id', 1, Number.MAX_SAFE_INTEGER]]) {
+      const v = read(key)
+      if (v === undefined || v === null || v === '') continue
+      const n = typeof v === 'number' ? v : /^\d+$/.test(String(v)) ? Number(v) : NaN
+      if (!Number.isInteger(n) || n < min || n > max) throw bad(`${key} 要是 ${min}～${max} 的整数`)
+      f[key] = n
+    }
+    const q = read('q')
+    if (q) f.q = String(q)
+    return f
+  }
+  const promptRows = f => {
+    let list = [...prompts].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id)
+    if (f.id !== undefined) list = list.filter(r => r.id === f.id)
+    if (f.owner) list = list.filter(r => r.owner === f.owner)
+    if (f.since) list = list.filter(r => r.at >= f.since)
+    if (f.until) list = list.filter(r => r.at < f.until)
+    if (f.q) list = list.filter(r => r.text.toLowerCase().includes(f.q.toLowerCase()))
+    const page = list.slice(f.offset, f.offset + f.limit)
+    return { page, next: list.length > f.offset + f.limit ? f.offset + f.limit : null }
+  }
+  route('GET', '/prompts', ({ query }) => {
+    const f = promptFilter(query)
+    if (f.q || f.id) throw bad('列表只给元数据，不能按关键词或编号查；要搜正文请用「查看正文」（要写理由）')
+    const { page, next } = promptRows(f)
+    const range = prompts.filter(r => (!f.since || r.at >= f.since) && (!f.until || r.at < f.until))
+    const people = [...new Set(range.map(r => r.owner))].map(owner => ({ owner, ownerName: nameOf(owner), count: range.filter(r => r.owner === owner).length, lastAt: range.filter(r => r.owner === owner).map(r => r.at).sort().at(-1) })).sort((a, b) => b.count - a.count || a.owner.localeCompare(b.owner))
+    return { prompts: page.map(({ text, ...meta }) => ({ ...meta, ownerName: nameOf(meta.owner), chars: [...text].length })), people, next }
+  })
+  route('POST', '/prompts/view', ({ body }) => {
+    const reason = String(body?.reason ?? '').trim()
+    if ([...reason].length < 2) throw bad('看提示词正文要写理由（至少 2 个字）')
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    const f = promptFilter(body ?? {})
+    const { page, next } = promptRows(f)
+    writeAudit('admin.prompts.viewed', { reason, ...(f.owner ? { owner: f.owner } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
+    return { prompts: page.map(r => ({ ...r, ownerName: nameOf(r.owner), chars: [...r.text].length })), count: page.length, next }
+  })
+  route('GET', '/prompts/summaries', () => ({ summaries: [...summaries].sort((a, b) => b.week.localeCompare(a.week)).map(({ overview, people, ...meta }) => ({ ...meta, people: people.length })) }))
+  route('GET', '/prompts/summaries/:week', ({ params }) => ({ summary: summaries.find(s => s.week === params.week) ?? (() => { throw notFound(`没有这一周的总结：${params.week}`) })() }))
+  route('POST', '/prompts/summaries/generate', ({ body }) => {
+    const week = String(body?.week ?? '').trim()
+    if (week && !/^\d{4}-\d{2}-\d{2}$/.test(week)) throw bad('week 要是某一周周一的日期，例如 2026-11-23')
+    const existing = week ? summaries.find(s => s.week === week) : [...summaries].sort((a, b) => b.week.localeCompare(a.week))[0]
+    writeAudit('admin.prompts.summary.generate', { ...(week ? { week } : {}), created: false, ...(existing ? { resultWeek: existing.week, method: existing.method } : {}) })
+    return { created: false, summary: existing ?? null }
+  })
 
   // 管理员直接改 bot 的角色
   route('POST', '/bots/:id/role', ({ params, body }) => {

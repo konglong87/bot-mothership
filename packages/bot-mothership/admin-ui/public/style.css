@@ -1703,3 +1703,28 @@ h1.brand-title {
   padding-left: 18px;
   font-size: 13px;
 }
+
+/* 提示词记录页：按人的条数、查看后的正文、周报文字 */
+.people-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
+.prompt-bodies {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.summary-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.summary-detail .card {
+  margin-top: 8px;
+}
+.promptlog-form .setting-row {
+  grid-template-columns: minmax(160px, 1.4fr) minmax(90px, auto) minmax(150px, 1.2fr);
+}
