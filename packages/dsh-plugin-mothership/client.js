@@ -101,8 +101,6 @@ const TEXT = {
     unknown: '未知',
     footerVersion: (v) => `插件版本 ${v}`,
     plLabel: '同步会话记录',
-    plYes: '是',
-    plNo: '否',
     plBanner: '你对 bot 说的话会上传到母舰，供管理员做周总结；AI 的回答不会上传。',
     plOff: '已关闭：不会上传任何内容。',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
@@ -192,8 +190,6 @@ const TEXT = {
     unknown: 'unknown',
     footerVersion: (v) => `Plugin version ${v}`,
     plLabel: 'Sync conversation log',
-    plYes: 'Yes',
-    plNo: 'No',
     plBanner: 'What you say to your bot is uploaded to the mothership for the admin\'s weekly summary; the AI\'s answers are not uploaded.',
     plOff: 'Off: nothing is uploaded.',
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
@@ -254,12 +250,12 @@ const css = `
 .msc-bigbtn:hover { background: var(--dsw-alias-color-hover, rgba(127,127,127,.12)); }
 .msc-bigbtn strong { font-size: 16px; }
 .msc-bigbtn span { font-size: 13px; opacity: .75; line-height: 1.5; }
-.msc-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: rgba(127,127,127,.12); }
-.msc-seg button { font: inherit; font-size: 12px; line-height: 1.4; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: inherit; opacity: .55; cursor: pointer; }
-.msc-seg button:hover:not(:disabled) { opacity: .85; }
-.msc-seg button[aria-pressed="true"] { background: rgba(127,127,127,.22); opacity: 1; }
-.msc-seg button:disabled { cursor: default; opacity: .4; }
-.msc-seg button:disabled[aria-pressed="true"] { opacity: .6; }
+.msc-switch { position: relative; width: 36px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: rgba(127,127,127,.35); cursor: pointer; transition: background .15s; vertical-align: middle; }
+.msc-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
+.msc-switch[aria-checked="true"] { background: #34c759; }
+.msc-switch[aria-checked="true"]::after { transform: translateX(16px); }
+.msc-switch:disabled { cursor: default; opacity: .5; }
+.msc-switch:focus-visible { outline: 2px solid var(--dsw-alias-color-accent, #247bbf); outline-offset: 2px; }
 .msc-sub { margin: 4px 0 0; font-size: 12px; opacity: .7; line-height: 1.5; }
 .msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
 `;
@@ -490,7 +486,7 @@ window.__ModuleLoader__.load({
             h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
     }
 
-    /** 信息表里的一行「同步会话记录 是 / 否」（默认是）；下面一行小字写明传什么、不传什么。不显示上传过的内容（私密）。 */
+    /** 信息表里的一行「同步会话记录」+ 开关（默认开）；下面一行小字写明传什么、不传什么。不显示上传过的内容（私密）。 */
     function PromptRow({ t, status }) {
       const pl = status.promptLog;
       const [team, setTeam] = React.useState(null);
@@ -530,9 +526,7 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h('dt', null, t.plLabel),
         h('dd', { 'data-testid': 'prompt-log-row' },
-          h('span', { className: 'msc-seg', role: 'group', 'aria-label': t.plLabel },
-            h('button', { type: 'button', 'aria-pressed': active && enabled, disabled: !active || busy, onClick: () => choose(true), 'data-testid': 'prompt-log-yes' }, t.plYes),
-            h('button', { type: 'button', 'aria-pressed': !(active && enabled), disabled: !active || busy, onClick: () => choose(false), 'data-testid': 'prompt-log-no' }, t.plNo)),
+          h('button', { type: 'button', role: 'switch', className: 'msc-switch', 'aria-checked': active && enabled, 'aria-label': t.plLabel, disabled: !active || busy, onClick: () => choose(!enabled), 'data-testid': 'prompt-log-switch' }),
           h('p', { className: 'msc-sub', role: 'status', 'data-testid': 'prompt-log-note' }, note)));
     }
 

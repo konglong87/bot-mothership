@@ -507,16 +507,17 @@ describe('接入母舰页面（浏览器那一半）', () => {
     const TEAM = { ok: true, supported: true, teamEnabled: true }
     const BANNER = '你对 bot 说的话会上传到母舰，供管理员做周总结；AI 的回答不会上传。'
     const row = () => container.querySelector('[data-testid="prompt-log-row"]')
-    const pressed = () => ['yes', 'no'].map(k => container.querySelector(`[data-testid="prompt-log-${k}"]`).getAttribute('aria-pressed'))
+    const sw = () => container.querySelector('[data-testid="prompt-log-switch"]')
+    const isOn = () => sw().getAttribute('aria-checked')
 
-    it('就一行「同步会话记录　是 / 否」，在已接入的信息表里；默认是；一行小字写明传什么、不传什么', async () => {
+    it('就一行「同步会话记录」加一个开关，在已接入的信息表里；默认开；一行小字写明传什么、不传什么', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load().registered[1].component)
       const dl = container.querySelector('dl.msc-kv')
       expect(dl.contains(row())).toBe(true)
       expect(row().previousElementSibling.textContent).toBe('同步会话记录')
-      expect([...row().querySelectorAll('button')].map(b => b.textContent)).toEqual(['是', '否'])
-      expect(pressed()).toEqual(['true', 'false'])
+      expect(sw().getAttribute('role')).toBe('switch')
+      expect(isOn()).toBe('true')
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe(BANNER)
     })
 
@@ -533,20 +534,19 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load('en').registered[1].component)
       expect(row().previousElementSibling.textContent).toBe('Sync conversation log')
-      expect([...row().querySelectorAll('button')].map(b => b.textContent)).toEqual(['Yes', 'No'])
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe("What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded.")
     })
 
-    it('点「否」：POST 对，立刻停止上传的说明换成已关闭；再点「是」恢复', async () => {
+    it('关掉开关：POST 对，立刻停止上传的说明换成已关闭；再打开恢复', async () => {
       let enabled = true
       const calls = fakeRoutes({ status: () => connected({ enabled }), prompts: () => TEAM, 'prompt-log': body => { enabled = body.enabled; return { ok: true, message: '', status: connected({ enabled }) } } })
       await render(load().registered[1].component)
-      await click(container.querySelector('[data-testid="prompt-log-no"]'))
+      await click(sw())
       await settle()
       expect(calls.filter(c => c.name === 'prompt-log').map(c => c.body)).toEqual([{ enabled: false }])
-      expect(pressed()).toEqual(['false', 'true'])
+      expect(isOn()).toBe('false')
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe('已关闭：不会上传任何内容。')
-      await click(container.querySelector('[data-testid="prompt-log-yes"]'))
+      await click(sw())
       await settle()
       expect(calls.filter(c => c.name === 'prompt-log').map(c => c.body)).toEqual([{ enabled: false }, { enabled: true }])
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe(BANNER)
@@ -555,24 +555,25 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('改失败（插件没答应）：弹回原来的选择', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM, 'prompt-log': () => ({ ok: false, message: 'x' }) })
       await render(load().registered[1].component)
-      await click(container.querySelector('[data-testid="prompt-log-no"]'))
+      await click(sw())
       await settle()
-      expect(pressed()).toEqual(['true', 'false'])
+      expect(isOn()).toBe('true')
     })
 
-    it('DS Bot 版本没验证过：显示「否」且点不动，写明原因，也不去问母舰', async () => {
+    it('DS Bot 版本没验证过：开关是关的且点不动，写明原因，也不去问母舰', async () => {
       const calls = fakeRoutes({ status: () => connected({ dsBotVerified: false, dsBotVersion: '9.9.9' }), prompts: () => TEAM })
       await render(load().registered[1].component)
-      expect(pressed()).toEqual(['false', 'true'])
-      expect(container.querySelector('[data-testid="prompt-log-yes"]').disabled).toBe(true)
+      expect(isOn()).toBe('false')
+      expect(sw().disabled).toBe(true)
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('9.9.9')
       expect(calls.some(c => c.name === 'prompts')).toBe(false)
     })
 
-    it('配置里关了：显示「否」且点不动，写明', async () => {
+    it('配置里关了：开关是关的且点不动，写明', async () => {
       fakeRoutes({ status: () => connected({ configEnabled: false }), prompts: () => TEAM })
       await render(load().registered[1].component)
-      expect(pressed()).toEqual(['false', 'true'])
+      expect(isOn()).toBe('false')
+      expect(sw().disabled).toBe(true)
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('插件配置里关闭')
     })
 

@@ -249,7 +249,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste patient information into the conversation**.
 
 **Switches**
-- The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log  Yes / No**" (default Yes), with a small line under it while on: "What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded." Switching it to No stops uploads **immediately**.
+- The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log**" with a switch (on by default), with a small line under it while on: "What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded." Switching it off stops uploads **immediately**.
 - Config `promptLog.enabled: false`: this computer neither reads nor uploads.
 - The mothership admin has a team-wide switch (on by default); while it is off the mothership refuses uploads and the page says nothing is uploaded right now.
 - Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.
