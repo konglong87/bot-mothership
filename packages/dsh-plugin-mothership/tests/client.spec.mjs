@@ -501,4 +501,105 @@ describe('接入母舰页面（浏览器那一半）', () => {
     await render(() => registered[0].component({ size: 28 }))
     expect(container.querySelector('svg').getAttribute('width')).toBe('28')
   })
+  describe('提示词记录', () => {
+    const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5', ...over })
+    const connected = (pl = {}) => ({ ...CONNECTED(), promptLog: PL(pl) })
+    const RECENT = { ok: true, supported: true, teamEnabled: true, items: [{ at: '2026-12-01T02:00:00.000Z', text: '第二条' }, { at: '2026-12-01T01:00:00.000Z', text: '第一条' }] }
+    const BANNER = '你对 bot 说的话会上传到母舰，供管理员做周总结；AI 的回答不会上传。'
+
+    it('功能开着：醒目写明传什么、不传什么，并列出最近被上传的内容', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => RECENT })
+      await render(load().registered[1].component)
+      const banner = container.querySelector('[data-testid="prompt-log-banner"]')
+      expect(banner.textContent).toBe(BANNER)
+      expect(container.querySelector('[data-testid="prompt-log-card"]').textContent).toMatch(/只有管理员能看/)
+      const items = [...container.querySelectorAll('.msc-list li')].map(li => li.querySelector('span').textContent)
+      expect(items).toEqual(['第二条', '第一条'])
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]').checked).toBe(true)
+    })
+
+    it('英文界面也写明', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => RECENT })
+      await render(load('en').registered[1].component)
+      expect(container.querySelector('[data-testid="prompt-log-banner"]').textContent).toBe("What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded.")
+    })
+
+    it('关掉开关：POST 对；提示条消失，写明已关闭', async () => {
+      let enabled = true
+      const calls = fakeRoutes({ status: () => connected({ enabled }), prompts: () => RECENT, 'prompt-log': body => { enabled = body.enabled; return { ok: true, message: '', status: connected({ enabled }) } } })
+      await render(load().registered[1].component)
+      await act(async () => container.querySelector('[data-testid="prompt-log-toggle"]').click())
+      await settle()
+      expect(calls.find(c => c.name === 'prompt-log').body).toEqual({ enabled: false })
+      expect(container.querySelector('[data-testid="prompt-log-banner"]')).toBeNull()
+      expect(visible()).toContain('已关闭：不会上传任何内容')
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]').checked).toBe(false)
+    })
+
+    it('关掉失败（插件没答应）：开关弹回去', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => RECENT, 'prompt-log': () => ({ ok: false, message: 'x' }) })
+      await render(load().registered[1].component)
+      await act(async () => container.querySelector('[data-testid="prompt-log-toggle"]').click())
+      await settle()
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]').checked).toBe(true)
+    })
+
+    it('DS Bot 版本没验证过：不显示开关和提示条，写明不会开启，也不去取最近内容', async () => {
+      const calls = fakeRoutes({ status: () => connected({ dsBotVerified: false, dsBotVersion: '9.9.9' }), prompts: () => RECENT })
+      await render(load().registered[1].component)
+      expect(visible()).toContain('9.9.9')
+      expect(visible()).toContain('不读取你的对话，也不会上传')
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]')).toBeNull()
+      expect(container.querySelector('[data-testid="prompt-log-banner"]')).toBeNull()
+      expect(calls.some(c => c.name === 'prompts')).toBe(false)
+    })
+
+    it('配置里关了：写明，不显示开关', async () => {
+      fakeRoutes({ status: () => connected({ configEnabled: false }), prompts: () => RECENT })
+      await render(load().registered[1].component)
+      expect(visible()).toContain('插件配置里关闭了提示词记录')
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]')).toBeNull()
+    })
+
+    it('团队总开关关着：提示条换成说明（现在不会上传）', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: true, teamEnabled: false, items: [] }) })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="prompt-log-banner"]')).toBeNull()
+      expect(visible()).toContain('母舰管理员关闭了团队的提示词记录')
+    })
+
+    it('老母舰不支持：写明现在不会上传', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: false, items: [] }) })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="prompt-log-banner"]')).toBeNull()
+      expect(visible()).toContain('还不支持提示词记录')
+    })
+
+    it('还没上传过：写「还没有上传过内容」', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: true, teamEnabled: true, items: [] }) })
+      await render(load().registered[1].component)
+      expect(visible()).toContain('还没有上传过内容')
+    })
+
+    it('取最近内容失败：提示一句，开关和说明还在', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ok: false, supported: true, items: [], message: '暂时取不到最近上传的内容，稍后再看。' }) })
+      await render(load().registered[1].component)
+      expect(visible()).toContain('暂时取不到最近上传的内容')
+      expect(container.querySelector('[data-testid="prompt-log-toggle"]')).not.toBeNull()
+    })
+
+    it('老插件的状态里没有 promptLog：这一块不出现（页面其余部分照常）', async () => {
+      fakeRoutes({ status: () => CONNECTED() })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="prompt-log-card"]')).toBeNull()
+      expect(visible()).toContain('已接入')
+    })
+
+    it('正文里的字当文字显示，不当 HTML', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: true, teamEnabled: true, items: [{ at: '2026-12-01T01:00:00.000Z', text: '<img src=x onerror=alert(1)>' }] }) })
+      await render(load().registered[1].component)
+      expect(container.querySelector('.msc-list img')).toBeNull()
+      expect(container.querySelector('.msc-list span').textContent).toBe('<img src=x onerror=alert(1)>')
+    })
+  })
 })

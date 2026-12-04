@@ -169,11 +169,15 @@ export function createConnector(deps) {
         const h = capabilityHealth({ home: cfg.dsHome, botId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, token, pending: store.loadPending()?.botId === botId });
         return h ? { capability: h.state, ...(h.note ? { capabilityNote: h.note } : {}) } : { capability: 'unknown' };
     }
+    function promptLogState() {
+        const version = dsBotVersion();
+        return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version };
+    }
     function status() {
         const stored = connection();
         const runtime = deps.runtimeStatus();
         const bots = listLocalBots(cfg.dsHome) ?? [];
-        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true };
+        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true, promptLog: promptLogState() };
         const out = (o) => {
             const r = { ...base, ...o };
             if (presetUrl)
@@ -383,7 +387,40 @@ export function createConnector(deps) {
     function completeApproval(a, r) {
         complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName } });
     }
-    return { status, info, connect, apply, cancel, finish, disconnect, completeApproval };
+    /** 页面连母舰用的第一个绑定（页面接入只有一个）：地址 + 令牌（令牌不出这个函数）。 */
+    function firstBinding() {
+        const b = cfg.configured ? cfg.bindings[0] : connection();
+        const url = cfg.configured ? cfg.mothershipUrl : connection()?.mothershipUrl;
+        const token = b ? store.loadCredentials(b.localBotId)?.token : undefined;
+        return url && token ? { url, token } : undefined;
+    }
+    async function promptLog() {
+        const target = firstBinding();
+        if (!target)
+            return { ok: false, supported: false, items: [], message: '还没有接入凭据。' };
+        const client = new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
+        try {
+            const me = await client.me(target.token);
+            if (typeof me.promptLog !== 'boolean')
+                return { ok: true, supported: false, items: [] };
+            const recent = me.promptLog ? await client.promptsRecent(target.token, 20) : { items: [] };
+            return { ok: true, supported: true, teamEnabled: me.promptLog, items: recent.items.slice(0, 20).map(i => ({ at: String(i.at), text: String(i.text) })) };
+        }
+        catch (error) {
+            if (error instanceof HttpFailure && (error.status === 404 || error.status === 405))
+                return { ok: true, supported: false, items: [] };
+            log({ ev: 'prompt-log.page-failed', error: error.message });
+            return { ok: false, supported: true, items: [], message: '暂时取不到最近上传的内容，稍后再看。' };
+        }
+    }
+    function setPromptLog(input) {
+        if (typeof input.enabled !== 'boolean')
+            return { ok: false, message: '请求内容不对。' };
+        store.savePromptPref(input.enabled);
+        log({ ev: input.enabled ? 'prompt-log.member-on' : 'prompt-log.member-off' });
+        return { ok: true, message: '', status: status() };
+    }
+    return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval };
 }
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）
 /** 插件启动时（DS Bot 读 state.json 之前）补上待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */

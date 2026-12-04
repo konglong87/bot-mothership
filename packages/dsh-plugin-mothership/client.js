@@ -9,6 +9,8 @@
 //   POST plugins-config/mothership-connect/cancel       {}                    give up waiting / apply again
 //   POST plugins-config/mothership-connect/disconnect   {}
 //   POST plugins-config/mothership-connect/finish       {}                    retry the last step
+//   GET  plugins-config/mothership-connect/prompts                            what was uploaded recently (own items only) + the team switch
+//   POST plugins-config/mothership-connect/prompt-log   { enabled }           member's switch for uploading what they say to the bot
 // Relative URLs on purpose: the desktop app serves the page from its own scheme and forwards these paths to its Host.
 //
 // Texts are for non-technical members: short sentences, no YAML, no command line, no jargon.
@@ -98,6 +100,18 @@ const TEXT = {
     runtimeVersions: 'DSH / DS Bot',
     unknown: '未知',
     footerVersion: (v) => `插件版本 ${v}`,
+    plTitle: '提示词记录',
+    plBanner: '你对 bot 说的话会上传到母舰，供管理员做周总结；AI 的回答不会上传。',
+    plDetail: '只上传你亲手打的字（图片只记「[图片]」）；手机号、身份证号、银行卡号、像密钥的串会先在这台电脑上隐藏；每条最多 2000 字；母舰默认保留 90 天后自动删除（管理员可改）；只有管理员能看。',
+    plToggle: '把我对 bot 说的话上传到母舰（默认开启）',
+    plOff: '已关闭：不会上传任何内容。关着期间打的字，重新打开后也不会补传。',
+    plConfigOff: '这台电脑的插件配置里关闭了提示词记录：不读取你的对话，也不会上传。',
+    plUnverified: (v) => `你的 DS Bot 版本（${v || '未知'}）还没有验证过，提示词记录不会开启：不读取你的对话，也不会上传。`,
+    plTeamOff: '母舰管理员关闭了团队的提示词记录，现在不会上传。',
+    plUnsupported: '这个母舰还不支持提示词记录，现在不会上传。',
+    plRecent: '最近被上传的内容（最近 20 条）',
+    plEmpty: '还没有上传过内容。',
+    plLoadFailed: '暂时取不到最近上传的内容，稍后再看。',
   },
   en: {
     label: 'Connect to Mothership',
@@ -180,6 +194,18 @@ const TEXT = {
     runtimeVersions: 'DSH / DS Bot',
     unknown: 'unknown',
     footerVersion: (v) => `Plugin version ${v}`,
+    plTitle: 'Prompt log',
+    plBanner: 'What you say to your bot is uploaded to the mothership for the admin\'s weekly summary; the AI\'s answers are not uploaded.',
+    plDetail: 'Only what you typed yourself is uploaded (images are recorded as "[image]"). Phone numbers, ID numbers, bank card numbers and key-like strings are hidden on this computer first; each message is cut at 2000 characters; the mothership deletes them after 90 days by default (admins can change this); only admins can read them.',
+    plToggle: 'Upload what I say to my bot to the mothership (on by default)',
+    plOff: 'Off: nothing is uploaded. What you type while it is off is not uploaded later either.',
+    plConfigOff: 'The plugin configuration on this computer turns the prompt log off: your conversations are not read and nothing is uploaded.',
+    plUnverified: (v) => `Your DS Bot version (${v || 'unknown'}) has not been verified, so the prompt log stays off: your conversations are not read and nothing is uploaded.`,
+    plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
+    plUnsupported: 'This mothership does not support the prompt log yet; nothing is uploaded right now.',
+    plRecent: 'Recently uploaded (last 20)',
+    plEmpty: 'Nothing has been uploaded yet.',
+    plLoadFailed: 'Cannot load the recently uploaded items right now; try again later.',
   },
 };
 
@@ -234,6 +260,12 @@ const css = `
 .msc-bigbtn:hover { background: var(--dsw-alias-color-hover, rgba(127,127,127,.12)); }
 .msc-bigbtn strong { font-size: 16px; }
 .msc-bigbtn span { font-size: 13px; opacity: .75; line-height: 1.5; }
+.msc-banner { margin: 0; padding: 10px 14px; border-radius: 8px; background: rgba(36,123,191,.14); border: 1px solid rgba(36,123,191,.45); font-size: 14px; font-weight: 600; line-height: 1.5; }
+.msc-check { display: flex; gap: 8px; align-items: center; font-size: 14px; cursor: pointer; }
+.msc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.msc-list li { display: grid; grid-template-columns: 10em 1fr; gap: 10px; font-size: 13px; line-height: 1.5; }
+.msc-list time { opacity: .65; white-space: nowrap; }
+.msc-list span { word-break: break-word; white-space: pre-wrap; }
 .msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
 `;
 
@@ -462,6 +494,58 @@ window.__ModuleLoader__.load({
             h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
     }
 
+    /** 提示词记录：说清楚传什么、不传什么；成员自己的开关（默认开）；自己最近被上传的 20 条。 */
+    function PromptLogCard({ t, status }) {
+      const pl = status.promptLog;
+      const [view, setView] = React.useState(null);
+      const [enabled, setEnabled] = React.useState(pl ? pl.enabled : true);
+      const [busy, setBusy] = React.useState(false);
+      React.useEffect(() => { if (pl) setEnabled(pl.enabled); }, [pl && pl.enabled]);
+      const active = !!pl && pl.configEnabled && pl.dsBotVerified;
+      const loadRecent = React.useCallback(async () => {
+        const r = await call('prompts', undefined, t.plLoadFailed);
+        setView(r && typeof r === 'object' ? r : null);
+      }, []);
+      React.useEffect(() => {
+        if (!active) return undefined;
+        loadRecent();
+        const timer = setInterval(loadRecent, 15000);
+        return () => clearInterval(timer);
+      }, [active, loadRecent]);
+      if (!pl) return null;
+      const toggle = async (next) => {
+        setEnabled(next);
+        setBusy(true);
+        const r = await call('prompt-log', { enabled: next }, t.loadFailed);
+        setBusy(false);
+        if (!r || !r.ok) setEnabled(!next);
+        loadRecent();
+      };
+      const teamOff = !!view && view.supported && view.teamEnabled === false;
+      const unsupported = !!view && view.ok && !view.supported;
+      let head;
+      if (!pl.configEnabled) head = h('p', { className: 'msc-note', role: 'status' }, t.plConfigOff);
+      else if (!pl.dsBotVerified) head = h('p', { className: 'msc-note', role: 'status' }, t.plUnverified(pl.dsBotVersion));
+      else head = h(React.Fragment, null,
+        enabled && !teamOff && !unsupported ? h('p', { className: 'msc-banner', role: 'status', 'data-testid': 'prompt-log-banner' }, t.plBanner) : null,
+        enabled && !teamOff && !unsupported ? h('p', { className: 'msc-note' }, t.plDetail) : null,
+        enabled && teamOff ? h('p', { className: 'msc-note', role: 'status' }, t.plTeamOff) : null,
+        enabled && unsupported ? h('p', { className: 'msc-note', role: 'status' }, t.plUnsupported) : null,
+        h('label', { className: 'msc-check' },
+          h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: (e) => toggle(e.target.checked), 'data-testid': 'prompt-log-toggle' }),
+          t.plToggle),
+        !enabled ? h('p', { className: 'msc-note', role: 'status' }, t.plOff) : null);
+      const items = active && view && view.supported && view.teamEnabled !== false ? view.items : null;
+      return h('div', { className: 'msc-card', 'data-testid': 'prompt-log-card' },
+        h('h3', { className: 'msc-title' }, t.plTitle),
+        head,
+        active && view && view.ok === false && view.message ? h('p', { className: 'msc-error', role: 'alert' }, view.message) : null,
+        items ? h('div', { className: 'msc-field' },
+          h('span', { className: 'msc-label' }, t.plRecent),
+          items.length === 0 ? h('p', { className: 'msc-note' }, t.plEmpty)
+            : h('ul', { className: 'msc-list' }, items.map((it, i) => h('li', { key: i }, h('time', null, new Date(it.at).toLocaleString()), h('span', null, it.text))))) : null);
+    }
+
     function Page() {
       const t = pick();
       const [status, setStatus] = React.useState(null);
@@ -500,7 +584,9 @@ window.__ModuleLoader__.load({
       if (!status) body = h('p', { className: 'msc-note' }, failed ? t.loadFailed : t.loading);
       else if (status.mode === 'awaiting') body = h(Awaiting, { t, status, onAgain: again });
       else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null });
-      else body = h(StatusCard, { t, status, result, busy, onRetry: retry, onDisconnect: disconnect, onReconnect: () => { setResult(null); setReconnecting(true); } });
+      else body = h(React.Fragment, null,
+        h(StatusCard, { t, status, result, busy, onRetry: retry, onDisconnect: disconnect, onReconnect: () => { setResult(null); setReconnecting(true); } }),
+        status.bindings[0] ? h(PromptLogCard, { t, status }) : null);
 
       const intro = !status || status.mode === 'pending' || reconnecting;
       return h('div', { className: 'msc-root', 'data-testid': 'mothership-connect-panel' },

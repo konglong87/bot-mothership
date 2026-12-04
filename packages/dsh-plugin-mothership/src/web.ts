@@ -12,6 +12,8 @@ import type { HostGate } from './hostgate.ts'
  *   POST /plugins-config/mothership-connect/cancel    {}                           放弃等待 / 重新申请
  *   POST /plugins-config/mothership-connect/disconnect {}                          断开母舰（下次启动时清理）
  *   POST /plugins-config/mothership-connect/finish    {}                           接入时没写成的，再试一次
+ *   GET  /plugins-config/mothership-connect/prompts   最近被上传的提示词（最近 20 条）和母舰的团队总开关（只返回自己的）
+ *   POST /plugins-config/mothership-connect/prompt-log {enabled}                   开 / 关「上传我对 bot 说的话」
  *
  * 鉴权：先过 DSH 自己的准入检查（hostgate.ts：connection.requestRejection / admit，有就必须过）；再加下面我们自己的。
  * DSH 0.2.3 的 webServer 默认要求已登录（auth: required，桌面版靠私有 cookie、网页版靠启动令牌）；
@@ -24,7 +26,7 @@ import type { HostGate } from './hostgate.ts'
  */
 
 export const ROUTE_PREFIX = '/plugins-config/mothership-connect'
-export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish'] as const
+export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log'] as const
 export type RouteName = (typeof ROUTES)[number]
 
 const MAX_BODY = 64 * 1024
@@ -107,7 +109,7 @@ function readJson(req: IncomingMessage): Promise<{ ok: true; value: Record<strin
 
 /** 一条路由的处理函数（注册到 webServer 上用）。 */
 export function routeHandler(name: RouteName, connector: Connector, hostGate?: HostGate): (req: IncomingMessage, res: ServerResponse) => void {
-  const method = name === 'status' ? 'GET' : 'POST'
+  const method = name === 'status' || name === 'prompts' ? 'GET' : 'POST'
   return (req, res) => {
     void (async () => {
       const verdict = admit(req)
@@ -118,6 +120,7 @@ export function routeHandler(name: RouteName, connector: Connector, hostGate?: H
       if (req.method !== method && !(method === 'GET' && req.method === 'HEAD')) return send(res, 405, { ok: false, message: '不支持这种请求。' }, { allow: method })
       try {
         if (name === 'status') return send(res, 200, connector.status())
+        if (name === 'prompts') return send(res, 200, await connector.promptLog())
         const body = await readJson(req)
         if (!body.ok) return send(res, 400, { ok: false, message: '请求内容不对。' })
         if (name === 'info') return send(res, 200, await connector.info(body.value))
@@ -125,6 +128,7 @@ export function routeHandler(name: RouteName, connector: Connector, hostGate?: H
         if (name === 'apply') return send(res, 200, await connector.apply(body.value))
         if (name === 'cancel') return send(res, 200, connector.cancel())
         if (name === 'disconnect') return send(res, 200, connector.disconnect())
+        if (name === 'prompt-log') return send(res, 200, connector.setPromptLog(body.value))
         return send(res, 200, await connector.finish())
       } catch {
         // 内部出错：不把细节（可能带路径）给页面

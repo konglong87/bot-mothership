@@ -174,6 +174,21 @@ export interface ConnectStatus {
   apiUrl: string
   /** 插件刚启动、还没读完状态：页面稍后再问。 */
   ready: boolean
+  /**
+   * 提示词记录：configEnabled = 配置里没关；enabled = 成员自己的开关（默认开）；dsBotVerified = 这个 DS Bot 版本验证过（没验证过就不读不传）。
+   * 三个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。
+   */
+  promptLog: { configEnabled: boolean; enabled: boolean; dsBotVerified: boolean; dsBotVersion: string | null }
+}
+
+/** 页面「最近被上传的内容」和团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。 */
+export interface PromptLogView {
+  ok: boolean
+  message?: string
+  supported: boolean
+  /** 团队总开关；supported = false 时没有。 */
+  teamEnabled?: boolean
+  items: Array<{ at: string; text: string }>
 }
 
 export interface ConnectResult {
@@ -214,6 +229,10 @@ export interface Connector {
   cancel: () => ConnectResult
   finish: () => Promise<ConnectResult>
   disconnect: () => ConnectResult
+  /** 页面的「最近被上传的内容」（最近 20 条）和团队总开关：问母舰，只返回自己的。 */
+  promptLog: () => Promise<PromptLogView>
+  /** 成员在页面里开 / 关「上传我对 bot 说的话」：马上生效（运行时每次上传前都读）。 */
+  setPromptLog: (input: { enabled?: unknown }) => ConnectResult
   /** 审核通过后由 approval.ts 调：和邀请兑换成功一样收尾。 */
   completeApproval: (a: PendingApproval, r: IssuedToken) => void
 }
@@ -281,11 +300,16 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return h ? { capability: h.state, ...(h.note ? { capabilityNote: h.note } : {}) } : { capability: 'unknown' }
   }
 
+  function promptLogState(): ConnectStatus['promptLog'] {
+    const version = dsBotVersion()
+    return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version }
+  }
+
   function status(): ConnectStatus {
     const stored = connection()
     const runtime = deps.runtimeStatus()
     const bots = listLocalBots(cfg.dsHome) ?? []
-    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true }
+    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true, promptLog: promptLogState() }
     const out = <T extends object>(o: T): T & typeof base => {
       const r = { ...base, ...o }
       if (presetUrl) r.presetUrl = presetUrl
@@ -476,7 +500,38 @@ export function createConnector(deps: ConnectorDeps): Connector {
     complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName } })
   }
 
-  return { status, info, connect, apply, cancel, finish, disconnect, completeApproval }
+  /** 页面连母舰用的第一个绑定（页面接入只有一个）：地址 + 令牌（令牌不出这个函数）。 */
+  function firstBinding(): { url: string; token: string } | undefined {
+    const b = cfg.configured ? cfg.bindings[0] : connection()
+    const url = cfg.configured ? cfg.mothershipUrl : connection()?.mothershipUrl
+    const token = b ? store.loadCredentials(b.localBotId)?.token : undefined
+    return url && token ? { url, token } : undefined
+  }
+
+  async function promptLog(): Promise<PromptLogView> {
+    const target = firstBinding()
+    if (!target) return { ok: false, supported: false, items: [], message: '还没有接入凭据。' }
+    const client = new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
+    try {
+      const me = await client.me(target.token)
+      if (typeof me.promptLog !== 'boolean') return { ok: true, supported: false, items: [] }
+      const recent = me.promptLog ? await client.promptsRecent(target.token, 20) : { items: [] }
+      return { ok: true, supported: true, teamEnabled: me.promptLog, items: recent.items.slice(0, 20).map(i => ({ at: String(i.at), text: String(i.text) })) }
+    } catch (error) {
+      if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return { ok: true, supported: false, items: [] }
+      log({ ev: 'prompt-log.page-failed', error: (error as Error).message })
+      return { ok: false, supported: true, items: [], message: '暂时取不到最近上传的内容，稍后再看。' }
+    }
+  }
+
+  function setPromptLog(input: { enabled?: unknown }): ConnectResult {
+    if (typeof input.enabled !== 'boolean') return { ok: false, message: '请求内容不对。' }
+    store.savePromptPref(input.enabled)
+    log({ ev: input.enabled ? 'prompt-log.member-on' : 'prompt-log.member-off' })
+    return { ok: true, message: '', status: status() }
+  }
+
+  return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval }
 }
 
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）

@@ -8,6 +8,8 @@
  *   POST /plugins-config/mothership-connect/cancel    {}                           放弃等待 / 重新申请
  *   POST /plugins-config/mothership-connect/disconnect {}                          断开母舰（下次启动时清理）
  *   POST /plugins-config/mothership-connect/finish    {}                           接入时没写成的，再试一次
+ *   GET  /plugins-config/mothership-connect/prompts   最近被上传的提示词（最近 20 条）和母舰的团队总开关（只返回自己的）
+ *   POST /plugins-config/mothership-connect/prompt-log {enabled}                   开 / 关「上传我对 bot 说的话」
  *
  * 鉴权：先过 DSH 自己的准入检查（hostgate.ts：connection.requestRejection / admit，有就必须过）；再加下面我们自己的。
  * DSH 0.2.3 的 webServer 默认要求已登录（auth: required，桌面版靠私有 cookie、网页版靠启动令牌）；
@@ -19,7 +21,7 @@
  * 它不走浏览器的 cookie，别的网页也碰不到它的私有凭据。
  */
 export const ROUTE_PREFIX = '/plugins-config/mothership-connect';
-export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish'];
+export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log'];
 const MAX_BODY = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const isLoopbackAddress = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || (a?.startsWith('127.') ?? false);
@@ -100,7 +102,7 @@ function readJson(req) {
 }
 /** 一条路由的处理函数（注册到 webServer 上用）。 */
 export function routeHandler(name, connector, hostGate) {
-    const method = name === 'status' ? 'GET' : 'POST';
+    const method = name === 'status' || name === 'prompts' ? 'GET' : 'POST';
     return (req, res) => {
         void (async () => {
             const verdict = admit(req);
@@ -115,6 +117,8 @@ export function routeHandler(name, connector, hostGate) {
             try {
                 if (name === 'status')
                     return send(res, 200, connector.status());
+                if (name === 'prompts')
+                    return send(res, 200, await connector.promptLog());
                 const body = await readJson(req);
                 if (!body.ok)
                     return send(res, 400, { ok: false, message: '请求内容不对。' });
@@ -128,6 +132,8 @@ export function routeHandler(name, connector, hostGate) {
                     return send(res, 200, connector.cancel());
                 if (name === 'disconnect')
                     return send(res, 200, connector.disconnect());
+                if (name === 'prompt-log')
+                    return send(res, 200, connector.setPromptLog(body.value));
                 return send(res, 200, await connector.finish());
             }
             catch {
