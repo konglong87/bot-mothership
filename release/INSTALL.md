@@ -6,7 +6,7 @@
 
 ## 前提
 
-- 已经装好 DSH（桌面版或网页版；验证过桌面版 0.2.3-alpha.2 和 `@deepseek-ai/dsh` 0.2.1-rc.3）和 ds-bot（0.4.3）。
+- 已经装好 DSH（桌面版或网页版；验证过桌面版 0.2.3-alpha.2 和 `@deepseek-ai/dsh` 0.2.1-rc.3）和 ds-bot（验证过的版本：0.4.3、0.4.5、0.4.6；0.4.5 要配 DSH 0.2.2-rc.5 或以下，桌面版 0.2.3 请用 0.4.3 或 0.4.6）。
 - 同事（不用终端）走「**用 DSH 插件页安装**」；技术人员也可以用脚本（macOS / Linux）。
 
 ## 用 DSH 插件页安装（推荐，不用终端）
@@ -58,7 +58,7 @@ dsh plugin --profile <profile> add file:/绝对路径/dsh-plugin-mothership-admi
 
 This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256SUMS`. No GitHub access is needed.
 
-**Prerequisites**: DSH (desktop or web; verified with the desktop app 0.2.3-alpha.2 and `@deepseek-ai/dsh` 0.2.1-rc.3) and ds-bot (0.4.3). Colleagues without a terminal use "Install from DSH's Plugins page"; technical members can use the script (macOS / Linux).
+**Prerequisites**: DSH (desktop or web; verified with the desktop app 0.2.3-alpha.2 and `@deepseek-ai/dsh` 0.2.1-rc.3) and ds-bot (verified versions: 0.4.3, 0.4.5, 0.4.6; 0.4.5 needs DSH 0.2.2-rc.5 or older, on the desktop app 0.2.3 use 0.4.3 or 0.4.6). Colleagues without a terminal use "Install from DSH's Plugins page"; technical members can use the script (macOS / Linux).
 
 ### Install from DSH's Plugins page (recommended, no terminal)
 

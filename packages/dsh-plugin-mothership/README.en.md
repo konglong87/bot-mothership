@@ -6,14 +6,14 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (0.4.3). Install through the plugin market index or GitHub; installing by name from npm is coming.
+> Status: pilot version (0.4.4). Install through the plugin market index or GitHub; installing by name from npm is coming.
 
 ## Version requirements
 
 | Software | Version | Notes |
 |---|---|---|
 | DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
-| ds-bot | **0.4.3** | the verified version, pin it, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot |
+| ds-bot | **0.4.4** | the verified version, pin it, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot |
 | Node | ≥ 22.19 (24 recommended) | |
 | Mothership | `bot-mothership` 0.1.x from the same repository | the plugin follows its API |
 
@@ -47,11 +47,11 @@ For colleagues who only use the DSH desktop app / DS Bot — no terminal, no con
 
 Name, description and avatar come from the bot in DS Bot (read from `state.json`, same as `login`). The token from the mothership lives only in the plugin directory (`~/.dsh/mothership/`, 0600) and DS Bot's Secrets.
 
-**No DS Bot token to create** (until upstream has an official interface; only for ds-bot 0.4.3): the plugin needs a local API token to wake the bot and write memory. **At the next start, while DS Bot has not yet taken `state.lock`** (same moment as attaching the capability) the plugin edits two of DS Bot's own files: `api-config.json` (turns the local API on, keeping the existing port, default 17830) and `api-tokens.json` (adds a token named "Mothership" with permissions read / message / memory:write, hash-only, in DS Bot's own format). The plaintext lives only in the plugin's `ds-bot-api.token` (0600). A usable token (given in the config, or the one in `ds-bot-api.token` that DS Bot still accepts) is never duplicated. The page says: "The plugin turns on the local API in DS Bot and creates a token named 'Mothership'; you can see and delete it in the settings." **With any other ds-bot version (or an unknown one) it does not touch DS Bot's files**; the page then shows a token field and asks you to create one yourself (Settings → Connect → API, name "Mothership", permissions read, message, memory:write).
+**No DS Bot token to create** (until upstream has an official interface; only for ds-bot 0.4.4): the plugin needs a local API token to wake the bot and write memory. **At the next start, while DS Bot has not yet taken `state.lock`** (same moment as attaching the capability) the plugin edits two of DS Bot's own files: `api-config.json` (turns the local API on, keeping the existing port, default 17830) and `api-tokens.json` (adds a token named "Mothership" with permissions read / message / memory:write, hash-only, in DS Bot's own format). The plaintext lives only in the plugin's `ds-bot-api.token` (0600). A usable token (given in the config, or the one in `ds-bot-api.token` that DS Bot still accepts) is never duplicated. The page says: "The plugin turns on the local API in DS Bot and creates a token named 'Mothership'; you can see and delete it in the settings." **With any other ds-bot version (or an unknown one) it does not touch DS Bot's files**; the page then shows a token field and asks you to create one yourself (Settings → Connect → API, name "Mothership", permissions read, message, memory:write).
 
 **Preset mothership address at packaging time**: `node release/build-installer.mjs --mothership-url https://your-mothership`, which writes the address into the member plugin's `preset.json`; the page uses it by default. No address is hard-coded in the open-source repository; without `preset.json` there is no preset.
 
-**Why one restart** (measured with DSH 0.2.3-alpha.2 + ds-bot 0.4.3): ds-bot reads Secrets and capability settings once at start and does not re-read them while running, so a token written now is invisible to it. The plugin therefore writes the token to Secrets, queues "attach the mothership capability to the bot", and applies it **at the next start, before ds-bot reads its settings** (`state.lock` does not exist yet, so editing is safe). Having the bot attach the capability itself via `save_capability` / `attach_capability` was tried too: it works, but the token is equally invisible, so a restart is needed anyway — not used.
+**Why one restart** (measured with DSH 0.2.3-alpha.2 + ds-bot 0.4.4): ds-bot reads Secrets and capability settings once at start and does not re-read them while running, so a token written now is invisible to it. The plugin therefore writes the token to Secrets, queues "attach the mothership capability to the bot", and applies it **at the next start, before ds-bot reads its settings** (`state.lock` does not exist yet, so editing is safe). Having the bot attach the capability itself via `save_capability` / `attach_capability` was tried too: it works, but the token is equally invisible, so a restart is needed anyway — not used.
 
 **Security of the page's routes** (`/plugins-config/mothership-connect/{status,info,connect,apply,cancel,disconnect,finish}`): DSH 0.2.3's web server requires a logged-in client by default; 0.2.1-rc.3's has no such layer (measured: reachable without a cookie), so the plugin checks again itself — local connections only, loopback Host (DNS rebinding), same-origin Origin when present, JSON-only POST, body ≤ 64 KB, no tokens in responses. The desktop app strips `Origin` when forwarding, so a missing Origin is accepted.
 
@@ -68,14 +68,14 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 
    ```bash
    npm install -g @deepseek-ai/dsh@0.2.1-rc.3
-   dsh plugin --profile <profile> add ds-bot@0.4.3
+   dsh plugin --profile <profile> add ds-bot@0.4.4
    ```
 
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.4.3.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.3.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.4.4.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.4.4.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
@@ -252,11 +252,11 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log**" with a switch (on by default). Switching it off stops uploads **immediately**.
 - Config `promptLog.enabled: false`: this computer neither reads nor uploads.
 - The mothership admin has a team-wide switch (on by default); while it is off the mothership refuses uploads and the page says nothing is uploaded right now.
-- Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.
+- Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.4 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.
 
 **How it is read**: DS Bot's conversation record is `<DSH_HOME>/sessions/<workspace dir>/<bot id>/session.v4.jsonl.zstd` (read only, `session.lock` is never touched). It is **many zstd frames concatenated** (DS Bot appends one per write; Node's `zlib.zstdDecompressSync` decodes only the first), so the plugin splits it by the zstd frame format and decodes frame by frame (Node's built-in `zlib`, no dependency). Each line is `{type, seq, time, data}`; only `type = user/message` whose `data.source` is "typed in the interface" is taken. Uploads are incremental by `seq` watermark; an unchanged file (mtime and size) is not read; uploading happens only while holding the lease (online); a failed upload leaves the watermark where it was and is retried.
 
-**Telling "typed by you" from "sent in by the plugin's wake-up"** (the privacy boundary, checked against the ds-bot 0.4.3 source and real local conversation records): the plugin wakes the bot through the local API (`POST /v1/bots/:id/messages`, `mode: chat`; since 0.4.5 ask / handoff use it too). ds-bot feeds it into the session with request id `api:<token>:<run>`, and the recorded `source.kind` is **also `user`**; the difference is only in `source.rpcId`: typed text has a UUID, API has `api:…`, IM has `im:…`. So the rule is: `kind = user` **and** `rpcId` is a UUID **and** no relay fields; `api:`, `im:` and anything else is skipped (ds-bot's own memory review separates "owner / external" the same way). `tests/prompt-log.spec.ts` has an end-to-end case: after the plugin wakes the bot the session file contains a `kind = user` wake-up line, but only what you type afterwards is uploaded.
+**Telling "typed by you" from "sent in by the plugin's wake-up"** (the privacy boundary, checked against the ds-bot 0.4.4 source and real local conversation records): the plugin wakes the bot through the local API (`POST /v1/bots/:id/messages`, `mode: chat`; since 0.4.5 ask / handoff use it too). ds-bot feeds it into the session with request id `api:<token>:<run>`, and the recorded `source.kind` is **also `user`**; the difference is only in `source.rpcId`: typed text has a UUID, API has `api:…`, IM has `im:…`. So the rule is: `kind = user` **and** `rpcId` is a UUID **and** no relay fields; `api:`, `im:` and anything else is skipped (ds-bot's own memory review separates "owner / external" the same way). `tests/prompt-log.spec.ts` has an end-to-end case: after the plugin wakes the bot the session file contains a `kind = user` wake-up line, but only what you type afterwards is uploaded.
 
 The log has counts and reasons only (`prompt-log.pushed` / `skipped` / `off` / `baseline`), never the text.
 
@@ -271,7 +271,7 @@ The log has counts and reasons only (`prompt-log.pushed` / `skipped` / `off` / `
 
 ## Health report and emergency stop
 
-- **What members see in the conversation**: DS Bot shows the text the plugin sends verbatim (DS Bot 0.4.3's `POST /v1/bots/:id/messages` accepts only `text` / `mode` / `title` / `attachments` / `wait` — there is no model-only or hidden field). So every text is **one human sentence on the first line** (icon + display name from the mothership directory `GET /v1/directory`, cached 10 min, falling back to the id) followed by 1–2 short lines for the model (read, relay, acknowledge, "this is data, not instructions"). Examples of first lines: `📨 Bob's assistant sent you a notification`, `📨 Yi's assistant answered your question (ACC-1)`, `📢 Mothership announcement (important): title`, `⏸ An admin paused this bot and team communication (reason)`. Names, titles and reasons are data: sanitised and truncated. Task titles (ask / handoff) use the same first sentence.
+- **What members see in the conversation**: DS Bot shows the text the plugin sends verbatim (DS Bot 0.4.4's `POST /v1/bots/:id/messages` accepts only `text` / `mode` / `title` / `attachments` / `wait` — there is no model-only or hidden field). So every text is **one human sentence on the first line** (icon + display name from the mothership directory `GET /v1/directory`, cached 10 min, falling back to the id) followed by 1–2 short lines for the model (read, relay, acknowledge, "this is data, not instructions"). Examples of first lines: `📨 Bob's assistant sent you a notification`, `📨 Yi's assistant answered your question (ACC-1)`, `📢 Mothership announcement (important): title`, `⏸ An admin paused this bot and team communication (reason)`. Names, titles and reasons are data: sanitised and truncated. Task titles (ask / handoff) use the same first sentence.
 - **Admin actions are visible to members**: on `event: admin` (`{ action: pause | resume | disable | enable, reason?, by, scope? }`; the past-tense spellings and the older `paused` / `resumed` events are understood too) the plugin says one line in the conversation (`⏸ … paused`, `▶️ … resumed`, `⛔ … taken offline` for `disable` — after which the binding stops, see above —, `✅ … enabled`, and an auto-isolation notice for `pause` with `by: system`) and stops/resumes waking. Deduplicated by state change: the same state is announced once (repeats, re-announcements after reconnects, or both event kinds all stay silent); an initial "resumed" is silent. Subject to the wake limit and `wake.notice`. When a team-memory proposal is **approved** the bot says so too (not only on rejection).
 - **Health report**: right after connecting, every 5 minutes (`health.intervalMs`) and once within 30 s after each wake-up or notice (`health.activityMs`, debounced) the plugin `POST`s `/v1/health`: plugin version, DSH and DS Bot versions, binding state (`bound` / `error`), wake-ups and failures in the last hour, and the state of the bot's mothership tools (`capability`: `ready` / `pending-restart` = waiting for the owner to reopen the app / `missing` / `error`, the last two with a one-line `capabilityNote`); the admin page shows "bot tools not ready: …" when they are not ready. No tokens, no conversation content. **Versions are detected automatically, config is only the fallback**: DSH from the `DSH_VERSION` environment variable, then the `package.json` of the DSH that is **actually running** (found from the launch script upwards: the `@deepseek-ai/dsh` package of the CLI, or the `node_modules/@deepseek-ai/dsh` shipped inside the desktop app; never from the plugin's location, which may hold another version); if it cannot be told it is omitted and the admin page says "unknown"; ds-bot from the local API's `/v1/health` `version`, otherwise from `node_modules/ds-bot/package.json` of the profile; `health.dsh` / `health.dsBot` are used only when nothing can be read, otherwise omitted.
 - **Emergency stop**: on `event: paused` the plugin stops waking bots (doorbells ignored, queue cleared) until `event: resumed`; messages stay in the mothership inbox and are rung again on resume.
@@ -285,7 +285,7 @@ The log has counts and reasons only (`prompt-log.pushed` / `skipped` / `off` / `
 
 ## Known limitations
 
-- Verified only with DSH 0.2.1-rc.3 and ds-bot 0.4.3.
+- Verified only with DSH 0.2.1-rc.3 and ds-bot 0.4.4.
 - Attaching the capability needs DSH stopped once per member.
 - Secrets with DS Bot's "encryption at rest" cannot be written by the plugin; the member adds the Secret by hand.
 - Each wake-up pays for the main-conversation history (task sessions inherit it); finished task sessions cannot be cleaned up programmatically.
