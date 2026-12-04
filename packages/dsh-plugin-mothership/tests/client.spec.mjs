@@ -505,12 +505,11 @@ describe('接入母舰页面（浏览器那一半）', () => {
     const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5', ...over })
     const connected = (pl = {}) => ({ ...CONNECTED(), promptLog: PL(pl) })
     const TEAM = { ok: true, supported: true, teamEnabled: true }
-    const BANNER = '你对 bot 说的话会上传到母舰，供管理员做周总结；AI 的回答不会上传。'
     const row = () => container.querySelector('[data-testid="prompt-log-row"]')
     const sw = () => container.querySelector('[data-testid="prompt-log-switch"]')
     const isOn = () => sw().getAttribute('aria-checked')
 
-    it('就一行「同步会话记录」加一个开关，在已接入的信息表里；默认开；一行小字写明传什么、不传什么', async () => {
+    it('就一行「同步会话记录」加一个开关，在已接入的信息表里；默认开；正常时没有说明小字', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load().registered[1].component)
       const dl = container.querySelector('dl.msc-kv')
@@ -518,7 +517,8 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(row().previousElementSibling.textContent).toBe('同步会话记录')
       expect(sw().getAttribute('role')).toBe('switch')
       expect(isOn()).toBe('true')
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe(BANNER)
+      expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
+      expect(visible()).not.toContain('上传到母舰')
     })
 
     it('不显示上传过的内容（私密）：页面不去取、也没有列表', async () => {
@@ -530,11 +530,11 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(calls.every(c => c.name !== 'prompt-log' )).toBe(true)
     })
 
-    it('英文界面也写明', async () => {
+    it('英文界面：标签是 Sync conversation log，同样没有说明小字', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load('en').registered[1].component)
       expect(row().previousElementSibling.textContent).toBe('Sync conversation log')
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe("What you say to your bot is uploaded to the mothership for the admin's weekly summary; the AI's answers are not uploaded.")
+      expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
     })
 
     it('关掉开关：POST 对，立刻停止上传的说明换成已关闭；再打开恢复', async () => {
@@ -545,11 +545,10 @@ describe('接入母舰页面（浏览器那一半）', () => {
       await settle()
       expect(calls.filter(c => c.name === 'prompt-log').map(c => c.body)).toEqual([{ enabled: false }])
       expect(isOn()).toBe('false')
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe('已关闭：不会上传任何内容。')
       await click(sw())
       await settle()
       expect(calls.filter(c => c.name === 'prompt-log').map(c => c.body)).toEqual([{ enabled: false }, { enabled: true }])
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe(BANNER)
+      expect(isOn()).toBe('true')
     })
 
     it('改失败（插件没答应）：弹回原来的选择', async () => {
@@ -589,10 +588,11 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('还不支持')
     })
 
-    it('问母舰失败：开关和默认说明还在', async () => {
+    it('问母舰失败：开关还在，不加说明', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => ({ ok: false, supported: true, message: 'x' }) })
       await render(load().registered[1].component)
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toBe(BANNER)
+      expect(sw().disabled).toBe(false)
+      expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
     })
 
     it('老插件的状态里没有 promptLog：这一行不出现（页面其余部分照常）', async () => {
