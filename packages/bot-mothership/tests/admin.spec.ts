@@ -652,7 +652,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect(empty.body).toEqual({
       items: [],
       counts: { byStage: { requirement: 0, design: 0, dev: 0, review: 0, done: 0 }, byStatus: { active: 0, waiting_human: 0, clarifying: 0, stuck: 0, done: 0, failed: 0, cancelled: 0 } },
-      attention: { waitingHuman: 0, stuck: 0 }
+      attention: { waitingHuman: 0, waitingMerge: 0, stuck: 0 }
     })
     expect((await adm(rig, admin, 'GET', 'overview')).body.pending.workItemsWaiting).toBe(0)
 
@@ -674,10 +674,10 @@ describe('任务看板（/admin/v1/work-items）', () => {
       manual: false
     })
     expect(Object.keys(r.body.items[0]).sort()).toEqual(['artifacts', 'assignee', 'finishedAt', 'handoff', 'manual', 'participants', 'project', 'round', 'stage', 'startedAt', 'status', 'title', 'updatedAt', 'workItem'])
-    expect(Object.keys(r.body.items[0].status).sort()).toEqual(['action', 'kind', 'label', 'reason', 'since'])
+    expect(Object.keys(r.body.items[0].status).sort()).toEqual(['action', 'kind', 'label', 'reason', 'since', 'waitingFor'])
     expect(r.body.counts.byStage.requirement).toBe(1)
     expect(r.body.counts.byStatus.waiting_human).toBe(1)
-    expect(r.body.attention).toEqual({ waitingHuman: 1, stuck: 0 })
+    expect(r.body.attention).toEqual({ waitingHuman: 1, waitingMerge: 0, stuck: 0 })
     expect((await adm(rig, admin, 'GET', 'overview')).body.pending).toMatchObject({ workItemsWaiting: 1, devices: 0, proposals: 0, roleRequests: 0 })
     expect(JSON.stringify(r.body)).not.toContain(SECRET) // 没有正文
   })
@@ -698,20 +698,20 @@ describe('任务看板（/admin/v1/work-items）', () => {
     const all = await adm(rig, admin, 'GET', 'work-items')
     expect(all.body.items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002', 'REQ-B001'])
     expect(all.body.counts.byStage).toEqual({ requirement: 1, design: 2, dev: 0, review: 0, done: 0 })
-    expect(all.body.counts.byStatus).toMatchObject({ waiting_human: 2, active: 1 })
+    expect(all.body.counts.byStatus).toMatchObject({ waiting_human: 3, active: 0 }) // B002 设计已确认、还没有交接 = 等人开下一棒（也算等人）
 
     const list = async (qs: string) => (await adm(rig, admin, 'GET', `work-items?${qs}`)).body
     expect((await list('stage=design')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
     expect((await list('stage=design')).counts).toEqual(all.body.counts) // 点了某一列，筛选条上的数字不变
-    expect((await list('status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B001'])
-    expect((await list('status=active')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B002'])
-    expect((await list('stage=design&status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003'])
+    expect((await list('status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002', 'REQ-B001'])
+    expect((await list('status=active')).items).toEqual([])
+    expect((await list('stage=design&status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
     expect((await list('bot=li-dev')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
     expect((await list('q=导出')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B001'])
     expect((await list('q=req-b002')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B002'])
     expect((await list('q=导出')).counts.byStage).toEqual({ requirement: 1, design: 0, dev: 0, review: 0, done: 0 }) // q 缩小统计范围
     expect((await list('q=导出')).attention).toEqual(all.body.attention) // attention 是全队的
-    expect((await list('bot=li-dev')).attention).toEqual({ waitingHuman: 2, stuck: 0 })
+    expect((await list('bot=li-dev')).attention).toEqual({ waitingHuman: 2, waitingMerge: 0, stuck: 0 })
     const one = await list('limit=1')
     expect(one.items).toHaveLength(1)
     expect(one.counts).toEqual(all.body.counts)
@@ -841,7 +841,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect(await rig.m.collab.handoffs.list({})).toEqual([])
     expect((await rig.m.audit.read()).filter(e => e.kind.startsWith('route.auto'))).toEqual([])
     const card = (await adm(rig, admin, 'GET', 'work-items')).body.items[0]
-    expect(card.status).toMatchObject({ kind: 'active', label: '等待下一步' })
+    expect(card.status).toMatchObject({ kind: 'waiting_human', label: '等人开下一棒', waitingFor: 'route' })
   })
 
   it('bot 经 MCP 提交 mr 后自动路由（onMachineArtifact），看板上卡片进入测试审核列', async () => {
@@ -855,5 +855,84 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect(r.data.route).toMatchObject({ result: 'created' })
     const card = (await adm(rig, admin, 'GET', 'work-items/REQ-B001')).body.item
     expect(card).toMatchObject({ stage: 'review', assignee: { id: 'rev-bot' }, handoff: { state: 'routed' } })
+  })
+
+  it('验收报告第 2 节全链路（0.4.7）：每一步卡片所在的列、返工回开发列、确认时旧交接结案、顶部数字', async () => {
+    const { rig, admin, dev, design } = await setup({ config: { autoRoute: { onConfirm: true, onMachineArtifact: true } } })
+    const pmToken = await rig.add('pm-bot', 'requirement', 'local', 'lilei')
+    const revToken = await rig.add('rev-bot', 'review', 'hosted', 'lilei')
+    const [pm, ui, dv, rv] = [await connect(rig, pmToken), await connect(rig, design), await connect(rig, dev), await connect(rig, revToken)]
+    const WI = 'REQ-C001'
+    const card = async () => (await adm(rig, admin, 'GET', `work-items/${WI}`)).body.item
+    const confirmRef = async (type: string) => (await adm(rig, admin, 'POST', `artifacts/${WI}/${type}/1/confirm`, {})).body
+    const move = async (c: typeof pm, id: string, to: string, refs: string[] = []) => expect((await c.call('handoff_transition', { handoffId: id, to, reason: `到 ${to}`, ...(refs.length ? { artifactRefs: refs } : {}) })).isError).toBe(false)
+    const mrArgs = (sha: string) => ({ project: 'pilot', workItem: WI, type: 'mr', content: '# MR', ref: { repo: 'r', mrId: 'mr-1', sourceSha: sha } })
+    const reviewArgs = (verdict: string, sha: string) => ({ project: 'pilot', workItem: WI, type: 'review', format: 'json', content: JSON.stringify({ mr: 'mr-1', sourceSha: sha, verdict, findings: verdict === 'pass' ? [] : [{ level: 'must', text: '改一下' }], summary: 'ok' }) })
+    const state = async (id: string) => (await rig.m.collab.handoffs.get(id)).state
+    const overview = async () => (await adm(rig, admin, 'GET', 'overview')).body.pending
+
+    // 1 产品 bot 提交需求草稿
+    expect((await pm.call('artifact_put', { project: 'pilot', workItem: WI, type: 'requirement', content: '# 需求' })).isError).toBe(false)
+    expect(await card()).toMatchObject({ stage: 'requirement', status: { kind: 'waiting_human', waitingFor: 'confirm', action: { type: 'confirm' } } })
+    expect(await overview()).toMatchObject({ workItemsWaiting: 1, workItemsWaitingMerge: 0 })
+
+    // 2 人确认需求：设计交接自动开出，卡片到「设计」列
+    expect((await confirmRef('requirement')).route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-1` })
+    expect(await card()).toMatchObject({ stage: 'design', status: { kind: 'active', label: 'zhang-design · 已派发' } })
+
+    // 3 设计 bot 接单、提交设计、交接 needs_review：仍在「设计」列（不是测试审核），等人确认
+    await move(ui, `HO-${WI}-1`, 'in_progress')
+    const d = await ui.call('artifact_put', { project: 'pilot', workItem: WI, type: 'design', content: '# 设计' })
+    await move(ui, `HO-${WI}-1`, 'needs_review', [d.data.ref])
+    expect(await card()).toMatchObject({ stage: 'design', status: { kind: 'waiting_human', label: '设计 v1 待确认' } })
+
+    // 4 人确认设计：开发交接自动开出，旧设计交接被结案，卡片进「开发」列
+    expect((await confirmRef('design')).route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-2` })
+    expect(await state(`HO-${WI}-1`)).toBe('done')
+    expect((await ui.call('handoff_get', { assignee: 'zhang-design', active: true })).data.handoffs).toEqual([]) // 设计 bot 的 active 里没有做完的活
+    expect(await card()).toMatchObject({ stage: 'dev', status: { kind: 'active', label: 'li-dev · 已派发' } })
+
+    // 5 开发 bot 提交 mr：审核交接自动开出，卡片到「测试审核」列
+    await move(dv, `HO-${WI}-2`, 'in_progress')
+    const mr1 = await dv.call('artifact_put', mrArgs('abcdef1234567'))
+    expect(mr1.data.route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-3` })
+    await move(dv, `HO-${WI}-2`, 'needs_review', [mr1.data.ref])
+    expect(await card()).toMatchObject({ stage: 'review', assignee: { id: 'rev-bot' } })
+
+    // 6a 审核「需要修改」：退回开发，卡片回到「开发」列，第 2 轮
+    await move(rv, `HO-${WI}-3`, 'in_progress')
+    const rev1 = await rv.call('artifact_put', reviewArgs('changes', 'abcdef1234567'))
+    expect(rev1.data.route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-4` })
+    await move(rv, `HO-${WI}-3`, 'needs_review', [rev1.data.ref]) // 审核 bot 交完结论，自己的交接也提交
+    expect(await card()).toMatchObject({ stage: 'dev', round: 2, assignee: { id: 'li-dev' } })
+
+    // 6b 开发再提 mr、审核通过：卡片在「测试审核」列，等人下合并命令；顶部数字另数
+    await move(dv, `HO-${WI}-4`, 'in_progress')
+    const mr2 = await dv.call('artifact_put', mrArgs('abcdef7654321'))
+    expect(mr2.data.route).toMatchObject({ result: 'created' })
+    await move(dv, `HO-${WI}-4`, 'needs_review', [mr2.data.ref])
+    await move(rv, mr2.data.route.handoffId, 'in_progress')
+    const rev2 = await rv.call('artifact_put', reviewArgs('pass', 'abcdef7654321'))
+    expect(rev2.data.route).toMatchObject({ result: 'created' })
+    await move(rv, mr2.data.route.handoffId, 'needs_review', [rev2.data.ref])
+    expect(await card()).toMatchObject({ stage: 'review', status: { kind: 'waiting_human', label: '审核已通过，等人下合并命令', waitingFor: 'merge', action: null } })
+    expect(await overview()).toMatchObject({ workItemsWaiting: 0, workItemsWaitingMerge: 1 })
+    expect((await adm(rig, admin, 'GET', 'work-items')).body.attention).toEqual({ waitingHuman: 0, waitingMerge: 1, stuck: 0 })
+  })
+
+  it('开关关着：设计 bot 提交设计、人确认后，旧交接原样留在 needs_review（和 0.4.6 一样），不写 route.auto*', async () => {
+    const { rig, admin, design } = await setup()
+    const ui = await connect(rig, design)
+    await put(rig, 'REQ-C002', 'requirement', 'zhang-design')
+    await confirm(rig, 'REQ-C002/requirement@v1')
+    const h = await rig.m.collab.handoffs.create({ actor: { kind: 'person', id: 'lilei' } }, { workItem: 'REQ-C002', trigger: 'template', source: 'REQ-C002/requirement@v1' })
+    await ui.call('handoff_transition', { handoffId: h.id, to: 'in_progress', reason: '开始' })
+    const d = await ui.call('artifact_put', { project: 'pilot', workItem: 'REQ-C002', type: 'design', content: '# 设计' })
+    await ui.call('handoff_transition', { handoffId: h.id, to: 'needs_review', reason: '做完了', artifactRefs: [d.data.ref] })
+    const r = await adm(rig, admin, 'POST', 'artifacts/REQ-C002/design/1/confirm', {})
+    expect(Object.keys(r.body).sort()).toEqual(['artifact', 'ok'])
+    expect((await rig.m.collab.handoffs.get(h.id)).state).toBe('needs_review')
+    expect((await rig.m.audit.read()).filter(e => e.kind.startsWith('route.auto'))).toEqual([])
+    expect((await adm(rig, admin, 'GET', 'work-items/REQ-C002')).body.item).toMatchObject({ stage: 'design', handoff: { id: h.id, state: 'needs_review' } })
   })
 })

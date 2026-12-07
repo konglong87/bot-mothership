@@ -110,6 +110,14 @@ export const boardStageLabel = table({ requirement: '需求', design: '设计', 
 export const BOARD_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled']
 /** 卡片上的状态标签。 */
 export const boardKindLabel = table({ active: '进行中', waiting_human: '等人确认', clarifying: '等澄清', stuck: '卡住', done: '已完成', failed: '失败', cancelled: '已取消' })
+/** 等人的卡：只有「确认草稿」叫等人确认；等人下合并命令、等人开下一棒的卡不是等确认，状态标签写「等人处理」。 */
+export const boardBadgeLabel = status => (status?.kind === 'waiting_human' && status.waitingFor && status.waitingFor !== 'confirm' ? '等人处理' : boardKindLabel(status?.kind))
+/** 这两种卡上多一行提示：人该去哪里做（短句在卡上，全文在悬停提示里）。 */
+const WAIT_HINTS = {
+  merge: ['合并命令在命令行下，后台没有按钮', '合并命令（examples/git-merge 的 mergeCommand）只能由合并人名单里的人在命令行执行；后台没有合并按钮。'],
+  route: ['还没交给下一环节：用命令行开交接', '已确认的文件还没有交接给下一环节：用命令行 route / handoff 开交接，或在配置里打开 autoRoute 让母舰自动开。']
+}
+export const boardWaitHint = waitingFor => WAIT_HINTS[waitingFor] ?? null
 /** 顶部筛选条上的短名。 */
 export const boardKindFilterLabel = table({ active: '进行中', waiting_human: '等人', clarifying: '等澄清', stuck: '卡住', done: '完成', failed: '失败', cancelled: '已取消' })
 /** 接口没给「卡点」文字时的兜底。 */

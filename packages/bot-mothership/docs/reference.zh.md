@@ -227,7 +227,8 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 - `onConfirm`：人确认 requirement / design / plan 之后（后台确认接口、命令行 `artifact confirm`），母舰自动按规则表开下一棒的交接（等于替人调一次 `handoff_create(trigger=template)`）。后台确认接口的响应多一个 `route: { result: "created" | "skipped" | "failed", handoffId?, reason? }`。
 - `onMachineArtifact`：bot 通过 MCP `artifact_put` 提交 `mr` / `review` 之后也自动路由（mr → 审核；review 的结论 → 退回开发 / 转人下合并命令 / 转人）；返回里多同样的 `route`。不能创建交接的 bot（external 信任等级）提交时不触发。
 - 出错不影响本身：开棒失败只写审计 `route.auto.failed`（带原因），**确认 / 提交仍然成功**；同一工作项已经有进行中的同环节交接（还在做、没提交审核）时跳过并写 `route.auto.skipped`；同一个文件同一承办人沿用交接自己的防重；规则表没有可派的 bot 时沿用现有逻辑转人；成功写 `route.auto`。
-- 两项都关着（默认）时，行为和以前完全一样，响应里也没有 `route`。
+- **确认时给产出方的旧交接结案（0.4.7，只在 `onConfirm` 打开时）**：产出方（例如设计 bot）做完后，状态机只能让交接走到 `needs_review`，没有人去做最后两步，交接会一直留在它的 `handoff_get(active)` 里。所以人确认 requirement / design / plan 时，同一工作项上停在 `needs_review` / `in_review`、而且提交审核时带的产出里有这份被确认文件的交接，会由**确认人（人）**的身份推进到 `done`（审计里是人的 `handoff.transition`，另有一条 `route.auto.closed`）。别的交接（例如开发提交 mr 后停在 `needs_review` 的）不动。结案失败只写审计 `route.auto.close.failed`，确认和开下一棒都不受影响。
+- 两项都关着（默认）时，行为和以前完全一样，响应里也没有 `route`，也不结案。
 - **注意（命令行）**：命令行是另一个进程，读的是配置文件里的 `bots` 名单，不是母舰注册表；要用命令行确认 + 自动开棒，配置文件里的 `bots` 要写全，否则会因为「没有可派的 bot」转给人。后台确认前会先刷新注册表里的名单，没有这个问题。
 
 ### 邀请码（一次性链接）

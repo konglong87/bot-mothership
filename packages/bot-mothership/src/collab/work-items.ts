@@ -86,6 +86,8 @@ export interface WorkItemStatus {
   reason: string
   since: string | null
   action: { type: 'confirm'; ref: string } | null
+  /** 等人做什么（只有 waiting_human 有）：confirm = 确认草稿（有确认按钮）；merge = 下合并命令；route = 开下一棒的交接。其余状态是 null。 */
+  waitingFor: 'confirm' | 'merge' | 'route' | null
 }
 
 export interface WorkItemCard {
@@ -131,6 +133,15 @@ function stepOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) |
   return stepOf ? stepOf(role) : isStep(role) ? role : null
 }
 
+/** 一个进行中的交接把卡片放在哪一列：开发环节提交审核后（needs_review / in_review）算测试审核；其余按它担任的环节。 */
+function stageOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) | undefined): WorkStage | undefined {
+  const step = stepOfHandoff(h, stepOf)
+  const inReview = h.state === 'needs_review' || h.state === 'in_review'
+  if (step === 'dev' && inReview) return 'review'
+  if (step) return STEP_STAGE[step]
+  return inReview ? 'review' : undefined
+}
+
 const lookup = (bots: DeriveInput['bots'], id: string): WorkItemBot | undefined => (bots instanceof Map ? bots.get(id) : bots ? (bots as Record<string, WorkItemBot>)[id] : undefined)
 
 export function deriveWorkItem(input: DeriveInput): WorkItemCard {
@@ -159,18 +170,31 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
   const focus = open[open.length - 1] ?? latestHandoff
   const manual = handoffs.some(h => h.history.some(t => t.from !== null && t.by.kind === 'person'))
 
-  // ---------- 阶段：最靠后的已启动环节 ----------
+  // ---------- 阶段：以当前还在进行的工作为准 ----------
+  // 等人确认的草稿（最新的 requirement / design / plan 是 draft）和「审核已通过、等人下合并命令」，状态规则 3、4 同一份判断，阶段也跟着它们走。
+  const drafts = HUMAN_TYPES.map(t => latest.get(t)).filter((m): m is Manifest => !!m && m.status === 'draft').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+  const latestReview = latest.get('review')
+  const latestMr = latest.get('mr')
+  const awaitingMerge = !!(latestReview && reviewVerdicts[refOf(latestReview)] === 'pass' && !isMerged && !(latestMr && latestMr.createdAt > latestReview.createdAt))
   let stage: WorkStage = 'requirement'
-  const bump = (s: WorkStage | undefined) => {
-    if (s && STAGE_ORDER[s] > STAGE_ORDER[stage]) stage = s
-  }
-  for (const m of manifests) bump(TYPE_STAGE[m.type])
-  for (const h of handoffs) {
-    const step = stepOfHandoff(h, input.stepOf)
-    if (step) bump(STEP_STAGE[step])
-    if (h.state === 'needs_review' || h.state === 'in_review') bump('review')
-  }
   if (isMerged) stage = 'done'
+  else if (drafts[0]) stage = TYPE_STAGE[drafts[0].type] ?? stage
+  else if (awaitingMerge) stage = 'review'
+  else {
+    // 最新的、还没结束的交接所在的环节（旧的产出方交接停在 needs_review 不再把卡片抬到审核列）；没有进行中的工作就按文件和交接留下的最靠后环节
+    const live = [...open].reverse().map(h => stageOfHandoff(h, input.stepOf)).find(s => !!s)
+    if (live) stage = live
+    else {
+      const bump = (s: WorkStage | undefined) => {
+        if (s && STAGE_ORDER[s] > STAGE_ORDER[stage]) stage = s
+      }
+      for (const m of manifests) bump(TYPE_STAGE[m.type])
+      for (const h of handoffs) {
+        const step = stepOfHandoff(h, input.stepOf)
+        if (step) bump(STEP_STAGE[step])
+      }
+    }
+  }
 
   // ---------- 参与者 ----------
   const roles = new Map<string, Set<WorkStep>>()
@@ -244,13 +268,13 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
 
   /** 状态：按方案 3.3 的优先级表，第一个命中的算。 */
   function deriveStatus(): WorkItemStatus {
-    const make = (kind: WorkStatusKind, label: string, reason: string, since: string | null, action: WorkItemStatus['action'] = null): WorkItemStatus => ({ kind, label: clip(label, 60), reason: clip(reason, 200), since, action })
+    const make = (kind: WorkStatusKind, label: string, reason: string, since: string | null, action: WorkItemStatus['action'] = null, waitingFor: WorkItemStatus['waitingFor'] = null): WorkItemStatus => ({ kind, label: clip(label, 60), reason: clip(reason, 200), since, action, waitingFor })
 
     // 1. 承办 bot 被紧急停止
     for (const h of open) {
       const b = assigneeBot(h)
       if (b?.paused) {
-        const scope = b.paused.scope === 'global' ? '全局' : b.paused.scope === 'owner' ? '按人' : '按 bot'
+        const scope = b.paused.scope === 'global' ? '全局' : b.paused.scope === 'owner' ? '按人' : '按 bot '
         return make('stuck', `被紧急停止：${clip(b.paused.reason, 30)}`, `${b.id} 被${scope}紧急停止（${b.paused.by}）：${b.paused.reason}`, b.paused.at)
       }
     }
@@ -260,17 +284,14 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       return make('stuck', 'bot 间往来被熔断', `这个工作项上两个 bot 来回消息过多，母舰已暂停它们的往来，要管理员在熔断页重置后才能继续（${input.breakers.length} 处）`, since)
     }
     // 3. 最新的 requirement / design / plan 是草稿
-    const drafts = HUMAN_TYPES.map(t => latest.get(t)).filter((m): m is Manifest => !!m && m.status === 'draft').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     if (drafts[0]) {
       const m = drafts[0]
       const who = m.author.kind === 'bot' ? m.author.id : personName(m.author.id)
-      return make('waiting_human', `${TYPE_LABEL[m.type]} v${m.version} 待确认`, `${who} 提交了${TYPE_LABEL[m.type]} v${m.version}，等人确认，确认后交给下一环节`, m.createdAt, { type: 'confirm', ref: refOf(m) })
+      return make('waiting_human', `${TYPE_LABEL[m.type]} v${m.version} 待确认`, `${who} 提交了${TYPE_LABEL[m.type]} v${m.version}，等人确认，确认后交给下一环节`, m.createdAt, { type: 'confirm', ref: refOf(m) }, 'confirm')
     }
     // 4. 最新 review 通过且还没有合并
-    const review = latest.get('review')
-    const mr = latest.get('mr')
-    if (review && reviewVerdicts[refOf(review)] === 'pass' && !isMerged && !(mr && mr.createdAt > review.createdAt)) {
-      return make('waiting_human', '审核已通过，等人下合并命令', `${refOf(review)} 的结论是通过，合并命令只能由人下`, review.createdAt)
+    if (awaitingMerge && latestReview) {
+      return make('waiting_human', '审核已通过，等人下合并命令', `${refOf(latestReview)} 的结论是通过，合并命令只能由人下`, latestReview.createdAt, null, 'merge')
     }
     // 5. 发给这个工作项的 ask 还没被回答
     const asks = messages.filter(m => m.kind === 'ask' && !m.answeredAt && ['pending', 'claimed', 'acked'].includes(m.status)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -322,7 +343,8 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       const last = latestHandoff.history[latestHandoff.history.length - 1]
       return make('failed', '失败', last?.reason ?? '交接失败', last?.at ?? latestHandoff.updatedAt)
     }
-    return make('active', '等待下一步', '还没有进行中的交接', updatedAt || null)
+    // 没有进行中的交接、也没有结束状态：已确认 / 已提交的文件还没交给下一环节（自动开棒关着，或规则表没有可派的）
+    return make('waiting_human', '等人开下一棒', '没有进行中的交接，已确认的文件还没交给下一环节，要人开交接（配置 autoRoute 打开后母舰会自动开）', updatedAt || null, null, 'route')
   }
 }
 
@@ -363,7 +385,7 @@ export interface TimelineEntry {
   ref?: string
 }
 
-const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed'])
+const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed', 'route.auto.closed', 'route.auto.close.failed'])
 
 function actorOfAddr(addr: string): TimelineEntry['actor'] {
   const m = /^(bot|person|service):(.+)$/.exec(addr)
@@ -424,8 +446,8 @@ export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet
         break
       default:
         if (e.workItem === workItem) {
-          const ref = e.kind === 'route.auto' && typeof e.handoffId === 'string' ? e.handoffId : typeof e.ref === 'string' ? e.ref : undefined // 开成了：点到新交接；跳过 / 失败：点到触发它的文件
-          const text = e.kind === 'route.auto' ? '自动开交接' : e.kind === 'route.auto.skipped' ? '自动开交接：跳过' : '自动开交接：失败'
+          const ref = (e.kind === 'route.auto' || e.kind === 'route.auto.closed') && typeof e.handoffId === 'string' ? e.handoffId : typeof e.ref === 'string' ? e.ref : undefined // 开成了：点到新交接；跳过 / 失败：点到触发它的文件
+          const text = ({ 'route.auto': '自动开交接', 'route.auto.skipped': '自动开交接：跳过', 'route.auto.closed': '确认后自动结案产出方的交接', 'route.auto.close.failed': '确认后结案产出方的交接：失败' } as Record<string, string>)[e.kind] ?? '自动开交接：失败'
           add(`${text}${typeof e.reason === 'string' && e.reason ? `（${e.reason}）` : ''}`, ref)
         }
     }

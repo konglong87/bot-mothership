@@ -69,7 +69,7 @@ describe('阶段判定（方案 3.2）', () => {
     ['交接 needs_review → 测试审核', { manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'needs_review')] }, 'review'],
     ['交接 in_review → 测试审核', { manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'in_review')] }, 'review'],
     ['进行中的交接担任 review 环节', { manifests: [mf('mr', 1)], handoffs: [ho(1, 'review', 'routed')] }, 'review'],
-    ['审核退回后新开的 dev 交接，仍留在审核列（取最靠后的）', { manifests: [confirmed('design', 1), mf('mr', 1), mf('review', 1)], handoffs: [ho(1, 'dev', 'in_progress', { round: 2 })] }, 'review'],
+    ['审核退回后新开的 dev 交接，卡片回到开发列（以最新进行中的交接为准）', { manifests: [confirmed('design', 1), mf('mr', 1), mf('review', 1)], handoffs: [ho(1, 'dev', 'in_progress', { round: 2 })] }, 'dev'],
     ['merged 的 merge 文件 → 完成', { manifests: [mf('mr', 1), mf('review', 1), mf('merge', 1)], mergeOutcomes: { [`${WI}/merge@v1`]: 'merged' } }, 'done'],
     ['rejected 的 merge 不算完成', { manifests: [mf('mr', 1), mf('review', 1), mf('merge', 1)], mergeOutcomes: { [`${WI}/merge@v1`]: 'rejected' } }, 'review'],
     ['失败的交接留在原阶段列', { manifests: [confirmed('requirement', 1), confirmed('design', 1)], handoffs: [ho(1, 'dev', 'failed')] }, 'dev'],
@@ -110,7 +110,7 @@ describe('状态和卡点（方案 3.3 表，一行一个用例）', () => {
 
   it('3 最新版本已确认就不再等人（旧草稿不算）', () => {
     const c = derive({ manifests: [mf('design', 1, { status: 'superseded' }), confirmed('design', 2)] })
-    expect(c.status.kind).not.toBe('waiting_human')
+    expect(c.status.waitingFor).not.toBe('confirm')
   })
 
   it('4 最新 review 通过且还没有合并 → 等人下合并命令（没有按钮）', () => {
@@ -121,12 +121,12 @@ describe('状态和卡点（方案 3.3 表，一行一个用例）', () => {
 
   it('4 review 通过之后又出了新的 mr → 不再显示等合并', () => {
     const c = derive({ manifests: [mf('mr', 1, { createdAt: at(1) }), mf('review', 1, { createdAt: at(2) }), mf('mr', 2, { createdAt: at(3) })], reviewVerdicts: { [`${WI}/review@v1`]: 'pass' } })
-    expect(c.status.kind).not.toBe('waiting_human')
+    expect(c.status.waitingFor).not.toBe('merge')
   })
 
   it('4 review 要求修改 / 转人工不算等合并', () => {
     for (const verdict of ['changes', 'human'] as const) {
-      expect(derive({ manifests: [mf('mr', 1), mf('review', 1)], reviewVerdicts: { [`${WI}/review@v1`]: verdict } }).status.kind).not.toBe('waiting_human')
+      expect(derive({ manifests: [mf('mr', 1), mf('review', 1)], reviewVerdicts: { [`${WI}/review@v1`]: verdict } }).status.waitingFor).not.toBe('merge')
     }
   })
 
@@ -224,8 +224,8 @@ describe('状态和卡点（方案 3.3 表，一行一个用例）', () => {
     expect(c.status.kind).toBe('active')
   })
 
-  it('没有任何一行命中（只有 mr、没有交接）→ 等待下一步', () => {
-    expect(derive({ manifests: [confirmed('design', 1), mf('mr', 1)] }).status).toMatchObject({ kind: 'active', label: '等待下一步' })
+  it('没有任何一行命中（只有 mr、没有交接）→ 等人开下一棒', () => {
+    expect(derive({ manifests: [confirmed('design', 1), mf('mr', 1)] }).status).toMatchObject({ kind: 'waiting_human', label: '等人开下一棒' })
   })
 
   it('reason 最多 200 字', () => {
@@ -402,5 +402,178 @@ describe('readContentFacts', () => {
     const store = { content: async (m: Manifest) => contents[`${m.workItem}/${m.type}@v${m.version}`] ?? '' }
     const facts = await readContentFacts(store, [mf('review', 1), mf('review', 2), mf('merge', 1), mf('merge', 2), mf('merge', 3), mf('mr', 1)])
     expect(facts).toEqual({ reviewVerdicts: { [`${WI}/review@v2`]: 'pass' }, mergeOutcomes: { [`${WI}/merge@v1`]: 'rejected', [`${WI}/merge@v2`]: 'merged' } })
+  })
+})
+
+// ---------- 0.4.7：阶段以「当前还在进行的工作」为准 ----------
+
+describe('阶段规则（0.4.7）：看最新进行中的交接，等人确认的草稿优先', () => {
+  const stageOf = (over: Partial<DeriveInput>) => derive(over).stage
+
+  it('设计草稿在等人确认、设计交接停在 needs_review → 卡在「设计」列，不是「测试审核」', () => {
+    const c = derive({ manifests: [confirmed('requirement', 1), mf('design', 1)], handoffs: [ho(1, 'design', 'needs_review')] })
+    expect(c.stage).toBe('design')
+    expect(c.status).toMatchObject({ kind: 'waiting_human', label: '设计 v1 待确认' })
+  })
+
+  it('需求草稿等人确认：就算更靠后的环节有旧交接，也以草稿所在的环节为准', () => {
+    const c = derive({ manifests: [confirmed('requirement', 1), confirmed('design', 1), mf('requirement', 2)], handoffs: [ho(1, 'design', 'needs_review'), ho(2, 'dev', 'in_progress')] })
+    expect(c.stage).toBe('requirement')
+  })
+
+  it('方案草稿在等人确认 → 开发列', () => {
+    expect(stageOf({ manifests: [confirmed('requirement', 1), confirmed('design', 1), mf('plan', 1)], handoffs: [ho(1, 'design', 'needs_review')] })).toBe('dev')
+  })
+
+  it('设计已确认、开发交接已开出，旧设计交接还停在 needs_review → 开发列', () => {
+    expect(stageOf({ manifests: [confirmed('requirement', 1), confirmed('design', 1)], handoffs: [ho(1, 'design', 'needs_review'), ho(2, 'dev', 'routed')] })).toBe('dev')
+  })
+
+  it('旧设计交接已结案（done）也一样在开发列', () => {
+    expect(stageOf({ manifests: [confirmed('requirement', 1), confirmed('design', 1)], handoffs: [ho(1, 'design', 'done'), ho(2, 'dev', 'routed')] })).toBe('dev')
+  })
+
+  it('取最新的进行中交接：done / cancelled / failed 的不算', () => {
+    const base = { manifests: [confirmed('requirement', 1), confirmed('design', 1), mf('mr', 1)] }
+    expect(stageOf({ ...base, handoffs: [ho(1, 'dev', 'in_progress'), ho(2, 'review', 'done')] })).toBe('dev')
+    expect(stageOf({ ...base, handoffs: [ho(1, 'dev', 'in_progress'), ho(2, 'review', 'cancelled')] })).toBe('dev')
+    expect(stageOf({ ...base, handoffs: [ho(1, 'dev', 'in_progress'), ho(2, 'review', 'failed')] })).toBe('dev')
+    expect(stageOf({ ...base, handoffs: [ho(1, 'dev', 'in_progress'), ho(2, 'review', 'routed')] })).toBe('review')
+  })
+
+  it('开发交接自己提交审核（needs_review / in_review）还没开审核交接 → 测试审核列', () => {
+    expect(stageOf({ manifests: [confirmed('design', 1), mf('mr', 1)], handoffs: [ho(1, 'dev', 'needs_review')] })).toBe('review')
+    expect(stageOf({ manifests: [confirmed('design', 1), mf('mr', 1)], handoffs: [ho(1, 'dev', 'in_review')] })).toBe('review')
+  })
+
+  it('没有进行中的工作：按文件判断；已合并进完成列', () => {
+    expect(stageOf({ manifests: [confirmed('requirement', 1), confirmed('design', 1)], handoffs: [ho(1, 'design', 'done')] })).toBe('design')
+    expect(stageOf({ manifests: [confirmed('requirement', 1), confirmed('design', 1), mf('mr', 1), mf('review', 1)], handoffs: [ho(1, 'dev', 'done'), ho(2, 'review', 'done')] })).toBe('review')
+    const merge = mf('merge', 1)
+    expect(stageOf({ manifests: [mf('mr', 1), mf('review', 1), merge], mergeOutcomes: { [`${WI}/merge@v1`]: 'merged' }, handoffs: [ho(1, 'dev', 'needs_review')] })).toBe('done')
+  })
+
+  it('审核已通过、等人下合并命令 → 测试审核列（哪怕旧的开发交接还开着）', () => {
+    const c = derive({ manifests: [confirmed('design', 1), mf('mr', 1, { createdAt: at(40) }), mf('review', 1, { createdAt: at(46) })], reviewVerdicts: { [`${WI}/review@v1`]: 'pass' }, handoffs: [ho(1, 'dev', 'in_progress')] })
+    expect(c.stage).toBe('review')
+    expect(c.status.label).toBe('审核已通过，等人下合并命令')
+  })
+
+  it('3.3 节卡点优先级不变：阶段改了，紧急停止仍然压过待确认', () => {
+    const c = derive({ manifests: [confirmed('requirement', 1), mf('design', 1)], handoffs: [ho(1, 'design', 'in_progress')], bots: { 'li-dev': bot('li-dev', { paused: { scope: 'bot', reason: '演练', by: 'lilei', at: at(50) } }) } })
+    expect(c.stage).toBe('design')
+    expect(c.status.label).toBe('被紧急停止：演练')
+  })
+})
+
+describe('返工回列（审核「需要修改」）', () => {
+  it('审核要求修改 → 退回开发的新交接（第 2 轮）：卡片回到开发列，轮次 2', () => {
+    const c = derive({
+      manifests: [confirmed('design', 1), mf('mr', 1, { createdAt: at(40) }), mf('review', 1, { createdAt: at(46) })],
+      reviewVerdicts: { [`${WI}/review@v1`]: 'changes' },
+      handoffs: [ho(1, 'dev', 'needs_review'), ho(2, 'review', 'in_review'), ho(3, 'dev', 'routed', { round: 2 })]
+    })
+    expect(c.stage).toBe('dev')
+    expect(c.round).toBe(2)
+    expect(c.assignee).toMatchObject({ id: 'li-dev' })
+    expect(c.status.kind).toBe('active')
+  })
+
+  it('返工后再提 mr、新审核交接开出 → 回到测试审核列', () => {
+    const c = derive({
+      manifests: [confirmed('design', 1), mf('mr', 1, { createdAt: at(40) }), mf('review', 1, { createdAt: at(46) }), mf('mr', 2, { round: 2, createdAt: at(50) })],
+      reviewVerdicts: { [`${WI}/review@v1`]: 'changes' },
+      handoffs: [ho(1, 'dev', 'needs_review'), ho(2, 'review', 'in_review'), ho(3, 'dev', 'needs_review', { round: 2 }), ho(4, 'review', 'routed', { round: 2 })]
+    })
+    expect(c.stage).toBe('review')
+    expect(c.round).toBe(2)
+  })
+})
+
+describe('验收报告第 2 节：6 步链路，每一步卡片所在的列（交接按 bot 真实会走的状态摆）', () => {
+  const REQ = (over: Partial<Manifest> = {}) => confirmed('requirement', 1, { createdAt: at(1), confirmedAt: at(5), ...over })
+  const DES = (over: Partial<Manifest> = {}) => confirmed('design', 1, { createdAt: at(11), confirmedAt: at(15), ...over })
+  const h = (n: number, role: Role | undefined, state: HandoffState, over: Partial<Handoff> = {}) => ho(n, role, state, over)
+
+  it('1 产品 bot 提交 requirement 草稿 → 需求列，等人确认，带确认按钮', () => {
+    const c = derive({ manifests: [mf('requirement', 1, { createdAt: at(1) })] })
+    expect(c).toMatchObject({ stage: 'requirement', status: { kind: 'waiting_human', label: '需求 v1 待确认', action: { type: 'confirm', ref: `${WI}/requirement@v1` } } })
+  })
+
+  it('2 人确认需求、设计交接开出 → 设计列，「已派发」', () => {
+    const c = derive({ manifests: [REQ()], handoffs: [h(1, 'design', 'routed', { assignee: { kind: 'bot', id: 'ui-bot', role: 'design' } })], bots: { 'ui-bot': bot('ui-bot', { role: 'ui-design' }) } })
+    expect(c.stage).toBe('design')
+    expect(c.status).toMatchObject({ kind: 'active', label: 'ui-bot · 已派发' })
+  })
+
+  it('3 设计 bot 提交设计草稿、交接 needs_review → 仍在设计列，等人确认', () => {
+    const c = derive({ manifests: [REQ(), mf('design', 1, { createdAt: at(11) })], handoffs: [h(1, 'design', 'needs_review')] })
+    expect(c.stage).toBe('design')
+    expect(c.status).toMatchObject({ kind: 'waiting_human', label: '设计 v1 待确认' })
+  })
+
+  it('4 人确认设计、开发交接开出（旧设计交接仍 needs_review）→ 开发列', () => {
+    const c = derive({ manifests: [REQ(), DES()], handoffs: [h(1, 'design', 'needs_review'), h(2, 'dev', 'routed')] })
+    expect(c.stage).toBe('dev')
+    expect(c.status).toMatchObject({ kind: 'active', label: 'li-dev · 已派发' })
+  })
+
+  it('5 开发 bot 提交 mr、审核交接开出 → 测试审核列', () => {
+    const c = derive({ manifests: [REQ(), DES(), mf('mr', 1, { createdAt: at(30) })], handoffs: [h(1, 'design', 'needs_review'), h(2, 'dev', 'needs_review'), h(3, 'review', 'routed', { assignee: { kind: 'bot', id: 'rev-bot', role: 'review' } })] })
+    expect(c.stage).toBe('review')
+  })
+
+  it('6a 审核「需要修改」→ 开发列，第 2 轮', () => {
+    const c = derive({
+      manifests: [REQ(), DES(), mf('mr', 1, { createdAt: at(30) }), mf('review', 1, { createdAt: at(35) })],
+      reviewVerdicts: { [`${WI}/review@v1`]: 'changes' },
+      handoffs: [h(1, 'design', 'needs_review'), h(2, 'dev', 'needs_review'), h(3, 'review', 'in_review'), h(4, 'dev', 'routed', { round: 2 })]
+    })
+    expect(c).toMatchObject({ stage: 'dev', round: 2 })
+  })
+
+  it('6b 再提 mr、审核「通过」、交接转人 → 测试审核列，等人下合并命令', () => {
+    const c = derive({
+      manifests: [REQ(), DES(), mf('mr', 1, { createdAt: at(30) }), mf('review', 1, { createdAt: at(35) }), mf('mr', 2, { round: 2, createdAt: at(40) }), mf('review', 2, { round: 2, createdAt: at(45) })],
+      reviewVerdicts: { [`${WI}/review@v2`]: 'pass' },
+      handoffs: [h(1, 'design', 'needs_review'), h(2, 'dev', 'needs_review'), h(3, 'review', 'in_review'), h(4, 'dev', 'needs_review', { round: 2 }), h(5, 'review', 'in_review'), h(6, undefined, 'routed', { assignee: { kind: 'person', id: 'unassigned' }, round: 2 })]
+    })
+    expect(c.stage).toBe('review')
+    expect(c.status).toMatchObject({ kind: 'waiting_human', label: '审核已通过，等人下合并命令', action: null, waitingFor: 'merge' })
+  })
+})
+
+describe('文案和卡点细节（0.4.7）', () => {
+  const pausedBy = (scope: string) => ({ 'li-dev': bot('li-dev', { paused: { scope, reason: '演练', by: 'accept-admin', at: at(50) } }) })
+
+  it.each([
+    ['bot', '被按 bot 紧急停止'],
+    ['owner', '被按人紧急停止'],
+    ['global', '被全局紧急停止']
+  ])('紧急停止卡点的说明：范围 %s 前后都有空格', (scope, text) => {
+    const c = derive({ manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'in_progress')], bots: pausedBy(scope) })
+    expect(c.status.reason).toContain(text)
+    expect(c.status.reason).toMatch(/li-dev 被.*紧急停止（accept-admin）/)
+    expect(c.status.reason).not.toContain('bot紧急')
+  })
+
+  it('已确认、没有任何交接（开关关着）→ 等人开下一棒：不是蓝色的「进行中」，也不是「等待下一步」', () => {
+    const c = derive({ manifests: [confirmed('requirement', 1)] })
+    expect(c.status).toMatchObject({ kind: 'waiting_human', label: '等人开下一棒', action: null, waitingFor: 'route' })
+    expect(c.status.kind).not.toBe('active')
+    expect(c.stage).toBe('requirement')
+    expect(JSON.stringify(c)).not.toContain('等待下一步')
+  })
+
+  it('已确认的设计、旧交接都已结案、还没有新交接 → 等人开下一棒', () => {
+    const c = derive({ manifests: [confirmed('requirement', 1), confirmed('design', 1)], handoffs: [ho(1, 'design', 'done')] })
+    expect(c.status).toMatchObject({ kind: 'waiting_human', label: '等人开下一棒', waitingFor: 'route' })
+  })
+
+  it('等人确认的草稿带 waitingFor=confirm；进行中 / 卡住 / 完成的卡 waitingFor 是 null', () => {
+    expect(derive({ manifests: [mf('requirement', 1)] }).status.waitingFor).toBe('confirm')
+    expect(derive({ manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'in_progress')] }).status.waitingFor).toBeNull()
+    expect(derive({ manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'blocked')] }).status.waitingFor).toBeNull()
+    expect(derive({ manifests: [mf('merge', 1)], mergeOutcomes: { [`${WI}/merge@v1`]: 'merged' } }).status.waitingFor).toBeNull()
   })
 })

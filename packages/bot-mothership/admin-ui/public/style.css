@@ -2021,7 +2021,8 @@ h1.brand-title {
   flex: none;
 }
 .bc-who,
-.bc-reason {
+.bc-reason,
+.bc-hint {
   height: 1.5em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2030,6 +2031,14 @@ h1.brand-title {
 }
 .bc-reason {
   color: var(--muted);
+}
+.bc-hint {
+  color: var(--warn);
+}
+.bc-rework {
+  flex: none;
+  color: var(--warn);
+  font-weight: 700;
 }
 .bc-offline {
   color: var(--bad);

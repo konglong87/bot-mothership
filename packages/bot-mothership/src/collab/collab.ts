@@ -4,7 +4,7 @@ import { AuditLog } from './audit.ts'
 import type { CollabConfig } from './config.ts'
 import { HandoffService } from './handoffs.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
-import type { ArtifactType, Ctx, HandoffState, Manifest } from './types.ts'
+import type { ArtifactType, Ctx, Handoff, HandoffState, Manifest } from './types.ts'
 
 /** 内容副本读权限要问母舰的两件事（协作层自己不知道注册表和邮箱）；单机用法（没有母舰）不设，见 canReadSnapshot。 */
 export interface SnapshotAccess {
@@ -153,13 +153,52 @@ export async function autoRoute(c: Collab, ctx: Ctx, sourceRef: string, via: 'co
   }
 }
 
+/** 产出方已经提交、在等审核的交接状态：人确认了它的产出，这一棒就做完了。 */
+const SUBMITTED_STATES: readonly HandoffState[] = ['needs_review', 'in_review']
+
 /**
- * 确认 + （配置 autoRoute.onConfirm 打开时）自动开下一棒。后台确认接口和命令行 `artifact confirm` 都走它。
- * 确认本身出错照常抛；确认成功后开棒的任何问题都只记审计，不影响返回。关着 onConfirm 时和直接调 store.confirm 完全一样（不带 route）。
+ * 人确认 requirement / design / plan 之后，把同一工作项上「产出方」的旧交接结案：停在 needs_review / in_review、
+ * 引用了这份被确认文件（提交审核时带的产出里有它，或随交接给的文件里有它）的交接，用确认人的身份推进到 done。
+ * 状态机里产出方只能走到 needs_review，没人去做最后两步，交接会一直留在 bot 的 handoff_get(active) 里。
+ * 永远不抛异常：结案失败只写审计 route.auto.close.failed，确认本身不受影响。
+ */
+async function closeProducerHandoffs(c: Collab, ctx: Ctx, manifest: Manifest, ref: string): Promise<void> {
+  const base = { workItem: manifest.workItem, ref, via: 'confirm' }
+  const note = async (kind: 'route.auto.closed' | 'route.auto.close.failed', data: Record<string, unknown>) => {
+    try {
+      await c.audit.append(kind, ctx, { ...base, ...data })
+    } catch {
+      // 审计写不进去不能影响确认本身
+    }
+  }
+  let handoffs: Handoff[]
+  try {
+    handoffs = (await c.handoffs.list({ workItem: manifest.workItem })).filter(h => SUBMITTED_STATES.includes(h.state) && (h.artifactRefs.includes(ref) || h.history.some(t => t.artifactRefs.includes(ref))))
+  } catch (error) {
+    await note('route.auto.close.failed', { reason: (error as Error).message })
+    return
+  }
+  for (const h of handoffs) {
+    try {
+      const from = h.state
+      const reason = `${ref} 已由 ${ctx.actor.id} 确认，产出方的交接结案`
+      if (from === 'needs_review') await c.handoffs.transition(ctx, h.id, 'in_review', reason)
+      await c.handoffs.transition(ctx, h.id, 'done', reason)
+      await note('route.auto.closed', { handoffId: h.id, from })
+    } catch (error) {
+      await note('route.auto.close.failed', { handoffId: h.id, reason: (error as Error).message })
+    }
+  }
+}
+
+/**
+ * 确认 + （配置 autoRoute.onConfirm 打开时）给产出方的旧交接结案 + 自动开下一棒。后台确认接口和命令行 `artifact confirm` 都走它。
+ * 确认本身出错照常抛；确认成功后结案、开棒的任何问题都只记审计，不影响返回。关着 onConfirm 时和直接调 store.confirm 完全一样（不带 route，不结案）。
  */
 export async function confirmAndRoute(c: Collab, ctx: Ctx, ref: string): Promise<{ manifest: Manifest; route?: AutoRouteResult }> {
   const manifest = await c.store.confirm(ctx, ref)
   if (!c.config.autoRoute.onConfirm || !HUMAN_DECIDED_TYPES.includes(manifest.type)) return { manifest }
+  await closeProducerHandoffs(c, ctx, manifest, ref)
   return { manifest, route: await autoRoute(c, ctx, ref, 'confirm') }
 }
 

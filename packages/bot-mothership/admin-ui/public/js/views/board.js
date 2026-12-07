@@ -1,5 +1,5 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
-import { BOARD_KINDS, BOARD_STAGES, actorLabel, artifactTypeLabel, boardKindFallbackReason, boardKindFilterLabel, boardKindLabel, boardStageLabel, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
+import { BOARD_KINDS, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
 
@@ -100,11 +100,11 @@ export default {
           'dl',
           { class: 'facts' },
           h('dt', null, '阶段'), h('dd', null, boardStageLabel(x.stage)),
-          h('dt', null, '状态'), h('dd', null, badge(boardKindLabel(st.kind), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
+          h('dt', null, '状态'), h('dd', null, badge(boardBadgeLabel(st), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
           st.reason ? [h('dt', null, '卡点'), h('dd', null, st.reason)] : null,
           h('dt', null, '承办'), h('dd', null, assigneeText(x.assignee)),
           x.participants?.length ? [h('dt', null, '参与'), h('dd', null, x.participants.map(p => `${p.id}${p.roles?.length ? `（${p.roles.map(roleLabel).join('、')}）` : ''}`).join('、'))] : null,
-          x.round ? [h('dt', null, '轮次'), h('dd', null, `第 ${x.round} 轮`)] : null,
+          x.round ? [h('dt', null, '轮次'), h('dd', null, x.round > 1 ? `返工 · 第 ${x.round} 轮` : `第 ${x.round} 轮`)] : null,
           arts.length ? [h('dt', null, '文件'), h('dd', null, arts.map(([type, ref]) => h('div', null, `${artifactTypeLabel(type)}：`, h('code', null, ref))))] : null,
           x.handoff ? [h('dt', null, '交接'), h('dd', null, h('code', null, x.handoff.id), ` · ${handoffStateLabel(x.handoff.state)}`)] : null,
           x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
@@ -139,6 +139,7 @@ export default {
       const who = !a ? '未指派' : a.kind === 'bot' ? ctx.botName(a.id) : actorLabel(a)
       const owner = a?.kind === 'bot' && (a.ownerName || a.owner) ? ` · 主人 ${a.ownerName || a.owner}` : ''
       const when = st.since ?? it.updatedAt
+      const hint = kind === 'waiting_human' ? boardWaitHint(st.waitingFor) : null
       return h(
         'article',
         {
@@ -149,11 +150,12 @@ export default {
             if (!e.target.closest('.bc-foot .btn')) void showDetail(it)
           }
         },
-        h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.round > 1 ? h('span', { class: 'muted' }, `第 ${it.round} 轮`) : null),
+        h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.round > 1 ? h('span', { class: 'bc-rework', title: '审核要求修改，退回开发后的第几轮' }, `返工 · 第 ${it.round} 轮`) : null),
         h('h3', { class: 'bc-title' }, h('button', { type: 'button', class: 'bc-title-btn', title: it.title || it.workItem }, it.title || it.workItem)),
-        h('div', { class: 'bc-status' }, badge(boardKindLabel(kind), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, badge(boardStageLabel(it.stage), 'muted')),
+        h('div', { class: 'bc-status' }, badge(boardBadgeLabel(st), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, badge(boardStageLabel(it.stage), 'muted')),
         h('div', { class: 'bc-who', title: assigneeText(a) }, who, owner, a?.kind === 'bot' && a.online === false ? h('span', { class: 'bc-offline' }, ' · 离线') : null),
         h('div', { class: 'bc-reason', title: reasonText }, reasonText),
+        hint ? h('div', { class: 'bc-hint', title: hint[1] }, hint[0]) : null,
         h('div', { class: 'bc-foot' }, h('span', { class: 'bc-time muted' }, stage === 'done' ? '完成于 ' : '开始于 ', timeEl(when, ctx.now())), confirmRef ? button('确认…', { tone: 'primary', title: `确认 ${confirmRef.ref}`, onclick: () => confirm(confirmRef) }) : null)
       )
     }

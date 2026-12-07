@@ -44,7 +44,7 @@
 - `today.since` 是「今天」的起点（母舰所在时区的零点）；`messages` = 今天进入母舰的消息数，`wakeups` = 今天投递（唤醒）次数。
 - `inbox.unread` = 发给「人」的消息里还没标已读的条数（见下面「管理员收件箱」）。
 - `kill` 就是紧急停止的当前状态，形状见下面「紧急停止」。
-- `pending.workItemsWaiting`（只增的字段）= 等人确认的工作项数，和 `GET /admin/v1/work-items` 的 `attention.waitingHuman` 是同一个数（见下面「工作项看板」）；页面用它在顶部「需要处理」芯片栏显示「N 个需求等你确认」。
+- `pending.workItemsWaiting`（只增的字段）= 等人确认的**草稿**数（0.4.7 起不含等合并的），和 `GET /admin/v1/work-items` 的 `attention.waitingHuman` 是同一个数（见下面「工作项看板」）；页面用它在顶部「需要处理」芯片栏显示「N 个需求等你确认」。`pending.workItemsWaitingMerge`（0.4.7 新增）= 等人下合并命令的工作项数，等于 `attention.waitingMerge`，页面显示成另一个芯片「N 个等你下合并命令」；旧后端没有这个字段时页面不显示这个芯片。
 
 ## bot 名录
 
@@ -401,13 +401,14 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "items": [{
     "workItem": "REQ-0012", "project": "pilot",
     "title": "导出功能需求",
-    "stage": "dev",
+    "stage": "design",
     "status": {
       "kind": "waiting_human",
       "label": "设计 v2 待确认",
       "reason": "zhang-design 提交了设计 v2，等人确认后会自动交给开发",
       "since": "2026-12-01T08:00:00.000Z",
-      "action": { "type": "confirm", "ref": "REQ-0012/design@v2" }
+      "action": { "type": "confirm", "ref": "REQ-0012/design@v2" },
+      "waitingFor": "confirm"
     },
     "assignee": { "kind": "bot", "id": "li-dev", "role": "backend", "ownerName": "李雷", "online": true },
     "participants": [{ "id": "wang-req", "kind": "bot", "roles": ["requirement"] }],
@@ -437,25 +438,28 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   - `status`：`kind` + 给人看的 `label`（一行）+ `reason`（≤200 字，卡点的原因）+ `since`（进入这个状态的时间，取不到是 `null`）+ `action`。`action` 只有「等人确认」类（`waiting_human`）才可能有：`{ "type": "confirm", "ref": "<文件引用>" }`，页面据此在卡上出「确认…」按钮，调用现有的 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`；其余状态是 `null`。「审核已通过，等人下合并命令」没有按钮（合并命令不在后台）。
   - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是这个 bot 在名录里的角色 key（例如 `backend`；查不到 bot 时用交接里的环节）；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）。
   - `participants`：这个工作项里出现过的 bot（写过文件、承办过交接），每个 `{ id, kind: "bot", roles }`，`roles` 是它们在这个工作项里担任过的环节（`requirement / design / dev / review`）。
-  - `round`：当前最大轮次（审核退回修改会 +1）。
+  - `round`：当前最大轮次（审核退回修改会 +1）；大于 1 就是返工，页面在卡上标「返工 · 第 N 轮」。
   - `artifacts`：六类文件各取**最新版本**，形如 `REQ-0012/design@v2(已确认)`，括号里是 `草稿 / 待确认 / 已确认 / 已取代`（`requirement / design / plan` 的草稿叫「待确认」，`mr / review / merge` 的草稿状态叫「草稿」）；没有就是 `null`。（`doc` 资料不在卡上。）
   - `handoff`：进行中的交接（没有就取最新一条）；没有任何交接是 `null`。
   - `startedAt`：这个工作项最早的文件或交接的时间；`finishedAt`：合并完成（`merge` 产物 `outcome: merged`）的时间，没完成是 `null`；页面「进行中」列显示「开始于」，「完成」列显示「完成于」。`updatedAt`：文件、交接最近一次变化的时间，列表按它排序。
   - `manual`：`true` = 交接里有人用命令行推进过（`history.by.kind = person`），卡上标「人工处理」小标签，**不当成异常**。
 - `counts`：统计范围是「过滤 `q` / `bot` 之后、最近更新的至多 500 个工作项」，**不受 `stage` / `status` / `limit` 影响**（所以筛选条上每一项的数字不会因为你点了某一项而变）；`byStage` / `byStatus` 的键总是全的（没有就是 0）。
-- `attention.waitingHuman` = 状态是 `waiting_human` 的工作项数，`attention.stuck` = 状态是 `stuck` 的数；**统计范围同 `counts`，但不受 `q` / `bot` 影响**（它是「全队有几件要处理」，和 `overview.pending.workItemsWaiting` 同一个数）。
+- `status.waitingFor`（0.4.7 新增，只有 `waiting_human` 才非 `null`）：等人做什么——`confirm` = 确认草稿（带 `action`，卡上有「确认…」按钮）；`merge` = 下合并命令（没有按钮，合并命令只在命令行）；`route` = 开下一棒的交接（已确认 / 已提交的文件还没交给下一环节，常见于自动开棒关着）。
+- `attention.waitingHuman` = `waitingFor` 是 `confirm` 的工作项数（**只数待确认的草稿**），`attention.waitingMerge` = `waitingFor` 是 `merge` 的数（等人下合并命令），`attention.stuck` = 状态是 `stuck` 的数；`waitingFor` 是 `route` 的不在这三个里（它在 `counts.byStatus.waiting_human` 里）。**统计范围同 `counts`，但不受 `q` / `bot` 影响**（它是「全队有几件要处理」，和 `overview.pending.workItemsWaiting` / `workItemsWaitingMerge` 同一个数）。
 
-**阶段怎么定**：取「最靠后的已启动环节」，`stage = max(文件隐含的阶段, 进行中交接的环节)`，顺序是 `requirement < design < dev < review < done`：
+**阶段怎么定**（0.4.7 起以**当前还在进行的工作**为准，不再是「只进不退」的最靠后环节）。顺序是 `requirement < design < dev < review < done`，从上到下第一个命中的算：
 
-| 来源 | 阶段 |
+| 条件 | 阶段 |
 |---|---|
-| 有 `requirement` 文件 | `requirement` |
-| 有 `design` 文件，或进行中的交接担任 design 环节 | `design` |
-| 有 `plan` / `mr` 文件，或进行中的交接担任 dev 环节 | `dev` |
-| 有 `review` 文件，或交接处于 `needs_review / in_review`，或进行中的交接担任 review 环节 | `review` |
-| 有 `merge` 文件且 `outcome: merged` | `done` |
+| 有 `outcome: merged` 的 `merge` 文件 | `done` |
+| 最新的 requirement / design / plan 是 `draft`（等人确认） | 草稿所在的环节：requirement → `requirement`，design → `design`，plan → `dev` |
+| 最新的 review 结论是 `pass`、还没有合并（等人下合并命令） | `review` |
+| 有进行中的交接（不算 `done / cancelled / failed`） | **最新的那一个**所在的环节：担任 requirement / design / review 环节就是对应阶段；担任 dev 环节时，处于 `needs_review / in_review`（已提交审核）算 `review`，其余算 `dev` |
+| 没有进行中的工作 | 文件和交接留下的最靠后环节（`requirement` / `design` / `plan` / `mr` / `review` 文件，和所有交接担任过的环节） |
 
-交接担任哪个环节：交接里的 `assignee.role` 经角色清单的 `step` 换成 4 个环节之一（旧版写死的 `requirement / design / dev / review` 同名）。失败 / 已取消的工作项**留在它原来的阶段列**，用状态标签表达。
+所以：设计草稿等人确认时卡片在「设计」列（产出方的设计交接停在 `needs_review` 也不会把它抬到「测试审核」）；设计确认、开发交接开出后进「开发」列；审核「需要修改」退回开发的新交接开出后卡片回到「开发」列（`round` > 1，页面标「返工 · 第 N 轮」）；再提 mr、开出审核交接后回到「测试审核」。失败 / 已取消的工作项**留在它原来的阶段列**，用状态标签表达。
+
+交接担任哪个环节：交接里的 `assignee.role` 经角色清单的 `step` 换成 4 个环节之一（旧版写死的 `requirement / design / dev / review` 同名）。
 
 **状态和「为什么卡住」**：按下面的优先级，**第一个命中的算**（`since` 用命中那件事发生的时间）：
 
@@ -476,7 +480,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 **关于 `failed`**：协作层的状态机里 `failed` 不是终态（可以改派），所以「进行中的交接」在看板上指「没结束、没失败」（`blocked` 算在内）；`failed` 的交接不算进行中，归第 12 行显示成红色「失败」，留在原阶段列——否则第 6 行会吞掉第 12 行，「失败」永远出不来。改派出新交接后看新交接。第 1、8 行只看进行中的交接的承办 bot（已完成的旧交接的 bot 被停了不算）；第 8 行的离线只看 `routed / in_progress`（等审核时接活的是审核 bot）；第 4 行如果审核通过之后又出了更新的 `mr`，不再显示「等合并」。「人工处理」（`manual`）只数交接里 `from` 不为 `null` 的转换里有人（创建交接那一条不算，否则自动开棒出的交接都会被标成人工）。
 
-没有一行命中（例如只有 `mr` 文件、还没有交接）也要给一个状态：`active`，`label` 是「等待下一步」。离线判断用 bot 的 `lastSeenAt` 自己算（离线超过 10 分钟；从没连过也算），不用 120 秒的在线窗口；「消息 5 分钟没领取」同理。优先级严格按表从上到下，所以例如「已合并，但又有一份新的需求草稿」会先显示「待确认」。
+没有一行命中（例如已确认的需求 / 设计还没有交接，或只有 `mr` 文件、还没有交接）也要给一个状态：`waiting_human`，`label` 是「等人开下一棒」，`waitingFor` 是 `route`（0.4.7 起；以前是蓝色的 `active`「等待下一步」，容易让人以为有人在做）。紧急停止的说明里范围和 bot 编号之间有空格（「被按 bot 紧急停止」）。离线判断用 bot 的 `lastSeenAt` 自己算（离线超过 10 分钟；从没连过也算），不用 120 秒的在线窗口；「消息 5 分钟没领取」同理。优先级严格按表从上到下，所以例如「已合并，但又有一份新的需求草稿」会先显示「待确认」。
 
 ### 详情
 
@@ -493,7 +497,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ```
 
 - 按 `at` **从旧到新**（和列表相反，读起来像一条时间线）。
-- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / message`（死信消息在 `deadAt` 多一条 `message`：「投递失败（死信）」）（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
+- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / route.auto.closed / route.auto.close.failed / message`（死信消息在 `deadAt` 多一条 `message`：「投递失败（死信）」）（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
 - `actor`：`{ kind: "bot" | "person" | "service" | "system", id }`，和审计里的 `actor` 同形；消息的 `actor` 是发件人（人 / bot），系统发的是 `{ "kind": "system", "id": "system" }`。
 - `ref`：能点开的东西——文件引用（`REQ-0012/design@v2`）、交接编号（`HO-REQ-0012-3`）、消息编号（`MSG-…`）；没有就不给这个字段。`route.auto`（开成了）的 `ref` 是新交接编号，`route.auto.skipped / failed` 的 `ref` 是触发它的文件引用。
 - `summary` 只来自元数据（类型、版本、状态、收发双方、投递次数、交接的转换理由、规则表给的理由），**没有任何文件或消息的正文**。

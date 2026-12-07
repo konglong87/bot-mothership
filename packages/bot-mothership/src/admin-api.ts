@@ -459,6 +459,17 @@ export function createAdminHandler(d: AdminDeps) {
     return cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.workItem.localeCompare(b.workItem))
   }
 
+  /** 「要人处理」的数：waitingHuman = 等人确认的草稿（有确认按钮的），waitingMerge = 等人下合并命令，stuck = 卡住；「等人开下一棒」不算进这三个。 */
+  const attentionOf = (cards: readonly WorkItemCard[]) => ({
+    waitingHuman: cards.filter(c => c.status.waitingFor === 'confirm').length,
+    waitingMerge: cards.filter(c => c.status.waitingFor === 'merge').length,
+    stuck: cards.filter(c => c.status.kind === 'stuck').length
+  })
+  async function workItemsPending() {
+    const a = attentionOf(await boardCards())
+    return { workItemsWaiting: a.waitingHuman, workItemsWaitingMerge: a.waitingMerge }
+  }
+
   async function workItemsList(q: URLSearchParams) {
     const stage = q.get('stage') || ''
     const status = q.get('status') || ''
@@ -481,7 +492,7 @@ export function createAdminHandler(d: AdminDeps) {
       byStatus[c.status.kind]! += 1
     }
     const items = scoped.filter(c => (!stage || c.stage === stage) && (!status || c.status.kind === status)).slice(0, limit)
-    return { items, counts: { byStage, byStatus }, attention: { waitingHuman: all.filter(c => c.status.kind === 'waiting_human').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
+    return { items, counts: { byStage, byStatus }, attention: attentionOf(all) }
   }
 
   async function workItemDetail(workItem: string) {
@@ -506,7 +517,7 @@ export function createAdminHandler(d: AdminDeps) {
       deadLetters: dead.length,
       breakers: breakers.length,
       inbox: { unread: unreadPersonMail.length },
-      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length, workItemsWaiting: (await boardCards()).filter(c => c.status.kind === 'waiting_human').length },
+      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length, ...(await workItemsPending()) },
       kill: await withOwnerNames(kills)
     }
   }

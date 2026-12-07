@@ -174,7 +174,7 @@ describe('看板：确认按钮（复用共享空间的确认对话框和接口�
 
   it('点「确认…」弹出共享空间同一个确认对话框；确认后调同一个接口、写审计，卡片转成进行中，顶部「等你确认」的数字减一；不会同时打开详情', async () => {
     await open()
-    expect($$('.status-bar a.chip').find(a => a.textContent.includes('等你确认')).textContent).toBe('4 个需求等你确认')
+    expect($$('.status-bar a.chip').find(a => a.textContent.includes('等你确认')).textContent).toBe('3 个需求等你确认') // 只数待确认的草稿；等合并的另有芯片
     byText('button', '确认…', cardOf('REQ-0012')).click()
     await waitFor(() => dialog())
     expect($('h2', dialog()).textContent).toBe('确认 REQ-0012/requirement@v1')
@@ -188,7 +188,7 @@ describe('看板：确认按钮（复用共享空间的确认对话框和接口�
     expect(lastAudit(env.fake, 'admin.artifact.confirmed')).toMatchObject({ ref: 'REQ-0012/requirement@v1', reason: '已和产品对过' })
     await waitFor(() => cardOf('REQ-0012').dataset.kind === 'active')
     expect(byText('button', '确认…', cardOf('REQ-0012'))).toBeUndefined()
-    await waitFor(() => $$('.status-bar a.chip').some(a => a.textContent === '3 个需求等你确认'))
+    await waitFor(() => $$('.status-bar a.chip').some(a => a.textContent === '2 个需求等你确认'))
   })
 
   it('取消不发请求；被别人先确认的 409 留在弹窗里显示', async () => {
@@ -208,6 +208,63 @@ describe('看板：确认按钮（复用共享空间的确认对话框和接口�
     expect(dialog()).toBeTruthy()
     dialogCancel().click() // 关掉，别让弹窗计数漏到下一个用例
     await waitFor(() => !dialog())
+  })
+})
+
+describe('看板：0.4.7 的卡片提示和顶部芯片', () => {
+  it('等人下合并命令的卡：状态标签是「等人处理」，多一行提示（合并命令在命令行下），悬停有全文；等确认的卡标签仍是「等人确认」，没有提示行', async () => {
+    await open()
+    const merge = cardOf('REQ-0008')
+    expect($('.bc-status .badge', merge).textContent).toBe('等人处理')
+    expect($('.bc-hint', merge).textContent).toBe('合并命令在命令行下，后台没有按钮')
+    expect($('.bc-hint', merge).getAttribute('title')).toContain('合并人名单里的人在命令行执行')
+    expect($('.bc-status .badge', cardOf('REQ-0012')).textContent).toBe('等人确认')
+    expect($('.bc-hint', cardOf('REQ-0012'))).toBeNull()
+    expect($$('.bc-hint')).toHaveLength(1)
+  })
+
+  it('等人开下一棒的卡（开关关着、已确认还没有交接）：警告色（waiting_human），不是进行中的蓝色；提示去命令行开交接', async () => {
+    await open()
+    const target = cardsState().find(c => c.workItem === 'REQ-0016')
+    target.status = { kind: 'waiting_human', label: '等人开下一棒', reason: '没有进行中的交接', since: target.status.since, action: null, waitingFor: 'route' }
+    await refresh()
+    const c = cardOf('REQ-0016')
+    expect(c.dataset.kind).toBe('waiting_human')
+    expect(c.classList.contains('kind-active')).toBe(false)
+    expect($('.bc-status .badge', c).className).toContain('warn')
+    expect($('.bc-status .badge', c).textContent).toBe('等人处理')
+    expect(text($('.bc-reason', c))).toContain('等人开下一棒')
+    expect($('.bc-hint', c).textContent).toContain('用命令行开交接')
+    expect(byText('button', '确认…', c)).toBeUndefined()
+  })
+
+  it('返工的卡醒目标出「返工 · 第 N 轮」；第 1 轮不标；详情里也写返工', async () => {
+    await open()
+    expect($('.bc-rework', cardOf('REQ-0020')).textContent).toBe('返工 · 第 3 轮')
+    expect($('.bc-rework', cardOf('REQ-0012'))).toBeNull()
+    expect(cardOf('REQ-0012').textContent).not.toContain('第 1 轮')
+    $('.bc-title-btn', cardOf('REQ-0020')).click()
+    await waitFor(() => dialog())
+    expect(dialog().textContent).toContain('返工 · 第 3 轮')
+    $$('button', dialog()).find(x => x.textContent === '关闭').click()
+    await waitFor(() => !dialog())
+  })
+
+  it('顶部芯片：「N 个需求等你确认」只数待确认的草稿；等合并的另有「N 个等你下合并命令」，都指向看板的「等人」', async () => {
+    env = await startEnv()
+    await env.login()
+    const chips = $$('.status-bar a.chip').map(a => a.textContent)
+    expect(chips).toContain('3 个需求等你确认')
+    expect(chips).toContain('1 个等你下合并命令')
+    const merge = $$('.status-bar a.chip').find(a => a.textContent.includes('合并命令'))
+    expect(merge.getAttribute('href')).toBe('#/board/waiting_human')
+  })
+
+  it('没有等合并的卡时不显示合并芯片', async () => {
+    env = await startEnv()
+    cardsState().find(c => c.workItem === 'REQ-0008').status = { kind: 'active', label: '已合并', reason: '', since: null, action: null, waitingFor: null }
+    await env.login()
+    expect($$('.status-bar a.chip').some(a => a.textContent.includes('合并命令'))).toBe(false)
   })
 })
 
@@ -348,7 +405,7 @@ describe('看板：顶部「需要处理」芯片和自动刷新', () => {
   it('点「N 个需求等你确认」跳到看板并筛「等人」', async () => {
     env = await startEnv()
     await env.login()
-    const link = $$('.status-bar a.chip').find(a => a.textContent === '4 个需求等你确认')
+    const link = $$('.status-bar a.chip').find(a => a.textContent === '3 个需求等你确认')
     expect(link.getAttribute('href')).toBe('#/board/waiting_human')
     link.click()
     await waitFor(() => $('.board-chip') && !$('.loading'))

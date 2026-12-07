@@ -157,7 +157,7 @@ export async function startFakeAdmin(options = {}) {
     const art = ref ? state.artifacts.find(a => a.ref === ref) : null
     if (!art || art.status === 'draft') return card
     const since = art.confirmedAt ?? iso()
-    return { ...card, status: { kind: 'active', label: `${TYPE_NAME[art.type] ?? art.type} v${art.version} 已确认`, reason: '已确认，等下游 bot 接手', since }, updatedAt: since }
+    return { ...card, status: { kind: 'active', label: `${TYPE_NAME[art.type] ?? art.type} v${art.version} 已确认`, reason: '已确认，等下游 bot 接手', since, action: null, waitingFor: null }, updatedAt: since }
   }
   const workItems = () => workItemData.cards.map(workItemView)
 
@@ -186,7 +186,8 @@ export async function startFakeAdmin(options = {}) {
         devices: state.devices.filter(d => effectiveDevice(d).status === 'pending').length,
         proposals: state.proposals.filter(p => p.status === 'pending').length,
         roleRequests: state.roleRequests.filter(r => r.status === 'pending').length,
-        workItemsWaiting: workItems().filter(c => c.status.kind === 'waiting_human').length
+        workItemsWaiting: workItems().filter(c => c.status.waitingFor === 'confirm').length,
+        workItemsWaitingMerge: workItems().filter(c => c.status.waitingFor === 'merge').length
       },
       kill: killView()
     }
@@ -950,7 +951,7 @@ export async function startFakeAdmin(options = {}) {
     if (query.get('stage')) list = list.filter(c => c.stage === query.get('stage'))
     if (query.get('status')) list = list.filter(c => c.status.kind === query.get('status'))
     const limit = Math.min(Math.max(Number.parseInt(query.get('limit') ?? '200', 10) || 200, 1), 500)
-    return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.kind === 'waiting_human').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
+    return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.waitingFor === 'confirm').length, waitingMerge: all.filter(c => c.status.waitingFor === 'merge').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
   })
   route('GET', '/work-items/:id', ({ params }) => {
     const item = workItems().find(c => c.workItem === params.id) ?? (() => { throw notFound(`没有这个工作项：${params.id}`) })()

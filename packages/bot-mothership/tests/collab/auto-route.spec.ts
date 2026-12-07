@@ -319,3 +319,134 @@ describe('命令行 artifact confirm', () => {
     expect(await c.handoffs.list({})).toEqual([])
   })
 })
+
+// ---------- 0.4.7：确认时把产出方的旧交接结案 ----------
+
+describe('确认时给产出方的旧交接结案（onConfirm 打开时）', () => {
+  /** 需求确认、开设计交接 → 设计 bot 接单、提交设计、交接 needs_review；返回设计文件的引用和设计交接。 */
+  async function designSubmitted(c: Collab) {
+    const reqRef = await draft(c, 'requirement')
+    await c.store.confirm(person('alice'), reqRef) // 不经过 confirmAndRoute：开关开着关着，这一步都一样
+    const h = await c.handoffs.create(person('alice'), { workItem: WI, trigger: 'template', source: reqRef })
+    await c.handoffs.transition(bot('figma-bot'), h.id, 'in_progress', '开始')
+    const d = await c.store.put(bot('figma-bot'), { project: 'proj', workItem: WI, type: 'design', content: '# 设计' })
+    const ref = `${WI}/design@v${d.version}`
+    await c.handoffs.transition(bot('figma-bot'), h.id, 'needs_review', '设计做完了', [ref])
+    return { ref, id: h.id }
+  }
+
+  it('人确认设计：产出设计的旧交接（needs_review）由确认人推进到 done，写审计；同时照常开开发交接', async () => {
+    const c = makeCollab(ON)
+    const { ref, id } = await designSubmitted(c)
+    const r = await confirmAndRoute(c, person('alice'), ref)
+    expect(r.route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-2` })
+    const old = await c.handoffs.get(id)
+    expect(old.state).toBe('done')
+    expect(old.history.slice(-2).map(t => [t.from, t.to, t.by])).toEqual([
+      ['needs_review', 'in_review', { kind: 'person', id: 'alice' }],
+      ['in_review', 'done', { kind: 'person', id: 'alice' }]
+    ])
+    const audit = await c.audit.read()
+    expect(audit.filter(e => e.kind === 'route.auto.closed')).toEqual([expect.objectContaining({ actor: { kind: 'person', id: 'alice' }, workItem: WI, ref, handoffId: id, via: 'confirm' })])
+    expect(audit.filter(e => e.kind === 'handoff.transition' && e.handoffId === id && e.to === 'done')).toHaveLength(1)
+    // bot 的 handoff_get(active) 里不再有已经做完的活：只剩新开的开发交接
+    expect((await c.handoffs.list({ workItem: WI })).filter(h => !['done', 'cancelled'].includes(h.state)).map(h => h.id)).toEqual([`HO-${WI}-2`])
+  })
+
+  it('停在 in_review 的也结案（只差最后一步）', async () => {
+    const c = makeCollab(ON)
+    const { ref, id } = await designSubmitted(c)
+    await c.handoffs.transition(person('lead'), id, 'in_review', '人开始看')
+    await confirmAndRoute(c, person('alice'), ref)
+    const old = await c.handoffs.get(id)
+    expect(old.state).toBe('done')
+    expect(old.history.slice(-1)[0]).toMatchObject({ from: 'in_review', to: 'done', by: { kind: 'person', id: 'alice' } })
+  })
+
+  it('方案同理：开发交接提交的产出是 plan，确认 plan 后它也结案', async () => {
+    const c = makeCollab(ON)
+    await confirmAndRoute(c, person('alice'), await draft(c, 'design'))
+    const h = (await c.handoffs.list({ workItem: WI }))[0]!
+    await c.handoffs.transition(bot('wish-dev'), h.id, 'in_progress', '开始')
+    const plan = await draft(c, 'plan')
+    await c.handoffs.transition(bot('wish-dev'), h.id, 'needs_review', '方案写好了', [plan])
+    await confirmAndRoute(c, person('alice'), plan)
+    expect((await c.handoffs.get(h.id)).state).toBe('done')
+  })
+
+  it('不相干的交接不动：别的工作项上同样停在 needs_review 的设计交接', async () => {
+    const c = makeCollab(ON)
+    const { ref, id } = await designSubmitted(c)
+    await confirmAndRoute(c, person('alice'), await draft(c, 'requirement', 'REQ-X'))
+    const hx = (await c.handoffs.list({ workItem: 'REQ-X' }))[0]!
+    await c.handoffs.transition(bot('figma-bot'), hx.id, 'in_progress', '开始')
+    const dx = await c.store.put(bot('figma-bot'), { project: 'proj', workItem: 'REQ-X', type: 'design', content: '# 设计 X' })
+    await c.handoffs.transition(bot('figma-bot'), hx.id, 'needs_review', '做完了', [`REQ-X/design@v${dx.version}`])
+    await confirmAndRoute(c, person('alice'), ref)
+    expect((await c.handoffs.get(id)).state).toBe('done')
+    expect((await c.handoffs.get(hx.id)).state).toBe('needs_review')
+  })
+
+  it('确认的是 plan：开发提交 mr 后停在 needs_review 的交接（产出里没有这份 plan）不会被结案', async () => {
+    const c = makeCollab(ON)
+    await confirmAndRoute(c, person('alice'), await draft(c, 'design'))
+    const h = (await c.handoffs.list({ workItem: WI }))[0]!
+    await c.handoffs.transition(bot('wish-dev'), h.id, 'in_progress', '开始')
+    const mr = await c.store.put(bot('wish-dev'), { project: 'proj', workItem: WI, type: 'mr', content: '# mr', ref: { repo: 'r', mrId: 'mr-1', sourceSha: 'abcdef1234567' } })
+    await c.handoffs.transition(bot('wish-dev'), h.id, 'needs_review', '提交审核', [`${WI}/mr@v${mr.version}`])
+    await confirmAndRoute(c, person('alice'), await draft(c, 'plan'))
+    expect((await c.handoffs.get(h.id)).state).toBe('needs_review')
+    expect((await c.audit.read()).filter(e => e.kind === 'route.auto.closed')).toEqual([])
+  })
+
+  it('开关关着：行为和 0.4.6 一样——旧交接留在 needs_review，不写任何 route.auto*，审计和直接 store.confirm 一致', async () => {
+    const c = makeCollab() // 默认两项都关
+    const { ref, id } = await designSubmitted(c)
+    const auditBefore = (await c.audit.read()).length
+    const r = await confirmAndRoute(c, person('alice'), ref)
+    expect('route' in r).toBe(false)
+    expect((await c.handoffs.get(id)).state).toBe('needs_review')
+    const added = (await c.audit.read()).slice(auditBefore).map(e => e.kind)
+    expect(added).toEqual(['artifact.confirm'])
+  })
+
+  it('只开 onMachineArtifact、onConfirm 关着：同样不结案', async () => {
+    const c = makeCollab({ autoRoute: { onMachineArtifact: true } })
+    const { ref, id } = await designSubmitted(c)
+    await confirmAndRoute(c, person('alice'), ref)
+    expect((await c.handoffs.get(id)).state).toBe('needs_review')
+  })
+
+  it('结案失败只写审计 route.auto.close.failed，确认本身和开下一棒都不受影响', async () => {
+    const c = makeCollab(ON)
+    const { ref, id } = await designSubmitted(c)
+    const real = c.handoffs.transition.bind(c.handoffs)
+    c.handoffs.transition = async (ctx, hid, to, reason, refs) => {
+      if (hid === id && to === 'in_review') throw new Error('磁盘写不进去')
+      return real(ctx, hid, to, reason, refs)
+    }
+    const r = await confirmAndRoute(c, person('alice'), ref)
+    expect(r.manifest).toMatchObject({ status: 'confirmed' })
+    expect(r.route).toMatchObject({ result: 'created' })
+    expect((await c.handoffs.get(id)).state).toBe('needs_review')
+    const failed = (await c.audit.read()).filter(e => e.kind === 'route.auto.close.failed')
+    expect(failed).toEqual([expect.objectContaining({ workItem: WI, ref, handoffId: id, reason: '磁盘写不进去', via: 'confirm' })])
+  })
+
+  it('审计也写不进去时，确认照常成功', async () => {
+    const c = makeCollab(ON)
+    const { ref, id } = await designSubmitted(c)
+    const realT = c.handoffs.transition.bind(c.handoffs)
+    c.handoffs.transition = async (ctx, hid, to, reason, refs) => {
+      if (hid === id) throw new Error('坏了')
+      return realT(ctx, hid, to, reason, refs)
+    }
+    const realA = c.audit.append.bind(c.audit)
+    c.audit.append = async (kind, ctx, data) => {
+      if (kind === 'route.auto.close.failed') throw new Error('审计坏了')
+      return realA(kind, ctx, data)
+    }
+    const r = await confirmAndRoute(c, person('alice'), ref)
+    expect(r.manifest.status).toBe('confirmed')
+  })
+})

@@ -16,6 +16,8 @@ export type CollabAuditKind =
   | 'route.auto'
   | 'route.auto.skipped'
   | 'route.auto.failed'
+  | 'route.auto.closed'
+  | 'route.auto.close.failed'
 
 export type AuditKind = CollabAuditKind | (string & {})
 

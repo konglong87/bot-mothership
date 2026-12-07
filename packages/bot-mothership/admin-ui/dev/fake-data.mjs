@@ -472,13 +472,13 @@ export function buildWorkItems(nowMs) {
   const bot = id => ({ kind: 'bot', id })
   const person = id => ({ kind: 'person', id })
   const card = (workItem, title, stage, status, assignee, ago, extra = {}) => ({
-    workItem, project: 'pilot', title, stage, status: { reason: '', ...status }, assignee,
+    workItem, project: 'pilot', title, stage, status: { reason: '', action: null, waitingFor: null, ...status }, assignee,
     participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, handoff: null, updatedAt: at(ago), manual: false, ...extra
   })
 
   const cards = [
     card('REQ-0012', '导出功能需求', 'requirement',
-      { kind: 'waiting_human', label: '需求 v1 待确认', reason: '王五的需求 bot 已提交需求，等你确认后才会交给设计', since: at(9 * MIN), action: { type: 'confirm', ref: 'REQ-0012/requirement@v1' } },
+      { kind: 'waiting_human', label: '需求 v1 待确认', reason: '王五的需求 bot 已提交需求，等你确认后才会交给设计', since: at(9 * MIN), action: { type: 'confirm', ref: 'REQ-0012/requirement@v1' }, waitingFor: 'confirm' },
       wang, 9 * MIN, { artifacts: { ...none, requirement: 'REQ-0012/requirement@v1(待确认)' } }),
     card('REQ-0016', '会员到期提醒', 'requirement',
       { kind: 'active', label: '需求整理中', reason: '王五的需求 bot 正在和你的同事核对细节', since: at(40 * MIN) },
@@ -487,7 +487,7 @@ export function buildWorkItems(nowMs) {
       { kind: 'cancelled', label: '已取消', reason: '产品调整，这个入口不下线了', since: at(2 * HOUR) },
       wang, 2 * HOUR),
     card('REQ-0011', '报告页改版：趋势图、导出入口、空状态', 'design',
-      { kind: 'waiting_human', label: '设计 v1 待确认', reason: '张三的设计 bot 已提交设计稿，等你确认', since: at(15 * MIN), action: { type: 'confirm', ref: 'REQ-0011/design@v1' } },
+      { kind: 'waiting_human', label: '设计 v1 待确认', reason: '张三的设计 bot 已提交设计稿，等你确认', since: at(15 * MIN), action: { type: 'confirm', ref: 'REQ-0011/design@v1' }, waitingFor: 'confirm' },
       zhang, 15 * MIN, { artifacts: { ...none, requirement: 'REQ-0011/requirement@v1(已确认)', design: 'REQ-0011/design@v1(待确认)' } }),
     card('REQ-0013', '登录页扫码失败的提示文案', 'design',
       { kind: 'clarifying', label: '设计问了需求', reason: '张三的设计 bot 问了王五的需求 bot：失败时要不要显示重试次数？已等 14 分钟', since: at(14 * MIN) },
@@ -499,7 +499,7 @@ export function buildWorkItems(nowMs) {
       { kind: 'active', label: '设计进行中', reason: '', since: at(25 * MIN) },
       zhang, 5 * MIN, { handoff: { id: 'HO-REQ-0017-2', state: 'in_progress' } }),
     card('BUG-3454', 'iOS 15 打开报告页白屏', 'dev',
-      { kind: 'waiting_human', label: '方案 v1 待确认', reason: '排查方案是你写的，确认后交给开发', since: at(140 * MIN), action: { type: 'confirm', ref: 'BUG-3454/plan@v1' } },
+      { kind: 'waiting_human', label: '方案 v1 待确认', reason: '排查方案是你写的，确认后交给开发', since: at(140 * MIN), action: { type: 'confirm', ref: 'BUG-3454/plan@v1' }, waitingFor: 'confirm' },
       li, 140 * MIN, { artifacts: { ...none, plan: 'BUG-3454/plan@v1(待确认)' } }),
     card('REQ-0009', '体征数据同步失败后的重试', 'dev',
       { kind: 'stuck', label: 'bot 间往来被熔断', reason: '李雷的开发 bot 和张三的设计 bot 在这个工作项上互发 6 条消息，母舰已暂停往来，请你介入', since: at(83 * MIN) },
@@ -514,7 +514,7 @@ export function buildWorkItems(nowMs) {
       { kind: 'failed', label: '失败', reason: '构建一直不过，已重试 3 轮，交接标记为失败', since: at(6 * HOUR) },
       li, 6 * HOUR, { round: 3 }),
     card('REQ-0008', 'SpO2 提醒阈值可配置', 'review',
-      { kind: 'waiting_human', label: '审核已通过，等人下合并命令', reason: '审核 bot 的结论是 pass，MR !140 还没合并', since: at(6 * MIN) },
+      { kind: 'waiting_human', label: '审核已通过，等人下合并命令', reason: '审核 bot 的结论是 pass，MR !140 还没合并', since: at(6 * MIN), waitingFor: 'merge' },
       review, 6 * MIN, { handoff: { id: 'H-0002', state: 'done' }, artifacts: { ...none, requirement: 'REQ-0008/requirement@v2(已确认)', design: 'REQ-0008/design@v1(已确认)', mr: 'REQ-0008/mr@v1', review: 'REQ-0008/review@v1(pass)' } }),
     card('REQ-0019', '消息列表的未读角标', 'review',
       { kind: 'active', label: '审核中', reason: '', since: at(18 * MIN) },
