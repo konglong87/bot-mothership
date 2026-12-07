@@ -43,6 +43,7 @@ SEAT_SHOTS = [
 SHOTS = [
     ('admin-overview',      'overview',            None),
     ('admin-shared-space',  'artifacts',           None),
+    ('admin-board',         'board',               None),
     ('admin-broadcast',     'broadcasts',          None),
     ('admin-inbox',         'inbox',               None),
     ('admin-settings',      'settings',            settings_scroll),
@@ -77,6 +78,7 @@ try:
                 page.fill('#token', TOKEN)
                 page.locator('form button[type=submit], form button.primary').first.click()
                 page.wait_for_selector('nav, .nav, [role=navigation]', timeout=10000)
+                page.mouse.move(1, 1)  # 鼠标挪到角落：别停在座位 / 卡片上，免得拍进悬停浮层
                 for name, route, prep in shots:
                     page.evaluate("h => { location.hash = h }", f'#/{route}')
                     page.wait_for_timeout(700)
