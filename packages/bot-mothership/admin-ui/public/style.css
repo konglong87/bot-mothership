@@ -200,6 +200,12 @@ code {
   color: #fff;
   font-weight: 600;
 }
+/* 暗色下 --bad 是浅红（给文字用的），白字压在上面对比度太低；横幅改用深红底 */
+@media (prefers-color-scheme: dark) {
+  .kill-banner {
+    background: #8f1d16;
+  }
+}
 
 /* 导航分组：窄屏只是横向标签里的一段（小标题藏起来），宽屏变成侧栏里的一组 */
 .nav-group {
@@ -1183,6 +1189,22 @@ table.daily meter {
 h2.bot-cell {
   align-items: center;
 }
+/* 名录「列表」视图：左侧栏占了 220px，761–1100px 宽时内容区只剩 540–880px，8 列会被挤成一字一行。
+ * 给 bot 和操作两列留最小宽度，放不下就让表格自己横向滚动（.table-wrap），不再压扁 */
+@media (min-width: 761px) {
+  table.data th.col-bot,
+  table.data td.col-bot {
+    min-width: 230px;
+  }
+  table.data th.col-owner,
+  table.data td.col-owner {
+    min-width: 120px;
+  }
+  table.data th.col-actions,
+  table.data td.col-actions {
+    min-width: 150px;
+  }
+}
 
 /* 筛选条里的控件：字号统一、垂直对齐（复选框、按钮、下拉一样高） */
 .filter-bar .check {
@@ -1848,6 +1870,13 @@ h1.brand-title {
 }
 .promptlog-form .setting-row {
   grid-template-columns: minmax(160px, 1.4fr) minmax(90px, auto) minmax(150px, 1.2fr);
+}
+/* 这两个表单的三列写法比上面窄屏的 .setting-row 更具体，手机宽度下不覆盖会撑破整页横向溢出 */
+@media (max-width: 760px) {
+  .newbot-form .setting-row,
+  .promptlog-form .setting-row {
+    grid-template-columns: 1fr auto;
+  }
 }
 
 /* ---------- 看板 ---------- */

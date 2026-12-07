@@ -263,13 +263,13 @@ export default {
       sel.value = cur
     }
     const listColumns = () => [
-      { label: 'bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
-      { label: '主人 / 角色', render: b => h('div', null, personLabel(b.owner, b.ownerName), h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
+      { label: 'bot', cls: 'col-bot', render: b => h('div', { class: 'bot-cell' }, avatarEl(b.avatar, b.displayName || b.id), h('div', null, h('a', { class: 'strong-link', href: `#/bot/${encodeURIComponent(b.id)}` }, b.displayName || b.id), h('div', null, h('code', { class: 'bot-id' }, b.id)), b.description ? h('div', { class: 'muted' }, b.description) : null)) },
+      { label: '主人 / 角色', cls: 'col-owner', render: b => h('div', null, personLabel(b.owner, b.ownerName), h('div', { class: 'muted' }, `${b.roleLabel || roleLabel(b.role)} · ${trustLabel(b.trust)}`)) },
       { label: '状态', render: b => statusCell(ctx, b) },
       { label: '租约', render: b => leaseCell(ctx, b) },
       { label: '令牌', render: b => tokenCell(ctx, b.expiresAt), cls: 'nowrap' },
       { label: '健康', render: b => healthCell(ctx, b) },
-      { label: '操作', render: actions }
+      { label: '操作', cls: 'col-actions', render: actions }
     ]
     reload = asyncPanel(resultHost, async () => {
       await ctx.loadRoles()
