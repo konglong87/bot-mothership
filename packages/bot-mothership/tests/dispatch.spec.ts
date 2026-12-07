@@ -213,16 +213,17 @@ describe('手动接单：母舰不按门铃，通知主人', () => {
     expect((await rig.m.mailbox.bellable('dev-manual')).length).toBe(1)
   })
 
-  it('看板卡点显示「等主人手动接单」，并算进「等人」', async () => {
+  it('看板卡点显示「等主人手动接单」（waiting_human，waitingFor = pickup，不算进「等你确认」的那个数）', async () => {
     const { rig, adm } = await rigWith([['dev-manual', 'dev', 'local', 'mo']])
     await rig.m.social.setSettings('dev-manual', { pickup: 'manual' }, { actor: { kind: 'bot', id: 'dev-manual' } })
     await rig.m.collab.handoffs.create(person('boss'), { workItem: 'W-1', trigger: 'instant', to: { kind: 'bot', id: 'dev-manual' }, artifactRefs: [`W-1/${await putDesign(rig, 'W-1')}`] })
     await rig.m.dispatcher.scan(SYSTEM)
     const card = (await adm('GET', 'work-items/W-1')).body.item
-    expect(card.status).toMatchObject({ kind: 'waiting_human', label: '等主人手动接单' })
+    expect(card.status).toMatchObject({ kind: 'waiting_human', label: '等主人手动接单', waitingFor: 'pickup' })
     expect(card.status.reason).toContain('dev-manual')
     const list = (await adm('GET', 'work-items')).body
-    expect(list.attention.waitingHuman).toBe(1)
+    expect(list.counts.byStatus.waiting_human).toBe(1)
+    expect(list.attention.waitingHuman).toBe(0) // 只数待确认的草稿；手动接单不是要在后台确认的事
   })
 })
 

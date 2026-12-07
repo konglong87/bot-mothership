@@ -113,9 +113,10 @@ export const BOARD_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'd
 export const boardKindLabel = table({ active: '进行中', waiting_human: '等人确认', clarifying: '等澄清', stuck: '卡住', done: '已完成', failed: '失败', cancelled: '已取消' })
 /** 等人的卡：只有「确认草稿」叫等人确认；等人下合并命令、等人开下一棒的卡不是等确认，状态标签写「等人处理」。 */
 export const boardBadgeLabel = status => (status?.kind === 'waiting_human' && status.waitingFor && status.waitingFor !== 'confirm' ? '等人处理' : boardKindLabel(status?.kind))
-/** 这两种卡上多一行提示：人该去哪里做（短句在卡上，全文在悬停提示里）。 */
+/** 这三种卡上多一行提示：人该去哪里做（短句在卡上，全文在悬停提示里）。 */
 const WAIT_HINTS = {
   merge: ['合并命令只能在命令行下', '合并命令（examples/git-merge 的 mergeCommand）只能由合并人名单里的人在命令行执行；后台没有合并按钮。'],
+  pickup: ['主人决定要不要让 bot 接', '这个 bot 设成了手动接单：母舰没有唤醒它，交接留在它的收件箱里，主人已收到通知；主人让 bot 去读收件箱，或把它改回「自动开干」。'],
   route: ['请用命令行开下一棒的交接', '已确认的文件还没有交接给下一环节：用命令行 route / handoff 开交接，或在配置里打开 autoRoute 让母舰自动开。']
 }
 export const boardWaitHint = waitingFor => WAIT_HINTS[waitingFor] ?? null

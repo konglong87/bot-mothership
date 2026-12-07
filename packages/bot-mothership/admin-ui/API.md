@@ -458,7 +458,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   - `startedAt`：这个工作项最早的文件或交接的时间；`finishedAt`：合并完成（`merge` 产物 `outcome: merged`）的时间，没完成是 `null`；页面「进行中」列显示「开始于」，「完成」列显示「完成于」。`updatedAt`：文件、交接最近一次变化的时间，列表按它排序。
   - `manual`：`true` = 交接里有人用命令行推进过（`history.by.kind = person`），卡上标「人工处理」小标签，**不当成异常**。
 - `counts`：统计范围是「过滤 `q` / `bot` 之后、最近更新的至多 500 个工作项」，**不受 `stage` / `status` / `limit` 影响**（所以筛选条上每一项的数字不会因为你点了某一项而变）；`byStage` / `byStatus` 的键总是全的（没有就是 0）。
-- `status.waitingFor`（0.4.7 新增，只有 `waiting_human` 才非 `null`）：等人做什么——`confirm` = 确认草稿（带 `action`，卡上有「确认…」按钮）；`merge` = 下合并命令（没有按钮，合并命令只在命令行）；`route` = 开下一棒的交接（已确认 / 已提交的文件还没交给下一环节，常见于自动开棒关着）。
+- `status.waitingFor`（0.4.7 新增，只有 `waiting_human` 才非 `null`）：等人做什么——`confirm` = 确认草稿（带 `action`，卡上有「确认…」按钮）；`merge` = 下合并命令（没有按钮，合并命令只在命令行）；`route` = 开下一棒的交接（已确认 / 已提交的文件还没交给下一环节，常见于自动开棒关着）。 `pickup`（0.4.8）= 交接已派给手动接单的 bot，等主人决定要不要让它接（没有按钮，也不算进 `attention` 的三个数，在 `counts.byStatus.waiting_human` 里）。
 - `attention.waitingHuman` = `waitingFor` 是 `confirm` 的工作项数（**只数待确认的草稿**），`attention.waitingMerge` = `waitingFor` 是 `merge` 的数（等人下合并命令），`attention.stuck` = 状态是 `stuck` 的数；`waitingFor` 是 `route` 的不在这三个里（它在 `counts.byStatus.waiting_human` 里）。**统计范围同 `counts`，但不受 `q` / `bot` 影响**（它是「全队有几件要处理」，和 `overview.pending.workItemsWaiting` / `workItemsWaitingMerge` 同一个数）。
 
 **阶段怎么定**（0.4.7 起以**当前还在进行的工作**为准，不再是「只进不退」的最靠后环节）。顺序是 `requirement < design < dev < review < done`，从上到下第一个命中的算：
@@ -486,7 +486,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 | 5 | 有发给这个工作项的 `ask` 还没被回答 | `clarifying` | `<A> 问了 <B>，已等 N 分钟` |
 | 6 | 进行中的交接是 `blocked` | `stuck` | 交接 HO-… 阻塞（`reason` 取交接历史最后一条的理由，≤200 字） |
 | 7 | 这个工作项上有死信消息 | `stuck` | 消息投递失败（可在死信页重投） |
-| 7a | 交接 `routed`，消息还在收件箱（`pending`），承办 bot 是手动接单（`pickup = manual`） | `waiting_human` | 等主人手动接单（`reason` 写清是哪个 bot、等谁；母舰没有按门铃） |
+| 7a | 交接 `routed`，消息还在收件箱（`pending`），承办 bot 是手动接单（`pickup = manual`） | `waiting_human`（`waitingFor: pickup`） | 等主人手动接单（`reason` 写清是哪个 bot、等谁；母舰没有按门铃） |
 | 7b | 同上，但承办 bot 今天的唤醒预算用完了 | `stuck` | 超出今日唤醒预算（`reason` 写已唤醒次数和上限，第二天自动恢复） |
 | 8 | 交接 `routed` 但对应消息超过 5 分钟没被领取，或承办 bot 离线超过 10 分钟 | `stuck` | 承办 bot 离线 / 消息未领取 |
 | 9 | 有进行中的交接 | `active` | 承办人 + 交接状态 |

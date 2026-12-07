@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { boardBadgeLabel, boardWaitHint } from '../public/js/labels.js'
 import { $, $$, byText, dialog, dialogOk, lastAudit, pageText, startEnv, type, waitFor } from './helpers.mjs'
 
 let env
@@ -125,5 +126,12 @@ describe('设置页：派单与唤醒预算（全局默认）', () => {
       await waitFor(() => $('.form-error', panel())?.textContent.includes('1～10000'))
     }
     expect(count()).toBe(before)
+  })
+})
+
+describe('看板：等主人手动接单（waitingFor = pickup）', () => {
+  it('状态标签写「等人处理」（不是等确认），卡上有一行提示', () => {
+    expect(boardBadgeLabel({ kind: 'waiting_human', waitingFor: 'pickup' })).toBe('等人处理')
+    expect(boardWaitHint('pickup')[0]).toContain('主人决定')
   })
 })
