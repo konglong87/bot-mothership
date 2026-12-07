@@ -1,9 +1,9 @@
-/** 管理后台的外壳：登录、顶栏、导航、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
+/** 管理后台的外壳：登录、侧栏（品牌、分组导航、管理员信息）、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
 import { createApi } from './api.js'
 import { append, clear, fmtClock, h } from './dom.js'
 import { personLabel, setOwnerNames, setRoleCatalog } from './labels.js'
 import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
-import { views } from './views/index.js'
+import { navGroups, views } from './views/index.js'
 
 const TOKEN_KEY = 'mothership-admin-token'
 
@@ -181,21 +181,30 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     const adminLabel = h('span', { class: 'admin-name' })
     const updated = h('span', { class: 'updated muted', title: '总览、名录、待批准、广播详情每隔十几秒自动刷新；页面不可见时暂停' })
     const banner = h('div', { class: 'kill-banner-host' })
+    const status = h('div', { class: 'status-host' })
     const nav = h('nav', { class: 'nav', 'aria-label': '页面' })
     const main = h('main', { class: 'main', id: 'view' })
     const toasts = h('div', { class: 'toasts', 'aria-live': 'polite' })
+    // header.topbar 在宽屏里用 CSS 摊开（display: contents），品牌在侧栏顶、管理员信息在侧栏底；窄屏还是顶上一行
     const header = h(
       'header',
       { class: 'topbar' },
       h('div', { class: 'brand' }, logoEl(), h('strong', null, brandName()), h('span', { class: 'muted local-note' }, '只在本机')),
       h('div', { class: 'who' }, updated, adminLabel, button('退出', { onclick: () => logout() }))
     )
-    root.append(header, banner, nav, main, toasts)
-    shell = { adminLabel, updated, banner, nav, main, toasts, links: new Map() }
-    for (const view of views.filter(v => !v.hidden)) {
-      const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }))
-      shell.links.set(view.id, a)
-      nav.append(a)
+    const layout = h('div', { class: 'layout' }, h('div', { class: 'sidebar' }, header, nav), h('div', { class: 'content' }, status, main))
+    root.append(banner, layout, toasts)
+    shell = { adminLabel, updated, banner, status, nav, main, toasts, links: new Map() }
+    // 紧急停止横幅在宽屏里吸在最上面，侧栏要让出它的高度
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layout.style.setProperty('--banner-h', `${banner.offsetHeight}px`)).observe(banner)
+    for (const group of navGroups()) {
+      const box = h('div', { class: 'nav-group', role: 'group', 'aria-label': group.title }, h('div', { class: 'nav-group-title', 'aria-hidden': 'true' }, group.title))
+      for (const view of group.views) {
+        const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }))
+        shell.links.set(view.id, a)
+        box.append(a)
+      }
+      nav.append(box)
     }
     paintOverview()
     markUpdated()
@@ -249,6 +258,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
 
     const k = overview.kill
     clear(shell.banner)
+    clear(shell.status)
     if (hasKill(k)) {
       const parts = []
       if (k.global) parts.push('全局停止（所有 bot 之间的消息都已暂停）')
@@ -265,7 +275,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     if (overview.breakers) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.breakers} 个熔断`))
     if (overview.inbox?.unread) chips.push(h('a', { class: 'chip info', href: '#/inbox' }, `${overview.inbox.unread} 条收件箱未读`))
     if (hasKill(k)) chips.unshift(h('a', { class: 'chip bad', href: '#/kill' }, '紧急停止中'))
-    if (chips.length) shell.banner.append(h('div', { class: 'status-bar', role: 'status', 'aria-label': '需要处理' }, h('span', { class: 'muted' }, '需要处理：'), chips))
+    if (chips.length) shell.status.append(h('div', { class: 'status-bar', role: 'status', 'aria-label': '需要处理' }, h('span', { class: 'muted' }, '需要处理：'), chips))
     const counts = {
       pending: pendingTotal(overview),
       dead: (overview.deadLetters ?? 0) + (overview.breakers ?? 0),
@@ -331,6 +341,18 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     navigate: id => navigate(id)
   }
 
+  /** 当前页的导航项在侧栏（竖着滚）或窄屏标签（横着滚）的可见范围外时，把导航自己滚到能看见它；不带动整个页面滚。 */
+  function revealInNav(link) {
+    const box = shell.nav
+    const a = link.getBoundingClientRect()
+    const b = box.getBoundingClientRect()
+    const above = (link.previousElementSibling?.matches('.nav-group-title') ? link.previousElementSibling : link).getBoundingClientRect() // 组里第一项：连小标题一起露出来
+    if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom + 8
+    else if (above.top < b.top) box.scrollTop -= b.top - above.top + 8
+    if (a.right > b.right) box.scrollLeft += a.right - b.right + 8
+    else if (a.left < b.left) box.scrollLeft -= b.left - a.left + 8
+  }
+
   /** force：重新挂载当前页面（刚登录、点了当前页面的导航）；否则同一个页面不重复挂载（hashchange 可能连着来两次）。 */
   function route(force = false) {
     if (!shell) return
@@ -346,10 +368,13 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     for (const [vid, link] of shell.links) {
       const on = vid === view.id || Boolean(view.hidden && vid === ({ bot: 'bots', conversation: 'conversations', broadcast: 'broadcasts' })[view.id])
       link.classList.toggle('active', on)
-      if (on) link.setAttribute('aria-current', 'page')
-      else link.removeAttribute('aria-current')
+      if (on) {
+        link.setAttribute('aria-current', 'page')
+        revealInNav(link)
+      } else link.removeAttribute('aria-current')
     }
     document.title = `${view.title} · ${brandName()}`
+    document.documentElement.scrollTop = 0 // 侧栏一直在，不用先滚回顶部就能点导航：换了页就从顶部看起
     clear(shell.main)
     shell.main.append(h('h1', { class: 'view-title' }, view.hidden && arg ? `${view.title}：${arg}` : view.title))
     const host = h('div', { class: 'view-body', 'data-view': view.id })

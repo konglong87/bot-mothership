@@ -18,5 +18,23 @@ import prompts from './prompts.js'
 import roles from './roles.js'
 import settings from './settings.js'
 
-/** 导航里的顺序（hidden 的页面不进导航，从别的页面点进去，地址是 #/页面名/参数）。badge：导航上显示哪个数字（pending 待批准、dead 死信和熔断、kill 紧急停止）。 */
+/** 页面清单。hidden 的页面不进导航，从别的页面点进去，地址是 #/页面名/参数；导航里怎么分组、什么顺序看下面的 NAV_GROUPS。badge：导航上显示哪个数字（pending 待批准、dead 死信和熔断、kill 紧急停止）。 */
 export const views = [overview, bots, roles, pending, inbox, broadcasts, messages, prompts, conversations, board, artifacts, handoffs, dead, memory, audit, kill, settings, botDetail, conversation, broadcast]
+
+/** 侧栏导航的分组：小标题和每组里的页面（按这里的顺序排）。新页面没登记在这里也行，会落到最后的「其他」组。 */
+export const NAV_GROUPS = [
+  { title: '总览', ids: ['overview'] },
+  { title: '协作', ids: ['board', 'artifacts', 'handoffs', 'conversations', 'messages'] },
+  { title: '成员', ids: ['bots', 'roles', 'pending', 'inbox'] },
+  { title: '运营', ids: ['broadcasts', 'prompts', 'memory'] },
+  { title: '安全与系统', ids: ['dead', 'audit', 'kill', 'settings'] }
+]
+
+/** 把可见页面按 NAV_GROUPS 排好：[{ title, views }]；hidden 的页面不进来，没登记的可见页面放进最后的「其他」组，空组不出现。 */
+export function navGroups(list = views) {
+  const visible = list.filter(v => !v.hidden)
+  const groups = NAV_GROUPS.map(g => ({ title: g.title, views: g.ids.map(id => visible.find(v => v.id === id)).filter(Boolean) }))
+  const placed = new Set(groups.flatMap(g => g.views))
+  groups.push({ title: '其他', views: visible.filter(v => !placed.has(v)) })
+  return groups.filter(g => g.views.length > 0)
+}
