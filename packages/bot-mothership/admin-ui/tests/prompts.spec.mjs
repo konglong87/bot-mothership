@@ -187,7 +187,7 @@ describe('设置页：提示词记录', () => {
   const save = () => byText('button', '保存', form())
 
   it('有「提示词记录」一节：团队总开关（默认开）、保留天数（默认 90）、每周总结怎么生成', async () => {
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '提示词记录', '主人的显示名'])
+    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '派单与唤醒预算', '提示词记录', '主人的显示名'])
     expect($('input[name="enabled"]', form()).checked).toBe(true)
     expect($('input[name="retentionDays"]', form()).value).toBe('90')
     expect(form().textContent).toContain('默认 90 天 · 范围 1～3650')

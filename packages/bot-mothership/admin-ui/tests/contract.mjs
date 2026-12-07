@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -291,6 +291,49 @@ export function describeAdminContract(vt, name, factory) {
         expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'new-bot', before: { directory: was.value }, after: { directory: target } })
         const back = await ok('PATCH', 'settings/new-bot', { values: { directory: was.overridden ? was.value : null } })
         expect(back.settings[0]).toMatchObject({ value: was.value, overridden: was.overridden })
+      })
+    })
+
+    describe('设置：每天唤醒上限和自动接单', () => {
+      it('GET settings/wake：一项 dailyDefault（整数、默认 30、范围 1～10000）；PATCH 改了马上读得到并写审计，null / reset 恢复默认；不合法拒绝', async () => {
+        const read = async () => (await ok('GET', 'settings/wake')).settings[0]
+        const was = await read()
+        expect(was).toMatchObject({ key: 'dailyDefault', default: 30, min: 1, max: 10000 })
+        expect(Number.isInteger(was.value)).toBe(true)
+        expect(typeof was.overridden).toBe('boolean')
+        expect(typeof (await ok('GET', 'settings/wake')).note).toBe('string')
+        for (const values of [{ dailyDefault: 0 }, { dailyDefault: 10001 }, { dailyDefault: 2.5 }, { dailyDefault: '5' }, { nope: 5 }, {}, null]) expectError(await call('PATCH', 'settings/wake', { body: { values } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/wake', { body: { values: { dailyDefault: 5 }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/wake', { token: null, body: { values: { dailyDefault: 5 } } }), 401, 'unauthorized')
+        expectError(await call('POST', 'settings/wake/reset', { token: null, body: {} }), 401, 'unauthorized')
+        expect((await read()).value).toBe(was.value)
+        const target = was.value === 45 ? 46 : 45
+        const reason = `契约检查 ${Date.now()}`
+        const r = await ok('PATCH', 'settings/wake', { values: { dailyDefault: target }, reason })
+        expect(r).toMatchObject({ ok: true, changed: ['dailyDefault'] })
+        expect(r.settings[0]).toMatchObject({ value: target, overridden: true })
+        const { entries } = await ok('GET', 'audit?kind=admin.settings.updated&limit=20')
+        expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'wake-budget', before: { dailyDefault: was.value }, after: { dailyDefault: target } })
+        const back = await ok('POST', 'settings/wake/reset', {})
+        expect(back.settings[0]).toMatchObject({ value: 30, overridden: false })
+        if (was.value !== 30) await ok('PATCH', 'settings/wake', { values: { dailyDefault: was.value } })
+      })
+
+      it('bots[].dispatch 有 pickup / wakeBudget / limit / wakesToday；管理员改 bot 的档位和上限（PATCH bots/:id/settings），不合法拒绝，改了马上读得到', async () => {
+        const { bots } = await ok('GET', 'bots')
+        const bot = bots[0]
+        expect(bot.dispatch).toMatchObject({ pickup: expect.stringMatching(/^(auto|manual)$/), limit: expect.any(Number), wakesToday: expect.any(Number) })
+        expect(bot.dispatch.wakeBudget === null || Number.isInteger(bot.dispatch.wakeBudget)).toBe(true)
+        const path = `bots/${encodeURIComponent(bot.id)}/settings`
+        const was = await ok('GET', path)
+        expect(was.pickup).toMatch(/^(auto|manual)$/)
+        for (const body of [{ pickup: 'sometimes' }, { wakeBudget: 0 }, { wakeBudget: 10001 }, { wakeBudget: 1.5 }, { wakeBudget: '9' }]) expectError(await call('PATCH', path, { body }), 400, 'bad_request')
+        const r = await ok('PATCH', path, { pickup: 'manual', wakeBudget: 9, reason: '契约检查' })
+        expect(r.settings).toMatchObject({ pickup: 'manual', wakeBudget: 9 })
+        expect((await ok('GET', `bots/${encodeURIComponent(bot.id)}`)).bot.dispatch).toMatchObject({ pickup: 'manual', wakeBudget: 9, limit: 9 })
+        const back = await ok('PATCH', path, { pickup: was.pickup, wakeBudget: null })
+        expect(back.settings.wakeBudget).toBeUndefined()
+        expect((await ok('GET', 'bots')).bots.find(b => b.id === bot.id).dispatch).toMatchObject({ pickup: was.pickup, wakeBudget: null })
       })
     })
 

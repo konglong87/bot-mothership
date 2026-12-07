@@ -39,6 +39,7 @@ export const scopeLabel = table({ global: '全局', owner: '按人', bot: '按 b
 export const directoryModeLabel = table({ team: '团队可见', role: '仅同角色可见', hidden: '隐藏（只有主人和管理员看得到）' })
 export const presenceLabel = table({ show: '显示在线状态', invisible: '隐身（名录里显示离线）' })
 export const acceptLabel = table({ all: '接收所有人的消息', allowlist: '只收白名单', dnd: '勿扰（只收公告和系统消息）', none: '不接收' })
+export const pickupLabel = table({ auto: '自动开干（交接一到就按门铃唤醒）', manual: '手动（母舰不按门铃，通知主人决定）' })
 export const contactRequestsLabel = table({ on: '允许', off: '关闭' })
 export const roleRequestStatusLabel = table({ pending: '待批准', approved: '已批准', rejected: '已拒绝' })
 

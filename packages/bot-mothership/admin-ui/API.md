@@ -58,6 +58,7 @@
   "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
   "paused": { "scope": "bot", "reason": "…", "by": "lilei", "at": "…" },
+  "dispatch": { "pickup": "auto", "wakeBudget": null, "limit": 30, "wakesToday": 12 },
   "pending": { "devices": 0, "roleRequests": 1, "proposals": 2 },
   "client": { "name": "dsh-mothership-plugin", "version": "0.1.0" },
   "health": {
@@ -116,6 +117,19 @@
 
 - `directory`：`team`（团队可见）/ `role`（仅同角色）/ `hidden`（只有主人名下的 bot 和管理员看得到）；`presence`：`show` / `invisible`（名录里显示离线）；`accept`：`all` / `allowlist` / `dnd`（勿扰，只收管理员公告和系统消息，其余排队到结束）/ `none`；`contactRequests`：`on` / `off`；`dndUntil` 只在 `accept = dnd` 时有，不给 = 一直勿扰，`null` = 清掉。主人用 bot 令牌改自己的（`PATCH /v1/me/settings`），管理员在这里覆盖。
 - 不认识的项、不合规的值 → 400；没有这个 bot → 404。
+- **自动接单和每天唤醒上限**（0.4.8）也在这里改，见下面「自动接单与每天唤醒预算」。
+
+### 自动接单与每天唤醒预算（0.4.8）
+
+母舰是「中心派单、分散执行」：它只按角色派交接、按门铃唤醒 bot，bot 在成员自己电脑上干活。门铃在母舰这边判断，**不用改插件**：旧插件收不到门铃就不会被唤醒。每个 bot 有两项设置，都存在它的收发设置里：
+
+- `pickup`：`auto`（自动开干，默认）= 交接一到就按门铃唤醒；`manual`（手动）= 母舰**不按门铃**，交接消息留在它的收件箱，同时通知它的主人一条「有一单交接等你决定要不要让 bot 接」，看板卡点显示「等主人手动接单」。手动档的 bot **不参与同角色的自动挑选**；管理员或人手动指定（即时指派）给它，照样可以。只拦「交接」（handoff）这种派单，别的 bot 发来的问询、通知照常响铃。主人用 `my_settings_set`（或 `PATCH /v1/me/settings`）改自己的，管理员在这里覆盖。
+- `wakeBudget`：这个 bot 每天最多被母舰唤醒几次，整数 1～10000；没设（`null`）= 用全局默认（默认 30，在「设置 → 派单与唤醒预算」改）。**只有管理员能改**：bot 自己带 `wakeBudget` 改设置会被拒绝（400）。超出后当天不再按门铃，消息照样留在收件箱，**第二天自动恢复**（门铃重发时补响）；看板卡点显示「超出今日唤醒预算」；同角色的自动挑选会跳过它。管理员公告和系统消息不受限。
+- 「唤醒」的口径和总览的「今天唤醒」一样：发给 bot 的消息被领取的次数（`attempts` 之和），按首次投递的时间（没投递过的按创建时间）算，「今天」按服务器本地时间的自然日。
+- 管理员改档位或上限：`PATCH /admin/v1/bots/:id/settings`，请求 `{ "pickup": "manual", "wakeBudget": 8, "reason": "…" }`（`wakeBudget: null` = 回到全局默认）→ `{ "ok": true, "settings": {…, "pickup": "manual", "wakeBudget": 8 } }`。审计：`settings.update`（`via: "admin"`，多一项 `dispatch: { before: { pickup, wakeBudget }, after: { pickup, wakeBudget } }`）和 `admin.bot.settings`。bot 的主人让 bot 改档位同样写 `settings.update`（`via: "bot"`）。
+- 名录和 bot 详情里每个 bot 多一项 `dispatch: { pickup, wakeBudget, limit, wakesToday }`：`wakeBudget` 是单独设的上限（没设 `null`），`limit` 是实际生效的上限，`wakesToday` 是今天已被唤醒的次数。
+
+(English) Each bot has two dispatch settings. `pickup` = `auto` (default: ring the doorbell as soon as a handoff arrives) | `manual` (the mothership does not ring for handoffs; the message stays in the inbox and the owner gets a notice; manual bots are skipped by automatic assignee picking, but an admin or person can still assign to them directly). `wakeBudget` = per-bot daily wake-up cap (integer 1–10000; `null` = the global default, 30 unless changed under Settings → dispatch budget); **admin only**. Over the cap the mothership stops ringing for that bot for the day (messages stay in the inbox) and resumes the next day. "Wake-ups" are counted as deliveries (claim attempts) — the same as the overview's "wake-ups today". Admins change both with `PATCH /admin/v1/bots/:id/settings` (audited as `settings.update` with before/after under `dispatch`, plus `admin.bot.settings`); owners can change `pickup` of their own bot through `my_settings_set`.
 
 ## 角色清单
 
@@ -472,6 +486,8 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 | 5 | 有发给这个工作项的 `ask` 还没被回答 | `clarifying` | `<A> 问了 <B>，已等 N 分钟` |
 | 6 | 进行中的交接是 `blocked` | `stuck` | 交接 HO-… 阻塞（`reason` 取交接历史最后一条的理由，≤200 字） |
 | 7 | 这个工作项上有死信消息 | `stuck` | 消息投递失败（可在死信页重投） |
+| 7a | 交接 `routed`，消息还在收件箱（`pending`），承办 bot 是手动接单（`pickup = manual`） | `waiting_human` | 等主人手动接单（`reason` 写清是哪个 bot、等谁；母舰没有按门铃） |
+| 7b | 同上，但承办 bot 今天的唤醒预算用完了 | `stuck` | 超出今日唤醒预算（`reason` 写已唤醒次数和上限，第二天自动恢复） |
 | 8 | 交接 `routed` 但对应消息超过 5 分钟没被领取，或承办 bot 离线超过 10 分钟 | `stuck` | 承办 bot 离线 / 消息未领取 |
 | 9 | 有进行中的交接 | `active` | 承办人 + 交接状态 |
 | 10 | 有 `outcome: merged` 的 `merge` 文件 | `done` | 已合并 |
@@ -509,6 +525,9 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 开启 `onConfirm` 后，确认接口的响应**只增**一个字段：`"route": { "result": "created" | "skipped" | "failed", "handoffId"?, "reason"? }`（没开的时候不带这个字段）。`created` = 开了交接；`skipped` = 同一工作项已有进行中的同环节交接（还在做、没提交审核的）/ 已有重复交接 / 规则表这一步没有下游，没开；`failed` = 开棒出错，**确认本身仍然成功**，原因只在 `reason` 里，同时写审计。
 - 审计新增 `route.auto`（自动开了交接）、`route.auto.skipped`（跳过，带原因）、`route.auto.failed`（失败，带原因）。
 - 规则表没有可派的 bot 时，沿用现有逻辑：交接转给人（工作项负责人或 `defaultPerson`）。
+- **同一角色有多个 bot 时怎么挑**（0.4.8，后台确认、bot 提交 `mr` / `review`、`handoff_create(template)`、改派都一样）：候选名单是**母舰注册表里现在的** bot 和角色（不是配置文件里的静态名单，新注册的、改了角色的马上生效）。按这个顺序：① 先排除不能派的：已吊销 / 停用 / 令牌过期的、被紧急停止的（全局、它主人、它自己，自动隔离也算）、在 `exclude` 里的（改派时已经失败过的）、手动接单的、今天唤醒预算用完的；审核环节只能由 hosted 的 bot 担任；② **在线的优先**（沿用注册表的在线口径：持有租约，或 `lastSeenAt` 在 2 分钟内）；③ 在线的里面**手上活最少的优先**（活数 = 派给它、还没结束的交接，不算 `done / cancelled / failed`）；④ 活一样多就**最久没被派过的优先**（轮流）；⑤ 一个在线的都没有，就在离线的里面按③④挑一个，交接照样派出去（消息在母舰里等它上线），理由写「派给离线的 xx」；⑥ 一个能派的都没有，转人。
+- 路由理由（交接的 `routing[].reason`、审计 `route.decision`、时间线）写清楚为什么挑它，例如「设计已确认，交给开发（派给 li-dev：在线，手上 1 件，候选 3 个）」；转人时写每个候选为什么不能派，例如「候选都不能派：dev-a（手动接单）、dev-b（今日唤醒预算用完）」。
+- 命令行（`artifact confirm` 等）是另一个进程，没有注册表，仍然按配置文件 `bots` 名单的顺序挑，不看在线和负载，也不知道手动档和预算；要用这些规则请走后台确认。
 
 ## bot 详情（方案 16.5）
 
@@ -689,6 +708,23 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 有变化才写审计 `admin.settings.updated`：`{ admin, section: "new-bot", before: { directory }, after: { directory }, reason? }`。
 
 (English) The second block of the admin "Settings" page: initial settings for **newly registered bots** — currently only directory visibility (`team` / `role` / `hidden`). Stored in the database, effective immediately, restorable, audited; `mothership.newBotDirectory` in the config file is only the default. It only affects bots registered afterwards (CLI `register`, device-code approval); existing bots are unchanged.
+
+## 设置：派单与唤醒预算（每天唤醒上限的全局默认）
+
+后台「设置」页的一块：**每个 bot 每天最多被母舰唤醒几次**的全局默认（默认 30）。单个 bot 的上限在它的详情页单独改（`PATCH /admin/v1/bots/:id/settings` 的 `wakeBudget`，优先于这里）。改动存进数据库（`system_settings`，键 `wakeBudget`）、马上生效、可以恢复默认、写审计。
+
+`GET /admin/v1/settings/wake` →
+
+```json
+{ "settings": [{ "key": "dailyDefault", "label": "每个 bot 每天最多被唤醒几次（全局默认）", "unit": "次", "min": 1, "max": 10000, "value": 30, "default": 30, "overridden": false }],
+  "note": "超出后当天不再给这个 bot 按门铃，消息照样留在收件箱，第二天自动恢复。…", "updatedAt": null, "updatedBy": null }
+```
+
+- `PATCH /admin/v1/settings/wake`，请求 `{ "values": { "dailyDefault": 50 }, "reason": "…" }`（`reason` 可选 ≤300 字；`null` = 恢复默认）→ `{ "ok": true, …同上, "changed": ["dailyDefault"] }`。不是 1～10000 的整数、不认识的键、`values` 为空 → 400。
+- `POST /admin/v1/settings/wake/reset`，请求 `{ "reason"? }` → 同上。
+- 有变化才写审计 `admin.settings.updated`：`{ admin, section: "wake-budget", before: { dailyDefault }, after: { dailyDefault }, reason? }`。
+
+(English) Global default for the per-bot daily wake-up cap (default 30; range 1–10000). Per-bot overrides take precedence (see `wakeBudget` under bot settings). Stored in the database, effective immediately, restorable, audited as `admin.settings.updated` with `section: "wake-budget"`.
 
 ## 管理员直接改 bot 的角色
 

@@ -1,6 +1,6 @@
 import { reasonField, runAction } from '../actions.js'
 import { h, fmtTime, timeAbs, timeEl } from '../dom.js'
-import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, personLabel, presenceLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
+import { acceptLabel, contactRequestsLabel, directoryModeLabel, endReasonLabel, fmtDuration, personLabel, pickupLabel, presenceLabel, roleLabel, roleOptions, scopeLabel, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui.js'
 import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
@@ -64,6 +64,29 @@ function openSettingsDialog(ctx, bot, s) {
   })
 }
 
+/** 管理员改 bot 的自动接单档位和每天唤醒上限（写审计）。上限留空 = 用全局默认（设置页里改）。 */
+function openDispatchDialog(ctx, bot, dispatch) {
+  const label = bot.displayName || bot.id
+  return runAction(ctx, {
+    title: `改 ${label} 的自动接单和唤醒预算`,
+    intro: '自动开干：交接一到母舰就按门铃唤醒它。手动：母舰不按门铃，消息留在它的收件箱，并通知它的主人决定要不要让它接；这类 bot 不参与自动挑选，管理员或人手动指定给它照样可以。每天唤醒上限：超了当天不再按门铃（消息照样留着，第二天自动恢复）。改动马上生效，写进审计。',
+    fields: [
+      { name: 'pickup', label: '接单方式', type: 'select', options: [['auto', '自动开干'], ['manual', '手动']], value: dispatch.pickup },
+      { name: 'wakeBudget', label: '每天最多唤醒几次（留空 = 用全局默认）', value: dispatch.wakeBudget == null ? '' : String(dispatch.wakeBudget), hint: `现在全局默认是 ${dispatch.globalDefault} 次；范围 1～10000。` },
+      reasonField({ hint: '写进审计。' })
+    ],
+    confirmLabel: '保存',
+    path: `bots/${encodeURIComponent(bot.id)}/settings`,
+    method: 'patch',
+    buildBody: v => {
+      const raw = String(v.wakeBudget ?? '').trim()
+      // 不是数字的原样交给接口，由它返回「要是 1～10000 的整数」的提示
+      return { pickup: v.pickup, wakeBudget: raw === '' ? null : /^\d+$/.test(raw) ? Number(raw) : raw, ...(v.reason ? { reason: v.reason } : {}) }
+    },
+    success: '已保存'
+  })
+}
+
 const typeTone = t => (t.startsWith('presence') ? 'info' : t.startsWith('admin') ? 'warn' : t.startsWith('message.rejected') ? 'bad' : 'muted')
 
 export default {
@@ -99,8 +122,9 @@ export default {
 
     reloadAll = asyncPanel(host, async () => {
       await ctx.loadRoles()
-      const [d, settings] = await Promise.all([ctx.api.get(`bots/${encodeURIComponent(arg)}`), ctx.api.get(`bots/${encodeURIComponent(arg)}/settings`)])
+      const [d, settings, wake] = await Promise.all([ctx.api.get(`bots/${encodeURIComponent(arg)}`), ctx.api.get(`bots/${encodeURIComponent(arg)}/settings`), ctx.api.get('settings/wake')])
       const b = d.bot
+      const dispatch = { pickup: b.dispatch?.pickup ?? 'auto', wakeBudget: b.dispatch?.wakeBudget ?? null, limit: b.dispatch?.limit ?? wake.settings[0].value, wakesToday: b.dispatch?.wakesToday ?? 0, globalDefault: wake.settings[0].value }
       const maxDay = Math.max(1, ...d.presence.daily.map(x => x.activeSeconds))
       return h(
         'div',
@@ -122,6 +146,17 @@ export default {
             h('dt', null, '客户端'), h('dd', null, b.client ? `${b.client.name} ${b.client.version}` : '—'),
             h('dt', null, '健康'), h('dd', null, healthCell(ctx, b)),
             h('dt', null, '消息'), h('dd', null, `发出 ${d.stats.sent} · 收到 ${d.stats.received}${d.stats.dead ? ` · 死信 ${d.stats.dead}` : ''}`)
+          )
+        ),
+        section(
+          '自动接单与唤醒预算',
+          { actions: b.status === 'revoked' ? null : button('改…', { onclick: async () => (await openDispatchDialog(ctx, b, dispatch)) && reloadAll({ silent: true }) }), intro: '母舰只按角色派交接、按门铃；bot 在成员自己电脑上干活。手动接单的 bot 不会被门铃唤醒；超出每天唤醒上限后当天也不再按门铃，消息都留在收件箱里。主人也可以让 bot 自己改接单方式（只改档位，预算只有管理员能改）。' },
+          h(
+            'dl',
+            { class: 'facts', 'data-section': 'dispatch' },
+            h('dt', null, '接单方式'), h('dd', null, pickupLabel(dispatch.pickup)),
+            h('dt', null, '今天被唤醒'), h('dd', null, `${dispatch.wakesToday} / ${dispatch.limit} 次`, dispatch.wakesToday >= dispatch.limit ? [' ', badge('已用完', 'bad', '今天不再按门铃，明天自动恢复')] : null),
+            h('dt', null, '每天上限'), h('dd', null, dispatch.wakeBudget == null ? `${dispatch.limit} 次（全局默认）` : `${dispatch.wakeBudget} 次（单独设的，全局默认是 ${dispatch.globalDefault} 次）`)
           )
         ),
         section(

@@ -59,7 +59,7 @@ function healthText(bot) {
   return `插件 ${hl.plugin ?? '未上报'} · ${bindingLabel(hl.binding)} · 最近 1 小时唤醒 ${hl.wakeups1h ?? 0}，失败 ${hl.failures1h ?? 0}${tools ? ` · ${tools}` : ''}`
 }
 
-const ariaLabel = (bot, state) => [nameOf(bot), STATE[state].label, ...pendingItems(bot).map(t => `有待批准：${t}`)].join('，')
+const ariaLabel = (bot, state) => [nameOf(bot), STATE[state].label, ...(bot.dispatch?.pickup === 'manual' ? ['手动接单'] : []), ...pendingItems(bot).map(t => `有待批准：${t}`)].join('，')
 
 function seatFace(bot) {
   if (bot.avatar?.startsWith('data:image/')) return h('img', { class: 'seat-img', src: bot.avatar, alt: '', width: 40, height: 40 })
@@ -200,6 +200,7 @@ export function renderSeats(ctx, bots, { layout = 'flat', matches = () => true, 
           line('角色', `${bot.role ? bot.roleLabel || roleLabel(bot.role) : '未分角色'} · ${trustLabel(bot.trust)}`),
           line('状态', stateText(ctx, bot, state)),
           line('健康', healthText(bot)),
+          line('接单', bot.dispatch?.pickup === 'manual' ? '手动（母舰不按门铃，通知主人）' : '自动开干'),
           pend.length ? line('待批准', pend.join(' · ')) : null
         ),
         touch ? h('a', { class: 'btn small primary seat-card-go', href: seatNode.getAttribute('href') }, '进入详情 →') : null

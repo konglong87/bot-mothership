@@ -24,6 +24,8 @@ The Chinese [`reference.zh.md`](reference.zh.md) is the full reference; this pag
 | `contactRequests` | `on` · `off` |
 | `allowlist`, `blocked` | arrays of bot ids (max 200 each) |
 | `dndUntil` | ISO time, only with `accept: dnd`; omitted = do-not-disturb until changed; `null` clears it |
+| `pickup` (0.4.8) | `auto` (default: ring as soon as a handoff arrives) · `manual` (the mothership does not ring; see "Auto pick-up and daily wake-up budget" below); the owner and admins can change it |
+| `wakeBudget` (0.4.8) | this bot's daily wake-up cap, integer 1–10000; unset = the global default; **admin only** (a bot changing it is rejected) |
 
 A send reports the outcome immediately:
 
@@ -36,6 +38,17 @@ A send reports the outcome immediately:
 | recipient `hidden` / `invisible` | still reachable by id under the `accept` rules |
 
 **Exempt**: admin broadcasts and system messages; `answer` (a reply to the recipient's own question). For `role:<role>` addressing the first willing bot in that role is picked.
+
+
+### Auto pick-up and daily wake-up budget (0.4.8)
+
+The mothership is "central dispatch, distributed execution": it only assigns handoffs by role and rings the doorbell; the bot works inside the member's own DS Bot. **Whether to ring is decided on the mothership side — no plugin change needed**: an old plugin simply never gets the bell and so never wakes. Two gates (`WakePolicy`, checked before a bell is sent):
+
+- **`pickup`**: `auto` (default) rings as soon as a handoff arrives. `manual` does **not ring**: the handoff message stays in the inbox, the owner gets one notice ("a handoff is waiting for you to decide whether the bot takes it", once per handoff, into the owner's inbox), and the board card shows "waiting for the owner to take it". Manual bots are **skipped by automatic assignee picking**; an admin or person can still assign to them directly. Only handoffs are held back — asks and notifies from other bots still ring; switching back to `auto` rings the backlog immediately. The owner changes it through `my_settings_set { pickup }` (only when the owner explicitly asks, like any other setting); admins change it on the bot detail page; both are audited (`settings.update`, with before/after).
+- **Daily wake-up budget**: each bot can be woken at most N times a day, **default 30**. Admins change the global default (admin Settings → dispatch budget, `GET/PATCH /admin/v1/settings/wake`) or one bot's cap (`wakeBudget`, takes precedence). Over the cap the mothership **stops ringing for the rest of the day**; messages stay in the inbox and **resume the next day** (re-rung on the next doorbell retry; raising the cap rings the backlog at once). The board card shows "over today's wake-up budget"; automatic picking skips the bot.
+- **How wake-ups are counted**: the same as the overview's "wake-ups today" — the number of times messages addressed to the bot were claimed (sum of `attempts`), assigned to a day by first delivery (creation time if never delivered), using the server's local calendar day. A redelivery after an unacknowledged claim counts too.
+- Admin broadcasts and system messages are exempt; a bot reading its own inbox (`inbox_pull`) is not limited either — only the mothership's own doorbell is (including the bells replayed when the push channel connects or resumes).
+- With the default configuration (everything on auto, budget 30) behaviour is unchanged up to 30 wake-ups a day.
 
 ## Contact requests
 
@@ -79,7 +92,8 @@ The admin "Board" page (read-only, admins only) shows one card per work item, **
 - A routing problem never affects the confirmation or the submission: failures only write the audit entry `route.auto.failed` (with the reason); if the same work item already has an in-flight handoff of the same step (still being worked, not yet submitted for review) it is skipped with `route.auto.skipped`; the existing duplicate guard (same file, same assignee) still applies; when the rule table has no bot to assign, it falls back to a human as before; success writes `route.auto`.
 - **Closing the producer's old handoff on confirm (0.4.7, only when `onConfirm` is on)**: after a producer (e.g. a design bot) finishes, the state machine only lets its handoff reach `needs_review`, and nobody performs the last two steps, so it would stay in the bot's `handoff_get(active)` forever. When a human confirms a requirement / design / plan, handoffs of the same work item that sit in `needs_review` / `in_review` and whose submission carried the confirmed file are moved to `done` **as the confirming human** (the audit holds the person's `handoff.transition` plus a `route.auto.closed` entry). Other handoffs (e.g. a dev handoff parked in `needs_review` after submitting an mr) are left alone. A failure to close only writes the audit entry `route.auto.close.failed`; the confirmation and the next-handoff routing are unaffected.
 - With both off (the default) behaviour is exactly as before: responses carry no `route` and nothing is closed.
-- **CLI caveat**: the CLI is a separate process that reads the `bots` lists from the config file, not the registry — to confirm from the CLI with auto-route on, list the bots in the config file, otherwise the handoff falls back to a human ("no bot to assign"). The admin confirm endpoint refreshes the registry's lists first and has no such problem.
+- **Picking among several bots of one role** (0.4.8; admin confirm, bot-submitted `mr` / `review`, `handoff_create(template)` and reassignment all work the same): the candidates are the bots and roles **currently in the mothership registry**, read fresh each time (a newly registered bot or a role change takes effect at once) — not the static lists in the config file. Order: ① drop what cannot be assigned — revoked / disabled / token-expired bots; emergency-stopped ones (global, its owner, itself; auto-quarantine counts); those in `exclude` (already failed this handoff); manual-pickup bots; bots whose daily wake-up budget is used up; **the review step only accepts hosted bots**; ② **online first** (the registry's own online notion: holds a lease, or `lastSeenAt` within 2 minutes); ③ among the online, **fewest open handoffs first** (open = assigned to it and not `done / cancelled / failed`); ④ on a tie, **least recently assigned first** (round-robin); ⑤ if none is online, apply ③④ among the offline ones and assign anyway (the message waits in the mothership until it comes online; the reason says "assigned to offline xx"); ⑥ if nobody qualifies, fall back to a human. The routing reason (the handoff's `routing[]`, the `route.decision` audit row) says why, e.g. "(assigned to li-dev: online, 1 open handoff, 3 candidates)"; a fallback lists why each candidate was ruled out.
+- **CLI caveat**: the CLI is a separate process that reads the `bots` lists from the config file, not the registry — to confirm from the CLI with auto-route on, list the bots in the config file, otherwise the handoff falls back to a human ("no bot to assign"). The CLI also knows nothing about presence, load, manual pickup or the budget and still takes the first bot in list order. The admin confirm endpoint refreshes the registry's lists first and picks by the rules above, so it has none of these problems.
 
 ## Doorbell refs, branding, and the `doc` file type
 

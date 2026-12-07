@@ -171,6 +171,72 @@ export default {
       )
     }
 
+    /** 派单与唤醒：每个 bot 每天最多被母舰唤醒几次（全局默认）。单个 bot 的在它的详情页改。 */
+    function wakeForm(data) {
+      const s = data.settings[0]
+      const input = h('input', { id: 'wake-daily', name: 'dailyDefault', type: 'text', inputmode: 'numeric', autocomplete: 'off', value: String(s.value), class: 'setting-input', 'aria-describedby': 'wake-hint' })
+      const reason = h('input', { id: 'wake-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：先收紧，等跑顺了再放开' })
+      const error = h('p', { class: 'form-error', role: 'alert' })
+      const saveButton = button('保存', { tone: 'primary', small: false, disabled: true })
+      const restore = button('恢复默认', { small: false, disabled: !s.overridden, title: s.overridden ? `恢复成 ${s.default} ${s.unit}` : '现在就是默认值' })
+      input.addEventListener('input', () => {
+        saveButton.disabled = input.value.trim() === String(s.value)
+      })
+      saveButton.addEventListener('click', async () => {
+        error.textContent = ''
+        const text = input.value.trim()
+        const n = /^\d+$/.test(text) ? Number(text) : Number.NaN
+        if (!Number.isInteger(n) || n < s.min || n > s.max) {
+          error.textContent = `每天唤醒上限要是 ${s.min}～${s.max} 之间的整数`
+          input.focus()
+          return
+        }
+        saveButton.disabled = true
+        try {
+          const r = await ctx.api.patch('settings/wake', { values: { dailyDefault: n }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+          ctx.toast(r.changed.length ? `已保存：每个 bot 每天最多被唤醒 ${n} 次，马上生效` : '没有变化')
+          reload({ silent: true })
+        } catch (e) {
+          error.textContent = e.message
+          saveButton.disabled = false
+        }
+      })
+      restore.addEventListener('click', async () => {
+        const done = await runAction(ctx, {
+          title: '恢复默认：每天唤醒上限',
+          intro: `恢复成默认的 ${s.default} ${s.unit}，马上生效，写进审计（admin.settings.updated）。单个 bot 单独设的上限不变。`,
+          fields: [reasonField()],
+          confirmLabel: '恢复默认',
+          path: 'settings/wake/reset',
+          buildBody: v => (v.reason ? { reason: v.reason } : {}),
+          success: r => (r.changed.length ? '已恢复默认' : '本来就是默认值')
+        })
+        if (done) reload({ silent: true })
+      })
+      return h(
+        'div',
+        { class: 'wake-form' },
+        h('p', { class: 'muted intro' }, '母舰只按角色派交接、按门铃唤醒 bot；bot 在成员自己电脑上干活。每个 bot 每天被母舰唤醒的次数有上限，超了当天不再按门铃，消息照样留在收件箱，第二天自动恢复；同角色多个 bot 时，超了的 bot 也不参与自动挑选。「唤醒」按 bot 领取消息的次数算（和总览的「今天唤醒」同一口径），一天按服务器本地时间算。'),
+        h(
+          'div',
+          { class: 'setting-group' },
+          h('h3', null, '每天唤醒上限'),
+          h('p', { class: 'setting-summary', id: 'wake-hint' }, data.note),
+          h(
+            'div',
+            { class: `setting-row${s.overridden ? ' overridden' : ''}`, 'data-key': 'dailyDefault' },
+            h('label', { for: 'wake-daily', class: 'setting-label' }, s.label),
+            h('div', { class: 'setting-control' }, input, h('span', null, s.unit)),
+            h('div', { class: 'setting-meta' }, h('span', { class: 'muted' }, `默认 ${s.default} ${s.unit} · 范围 ${s.min}～${s.max}`), s.overridden ? badge('已修改', 'warn', '和默认值不一样') : null)
+          )
+        ),
+        h('div', { class: 'field' }, h('label', { for: 'wake-reason' }, '修改理由（可不填）'), reason),
+        error,
+        h('div', { class: 'actions' }, restore, saveButton),
+        h('p', { class: 'muted small-text' }, data.updatedAt ? `最近一次修改：${data.updatedBy} · ${fmtTime(data.updatedAt)}` : '还没有人改过，现在用的是默认值。')
+      )
+    }
+
     /** 提示词记录：团队总开关（默认开）和保留天数（默认 90）。成员亲手打的字，不含 AI 的回答；只有管理员能看。 */
     function promptLogForm(data) {
       const byKey = Object.fromEntries(data.settings.map(x => [x.key, x]))
@@ -249,12 +315,13 @@ export default {
     }
 
     reload = asyncPanel(host, async () => {
-      const [limits, newBot, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
+      const [limits, newBot, wake, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
       return h(
         'div',
         { class: 'settings-page' },
         section('限流与熔断', {}, form(limits)),
         section('新 bot 默认值', {}, newBotForm(newBot)),
+        section('派单与唤醒预算', {}, wakeForm(wake)),
         section('提示词记录', {}, promptLogForm(promptLog)),
         section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))
       )

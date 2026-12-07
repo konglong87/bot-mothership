@@ -338,11 +338,13 @@ export function buildSampleState(nowMs) {
     { id: 'RR-0001', botId: 'zhang-design', reason: '最近主要在做前端联调', toRole: 'frontend', status: 'pending', createdAt: at(18 * MIN), decidedBy: null, decidedAt: null, decisionReason: null },
     { id: 'RR-0002', botId: 'wang-req', reason: null, toRole: 'qa', status: 'rejected', createdAt: at(2 * 24 * HOUR), decidedBy: 'lilei', decidedAt: at(2 * 24 * HOUR - HOUR), decisionReason: '先把手上的需求做完' }
   ]
-  const defaultSettings = () => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] })
-  const settings = { 'zhang-design': { ...defaultSettings(), accept: 'allowlist', allowlist: ['li-dev', 'review-1'], contactRequests: 'on' }, 'li-assistant': { ...defaultSettings(), directory: 'hidden', presence: 'invisible' } }
+  const defaultSettings = () => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [], pickup: 'auto' })
+  const settings = { 'zhang-design': { ...defaultSettings(), accept: 'allowlist', allowlist: ['li-dev', 'review-1'], contactRequests: 'on' }, 'li-assistant': { ...defaultSettings(), directory: 'hidden', presence: 'invisible', wakeBudget: 20 }, 'wang-req': { ...defaultSettings(), pickup: 'manual' } }
+  /** 今天各 bot 被母舰唤醒的次数（后台「今天被唤醒 N / 上限」用）。 */
+  const wakes = { 'li-assistant': 17, 'zhang-design': 6, 'wang-req': 2 }
 
   return {
-    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox, roles, roleRequests, settings,
+    bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox, roles, roleRequests, settings, wakes,
     kill: { global: null, owners: [], bots: [] }
   }
 }

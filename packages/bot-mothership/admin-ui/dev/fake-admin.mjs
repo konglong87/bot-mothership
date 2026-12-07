@@ -89,7 +89,9 @@ export async function startFakeAdmin(options = {}) {
       roleRequests: state.roleRequests.filter(r => r.status === 'pending' && r.botId === bot.id).length,
       proposals: state.proposals.filter(p => p.status === 'pending' && p.via === bot.id).length
     }
-    return { ...bot, ownerName: nameOf(bot.owner), avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending }
+    const set = settingsOf(bot.id)
+    const dispatch = { pickup: set.pickup, wakeBudget: set.wakeBudget ?? null, limit: set.wakeBudget ?? wakeDefault.value, wakesToday: state.wakes?.[bot.id] ?? 0 }
+    return { ...bot, ownerName: nameOf(bot.owner), avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending, dispatch }
   }
   const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
@@ -412,13 +414,13 @@ export async function startFakeAdmin(options = {}) {
   route('POST', '/role-requests/:id/reject', ({ params, body }) => decideRole(params.id, false, body))
 
   // ---------- 收发设置（管理员覆盖）和强制下线 ----------
-  const DEFAULTS = { directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] }
+  const DEFAULTS = { directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [], pickup: 'auto' }
   const settingsOf = id => ({ ...DEFAULTS, ...(state.settings[id] ?? {}) })
   route('GET', '/bots/:id/settings', ({ params }) => settingsOf(botOrThrow(params.id).id))
   route('PATCH', '/bots/:id/settings', ({ params, body }) => {
     const bot = botOrThrow(params.id)
     const { reason, ...patch } = body ?? {}
-    const enums = { directory: ['team', 'role', 'hidden'], presence: ['show', 'invisible'], accept: ['all', 'allowlist', 'dnd', 'none'], contactRequests: ['on', 'off'] }
+    const enums = { directory: ['team', 'role', 'hidden'], presence: ['show', 'invisible'], accept: ['all', 'allowlist', 'dnd', 'none'], contactRequests: ['on', 'off'], pickup: ['auto', 'manual'] }
     const next = settingsOf(bot.id)
     if (Object.keys(patch).length === 0) throw bad('至少要改一项')
     for (const [k, v] of Object.entries(patch)) {
@@ -428,6 +430,10 @@ export async function startFakeAdmin(options = {}) {
       } else if (k === 'allowlist' || k === 'blocked') {
         if (!Array.isArray(v) || v.some(x => typeof x !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(x))) throw bad(`${k} 要是 bot id 的数组`)
         next[k] = [...new Set(v)]
+      } else if (k === 'wakeBudget') {
+        if (v === null) delete next.wakeBudget
+        else if (!Number.isInteger(v) || v < 1 || v > 10000) throw bad('wakeBudget 要是 1～10000 之间的整数（每个 bot 每天最多被唤醒几次）')
+        else next.wakeBudget = v
       } else if (k === 'dndUntil') {
         if (v === null) delete next.dndUntil
         else if (typeof v !== 'string' || Number.isNaN(Date.parse(v))) throw bad('dndUntil 要是 ISO 时间，或 null')
@@ -705,6 +711,41 @@ export async function startFakeAdmin(options = {}) {
     for (const k of keys) delete next[k]
     return commitLimits(next, keys, reason)
   })
+
+  // ---------- 设置：每个 bot 每天最多被唤醒几次（全局默认） ----------
+  const wakeDefault = { value: 30, updatedAt: null, updatedBy: null }
+  const wakeView = () => ({
+    settings: [{ key: 'dailyDefault', label: '每个 bot 每天最多被唤醒几次（全局默认）', unit: '次', min: 1, max: 10000, value: wakeDefault.value, default: 30, overridden: wakeDefault.value !== 30 }],
+    note: '超出后当天不再给这个 bot 按门铃，消息照样留在收件箱，第二天自动恢复。单个 bot 的上限可以在它的详情页单独改（优先于这里）。',
+    updatedAt: wakeDefault.updatedAt,
+    updatedBy: wakeDefault.updatedBy
+  })
+  function setWake(next, reason) {
+    const before = wakeDefault.value
+    const changed = before === next ? [] : ['dailyDefault']
+    if (changed.length) {
+      wakeDefault.value = next
+      Object.assign(wakeDefault, next === 30 ? { updatedAt: null, updatedBy: null } : { updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'wake-budget', before: { dailyDefault: before }, after: { dailyDefault: next }, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...wakeView(), changed }
+  }
+  route('GET', '/settings/wake', () => wakeView())
+  route('PATCH', '/settings/wake', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "dailyDefault": 30 }（null = 恢复默认）')
+    const entries = Object.entries(v)
+    if (entries.length === 0) throw bad('没有要改的项')
+    let next = null
+    for (const [key, raw] of entries) {
+      if (key !== 'dailyDefault') throw bad(`不认识的设置项：${key}`)
+      if (raw !== null && (!Number.isInteger(raw) || raw < 1 || raw > 10000)) throw bad('dailyDefault 要是 1～10000 之间的整数（每个 bot 每天最多被唤醒几次）')
+      next = raw
+    }
+    return setWake(next ?? 30, reason)
+  })
+  route('POST', '/settings/wake/reset', ({ body }) => setWake(30, limitReason(body)))
 
   // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------
   const DIRECTORY_CHOICES = [['team', '团队可见'], ['role', '只给同角色'], ['hidden', '隐藏']]

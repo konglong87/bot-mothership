@@ -38,6 +38,7 @@ function statusCell(ctx, bot) {
   else if (bot.online) out.push(badge(bot.connectedSince ? `在线 · 已连接 ${fmtSpan(ctx.now() - Date.parse(bot.connectedSince))}` : '在线', 'ok', bot.connectedSince ? `从 ${fmtTime(bot.connectedSince)} 起` : '最近有过请求'))
   else out.push(badge('离线', 'muted'))
   if (bot.paused) out.push(bot.paused.by === 'system' ? badge('系统自动隔离', 'bad', bot.paused.reason) : badge(`已紧急停止（${scopeLabel(bot.paused.scope)}）`, 'bad', bot.paused.reason))
+  if (bot.dispatch?.pickup === 'manual') out.push(badge('手动', 'warn', '手动接单：母舰不按门铃唤醒它，交接留在收件箱，并通知主人决定要不要让它接'))
   const online = bot.status === 'active' && bot.online
   return h('div', { class: 'badges' }, out, online ? null : h('div', { class: 'muted' }, '最后在线 ', timeEl(bot.lastSeenAt, ctx.now())))
 }
