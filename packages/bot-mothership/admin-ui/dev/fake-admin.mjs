@@ -13,7 +13,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildSampleState } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -148,6 +148,19 @@ export async function startFakeAdmin(options = {}) {
   const botOrThrow = id => state.bots.find(b => b.id === id) ?? (() => { throw notFound(`没有这个 bot：${id}`) })()
   const reasonOf = body => (typeof body?.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {})
 
+
+  // ---------- 看板（工作项）：卡片是固定的示例；「等人确认」的卡在对应文件被确认以后转成「进行中」 ----------
+  const workItemData = (state.workItems = buildWorkItems(now().getTime()))
+  const TYPE_NAME = { requirement: '需求', design: '设计', plan: '方案' }
+  const workItemView = card => {
+    const ref = card.status.action?.type === 'confirm' ? card.status.action.ref : null
+    const art = ref ? state.artifacts.find(a => a.ref === ref) : null
+    if (!art || art.status === 'draft') return card
+    const since = art.confirmedAt ?? iso()
+    return { ...card, status: { kind: 'active', label: `${TYPE_NAME[art.type] ?? art.type} v${art.version} 已确认`, reason: '已确认，等下游 bot 接手', since }, updatedAt: since }
+  }
+  const workItems = () => workItemData.cards.map(workItemView)
+
   // ---------- 路由 ----------
   const routes = []
   const route = (method, pattern, handler) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)')}$`), handler })
@@ -172,7 +185,8 @@ export async function startFakeAdmin(options = {}) {
       pending: {
         devices: state.devices.filter(d => effectiveDevice(d).status === 'pending').length,
         proposals: state.proposals.filter(p => p.status === 'pending').length,
-        roleRequests: state.roleRequests.filter(r => r.status === 'pending').length
+        roleRequests: state.roleRequests.filter(r => r.status === 'pending').length,
+        workItemsWaiting: workItems().filter(c => c.status.kind === 'waiting_human').length
       },
       kill: killView()
     }
@@ -925,6 +939,27 @@ export async function startFakeAdmin(options = {}) {
     return { ok: true, changed, person: personView(p) }
   })
 
+  route('GET', '/work-items', ({ query }) => {
+    const all = workItems().sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
+    const q = (query.get('q') ?? '').trim().toLowerCase()
+    let list = all
+    if (q) list = list.filter(c => String(c.title ?? '').toLowerCase().includes(q) || c.workItem.toLowerCase().includes(q))
+    if (query.get('bot')) list = list.filter(c => c.assignee?.id === query.get('bot'))
+    const count = key => list.reduce((m, c) => ({ ...m, [key(c)]: (m[key(c)] ?? 0) + 1 }), {})
+    const counts = { byStage: count(c => c.stage), byStatus: count(c => c.status.kind) }
+    if (query.get('stage')) list = list.filter(c => c.stage === query.get('stage'))
+    if (query.get('status')) list = list.filter(c => c.status.kind === query.get('status'))
+    const limit = Math.min(Math.max(Number.parseInt(query.get('limit') ?? '200', 10) || 200, 1), 500)
+    return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.kind === 'waiting_human').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
+  })
+  route('GET', '/work-items/:id', ({ params }) => {
+    const item = workItems().find(c => c.workItem === params.id) ?? (() => { throw notFound(`没有这个工作项：${params.id}`) })()
+    const timeline = [...(workItemData.timelines[item.workItem] ?? [{ at: item.updatedAt, kind: 'handoff.transition', actor: item.assignee ? { kind: item.assignee.kind, id: item.assignee.id } : { kind: 'bot', id: '-' }, summary: item.status.label }])]
+    const ref = item.status.action?.type === 'confirm' ? null : workItemData.cards.find(c => c.workItem === item.workItem)?.status.action?.ref
+    const art = ref ? state.artifacts.find(a => a.ref === ref) : null
+    if (art?.confirmedAt) timeline.push({ at: art.confirmedAt, kind: 'artifact.confirm', actor: { kind: 'person', id: art.confirmedBy }, summary: `确认 ${TYPE_NAME[art.type] ?? art.type} v${art.version}`, ref: art.ref })
+    return { item, timeline }
+  })
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
     for (const k of ['workItem', 'type', 'status']) if (query.get(k)) list = list.filter(a => a[k] === query.get(k))

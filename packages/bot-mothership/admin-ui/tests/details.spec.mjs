@@ -152,6 +152,7 @@ describe('顶部全局状态条', () => {
     env.fake.state.messages.splice(0)
     env.fake.state.breakers.splice(0)
     env.fake.state.inbox.splice(0)
+    env.fake.state.workItems.cards.splice(0)
     await env.app.ctx.refreshOverview()
     await waitFor(() => !$('.status-bar'))
     expect($('.kill-banner')).toBeNull()

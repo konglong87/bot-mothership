@@ -33,6 +33,22 @@ export function titleOf(a) {
 
 const authorCell = a => h('div', null, a.author.kind === 'bot' ? ['bot ', h('code', null, a.author.id)] : actorLabel(a.author), a.authorOwner && a.author.kind === 'bot' ? h('div', { class: 'muted small-text' }, `主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)
 
+/**
+ * 管理员确认一份文件的对话框和接口（共享空间页和看板页共用；只有管理员；理由可不填；写审计 admin.artifact.confirmed）。
+ * a 要有 ref / workItem / type / version。成功返回 { result }，取消返回 null。
+ */
+export function confirmArtifactDialog(ctx, a) {
+  return runAction(ctx, {
+    title: `确认 ${a.ref}`,
+    intro: `确认后这份${artifactTypeLabel(a.type)}才算数，可以交给下游的 bot；同类型旧的已确认版本会变成「旧版本」。会记下是哪位管理员、什么时候确认的，并写进审计（admin.artifact.confirmed）。`,
+    fields: [reasonField({ hint: '例如：已和产品对过，可以开工' })],
+    confirmLabel: '确认',
+    path: `artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/confirm`,
+    buildBody: reasonBody,
+    success: `已确认 ${a.ref}`
+  })
+}
+
 export default {
   id: 'artifacts',
   title: '共享空间',
@@ -77,17 +93,9 @@ export default {
       })
     }
 
-    /** 管理员确认（只有管理员；理由可不填；写审计 admin.artifact.confirmed）。成功返回 true。 */
+    /** 管理员确认（见上面的 confirmArtifactDialog）。成功返回 true。 */
     async function confirmArtifact(a) {
-      const done = await runAction(ctx, {
-        title: `确认 ${a.ref}`,
-        intro: `确认后这份${artifactTypeLabel(a.type)}才算数，可以交给下游的 bot；同类型旧的已确认版本会变成「旧版本」。会记下是哪位管理员、什么时候确认的，并写进审计（admin.artifact.confirmed）。`,
-        fields: [reasonField({ hint: '例如：已和产品对过，可以开工' })],
-        confirmLabel: '确认',
-        path: `artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/confirm`,
-        buildBody: reasonBody,
-        success: `已确认 ${a.ref}`
-      })
+      const done = await confirmArtifactDialog(ctx, a)
       if (done) reload({ silent: true })
       return Boolean(done)
     }

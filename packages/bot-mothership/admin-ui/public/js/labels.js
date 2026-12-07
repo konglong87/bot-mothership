@@ -103,3 +103,19 @@ export function fmtDuration(seconds) {
   const h = Math.floor(m / 60)
   return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`
 }
+
+/** 看板：5 个阶段（左到右）和 7 种状态。接口返回英文代号，这里翻译；不认识的原样显示。 */
+export const BOARD_STAGES = ['requirement', 'design', 'dev', 'review', 'done']
+export const boardStageLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '测试审核', done: '完成' })
+export const BOARD_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled']
+/** 卡片上的状态标签。 */
+export const boardKindLabel = table({ active: '进行中', waiting_human: '等人确认', clarifying: '等澄清', stuck: '卡住', done: '已完成', failed: '失败', cancelled: '已取消' })
+/** 顶部筛选条上的短名。 */
+export const boardKindFilterLabel = table({ active: '进行中', waiting_human: '等人', clarifying: '等澄清', stuck: '卡住', done: '完成', failed: '失败', cancelled: '已取消' })
+/** 接口没给「卡点」文字时的兜底。 */
+export const boardKindFallbackReason = table({ active: '', waiting_human: '等你确认', clarifying: '等对方回答问询', stuck: '卡住了，原因接口没有给出', done: '', failed: '交接失败', cancelled: '已取消' })
+/** 时间线里每条记录的类型（审计和消息元数据来的）。 */
+export const timelineKindLabel = table({
+  'artifact.put': '提交文件', 'artifact.confirm': '确认文件', 'artifact.supersede': '文件被取代',
+  'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', message: '消息'
+})

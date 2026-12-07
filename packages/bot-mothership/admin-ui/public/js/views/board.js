@@ -1,0 +1,225 @@
+import { append, clear, h, timeAbs, timeEl } from '../dom.js'
+import { BOARD_KINDS, BOARD_STAGES, actorLabel, artifactTypeLabel, boardKindFallbackReason, boardKindFilterLabel, boardKindLabel, boardStageLabel, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
+import { asyncPanel, badge, button, emptyState } from '../ui.js'
+import { confirmArtifactDialog } from './artifacts.js'
+
+/** 完成列默认只显示最近这么多张，其余折叠。 */
+const DONE_LIMIT = 10
+/** 详情时间线默认显示最近这么多条，其余折叠。 */
+const TIMELINE_LIMIT = 5
+
+const TONE = { active: 'info', waiting_human: 'warn', clarifying: 'warn', stuck: 'bad', done: 'ok', failed: 'bad', cancelled: 'muted' }
+
+/** 「REQ-0012/design@v2」→ 确认接口要的几项；不是这个格式就是 null（卡上不出按钮）。 */
+function parseRef(ref) {
+  const m = /^([^/\s]+)\/([a-z]+)@v([1-9][0-9]*)$/.exec(String(ref ?? ''))
+  return m ? { ref: m[0], workItem: m[1], type: m[2], version: m[3] } : null
+}
+
+const kindOf = it => it.status?.kind
+const byUpdated = (a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+
+export default {
+  id: 'board',
+  title: '看板',
+  autoRefresh: true,
+  /** arg：从顶部「N 个需求等你确认」芯片进来是 waiting_human，直接筛「等人」。 */
+  mount(ctx, host, arg) {
+    let items = []
+    let loaded = false
+    let status = BOARD_KINDS.includes(arg) ? arg : ''
+    let botFilter = ''
+    let query = ''
+    let showAllDone = false
+    /** 窄屏下每一列是否折叠：用户点过的按用户的；没点过的，空列和完成列默认折叠。宽屏不折叠。 */
+    const collapsed = new Map()
+    let reload = () => {}
+
+    // ---------- 顶部：搜索、承办 bot、状态筛选条 ----------
+    const search = h('input', { id: 'board-q', name: 'q', type: 'text', placeholder: '标题或编号', autocomplete: 'off' })
+    const botSelect = h('select', { id: 'board-bot', name: 'bot' }, h('option', { value: '' }, '全部'))
+    const chips = h('div', { class: 'board-chips', role: 'group', 'aria-label': '按状态筛选' })
+    const boardHost = h('div', { class: 'results' })
+    const toolbar = h(
+      'div',
+      { class: 'filter-bar board-toolbar' },
+      h('label', { class: 'filter', for: 'board-q' }, h('span', null, '搜索'), search),
+      h('label', { class: 'filter', for: 'board-bot' }, h('span', null, '承办 bot'), botSelect),
+      h('div', { class: 'filter-actions' }, button('刷新', { onclick: () => reload() }))
+    )
+
+    const matchesQuery = it => {
+      const q = query.trim().toLowerCase()
+      return !q || String(it.title ?? '').toLowerCase().includes(q) || String(it.workItem ?? '').toLowerCase().includes(q)
+    }
+    const matchesBot = it => !botFilter || it.assignee?.id === botFilter
+    /** 搜索和承办 bot 筛过的一批；状态筛选条上的数字按这一批算，再按状态筛出要显示的。 */
+    const scoped = () => items.filter(it => matchesQuery(it) && matchesBot(it))
+    const visible = () => scoped().filter(it => !status || kindOf(it) === status)
+    const filtering = () => Boolean(status || botFilter || query.trim())
+
+    function syncBotOptions() {
+      const ids = new Map()
+      for (const it of items) if (it.assignee?.kind === 'bot' && it.assignee.id) ids.set(it.assignee.id, ctx.botName(it.assignee.id))
+      if (botFilter && !ids.has(botFilter)) ids.set(botFilter, ctx.botName(botFilter))
+      botSelect.replaceChildren(h('option', { value: '' }, '全部'), ...[...ids].sort((a, b) => a[0].localeCompare(b[0])).map(([id, name]) => h('option', { value: id }, name === id ? id : `${name}（${id}）`)))
+      botSelect.value = botFilter
+    }
+
+    function paintChips() {
+      const base = scoped()
+      const count = kind => (kind ? base.filter(it => kindOf(it) === kind).length : base.length)
+      const chip = (kind, label) => h('button', { type: 'button', class: 'board-chip', 'data-status': kind, 'aria-pressed': String(status === kind), onclick: () => setStatus(kind) }, label, ' ', h('span', { class: 'board-chip-count' }, count(kind)))
+      clear(chips).append(chip('', '全部'), ...BOARD_KINDS.map(k => chip(k, boardKindFilterLabel(k))))
+    }
+
+    function setStatus(kind) {
+      status = kind
+      repaint()
+    }
+
+    // ---------- 详情 ----------
+    async function showDetail(it) {
+      let d
+      try {
+        d = await ctx.api.get(`work-items/${encodeURIComponent(it.workItem)}`)
+      } catch (e) {
+        ctx.toast(e.message, 'bad')
+        return
+      }
+      const x = d.item ?? it
+      const st = x.status ?? {}
+      const timeline = [...(d.timeline ?? [])].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+      const row = e =>
+        h('li', null, timeAbs(e.at, ctx.now()), ' ', badge(timelineKindLabel(e.kind), 'info'), ' ', actorLabel(e.actor), e.summary ? ` · ${e.summary}` : '', e.ref ? [' ', h('code', null, e.ref)] : null)
+      const arts = Object.entries(x.artifacts ?? {}).filter(([, v]) => v)
+      const content = h(
+        'div',
+        { class: 'board-detail' },
+        h(
+          'dl',
+          { class: 'facts' },
+          h('dt', null, '阶段'), h('dd', null, boardStageLabel(x.stage)),
+          h('dt', null, '状态'), h('dd', null, badge(boardKindLabel(st.kind), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
+          st.reason ? [h('dt', null, '卡点'), h('dd', null, st.reason)] : null,
+          h('dt', null, '承办'), h('dd', null, assigneeText(x.assignee)),
+          x.participants?.length ? [h('dt', null, '参与'), h('dd', null, x.participants.map(p => `${p.id}${p.roles?.length ? `（${p.roles.map(roleLabel).join('、')}）` : ''}`).join('、'))] : null,
+          x.round ? [h('dt', null, '轮次'), h('dd', null, `第 ${x.round} 轮`)] : null,
+          arts.length ? [h('dt', null, '文件'), h('dd', null, arts.map(([type, ref]) => h('div', null, `${artifactTypeLabel(type)}：`, h('code', null, ref))))] : null,
+          x.handoff ? [h('dt', null, '交接'), h('dd', null, h('code', null, x.handoff.id), ` · ${handoffStateLabel(x.handoff.state)}`)] : null,
+          x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
+        ),
+        h('h3', null, `时间线（${timeline.length} 条，最新在前）`),
+        timeline.length ? h('ul', { class: 'timeline' }, timeline.slice(0, TIMELINE_LIMIT).map(row)) : h('p', { class: 'muted' }, '还没有记录'),
+        timeline.length > TIMELINE_LIMIT ? h('details', null, h('summary', null, `更早的 ${timeline.length - TIMELINE_LIMIT} 条`), h('ul', { class: 'timeline' }, timeline.slice(TIMELINE_LIMIT).map(row))) : null,
+        h('p', { class: 'muted small-text' }, '这里只有消息的元数据（谁发给谁、什么时候），没有正文；要看文件内容请去「共享空间」，消息正文去「消息」页，都要填理由并写审计。')
+      )
+      await ctx.infoDialog({ title: `${x.workItem} · ${x.title || x.workItem}`, content })
+    }
+
+    function assigneeText(a) {
+      if (!a) return '未指派'
+      if (a.kind !== 'bot') return actorLabel(a)
+      const name = ctx.botName(a.id)
+      return [name === a.id ? a.id : `${name}（${a.id}）`, a.role ? ` · ${roleLabel(a.role)}` : '', a.ownerName || a.owner ? ` · 主人 ${a.ownerName || a.owner}` : '', a.online === false ? ' · 离线' : ''].join('')
+    }
+    async function confirm(ref) {
+      const done = await confirmArtifactDialog(ctx, ref)
+      if (done) reload({ silent: true })
+    }
+
+    // ---------- 卡片和列 ----------
+    function card(it, stage) {
+      const st = it.status ?? {}
+      const kind = st.kind
+      const confirmRef = st.action?.type === 'confirm' ? parseRef(st.action.ref) : null
+      const headline = st.label || boardKindFallbackReason(kind)
+      const reasonText = [headline, st.reason].filter(Boolean).join(' · ')
+      const a = it.assignee
+      const who = !a ? '未指派' : a.kind === 'bot' ? ctx.botName(a.id) : actorLabel(a)
+      const owner = a?.kind === 'bot' && (a.ownerName || a.owner) ? ` · 主人 ${a.ownerName || a.owner}` : ''
+      const when = st.since ?? it.updatedAt
+      return h(
+        'article',
+        {
+          class: `board-card kind-${kind ?? 'unknown'}`,
+          'data-work-item': it.workItem,
+          'data-kind': kind,
+          onclick: e => {
+            if (!e.target.closest('.bc-foot .btn')) void showDetail(it)
+          }
+        },
+        h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.round > 1 ? h('span', { class: 'muted' }, `第 ${it.round} 轮`) : null),
+        h('h3', { class: 'bc-title' }, h('button', { type: 'button', class: 'bc-title-btn', title: it.title || it.workItem }, it.title || it.workItem)),
+        h('div', { class: 'bc-status' }, badge(boardKindLabel(kind), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, badge(boardStageLabel(it.stage), 'muted')),
+        h('div', { class: 'bc-who', title: assigneeText(a) }, who, owner, a?.kind === 'bot' && a.online === false ? h('span', { class: 'bc-offline' }, ' · 离线') : null),
+        h('div', { class: 'bc-reason', title: reasonText }, reasonText),
+        h('div', { class: 'bc-foot' }, h('span', { class: 'bc-time muted' }, stage === 'done' ? '完成于 ' : '开始于 ', timeEl(when, ctx.now())), confirmRef ? button('确认…', { tone: 'primary', title: `确认 ${confirmRef.ref}`, onclick: () => confirm(confirmRef) }) : null)
+      )
+    }
+    function column(stage, list, total) {
+      const doneFold = stage === 'done' && list.length > DONE_LIMIT
+      const shown = doneFold && !showAllDone ? list.slice(0, DONE_LIMIT) : list
+      const isCollapsed = collapsed.has(stage) ? collapsed.get(stage) : stage === 'done' || total === 0
+      const body = h('div', { class: 'board-cards' })
+      if (shown.length === 0) {
+        body.append(h('p', { class: 'board-empty muted' }, filtering() ? '没有符合筛选的卡片' : `现在没有需求在「${boardStageLabel(stage)}」阶段`))
+      } else append(body, shown.map(it => card(it, stage)))
+      if (doneFold) {
+        body.append(h('button', { type: 'button', class: 'btn small board-more', onclick: () => {
+          showAllDone = !showAllDone
+          repaint()
+        } }, showAllDone ? '收起，只看最近 10 张' : `展开其余 ${list.length - DONE_LIMIT} 张`))
+      }
+      const toggle = h('button', { type: 'button', class: 'board-col-toggle', 'aria-expanded': String(!isCollapsed), onclick: e => {
+        const el = e.currentTarget.closest('.board-col')
+        const now = !el.classList.contains('collapsed')
+        el.classList.toggle('collapsed', now)
+        e.currentTarget.setAttribute('aria-expanded', String(!now))
+        collapsed.set(stage, now)
+      } }, h('span', { class: 'bc-col-name' }, boardStageLabel(stage)), h('span', { class: 'board-count', title: filtering() ? `符合筛选 ${list.length} 张，共 ${total} 张` : undefined }, list.length))
+      return h('section', { class: `board-col${isCollapsed ? ' collapsed' : ''}`, 'data-stage': stage }, h('h2', { class: 'board-col-head' }, toggle), body)
+    }
+
+    function buildBoard() {
+      if (items.length === 0) return emptyState('还没有工作项', '需求、设计、方案等文件在共享空间里提交以后，一个工作项一张卡片，会按阶段排在这里。')
+      const shown = visible()
+      const all = scoped()
+      const known = shown.filter(it => BOARD_STAGES.includes(it.stage))
+      const unknown = shown.length - known.length
+      return h(
+        'div',
+        null,
+        unknown ? h('p', { class: 'muted small-text' }, `有 ${unknown} 张卡片的阶段这个页面不认识（接口版本比页面新？），没有显示；选「全部」以外的状态也不会出现。`) : null,
+        h('div', { class: 'board' }, BOARD_STAGES.map(stage => column(stage, known.filter(it => it.stage === stage).sort(byUpdated), all.filter(it => it.stage === stage).length)))
+      )
+    }
+
+    function repaint() {
+      paintChips()
+      if (!loaded) return
+      clear(boardHost).append(buildBoard())
+    }
+
+    search.addEventListener('input', () => {
+      query = search.value
+      repaint()
+    })
+    botSelect.addEventListener('change', () => {
+      botFilter = botSelect.value
+      repaint()
+    })
+
+    reload = asyncPanel(boardHost, async () => {
+      const r = await ctx.api.get('work-items?limit=500')
+      items = Array.isArray(r.items) ? r.items : []
+      loaded = true
+      syncBotOptions()
+      paintChips()
+      return buildBoard()
+    })
+    paintChips()
+    host.append(toolbar, chips, boardHost)
+    return { refresh: opts => reload(opts) }
+  }
+}
