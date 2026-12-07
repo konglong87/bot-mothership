@@ -393,8 +393,8 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `status`：`active / waiting_human / clarifying / stuck / done / failed / cancelled`（页面依次叫 进行中 / 等人 / 等澄清 / 卡住 / 完成 / 失败 / 已取消）。
 - `bot`：这个 bot 是承办人，或参与过（`participants` 里有它）。
 - `q`：搜标题和工作项编号（不区分大小写，子串）。
-- `limit`：默认 200，最大 500；按 `updatedAt` 从新到旧取前 `limit` 个。
-- 不认识的 `stage` / `status` / 不合规的 `limit` → 400。
+- `limit`：默认 200，最大 500（大于 500 按 500）；按 `updatedAt` 从新到旧取前 `limit` 个。
+- 不认识的 `stage` / `status`、不是正整数的 `limit` → 400。
 
 ```json
 {
@@ -435,7 +435,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   - `title`：最新 requirement 的 `summary` 第一行（截到 80 字）；没有 requirement 或没写摘要就是工作项编号。
   - `stage`：见下面「阶段怎么定」。
   - `status`：`kind` + 给人看的 `label`（一行）+ `reason`（≤200 字，卡点的原因）+ `since`（进入这个状态的时间，取不到是 `null`）+ `action`。`action` 只有「等人确认」类（`waiting_human`）才可能有：`{ "type": "confirm", "ref": "<文件引用>" }`，页面据此在卡上出「确认…」按钮，调用现有的 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`；其余状态是 `null`。「审核已通过，等人下合并命令」没有按钮（合并命令不在后台）。
-  - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是交接里的角色；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）。
+  - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是这个 bot 在名录里的角色 key（例如 `backend`；查不到 bot 时用交接里的环节）；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）。
   - `participants`：这个工作项里出现过的 bot（写过文件、承办过交接），每个 `{ id, kind: "bot", roles }`，`roles` 是它们在这个工作项里担任过的环节（`requirement / design / dev / review`）。
   - `round`：当前最大轮次（审核退回修改会 +1）。
   - `artifacts`：六类文件各取**最新版本**，形如 `REQ-0012/design@v2(已确认)`，括号里是 `草稿 / 待确认 / 已确认 / 已取代`（`requirement / design / plan` 的草稿叫「待确认」，`mr / review / merge` 的草稿状态叫「草稿」）；没有就是 `null`。（`doc` 资料不在卡上。）
@@ -466,13 +466,15 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 | 3 | 最新的 requirement / design / plan 是 `draft` | `waiting_human` | `<类型> v<N> 待确认`（带 `action: confirm`） |
 | 4 | 最新 review 结论是 `pass` 且还没有 `merge` | `waiting_human` | 审核已通过，等人下合并命令 |
 | 5 | 有发给这个工作项的 `ask` 还没被回答 | `clarifying` | `<A> 问了 <B>，已等 N 分钟` |
-| 6 | 进行中的交接是 `blocked / failed` | `stuck` | 阻塞 / 失败（`reason` 取交接历史最后一条的理由，≤200 字） |
+| 6 | 进行中的交接是 `blocked` | `stuck` | 交接 HO-… 阻塞（`reason` 取交接历史最后一条的理由，≤200 字） |
 | 7 | 这个工作项上有死信消息 | `stuck` | 消息投递失败（可在死信页重投） |
 | 8 | 交接 `routed` 但对应消息超过 5 分钟没被领取，或承办 bot 离线超过 10 分钟 | `stuck` | 承办 bot 离线 / 消息未领取 |
 | 9 | 有进行中的交接 | `active` | 承办人 + 交接状态 |
 | 10 | 有 `outcome: merged` 的 `merge` 文件 | `done` | 已合并 |
 | 11 | 最新交接 `cancelled` 且没有后续交接 | `cancelled` | 已取消（`reason` 是取消理由） |
-| 12 | 全部交接 `failed` 且没有后续交接 | `failed` | 失败（`reason` 是失败理由） |
+| 12 | 最新交接 `failed` 且没有后续交接 | `failed` | 失败（`reason` 是失败理由） |
+
+**关于 `failed`**：协作层的状态机里 `failed` 不是终态（可以改派），所以「进行中的交接」在看板上指「没结束、没失败」（`blocked` 算在内）；`failed` 的交接不算进行中，归第 12 行显示成红色「失败」，留在原阶段列——否则第 6 行会吞掉第 12 行，「失败」永远出不来。改派出新交接后看新交接。第 1、8 行只看进行中的交接的承办 bot（已完成的旧交接的 bot 被停了不算）；第 8 行的离线只看 `routed / in_progress`（等审核时接活的是审核 bot）；第 4 行如果审核通过之后又出了更新的 `mr`，不再显示「等合并」。「人工处理」（`manual`）只数交接里 `from` 不为 `null` 的转换里有人（创建交接那一条不算，否则自动开棒出的交接都会被标成人工）。
 
 没有一行命中（例如只有 `mr` 文件、还没有交接）也要给一个状态：`active`，`label` 是「等待下一步」。离线判断用 bot 的 `lastSeenAt` 自己算（离线超过 10 分钟；从没连过也算），不用 120 秒的在线窗口；「消息 5 分钟没领取」同理。优先级严格按表从上到下，所以例如「已合并，但又有一份新的需求草稿」会先显示「待确认」。
 
@@ -482,25 +484,25 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ```json
 { "item": { "…": "同上" }, "timeline": [
-  { "at": "2026-12-01T07:00:00.000Z", "kind": "artifact.put", "actor": { "kind": "bot", "id": "wang-req" }, "summary": "提交了 requirement v1", "ref": "REQ-0012/requirement@v1" },
-  { "at": "2026-12-01T07:10:00.000Z", "kind": "artifact.confirm", "actor": { "kind": "person", "id": "lilei" }, "summary": "确认了 requirement v1", "ref": "REQ-0012/requirement@v1" },
+  { "at": "2026-12-01T07:00:00.000Z", "kind": "artifact.put", "actor": { "kind": "bot", "id": "wang-req" }, "summary": "提交了需求 v1", "ref": "REQ-0012/requirement@v1" },
+  { "at": "2026-12-01T07:10:00.000Z", "kind": "artifact.confirm", "actor": { "kind": "person", "id": "lilei" }, "summary": "确认了需求 v1", "ref": "REQ-0012/requirement@v1" },
   { "at": "2026-12-01T07:10:01.000Z", "kind": "route.decision", "actor": { "kind": "person", "id": "lilei" }, "summary": "需求已确认，交给设计（派给 zhang-design）", "ref": "REQ-0012/requirement@v1" },
   { "at": "2026-12-01T07:10:01.000Z", "kind": "handoff.create", "actor": { "kind": "person", "id": "lilei" }, "summary": "创建交接，派给 bot:zhang-design（第 1 轮）", "ref": "HO-REQ-0012-1" },
-  { "at": "2026-12-01T07:10:02.000Z", "kind": "message", "actor": { "kind": "system", "id": "system" }, "summary": "handoff 消息 → zhang-design（已确认，领取 1 次）", "ref": "M-001" }
+  { "at": "2026-12-01T07:10:02.000Z", "kind": "message", "actor": { "kind": "person", "id": "lilei" }, "summary": "handoff 消息 lilei → zhang-design（已确认，领取 1 次）", "ref": "MSG-3f9a1c2b" }
 ] }
 ```
 
 - 按 `at` **从旧到新**（和列表相反，读起来像一条时间线）。
-- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / message`（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
-- `actor`：`{ kind: "bot" | "person" | "service" | "system", id }`，和审计里的 `actor` 同形；系统发的消息是 `{ "kind": "system", "id": "system" }`。
-- `ref`：能点开的东西——文件引用（`REQ-0012/design@v2`）、交接编号（`HO-REQ-0012-3`）、消息编号（`M-…`）；没有就不给这个字段。
+- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / message`（死信消息在 `deadAt` 多一条 `message`：「投递失败（死信）」）（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
+- `actor`：`{ kind: "bot" | "person" | "service" | "system", id }`，和审计里的 `actor` 同形；消息的 `actor` 是发件人（人 / bot），系统发的是 `{ "kind": "system", "id": "system" }`。
+- `ref`：能点开的东西——文件引用（`REQ-0012/design@v2`）、交接编号（`HO-REQ-0012-3`）、消息编号（`MSG-…`）；没有就不给这个字段。`route.auto`（开成了）的 `ref` 是新交接编号，`route.auto.skipped / failed` 的 `ref` 是触发它的文件引用。
 - `summary` 只来自元数据（类型、版本、状态、收发双方、投递次数、交接的转换理由、规则表给的理由），**没有任何文件或消息的正文**。
 
 ### 自动开棒（后台确认和命令行确认之后）
 
-后台 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`（以及命令行 `artifact confirm`）确认一份 requirement / design / plan 之后，母舰可以**自动**按规则表开下一棒（等于替人调一次 `handoff_create(trigger=template)`）；bot 通过 MCP 提交 `mr` / `review` 之后也可以自动路由。由配置 `autoRoute: { onConfirm, onMachineArtifact }` 控制，**代码默认都是 `false`**（关着 = 和以前完全一样，确认接口的响应也不变）。
+后台 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`（以及命令行 `artifact confirm`）确认一份 requirement / design / plan 之后，母舰可以**自动**按规则表开下一棒（等于替人调一次 `handoff_create(trigger=template)`）；bot 通过 MCP 提交 `mr` / `review` 之后也可以自动路由（`artifact_put` 的返回只增同样的 `route`；不能创建交接的 bot，即 external 信任等级，提交时不触发）。由配置 `autoRoute: { onConfirm, onMachineArtifact }` 控制，**代码默认都是 `false`**（关着 = 和以前完全一样，确认接口的响应也不变）。
 
-- 开启 `onConfirm` 后，确认接口的响应**只增**一个字段：`"route": { "result": "created" | "skipped" | "failed", "handoffId"?, "reason"? }`（没开的时候不带这个字段）。`created` = 开了交接；`skipped` = 同一工作项已有进行中的同环节交接 / 已有重复交接，没开；`failed` = 开棒出错，**确认本身仍然成功**，原因只在 `reason` 里，同时写审计。
+- 开启 `onConfirm` 后，确认接口的响应**只增**一个字段：`"route": { "result": "created" | "skipped" | "failed", "handoffId"?, "reason"? }`（没开的时候不带这个字段）。`created` = 开了交接；`skipped` = 同一工作项已有进行中的同环节交接（还在做、没提交审核的）/ 已有重复交接 / 规则表这一步没有下游，没开；`failed` = 开棒出错，**确认本身仍然成功**，原因只在 `reason` 里，同时写审计。
 - 审计新增 `route.auto`（自动开了交接）、`route.auto.skipped`（跳过，带原因）、`route.auto.failed`（失败，带原因）。
 - 规则表没有可派的 bot 时，沿用现有逻辑：交接转给人（工作项负责人或 `defaultPerson`）。
 
