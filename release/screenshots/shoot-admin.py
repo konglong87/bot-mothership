@@ -18,7 +18,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 # 页面 -> (文件名, 要先做的事)。每页拍浅色和深色两张：<名字>.png、<名字>-dark.png
 def seats_flat(page):  page.get_by_role('button', name='平铺').click()
 def seats_group(page): page.get_by_role('button', name='按职能').click()
-def settings_scroll(page): page.evaluate("document.querySelector('.settings-page > section:last-child').scrollIntoView({block: 'start'})")  # 拉到「主人的显示名」那一块
+def settings_scroll(page): page.evaluate("document.querySelector('input[name=dailyDefault]').closest('section').scrollIntoView({block: 'start'})")  # 拉到「派单与唤醒预算」那一块（下面接着是提示词记录、主人的显示名）
 def invite_form(page):
     page.get_by_role('button', name='邀请同事…').click()
     page.wait_for_selector('.overlay .dialog')

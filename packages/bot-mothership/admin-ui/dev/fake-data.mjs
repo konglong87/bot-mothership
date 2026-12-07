@@ -341,7 +341,7 @@ export function buildSampleState(nowMs) {
   const defaultSettings = () => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [], pickup: 'auto' })
   const settings = { 'zhang-design': { ...defaultSettings(), accept: 'allowlist', allowlist: ['li-dev', 'review-1'], contactRequests: 'on' }, 'li-assistant': { ...defaultSettings(), directory: 'hidden', presence: 'invisible', wakeBudget: 20 }, 'wang-req': { ...defaultSettings(), pickup: 'manual' } }
   /** 今天各 bot 被母舰唤醒的次数（后台「今天被唤醒 N / 上限」用）。 */
-  const wakes = { 'li-assistant': 17, 'zhang-design': 6, 'wang-req': 2 }
+  const wakes = { 'li-dev': 12, 'li-assistant': 17, 'zhang-design': 6, 'wang-req': 2 }
 
   return {
     bots, messages, handoffs, breakers, devices, entries, proposals, audit, artifacts, presence, broadcasts, inbox, roles, roleRequests, settings, wakes,
