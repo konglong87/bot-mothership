@@ -216,7 +216,7 @@ describe('看板：0.4.7 的卡片提示和顶部芯片', () => {
     await open()
     const merge = cardOf('REQ-0008')
     expect($('.bc-status .badge', merge).textContent).toBe('等人处理')
-    expect($('.bc-hint', merge).textContent).toBe('合并命令在命令行下，后台没有按钮')
+    expect($('.bc-hint', merge).textContent).toBe('合并命令只能在命令行下')
     expect($('.bc-hint', merge).getAttribute('title')).toContain('合并人名单里的人在命令行执行')
     expect($('.bc-status .badge', cardOf('REQ-0012')).textContent).toBe('等人确认')
     expect($('.bc-hint', cardOf('REQ-0012'))).toBeNull()
@@ -234,7 +234,7 @@ describe('看板：0.4.7 的卡片提示和顶部芯片', () => {
     expect($('.bc-status .badge', c).className).toContain('warn')
     expect($('.bc-status .badge', c).textContent).toBe('等人处理')
     expect(text($('.bc-reason', c))).toContain('等人开下一棒')
-    expect($('.bc-hint', c).textContent).toContain('用命令行开交接')
+    expect($('.bc-hint', c).textContent).toContain('命令行开下一棒')
     expect(byText('button', '确认…', c)).toBeUndefined()
   })
 

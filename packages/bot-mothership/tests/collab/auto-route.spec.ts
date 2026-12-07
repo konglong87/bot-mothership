@@ -342,6 +342,7 @@ describe('确认时给产出方的旧交接结案（onConfirm 打开时）', () 
     expect(r.route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-2` })
     const old = await c.handoffs.get(id)
     expect(old.state).toBe('done')
+    expect(old.history.slice(-1)[0]!.reason.startsWith('自动结案：')).toBe(true) // 看板据此不把它算成人工处理
     expect(old.history.slice(-2).map(t => [t.from, t.to, t.by])).toEqual([
       ['needs_review', 'in_review', { kind: 'person', id: 'alice' }],
       ['in_review', 'done', { kind: 'person', id: 'alice' }]

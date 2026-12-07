@@ -114,8 +114,8 @@ export const boardKindLabel = table({ active: '进行中', waiting_human: '等�
 export const boardBadgeLabel = status => (status?.kind === 'waiting_human' && status.waitingFor && status.waitingFor !== 'confirm' ? '等人处理' : boardKindLabel(status?.kind))
 /** 这两种卡上多一行提示：人该去哪里做（短句在卡上，全文在悬停提示里）。 */
 const WAIT_HINTS = {
-  merge: ['合并命令在命令行下，后台没有按钮', '合并命令（examples/git-merge 的 mergeCommand）只能由合并人名单里的人在命令行执行；后台没有合并按钮。'],
-  route: ['还没交给下一环节：用命令行开交接', '已确认的文件还没有交接给下一环节：用命令行 route / handoff 开交接，或在配置里打开 autoRoute 让母舰自动开。']
+  merge: ['合并命令只能在命令行下', '合并命令（examples/git-merge 的 mergeCommand）只能由合并人名单里的人在命令行执行；后台没有合并按钮。'],
+  route: ['请用命令行开下一棒的交接', '已确认的文件还没有交接给下一环节：用命令行 route / handoff 开交接，或在配置里打开 autoRoute 让母舰自动开。']
 }
 export const boardWaitHint = waitingFor => WAIT_HINTS[waitingFor] ?? null
 /** 顶部筛选条上的短名。 */

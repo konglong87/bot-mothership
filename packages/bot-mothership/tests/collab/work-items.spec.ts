@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deriveWorkItem, buildTimeline, readContentFacts } from '../../src/collab/work-items.ts'
+import { AUTO_CLOSE_PREFIX, deriveWorkItem, buildTimeline, readContentFacts } from '../../src/collab/work-items.ts'
 import type { DeriveInput, WorkItemBot, WorkItemMessage } from '../../src/collab/work-items.ts'
 import type { ArtifactType, Handoff, HandoffState, Manifest, Role } from '../../src/collab/types.ts'
 import type { AuditEntry } from '../../src/collab/audit.ts'
@@ -304,6 +304,22 @@ describe('卡片字段', () => {
   it('manual：交接里有人推进过（不含创建那一条）；创建交接的是人不算', () => {
     expect(derive({ manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'in_progress')] }).manual).toBe(false)
     expect(derive({ manifests: [confirmed('design', 1)], handoffs: [ho(1, 'dev', 'in_progress', { by: 'person' })] }).manual).toBe(true)
+  })
+
+  it('manual：确认时自动结案（人的身份、理由以「自动结案：」开头）不算人工处理；同一个交接上另有人手动推进还是算', () => {
+    const closed = (n: number): Handoff => {
+      const h = ho(n, 'design', 'done')
+      const by = { kind: 'person', id: 'alice' } as const
+      h.history.push(
+        { from: 'needs_review', to: 'in_review', by, reason: `${AUTO_CLOSE_PREFIX}${WI}/design@v1 已由 alice 确认`, at: at(20), artifactRefs: [] },
+        { from: 'in_review', to: 'done', by, reason: `${AUTO_CLOSE_PREFIX}${WI}/design@v1 已由 alice 确认`, at: at(21), artifactRefs: [] }
+      )
+      return h
+    }
+    expect(derive({ manifests: [confirmed('design', 1)], handoffs: [closed(1)] }).manual).toBe(false)
+    const mixed = closed(1)
+    mixed.history.push({ from: 'done', to: 'done', by: { kind: 'person', id: 'alice' }, reason: '人手动改的', at: at(22), artifactRefs: [] })
+    expect(derive({ manifests: [confirmed('design', 1)], handoffs: [mixed] }).manual).toBe(true)
   })
 
   it('startedAt / updatedAt / round', () => {

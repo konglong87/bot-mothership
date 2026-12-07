@@ -890,7 +890,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect((await confirmRef('design')).route).toMatchObject({ result: 'created', handoffId: `HO-${WI}-2` })
     expect(await state(`HO-${WI}-1`)).toBe('done')
     expect((await ui.call('handoff_get', { assignee: 'zhang-design', active: true })).data.handoffs).toEqual([]) // 设计 bot 的 active 里没有做完的活
-    expect(await card()).toMatchObject({ stage: 'dev', status: { kind: 'active', label: 'li-dev · 已派发' } })
+    expect(await card()).toMatchObject({ stage: 'dev', status: { kind: 'active', label: 'li-dev · 已派发' }, manual: false }) // 自动结案不算「人工处理」
 
     // 5 开发 bot 提交 mr：审核交接自动开出，卡片到「测试审核」列
     await move(dv, `HO-${WI}-2`, 'in_progress')

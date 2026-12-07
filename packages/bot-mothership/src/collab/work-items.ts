@@ -19,6 +19,9 @@ export type WorkStatusKind = (typeof WORK_STATUS_KINDS)[number]
 export type WorkStep = 'requirement' | 'design' | 'dev' | 'review'
 const STEPS: readonly WorkStep[] = ['requirement', 'design', 'dev', 'review']
 
+/** 确认时自动结案旧交接（collab.ts 的 closeProducerHandoffs）写进交接历史的理由前缀；带这个前缀的「人」的转换不算人工处理。 */
+export const AUTO_CLOSE_PREFIX = '自动结案：'
+
 /** bot 离线超过这么久算「卡住」（用 lastSeenAt 自己算，不用注册表 120 秒的在线窗口）。 */
 export const OFFLINE_MS = 10 * 60_000
 /** 交接消息超过这么久没被领取算「卡住」。 */
@@ -168,7 +171,7 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
   const open = handoffs.filter(h => h.state !== 'done' && h.state !== 'cancelled' && h.state !== 'failed')
   const latestHandoff = handoffs[handoffs.length - 1]
   const focus = open[open.length - 1] ?? latestHandoff
-  const manual = handoffs.some(h => h.history.some(t => t.from !== null && t.by.kind === 'person'))
+  const manual = handoffs.some(h => h.history.some(t => t.from !== null && t.by.kind === 'person' && !t.reason.startsWith(AUTO_CLOSE_PREFIX)))
 
   // ---------- 阶段：以当前还在进行的工作为准 ----------
   // 等人确认的草稿（最新的 requirement / design / plan 是 draft）和「审核已通过、等人下合并命令」，状态规则 3、4 同一份判断，阶段也跟着它们走。

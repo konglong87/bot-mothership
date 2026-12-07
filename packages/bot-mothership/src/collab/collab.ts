@@ -3,6 +3,7 @@ import type { ListFilter, Selector } from './artifacts.ts'
 import { AuditLog } from './audit.ts'
 import type { CollabConfig } from './config.ts'
 import { HandoffService } from './handoffs.ts'
+import { AUTO_CLOSE_PREFIX } from './work-items.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
 import type { ArtifactType, Ctx, Handoff, HandoffState, Manifest } from './types.ts'
 
@@ -181,7 +182,7 @@ async function closeProducerHandoffs(c: Collab, ctx: Ctx, manifest: Manifest, re
   for (const h of handoffs) {
     try {
       const from = h.state
-      const reason = `${ref} 已由 ${ctx.actor.id} 确认，产出方的交接结案`
+      const reason = `${AUTO_CLOSE_PREFIX}${ref} 已由 ${ctx.actor.id} 确认，产出方的交接结案`
       if (from === 'needs_review') await c.handoffs.transition(ctx, h.id, 'in_review', reason)
       await c.handoffs.transition(ctx, h.id, 'done', reason)
       await note('route.auto.closed', { handoffId: h.id, from })
