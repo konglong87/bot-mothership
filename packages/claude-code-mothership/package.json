@@ -1,0 +1,62 @@
+{
+  "name": "claude-code-mothership",
+  "version": "0.5.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/konglong87/bot-mothership.git",
+    "directory": "packages/claude-code-mothership"
+  },
+  "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/claude-code-mothership#readme",
+  "bugs": {
+    "url": "https://github.com/konglong87/bot-mothership/issues"
+  },
+  "author": "konglong87",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "mcp",
+    "mothership",
+    "multi-agent"
+  ],
+  "type": "module",
+  "description": "Claude Code plugin and command line that connects a member's own Claude Code (terminal or desktop app) to a bot-mothership: messages, hand-offs, team memory. Claude Code 母舰插件：让成员自己的 Claude Code 接入母舰。",
+  "bin": {
+    "mothership-cc": "./bin/mothership-cc"
+  },
+  "files": [
+    "lib",
+    "dist",
+    "bin",
+    ".claude-plugin",
+    ".mcp.json",
+    "hooks",
+    "skills",
+    "commands",
+    "README.md",
+    "README.en.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf lib && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "cli": "node src/cli.ts",
+    "bundle": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/mothership-cc.mjs --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\""
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "esbuild": "0.25.12",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
