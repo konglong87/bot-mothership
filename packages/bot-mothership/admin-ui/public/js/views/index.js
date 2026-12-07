@@ -1,5 +1,6 @@
 import artifacts from './artifacts.js'
 import audit from './audit.js'
+import board from './board.js'
 import botDetail from './bot-detail.js'
 import broadcast from './broadcast.js'
 import broadcasts from './broadcasts.js'
@@ -18,4 +19,4 @@ import roles from './roles.js'
 import settings from './settings.js'
 
 /** 导航里的顺序（hidden 的页面不进导航，从别的页面点进去，地址是 #/页面名/参数）。badge：导航上显示哪个数字（pending 待批准、dead 死信和熔断、kill 紧急停止）。 */
-export const views = [overview, bots, roles, pending, inbox, broadcasts, messages, prompts, conversations, artifacts, handoffs, dead, memory, audit, kill, settings, botDetail, conversation, broadcast]
+export const views = [overview, bots, roles, pending, inbox, broadcasts, messages, prompts, conversations, board, artifacts, handoffs, dead, memory, audit, kill, settings, botDetail, conversation, broadcast]

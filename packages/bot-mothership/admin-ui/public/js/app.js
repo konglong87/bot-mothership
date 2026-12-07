@@ -260,6 +260,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     const chips = []
     const pendingN = pendingTotal(overview)
     if (pendingN) chips.push(h('a', { class: 'chip warn', href: '#/pending' }, `${pendingN} 项待批准`))
+    if (overview.pending?.workItemsWaiting > 0) chips.push(h('a', { class: 'chip warn', href: '#/board/waiting_human' }, `${overview.pending.workItemsWaiting} 个需求等你确认`))
     if (overview.deadLetters) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.deadLetters} 条死信`))
     if (overview.breakers) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.breakers} 个熔断`))
     if (overview.inbox?.unread) chips.push(h('a', { class: 'chip info', href: '#/inbox' }, `${overview.inbox.unread} 条收件箱未读`))

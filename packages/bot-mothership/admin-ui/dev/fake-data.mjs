@@ -453,3 +453,111 @@ export function buildPromptDemo(nowMs) {
   ]
   return { prompts: rows, summaries }
 }
+
+/**
+ * 看板（任务看板）示例数据，形状按方案 3.1 / 3.3 / 3.4：卡片 + 每张卡的时间线。
+ * 覆盖 7 种 status.kind 和 5 个阶段；「等人确认」的三张卡指向共享空间里真有的草稿文件，
+ * 假接口在文件被确认以后会把卡片转成「进行中」（见 fake-admin.mjs 的 workItemView）。
+ * 另有 12 张完成的卡，用来看「完成列只显示最近 10 张」。
+ */
+export function buildWorkItems(nowMs) {
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const li = { kind: 'bot', id: 'li-dev', role: 'backend', ownerName: '李雷', online: true }
+  const zhang = { kind: 'bot', id: 'zhang-design', role: 'ui-design', ownerName: '张三', online: true }
+  const wang = { kind: 'bot', id: 'wang-req', role: 'product', ownerName: '王五', online: false }
+  const review = { kind: 'bot', id: 'review-1', role: 'review', ownerName: '李雷', online: true }
+  const partner = { kind: 'bot', id: 'partner-x', role: 'frontend', ownerName: 'acme', online: false }
+  const none = { requirement: null, design: null, plan: null, mr: null, review: null, merge: null }
+  const e = (ago, kind, actor, summary, ref) => ({ at: at(ago), kind, actor, summary, ...(ref ? { ref } : {}) })
+  const bot = id => ({ kind: 'bot', id })
+  const person = id => ({ kind: 'person', id })
+  const card = (workItem, title, stage, status, assignee, ago, extra = {}) => ({
+    workItem, project: 'pilot', title, stage, status: { reason: '', ...status }, assignee,
+    participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, handoff: null, updatedAt: at(ago), manual: false, ...extra
+  })
+
+  const cards = [
+    card('REQ-0012', '导出功能需求', 'requirement',
+      { kind: 'waiting_human', label: '需求 v1 待确认', reason: '王五的需求 bot 已提交需求，等你确认后才会交给设计', since: at(9 * MIN), action: { type: 'confirm', ref: 'REQ-0012/requirement@v1' } },
+      wang, 9 * MIN, { artifacts: { ...none, requirement: 'REQ-0012/requirement@v1(待确认)' } }),
+    card('REQ-0016', '会员到期提醒', 'requirement',
+      { kind: 'active', label: '需求整理中', reason: '王五的需求 bot 正在和你的同事核对细节', since: at(40 * MIN) },
+      wang, 12 * MIN, { handoff: { id: 'HO-REQ-0016-1', state: 'in_progress' } }),
+    card('REQ-0021', '旧版导出入口下线', 'requirement',
+      { kind: 'cancelled', label: '已取消', reason: '产品调整，这个入口不下线了', since: at(2 * HOUR) },
+      wang, 2 * HOUR),
+    card('REQ-0011', '报告页改版：趋势图、导出入口、空状态', 'design',
+      { kind: 'waiting_human', label: '设计 v1 待确认', reason: '张三的设计 bot 已提交设计稿，等你确认', since: at(15 * MIN), action: { type: 'confirm', ref: 'REQ-0011/design@v1' } },
+      zhang, 15 * MIN, { artifacts: { ...none, requirement: 'REQ-0011/requirement@v1(已确认)', design: 'REQ-0011/design@v1(待确认)' } }),
+    card('REQ-0013', '登录页扫码失败的提示文案', 'design',
+      { kind: 'clarifying', label: '设计问了需求', reason: '张三的设计 bot 问了王五的需求 bot：失败时要不要显示重试次数？已等 14 分钟', since: at(14 * MIN) },
+      zhang, 14 * MIN, { handoff: { id: 'HO-REQ-0013-2', state: 'in_progress' } }),
+    card('REQ-0014', '设置页暗色模式', 'design',
+      { kind: 'stuck', label: '被紧急停止', reason: '被紧急停止：设计 bot 在排查异常，先停一下', since: at(3 * HOUR) },
+      zhang, 3 * HOUR, { handoff: { id: 'HO-REQ-0014-2', state: 'in_progress' } }),
+    card('REQ-0017', '血氧趋势图配色', 'design',
+      { kind: 'active', label: '设计进行中', reason: '', since: at(25 * MIN) },
+      zhang, 5 * MIN, { handoff: { id: 'HO-REQ-0017-2', state: 'in_progress' } }),
+    card('BUG-3454', 'iOS 15 打开报告页白屏', 'dev',
+      { kind: 'waiting_human', label: '方案 v1 待确认', reason: '排查方案是你写的，确认后交给开发', since: at(140 * MIN), action: { type: 'confirm', ref: 'BUG-3454/plan@v1' } },
+      li, 140 * MIN, { artifacts: { ...none, plan: 'BUG-3454/plan@v1(待确认)' } }),
+    card('REQ-0009', '体征数据同步失败后的重试', 'dev',
+      { kind: 'stuck', label: 'bot 间往来被熔断', reason: '李雷的开发 bot 和张三的设计 bot 在这个工作项上互发 6 条消息，母舰已暂停往来，请你介入', since: at(83 * MIN) },
+      li, 80 * MIN, { handoff: { id: 'H-0004', state: 'blocked' }, artifacts: { ...none, requirement: 'REQ-0009/requirement@v1(已确认)', design: 'REQ-0009/design@v1(已确认)' } }),
+    card('REQ-0015', '合作方接入的前端组件库升级', 'dev',
+      { kind: 'stuck', label: '承办 bot 离线', reason: '合作方的开发 bot 已离线 26 小时，交接一直没人领取', since: at(26 * HOUR) },
+      partner, 26 * HOUR, { handoff: { id: 'HO-REQ-0015-3', state: 'routed' } }),
+    card('REQ-0018', '报告导出为 PDF', 'dev',
+      { kind: 'active', label: '开发进行中', reason: '', since: at(5 * HOUR) },
+      li, 20 * MIN, { manual: true, handoff: { id: 'HO-REQ-0018-3', state: 'in_progress' }, artifacts: { ...none, requirement: 'REQ-0018/requirement@v2(已确认)', design: 'REQ-0018/design@v1(已确认)', plan: 'REQ-0018/plan@v1(已确认)' } }),
+    card('REQ-0020', '体检报告分享链接', 'dev',
+      { kind: 'failed', label: '失败', reason: '构建一直不过，已重试 3 轮，交接标记为失败', since: at(6 * HOUR) },
+      li, 6 * HOUR, { round: 3 }),
+    card('REQ-0008', 'SpO2 提醒阈值可配置', 'review',
+      { kind: 'waiting_human', label: '审核已通过，等人下合并命令', reason: '审核 bot 的结论是 pass，MR !140 还没合并', since: at(6 * MIN) },
+      review, 6 * MIN, { handoff: { id: 'H-0002', state: 'done' }, artifacts: { ...none, requirement: 'REQ-0008/requirement@v2(已确认)', design: 'REQ-0008/design@v1(已确认)', mr: 'REQ-0008/mr@v1', review: 'REQ-0008/review@v1(pass)' } }),
+    card('REQ-0019', '消息列表的未读角标', 'review',
+      { kind: 'active', label: '审核中', reason: '', since: at(18 * MIN) },
+      review, 18 * MIN, { handoff: { id: 'HO-REQ-0019-4', state: 'in_review' }, artifacts: { ...none, mr: 'REQ-0019/mr@v1' } }),
+    ...Array.from({ length: 12 }, (_, i) => {
+      const n = 101 + i
+      const names = ['登录页改版', '导出 CSV', '设置页分组', '体征卡片动效', '消息已读回执', '搜索联想', '头像裁剪', '多语言切换', '日报邮件', '权限矩阵', '数据看板缓存', '启动页提速']
+      return card(`REQ-0${n}`, names[i], 'done',
+        { kind: 'done', label: '已合并', reason: `MR !${100 + i} 已合并`, since: at((i + 1) * 5 * HOUR) },
+        i % 2 ? zhang : li, (i + 1) * 5 * HOUR, { artifacts: { ...none, requirement: `REQ-0${n}/requirement@v1(已确认)`, merge: `REQ-0${n}/merge@v1` } })
+    })
+  ]
+
+  const timelines = {
+    'REQ-0012': [e(12 * MIN, 'handoff.create', person('lilei'), '发起需求整理'), e(9 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1（链接文件，附内容副本）', 'REQ-0012/requirement@v1')],
+    'REQ-0011': [e(60 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v1', 'REQ-0011/requirement@v1'), e(58 * MIN, 'route.decision', bot('-'), '规则表选了设计 bot：张三的设计 bot'), e(57 * MIN, 'handoff.create', bot('-'), '自动开棒：交给设计环节'), e(15 * MIN, 'artifact.put', bot('zhang-design'), '提交设计 v1（链接文件）', 'REQ-0011/design@v1')],
+    'BUG-3454': [e(150 * MIN, 'handoff.create', bot('wang-req'), 'Bug 触发修复'), e(140 * MIN, 'artifact.put', person('lilei'), '写下排查计划 v1', 'BUG-3454/plan@v1')],
+    'REQ-0009': [
+      e(300 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1', 'REQ-0009/requirement@v1'),
+      e(295 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v1', 'REQ-0009/requirement@v1'),
+      e(290 * MIN, 'handoff.create', bot('-'), '自动开棒：交给设计环节', undefined),
+      e(200 * MIN, 'artifact.put', bot('zhang-design'), '提交设计 v1', 'REQ-0009/design@v1'),
+      e(195 * MIN, 'artifact.confirm', person('lilei'), '确认设计 v1', 'REQ-0009/design@v1'),
+      e(190 * MIN, 'handoff.create', bot('-'), '自动开棒：交给开发环节'),
+      e(120 * MIN, 'message', bot('li-dev'), 'li-dev → zhang-design：问询（元数据，不含正文）'),
+      e(110 * MIN, 'message', bot('zhang-design'), 'zhang-design → li-dev：回答（元数据，不含正文）'),
+      e(90 * MIN, 'handoff.transition', bot('li-dev'), '进行中 → 受阻：等设计澄清切图尺寸'),
+      e(83 * MIN, 'breaker.open', bot('-'), 'li-dev 和 zhang-design 互发 6 条，熔断')
+    ],
+    'REQ-0008': [
+      e(330 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1', 'REQ-0008/requirement@v1'),
+      e(325 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v1', 'REQ-0008/requirement@v1'),
+      e(310 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v2', 'REQ-0008/requirement@v2'),
+      e(305 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v2', 'REQ-0008/requirement@v2'),
+      e(305 * MIN, 'artifact.supersede', bot('-'), '需求 v1 变成旧版本', 'REQ-0008/requirement@v1'),
+      e(300 * MIN, 'handoff.create', person('lilei'), '发起设计', undefined),
+      e(210 * MIN, 'artifact.put', bot('zhang-design'), '提交设计 v1', 'REQ-0008/design@v1'),
+      e(200 * MIN, 'artifact.confirm', person('lilei'), '确认设计 v1', 'REQ-0008/design@v1'),
+      e(200 * MIN, 'handoff.create', bot('zhang-design'), '设计完成，交给开发'),
+      e(36 * MIN, 'artifact.put', bot('li-dev'), '提交 MR !140', 'REQ-0008/mr@v1'),
+      e(35 * MIN, 'handoff.transition', bot('li-dev'), '进行中 → 待评审'),
+      e(8 * MIN, 'artifact.put', bot('review-1'), '审核结论：pass', 'REQ-0008/review@v1')
+    ]
+  }
+  return { cards, timelines }
+}
