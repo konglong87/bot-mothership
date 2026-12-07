@@ -8,7 +8,7 @@ An **optional** DSH plugin: adds a "Mothership admin" entry to the administrator
 
 ## Version requirements
 
-DSH 0.2.1-rc.3 (the verified version); `bot-mothership` 0.1.x; Node ≥ 22.19.
+DSH 0.2.1-rc.3 (the verified version); `bot-mothership` from the same repository, preferably the same version (now 0.5.0); Node ≥ 22.19.
 
 ## Install
 
@@ -55,7 +55,7 @@ Use the `scheme://host:port` you open DSH with. Restart the mothership after cha
 
 ```bash
 pnpm install
-pnpm test          # 14 tests: browser half (jsdom), Host route, package manifest
+pnpm test          # 18 tests: browser half (jsdom), Host route, DSH admission check, package manifest
 pnpm typecheck     # syntax check (node --check)
 ```
 
@@ -64,6 +64,7 @@ Also verified in a temporary profile on a real DSH 0.2.1-rc.3: the sidebar entry
 ## Security notes
 
 - Only `http(s)://` addresses are accepted; `javascript:` and addresses with credentials are rejected (checked on both halves).
+- Since 0.4.1 the one config route the plugin registers on the Host first asks DSH's own request admission check (`connection.requestRejection` / `connection.admit`): not signed in → 401, foreign origin → 403, and a check that throws counts as a rejection; without the service (a headless profile) only the route's own method check remains.
 - The plugin stores and forwards no tokens; embedding needs the mothership to allow the origin explicitly (not allowed by default).
 - The new window uses `noopener,noreferrer`; the iframe has `sandbox` and `referrerpolicy=no-referrer`.
 

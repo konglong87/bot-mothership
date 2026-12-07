@@ -6,16 +6,16 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（0.5.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
+> 状态：试点版本（0.5.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
 
 ## 版本要求
 
 | 软件 | 版本 | 说明 |
 |---|---|---|
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
-| ds-bot | **0.4.5、0.4.5、0.4.6、0.4.7** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.5 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
+| ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
-| 母舰 | 同仓库的 `bot-mothership` 0.1.x | 接口按它的约定 |
+| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 0.5.0） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
 
 ```
  成员的电脑                                                     母舰（团队共用）
@@ -47,11 +47,11 @@
 
 名字、说明、头像取 DS Bot 里这个 bot 的（读 `state.json`，和命令行 `login` 一样）。母舰给的令牌只保存在这台电脑的插件目录（`~/.dsh/mothership/`，0600）和 DS Bot 的 Secrets 里，页面和日志里都不会再出现。
 
-**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.5、0.4.5、0.4.6（0.4.7 预先加入）做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
+**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.3、0.4.5、0.4.6（0.4.7 预先加入）做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
 
 **打包时预置母舰地址**：`node release/build-installer.mjs --mothership-url https://你们的母舰地址`，把地址写进成员插件包里的 `preset.json`，成员装完页面默认用它。开源仓库里不写死任何地址；没有 `preset.json` 就没有预置。
 
-**为什么要重启一次 App**（实测，DSH 0.2.3-alpha.2 + ds-bot 0.4.5）：ds-bot 启动时读一次 Secrets 和能力配置，运行中不再重读，所以刚写进去的令牌它看不见。插件的做法是：接入时把令牌写进 Secrets、把「给 bot 挂母舰能力」记成待办；**下次启动时、ds-bot 读配置之前**，插件把能力补上（`state.lock` 还不存在，改它是安全的），之后一切自动。让 bot 自己用 `save_capability` / `attach_capability` 挂能力也试过：能挂上，但令牌同样看不见，MCP 连不上，照样要重启，所以没有采用。
+**为什么要重启一次 App**（实测，DSH 0.2.3-alpha.2 + ds-bot 0.4.3）：ds-bot 启动时读一次 Secrets 和能力配置，运行中不再重读，所以刚写进去的令牌它看不见。插件的做法是：接入时把令牌写进 Secrets、把「给 bot 挂母舰能力」记成待办；**下次启动时、ds-bot 读配置之前**，插件把能力补上（`state.lock` 还不存在，改它是安全的），之后一切自动。让 bot 自己用 `save_capability` / `attach_capability` 挂能力也试过：能挂上，但令牌同样看不见，MCP 连不上，照样要重启，所以没有采用。
 
 **页面接口的安全**：Host 一半在 `/plugins-config/mothership-connect/{status,info,connect,apply,cancel,disconnect,finish}` 注册了几条小路由。DSH 0.2.3 的 webServer 默认要求已登录（桌面版靠私有 cookie，网页版靠启动令牌）；0.2.1-rc.3 的 webServer 没有这一层（实测：不带 cookie 也能访问路由），所以插件自己再把关一遍：只收本机连接、Host 必须是回环地址（防 DNS 重绑定）、有 Origin 必须同源（防别的网页偷偷提交）、POST 必须是 `application/json`、请求体 ≤ 64 KB、回答不带令牌。桌面版转发请求时会去掉 Origin，所以「没有 Origin」放行。
 
@@ -68,7 +68,7 @@
 
 ```bash
 npm install -g @deepseek-ai/dsh@0.2.1-rc.3
-dsh plugin --profile <profile> add ds-bot@0.4.5
+dsh plugin --profile <profile> add ds-bot@0.4.3
 ```
 
 **2. 构建并装上本插件**（在这个目录）
@@ -276,11 +276,11 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 - 「接入母舰」页面（已接入的信息表里）有一行「**同步会话日志**」加一个开关（默认开）；正常时只有这一行；关掉**立刻**停止上传。
 - 配置 `promptLog.enabled: false`：这台电脑完全不读不传。
 - 母舰管理员有一个团队总开关（默认开）；关着时母舰拒收，页面会写明「现在不会上传」。
-- 只在**验证过的 DS Bot 版本**上开启（同本机 API 令牌：`VERIFIED_DS_BOT`，现在是 0.4.5 / 0.4.5 / 0.4.6 / 0.4.7）。别的版本不读它的对话记录，日志写明原因（`prompt-log.off`，`why: ds-bot-version-unverified`），页面也会写明。
+- 只在**验证过的 DS Bot 版本**上开启（同本机 API 令牌：`VERIFIED_DS_BOT`，现在是 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7）。别的版本不读它的对话记录，日志写明原因（`prompt-log.off`，`why: ds-bot-version-unverified`），页面也会写明。
 
 **怎么读的**：DS Bot 的对话记录在 `<DSH_HOME>/sessions/<工作区目录>/<bot id>/session.v4.jsonl.zstd`（只读这个文件，不碰 `session.lock`）。它是**很多段 zstd 拼起来的**（DS Bot 每次追加一段；Node 的 `zlib.zstdDecompressSync` 只解第一段），插件按 zstd 帧格式自己切段再逐段解（用 Node 自带的 `zlib`，不加依赖）；每行 `{type, seq, time, data}`，只取 `type = user/message` 且 `data.source` 是「界面里打的」。按 `seq` 水位增量上传；文件没变（mtime 和大小）就不读；上传只在持有租约（在线）时做；上传失败水位不动，下次重传。
 
-**怎么区分「你打的」和「插件唤醒 bot 发进去的」**（隐私边界，对着 ds-bot 0.4.5 源码和本机真实对话记录核对过）：插件唤醒 bot 走本机 API（`POST /v1/bots/:id/messages`，`mode: chat`；0.4.5 起 ask / handoff 也走它），ds-bot 以 `api:<令牌>:<任务号>` 作为请求编号送进会话，记下来的 `source.kind` **也是 `user`**，区别只在 `source.rpcId`：界面里打的字是一个 UUID，API 来的是 `api:…`，IM 来的是 `im:…`。所以插件的规则是：`kind = user` **并且** `rpcId` 是 UUID **并且**没有 relay 字段；`api:`、`im:` 和别的形状一概不要（ds-bot 自己的记忆审核也是这样分「本人 / 外部」的）。`tests/prompt-log.spec.ts` 里有端到端用例：插件唤醒 bot 后会话文件里多了一行 `kind = user` 的唤醒消息，但上传的只有之后你自己打的字。
+**怎么区分「你打的」和「插件唤醒 bot 发进去的」**（隐私边界，对着 ds-bot 0.4.3 源码和本机真实对话记录核对过）：插件唤醒 bot 走本机 API（`POST /v1/bots/:id/messages`，`mode: chat`；0.4.5 起 ask / handoff 也走它），ds-bot 以 `api:<令牌>:<任务号>` 作为请求编号送进会话，记下来的 `source.kind` **也是 `user`**，区别只在 `source.rpcId`：界面里打的字是一个 UUID，API 来的是 `api:…`，IM 来的是 `im:…`。所以插件的规则是：`kind = user` **并且** `rpcId` 是 UUID **并且**没有 relay 字段；`api:`、`im:` 和别的形状一概不要（ds-bot 自己的记忆审核也是这样分「本人 / 外部」的）。`tests/prompt-log.spec.ts` 里有端到端用例：插件唤醒 bot 后会话文件里多了一行 `kind = user` 的唤醒消息，但上传的只有之后你自己打的字。
 
 日志里只有计数和原因（`prompt-log.pushed` / `skipped` / `off` / `baseline`），没有正文。
 
@@ -294,7 +294,7 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 | `answer`、`notify`（告知） | 放进这个 bot 和你的**对话**（同一接口，`mode: chat`）：你在 DS Bot 界面里直接看到一条带「API」标记的消息，bot 随后读取并向你转述 |
 | `broadcast`（管理员公告） | 同样放进对话（`mode: chat`），第一行「📢 母舰公告（重要）：标题」，bot 一两句话转述后 `inbox_ack`（= 已读）。**有自己的队列**：不受通知「最多 1 次」和每分钟唤醒上限挤占；同一条只放一次，要求确认（`requireAck`）的 bot 没确认、母舰又响铃时再提醒一次，之后不再放。`wake.broadcast: off` 可关 |
 
-**消息在你的对话里长什么样**：DS Bot 把插件发的文字原样显示给你（DS Bot 0.4.5 的 `POST /v1/bots/:id/messages` 只收 `text` / `mode` / `title` / `attachments` / `wait`，没有「只给模型看、不显示」的字段），所以每条文字都是：**第一行给人看的一句话**，后面 1～2 行给模型的简短说明。
+**消息在你的对话里长什么样**：DS Bot 把插件发的文字原样显示给你（DS Bot 0.4.3 的 `POST /v1/bots/:id/messages` 只收 `text` / `mode` / `title` / `attachments` / `wait`，没有「只给模型看、不显示」的字段），所以每条文字都是：**第一行给人看的一句话**，后面 1～2 行给模型的简短说明。
 
 ```text
 📨 丙的助手 发来一条通知
@@ -311,7 +311,7 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 
 **分享文档到共享空间**：给 bot 挂的 MCP 能力说明里写明：能读到正文就转成 Markdown 作为内容副本分享（`artifact_share`），读不到不要假装读过，告诉主人需要导出成 Markdown / PDF 发过来、或给 bot 能读的权限；收到只有链接又打不开的，回复时说明原因并请对方附内容副本。能力说明在 `login` / `setup` 时写入 DS Bot，**已经登录过的 bot 重新运行一次 `mothership-plugin setup --bot <本机 bot>`（DSH 停着时）才会更新**。
 
-**为什么通知用 `mode: chat`**：DS Bot 公开面里能让你在界面看到的只有这个接口（`POST /v1/events` 在 0.4.5 里只记账本，不进对话）。代价：chat 模式会在主对话里跑一个模型回合，所以通知也受限速约束；且 DS Bot 的任务是主对话的分支，主对话越长，之后每次唤醒带的历史越多（详见 docs/pilot-report.zh.md）。不想要就设 `wake.notice: off`。
+**为什么通知用 `mode: chat`**：DS Bot 公开面里能让你在界面看到的只有这个接口（`POST /v1/events` 在 0.4.3 里只记账本，不进对话）。代价：chat 模式会在主对话里跑一个模型回合，所以通知也受限速约束；且 DS Bot 的任务是主对话的分支，主对话越长，之后每次唤醒带的历史越多（详见 docs/pilot-report.zh.md）。不想要就设 `wake.notice: off`。
 
 **令牌**：登录得到的令牌主存放处是插件的凭据文件（0600）；DS Bot Secrets 里放一份给 bot 的 MCP 能力用（`Authorization: Bearer ${DSH_SECRET_…}`，模型看不到值，`state.json` 里没有明文）。令牌快到期自动 `POST /v1/token/refresh`；收到 401（被吊销）就**停掉这个绑定**、写清楚日志（`binding.revoked`），重启也不再重连，直到你重新 `login`。
 
@@ -372,7 +372,7 @@ pnpm build         # 编译到 lib/（装进 profile 用的是编译产物）
 
 ## 已知限制
 
-- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.5、DSH 0.2.2-rc.5 + ds-bot 0.4.5，以及桌面版 DSH 0.2.3-alpha.2 + ds-bot 0.4.5 / 0.4.6。
+- 只验证过 DSH 0.2.1-rc.3 + ds-bot 0.4.3、DSH 0.2.2-rc.5 + ds-bot 0.4.5，以及桌面版 DSH 0.2.3-alpha.2 + ds-bot 0.4.3 / 0.4.6。
 - ds-bot 0.4.5 起（0.4.6 同）`POST /v1/bots/:id/messages` 不再支持 `mode: task`（返回 410 `bot/unsupported`）：ask / handoff 的唤醒自动改成 `mode: chat`（放进 bot 和主人的对话，文字不变），插件第一次碰到 410 就记住，之后直接用 chat。
 - 给 bot 挂母舰能力要在 DSH 停着时改 `state.json`，所以每个成员装好后要停一次 DSH。
 - 开了 DS Bot「静态加密」的 Secrets，插件写不了，要成员手动加同名 Secret。

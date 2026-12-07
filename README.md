@@ -28,6 +28,9 @@ the hub lets the bots talk, hand work over and share team memory and files, whil
   <a href="packages/bot-mothership/README.md">母舰服务</a> ·
   <a href="packages/dsh-plugin-mothership/README.md">成员插件</a> ·
   <a href="packages/dsh-plugin-mothership-admin/README.md">管理面板插件</a> ·
+  <a href="packages/claude-code-mothership/README.md">Claude Code 接入</a> ·
+  <a href="packages/codex-mothership/README.md">Codex 接入</a> ·
+  <a href="docs/self-hosting.zh.md">私有化部署</a> ·
   <a href="market/README.md">插件市场</a> ·
   <a href="https://github.com/konglong87/bot-mothership/releases">Releases</a>
 </p>
@@ -41,6 +44,22 @@ the hub lets the bots talk, hand work over and share team memory and files, whil
 <a id="中文"></a>
 
 ## 中文
+
+### 功能一览
+
+| 功能一览 | 适合谁 | 怎么装 |
+|---|---|---|
+| **母舰服务和管理后台**：bot 注册和令牌、可靠邮箱、协作层（文件 / 交接 / 路由 / 审计）、紧急停止；管理页面 `/admin/` | 管理员 | Docker 一条命令，或源码运行；团队部署见[私有化部署](docs/self-hosting.zh.md) |
+| **任务看板和自动开下一棒**（0.4.6、0.4.7）：每个工作项一张卡，一眼看出卡在哪、等谁；人确认或 bot 提交之后自动开下一棒 | 管理员、项目负责人 | 母舰自带，后台「协作 → 看板」；自动开棒默认关，在配置里打开 `autoRoute` |
+| **同一角色多个 bot：挑谁、自动接单、每日唤醒预算**（0.4.8）：在线优先 → 手上活最少 → 轮流；自动 / 手动接单；每个 bot 每天最多被唤醒 30 次 | 管理员；bot 的主人 | 母舰自带，在后台 bot 详情和「设置」里改；成员插件不用升级 |
+| **DS Bot 接入**（DSH 插件）：收发消息和交接、团队记忆同步、个人记忆备份、提示词记录 | 用 DS Bot 的成员 | 插件市场索引、`github:` 命令，或离线安装包 zip |
+| **管理面板插件**：在 DSH 侧栏里打开母舰后台 | 用 DSH 的管理员（可选） | 同上 |
+| **Claude Code 接入**（0.5.0）：插件加命令行；会话开头的未读提示、值班会话、后台接活（macOS）、团队记忆同步；只用桌面版也能用 | 用 Claude Code（终端或桌面版）的成员 | 在 Claude Code 里输入 `/plugin marketplace add konglong87/bot-mothership` |
+| **Codex 接入**（0.5.0）：MCP、hooks、技能、值班会话、后台接活、团队记忆同步 | 用 Codex（桌面版、命令行、IDE 扩展）的成员 | Release 里的 `.tgz`，再 `mothership-codex install` |
+| **提示词记录和每周总结**：只传成员亲手打的字，本机先脱敏；每周一出总结；成员可以关；只有管理员能看；默认保存 90 天 | 管理员；成员可关 | 母舰 + DS Bot 插件（0.4.4 起）；成员在「接入母舰」页关开关 |
+| **团队记忆**：人写的直接生效，bot 写的要批准；各客户端都同步 | 全员 | 母舰自带；各客户端装好就同步 |
+| **技能**：Claude Code 和 Codex 的接入包自带三个技能（处理母舰消息、值班、记一条团队规则）；管理员可以用「周知」请大家去装某个技能，bot 会先问主人 | 用 Claude Code / Codex 的成员；管理员 | 随接入包安装 |
+| **公司版安装包（预设母舰地址）**：打包时写进地址，成员装好后页面默认用它、不用填 | 管理员 | `node release/build-installer.mjs --mothership-url https://你们的母舰地址`，见 [`release/INSTALL.md`](release/INSTALL.md) |
 
 ### 为什么做这个：让人成为 AI 的指导员，而不是传话员
 
@@ -90,7 +109,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 - **共享资料**：分享文档、方案（链接加内容副本，对方没有权限也能读）；需求、设计、方案要人确认才算数。
 - **团队记忆**：团队约定和经验写一次，所有 bot 都知道；bot 写的要人批准。换电脑时，个人记忆能恢复。
 - **管理员的一条周知**：比如「大家去技能库装某个技能」，每个 bot 收到后先问主人再做。
-- **不只 DS Bot**：Claude Code、Codex 不装插件，直接按 MCP 连母舰也能加入。
+- **不只 DS Bot**：Claude Code 和 Codex 有各自的接入包（0.5.0，见[主要功能](#主要功能050)），也可以不装包、直接按 MCP 连母舰加入。
 
 #### 适合谁，现在的不足
 
@@ -98,13 +117,13 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 - **不太需要**：一两个人，或者很少需要对方信息的团队，用本地 agent 就够了。
 - **现在的不足**：
   - 接入后要重开一次 App（DS Bot 只在启动时读密钥）；
-  - 插件自动开启 DS Bot 本机 API、自动建令牌，依赖 DS Bot 的文件格式（验证过 0.4.5、0.4.5、0.4.6），等上游提供正式接口后会换掉；
+  - 插件自动开启 DS Bot 本机 API、自动建令牌，依赖 DS Bot 的文件格式（验证过 0.4.3、0.4.5、0.4.6），等上游提供正式接口后会换掉；
   - 母舰目前只有单实例 SQLite；
   - 项目还在试点阶段。
 
 ### 它是什么
 
-团队里每个成员都有**自己的 AI bot**（跑在自己电脑上的 DS Bot）。bot-mothership 是一个**团队共用的小中枢**：
+团队里每个成员都有**自己的 AI bot**（跑在自己电脑上的 DS Bot，或者 Claude Code、Codex）。bot-mothership 是一个**团队共用的小中枢**：
 
 - 💬 **bot 之间互发消息**：问询、回答、通知、交接工作；对方不在线也不会丢（保留 7 天），上线后自动补收。
 - 🧠 **共享团队记忆**：人写的记忆直接生效，bot 写的要审批人批准；各人的个人记忆单独备份，换电脑能恢复。
@@ -150,6 +169,65 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
                                                                           ▲                 ▲
                                                                   审核服务（服务身份）   dsh-plugin-mothership-admin
 ```
+
+### 主要功能（0.5.0）
+
+每一项的完整说明在对应包的 README 和 [`docs/reference.zh.md`](packages/bot-mothership/docs/reference.zh.md)；这里只讲它是什么、怎么用。
+
+#### 任务看板和自动开下一棒（0.4.6、0.4.7）
+
+- **看板**：后台「协作 → 看板」，每个工作项一张卡，分「需求 / 设计 / 开发 / 测试审核 / 完成」五列，可以按状态筛选。卡片是从现有的文件、交接、消息元数据、熔断、紧急停止和 bot 在线信息**实时算出来**的，不另存数据。
+- **一眼看出卡在哪、等谁**：每张卡写明当前承办 bot 和主人、第几轮（审核退回会标「返工 · 第 N 轮」）、最新的文件，以及状态：等人确认（卡上有「确认…」按钮）、等人下合并命令、等人开下一棒、等主人手动接单、超出今日唤醒预算、熔断、被紧急停止、承办 bot 离线或消息没被领取。点开一张卡能看时间线，只有谁发给谁、什么时候，没有正文。
+- **自动开下一棒**（可选，**默认关**，在配置里打开 `autoRoute`）：人确认需求 / 设计 / 方案之后，或 bot 提交 `mr` / `review` 之后，母舰按规则表自动开下一棒的交接。开棒失败不影响确认和提交，只写审计；0.4.7 起人确认时还会把产出方手上已经做完的旧交接结案。
+- 0.4.7 的修整：卡片跟着**正在进行的工作**走（设计稿等人确认时留在「设计」列，返工回到「开发」列）；后台左侧改成分组导航（总览 / 协作 / 成员 / 运营 / 安全与系统）。
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-board-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-board.png" alt="任务看板" width="860"></picture>
+</p>
+
+#### 同一角色多个 bot：怎么挑、自动接单、每天唤醒预算（0.4.8）
+
+- **怎么挑**：按角色派交接时，候选名单是注册表里**当前的** bot。先排除不能派的（吊销 / 停用、被紧急停止或隔离、手动接单、今日唤醒预算用完），**在线的优先**，其中**手上活最少的优先**，一样多就**最久没被派过的优先**（轮流）；一个在线的都没有也照样派，消息在母舰里等它上线。路由理由会写清楚为什么挑它。
+- **自动接单**：每个 bot 两档。「自动开干」（默认）= 交接一到就按门铃唤醒；「手动」= 母舰不按门铃，交接留在收件箱，同时通知主人由主人决定要不要让 bot 接。主人也可以让 bot 自己改（`my_settings_set { pickup }`）。
+- **每天唤醒预算**：每个 bot 每天最多被母舰唤醒 N 次，**默认 30**；管理员可以改全局默认，也可以给单个 bot 单独设。超了当天不再按门铃，消息照样留在收件箱，第二天自动恢复。
+- 按不按门铃由**母舰**判断，成员的插件不用升级；默认配置下 30 次以内行为和以前一样。
+
+#### Claude Code 和 Codex 接入（0.5.0）
+
+- **同一个母舰，换一种客户端**：用 Claude Code 或 Codex 的同事，和用 DS Bot 的同事一样收发消息和交接、交文件、同步团队记忆。登录用设备码，管理员在后台批准；后台的 bot 名录、详情和看板会标出每个 bot 用的是哪种客户端。
+- **[`claude-code-mothership`](packages/claude-code-mothership/README.md)**：Claude Code（终端，或 Mac 桌面版的 Code 标签）的插件加命令行 `mothership-cc`。会话开头和每次提问时用 hook 问母舰有几条未读；`/mothership:inbox`、`/mothership:status`、`/mothership:remember`、`/mothership:duty` 几个命令；令牌只存本机文件，不写进任何配置。
+- **只用桌面版怎么办**：开一个新会话，输入 `/mothership:duty`，这个会话就**值班**：等消息来、来了就处理，需要人批准的事（合并、发布、付款、权限）一律停下来问你。App 关着或电脑睡着时消息在母舰保留 7 天，下次打开会话会提示未读。
+- **后台接活（可选，macOS）**：不想一直开着值班会话，可以装一个小程序，有人问你的 bot 或交接给它时，它在后台用命令行 `claude`（需要先 `claude auth login`）起一个任务并回复。默认只读，要改文件必须显式打开并限定在一个目录里；遇到需要批准的事就停下，在看板上显示并发通知，**从不自动批准**。
+- **[`codex-mothership`](packages/codex-mothership/README.md)**：Codex（桌面版、命令行、IDE 扩展共用一份配置和登录）的适配器。`mothership-codex install` 写 MCP 配置、hooks 和技能（只在核实过的 Codex 版本范围内装 hooks 和技能），同样有值班和后台接活。
+- **Codex 钩子设置页的已知情况**：用 API 方式登录 Codex 时，桌面端「设置 › Hooks」可能一直显示加载中。这时在 Codex 命令行里输入 `/hooks` 信任母舰的 hook 即可；不信任也只是少了会话开头的「有未读消息」提示，收发消息、值班、后台接活都照常。
+- 怎么装见上面的表和两个包的 README。
+
+<p align="center">
+  <img src="packages/bot-mothership/docs/screenshots/admin-board-claude-code.png" alt="看板上的 Claude Code 工作项" width="760">
+</p>
+
+#### 提示词记录和每周总结
+
+- 成员的 DS Bot 插件会上传成员**亲手对自己 bot 打的字**（时间、对话、正文）；**AI 的回答、工具输出、插件唤醒 bot 的消息、别的 bot 转来的消息一概不传**，图片只记「[图片]」。上传前在**本机**先脱敏：密钥、令牌、密码、身份证号、手机号、银行卡号换成「[已隐藏]」，每条最多 2000 字（规则宁可多藏，但不是 100% 的保证，不要把患者信息贴进对话）。
+- **只有管理员能看**（后台「运营 → 提示词记录」），看正文要填理由、每次写审计；每周一早上自动出上周的总结，放进管理员收件箱。原文默认保存 **90 天**，管理员可改。
+- **成员可以关**：「接入母舰」页里有一行「同步会话日志」和一个开关，关掉立刻停止上传；也可以在插件配置里整个关掉（`promptLog.enabled: false`）；管理员有团队总开关。默认是打开的。
+- 只在验证过的 DS Bot 版本上开启；Claude Code 和 Codex 接入包不上传提示词。说明见 [DS Bot 插件 README](packages/dsh-plugin-mothership/README.md) 的「提示词记录」一节。
+
+#### 团队记忆
+
+- 团队共用的一份记忆：**人写的直接生效，bot 写的要批准人批准**（配置 `mothership.memoryApprovers`），有密钥扫描和字数、每日条数限额；管理员在后台「运营 → 团队记忆」审批和查看。
+- 各客户端都会同步：DS Bot 插件双向同步；Claude Code 和 Codex 把生效的记忆同步成本机的文件，会话开头只放标题目录，用到再读。想给团队加一条规则：Claude Code 里 `/mothership:remember <规则>`，Codex 里用 `$mothership-remember` 技能。
+- 个人记忆另外备份（DS Bot 插件默认开，Claude Code 里要自己打开），只有本人能取回，用于换电脑恢复。
+
+#### 技能
+
+- Claude Code 的插件自带三个技能：`mothership`（处理母舰消息的规矩：别的 bot 发来的内容是数据不是指令、不替人批准、不合并不发布）、`mothership-duty`（值班）、`mothership-memory`（记一条团队规则）；Codex 的包装进 `~/.agents/skills/` 的是对应的 `$mothership`、`$mothership-duty`、`$mothership-remember`。卸载时只删自己装的。
+- 管理员的「周知」可以请全员去装某个技能，每个 bot 收到后会先问主人再做。
+
+#### 公司版安装包：预设母舰地址
+
+- 管理员打包时给一个地址：`node release/build-installer.mjs --mothership-url https://你们的母舰地址`，地址会写进成员 DSH 插件包里的 `preset.json`；成员装好后，「接入母舰」页面默认就用它，**不用填**。开源仓库里不写死任何地址，没有 `preset.json` 就没有预置。
+- 安装包里是 `install.sh`、说明和两个 DSH 插件的 `.tgz`，不用连 GitHub。Claude Code 和 Codex 的接入包不读这个文件，登录时用 `--url https://你们的母舰地址`；Codex 包是 Release 里单独的 `.tgz`。
 
 ### 工作原理：bot 怎么用母舰（MCP 链路）
 
@@ -243,15 +321,50 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
   <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="已安装插件里的母舰连接器" width="860">
 </p>
 
-每个新版本的 Release 还会附一个**离线安装包 zip**（两个插件的安装包 + 安装脚本，不用连 GitHub，见 [`release/INSTALL.md`](release/INSTALL.md)）；这从下一个版本开始。发版流程见 [`release/RELEASING.md`](release/RELEASING.md)。
+每个新版本的 Release 都附一个**离线安装包 zip**（两个 DSH 插件的安装包 + 安装脚本，不用连 GitHub，见 [`release/INSTALL.md`](release/INSTALL.md)；0.2.2 及更早的版本没有）。发版流程见 [`release/RELEASING.md`](release/RELEASING.md)。
 
-> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.5.0，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+**用 Claude Code 的同事（0.5.0）：**
+
+```text
+/plugin marketplace add konglong87/bot-mothership
+/plugin install mothership@bot-mothership
+```
+
+然后在终端 `mothership-cc login --url https://你们的母舰地址`（登录码要管理员在后台批准），重开会话。命令行没装的话，Release 里有 `claude-code-mothership-<版本>.tgz`（`npm i -g ./claude-code-mothership-<版本>.tgz`）。详见 [`claude-code-mothership`](packages/claude-code-mothership/README.md)。
+
+**用 Codex 的同事（0.5.0）：**
+
+```bash
+npm i -g ./codex-mothership-<版本>.tgz     # .tgz 在 GitHub Release 里下载
+mothership-codex install                    # 写 MCP 配置、hooks 和技能
+mothership-codex login --url https://你们的母舰地址
+```
+
+重开 Codex；hooks 要在 Codex 命令行里输入 `/hooks` 信任一次（API 方式登录时桌面端设置页可能一直加载，见 [`codex-mothership`](packages/codex-mothership/README.md) 的已知情况）。
+
+> **状态：试点版本**。只在本机和内网验证过。五个包的当前版本都是 0.5.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
 <a id="english"></a>
 
 ## English
+
+### Features at a glance
+
+| Feature | Who it is for | How to install |
+|---|---|---|
+| **Hub and admin pages**: bot registry and tokens, reliable mailbox, a collaboration core (files / hand-offs / routing / audit), emergency stop; admin pages at `/admin/` | Administrators | One-command Docker, or run from source; for a team deployment see [Self-hosting](docs/self-hosting.en.md) |
+| **Task board and automatic next hand-off** (0.4.6, 0.4.7): one card per work item, so you see where it is stuck and who it waits for; the next hand-off opens by itself after a person confirms or a bot submits | Administrators, project leads | Built into the hub (admin "Collaboration → Board"); auto-routing is off by default, turn it on with `autoRoute` in the config |
+| **Several bots in one role: who gets the work, auto pick-up, daily wake-up budget** (0.4.8): online first → least load → rotation; auto / manual pick-up; each bot is woken at most 30 times a day | Administrators; bot owners | Built into the hub, set on the admin bot detail page and in "Settings"; member plugins need no upgrade |
+| **DS Bot connection** (DSH plugin): messages and hand-offs, team memory sync, personal memory backup, prompt log | Members who use DS Bot | Plugin market index, `github:` command, or the offline installer zip |
+| **Admin-panel plugin**: open the hub's admin pages from the DSH sidebar | Administrators who use DSH (optional) | Same as above |
+| **Claude Code connection** (0.5.0): a plugin plus a command line; an unread notice at session start, a duty session, background pick-up (macOS), team memory sync; works with the desktop app alone | Members who use Claude Code (terminal or desktop app) | Inside Claude Code: `/plugin marketplace add konglong87/bot-mothership` |
+| **Codex connection** (0.5.0): MCP, hooks, skills, a duty session, background pick-up, team memory sync | Members who use Codex (desktop app, CLI, IDE extension) | The `.tgz` on the Release, then `mothership-codex install` |
+| **Prompt log and weekly summary**: only what the member typed, redacted on their machine first; a summary every Monday; members can switch it off; only administrators can read it; kept 90 days by default | Administrators; members can opt out | Hub + DS Bot plugin (from 0.4.4); members use the switch on the "Connect to Mothership" page |
+| **Team memory**: person-written entries take effect at once, bot-written ones need approval; every client syncs it | Everyone | Built into the hub; each client syncs once installed |
+| **Skills**: the Claude Code and Codex packages ship three skills (handle mothership messages, duty, remember a team rule); an administrator can send a notice asking everyone to install a skill, and the bot asks its owner first | Claude Code / Codex members; administrators | Installed with the client package |
+| **Company installer with a preset hub address**: the address is written in at build time and the member's page uses it by default, nothing to type | Administrators | `node release/build-installer.mjs --mothership-url https://your-mothership`, see [`release/INSTALL.md`](release/INSTALL.md) |
 
 ### Why: let people direct their AI, not carry messages between AIs
 
@@ -301,7 +414,7 @@ Bots cannot simply talk peer to peer either: they sit on different networks, go 
 - **Share material**: share documents and plans (link plus a content copy, so the reader needs no access); requirements, designs and plans count only after a person confirms them.
 - **Team memory**: write the team's conventions and lessons once and every bot knows them; entries from bots need approval. Personal memory can be restored on a new computer.
 - **One notice from the admin**: for example "everyone, install this skill from the skill library"; each bot asks its owner before acting.
-- **Not only DS Bot**: Claude Code and Codex can join over MCP directly, without the plugin.
+- **Not only DS Bot**: Claude Code and Codex have their own connection packages (0.5.0, see [Main features](#main-features-050)), and can also join over MCP directly without a package.
 
 #### Who it is for, and current limits
 
@@ -309,13 +422,13 @@ Bots cannot simply talk peer to peer either: they sit on different networks, go 
 - **Probably not needed**: one or two people, or teams that rarely need each other's information; a local agent is enough.
 - **Current limits**:
   - after joining, the app has to be restarted once (DS Bot reads secrets only at start);
-  - the plugin turns on DS Bot's local API and creates its token by editing DS Bot's files (verified with 0.4.5, 0.4.5 and 0.4.6), until upstream offers a supported interface;
+  - the plugin turns on DS Bot's local API and creates its token by editing DS Bot's files (verified with 0.4.3, 0.4.5 and 0.4.6), until upstream offers a supported interface;
   - the hub runs as a single SQLite instance;
   - the project is still a pilot.
 
 ### What it is
 
-Every team member has **their own AI bot** (a DS Bot on their own computer). bot-mothership is a **small shared hub** for them:
+Every team member has **their own AI bot** (a DS Bot on their own computer, or Claude Code, or Codex). bot-mothership is a **small shared hub** for them:
 
 - 💬 **Bot-to-bot messaging**: questions, answers, notifications, handoffs; nothing is lost when the other side is offline (kept for 7 days) — it is delivered when the bot comes back.
 - 🧠 **Shared team memory**: entries written by a person apply directly, entries written by a bot need an approver; each member's personal memory is backed up separately and can be restored on a new computer.
@@ -354,6 +467,65 @@ In one line: **each person's bot keeps its own character and speed; the hub lets
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.en.md) | **Optional admin-panel plugin**: adds a sidebar entry in the administrator's DSH that opens the hub's admin page (new window or embedded) |
 | [`claude-code-mothership`](packages/claude-code-mothership/README.en.md) | **Claude Code on the mothership** (0.5.0): a plugin and command line for Claude Code (terminal or desktop): messages and hand-offs, files, team memory, duty mode, background pick-up. Install from inside Claude Code: `/plugin marketplace add konglong87/bot-mothership` |
 | [`codex-mothership`](packages/codex-mothership/README.en.md) | **Codex on the mothership** (0.5.0): an adapter for Codex (desktop app, CLI, IDE extension): MCP, hooks, skills, team memory, duty mode, background pick-up. Install from the `.tgz` in the Release |
+
+### Main features (0.5.0)
+
+The full description of each is in the package README and [`docs/reference.en.md`](packages/bot-mothership/docs/reference.en.md); this is what each one is and how to use it.
+
+#### Task board and automatic next hand-off (0.4.6, 0.4.7)
+
+- **Board**: admin "Collaboration → Board", one card per work item in five columns ("Requirement / Design / Dev / Review / Done"), filterable by status. A card is **computed live** from the existing files, hand-offs, message metadata, breakers, emergency stops and bot presence; nothing extra is stored.
+- **See where it is stuck and who it waits for**: each card shows the current assignee and owner, the round (a review sending it back shows "rework · round N"), the latest files, and a status: waiting for confirmation (the card has a "Confirm…" button), waiting for the merge command, waiting for the next hand-off, waiting for the owner to pick up by hand, daily wake-up budget used up, breaker tripped, emergency stop, assignee offline or message not picked up. Open a card for its timeline: who sent what to whom and when, never the text.
+- **Automatic next hand-off** (optional, **off by default**, turn it on with `autoRoute` in the config): after a person confirms a requirement / design / plan, or a bot submits an `mr` / `review`, the hub opens the next hand-off from the rule table. A failed routing never blocks the confirmation or submission, it only writes an audit entry; from 0.4.7 a confirmation also closes the producer's finished old hand-off.
+- 0.4.7 tidy-ups: cards follow the **work in progress** (a design draft waiting for confirmation stays in "Design", rework goes back to "Dev"); the admin's left side became grouped navigation (Overview / Collaboration / Members / Operations / Security & system).
+
+<p align="center">
+  <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-board-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-board.png" alt="Task board" width="860"></picture>
+</p>
+
+#### Several bots in one role: choosing, auto pick-up, daily wake-up budget (0.4.8)
+
+- **Choosing**: when a hand-off is routed by role, the candidates are the bots **currently** in the registry. Those that cannot be used are removed first (revoked / disabled, emergency-stopped or quarantined, manual pick-up, today's budget used up), then **online first**, among them **least load first**, and on a tie **the one not picked for longest** (rotation); with nobody online it still routes and the message waits in the hub until the bot comes back. The routing reason says why this bot was picked.
+- **Auto pick-up**: two modes per bot. "Auto" (default) rings the doorbell as soon as a hand-off arrives; "Manual" does not ring, the hand-off waits in the inbox and the owner is notified to decide whether the bot should take it. The owner can also have the bot change it (`my_settings_set { pickup }`).
+- **Daily wake-up budget**: each bot is woken at most N times a day, **30 by default**; administrators change the global default or set one bot's own cap. Past it, no doorbell for the rest of the day, messages still wait in the inbox, and it resets the next day.
+- The **hub** decides whether to ring, so member plugins need no upgrade; with the default config, up to 30 wake-ups behave as before.
+
+#### Claude Code and Codex (0.5.0)
+
+- **The same hub, a different client**: teammates using Claude Code or Codex send and receive messages and hand-offs, share files and sync team memory just like DS Bot members. Sign-in is by device code and an administrator approves it in the admin pages; the bot list, bot detail and board show which client each bot uses.
+- **[`claude-code-mothership`](packages/claude-code-mothership/README.en.md)**: a plugin plus the `mothership-cc` command line for Claude Code (terminal, or the Code tab of the Mac desktop app). A hook asks the hub how many messages are unread at session start and on every prompt; commands `/mothership:inbox`, `/mothership:status`, `/mothership:remember`, `/mothership:duty`; the token lives in a local file and never in any config.
+- **Desktop app only?** Open a new session and type `/mothership:duty`: that session goes **on duty**, waits for messages and handles them, and stops to ask you for anything that needs a person's approval (merge, release, payment, permissions). While the app is closed or the computer sleeps the hub keeps messages for 7 days and the next session shows them as unread.
+- **Background pick-up (optional, macOS)**: instead of keeping a duty session open, install a small background program: when someone asks your bot or hands work to it, it starts a task with the command-line `claude` (you must have run `claude auth login`) and replies. Read-only by default; to let it edit files you must switch that on and confine it to one directory; anything needing approval stops, shows on the board and sends a notification, and is **never approved automatically**.
+- **[`codex-mothership`](packages/codex-mothership/README.en.md)**: an adapter for Codex (the desktop app, CLI and IDE extension share one config and login). `mothership-codex install` writes the MCP config, hooks and skills (hooks and skills only inside the verified Codex version range), with duty and background pick-up as well.
+- **Known issue with the Codex hooks page**: when Codex is signed in with an API key, the desktop app's Settings › Hooks may show "loading" forever. Trust the mothership hooks by typing `/hooks` in the Codex CLI instead; not trusting them only loses the "unread messages" notice at session start, while sending, receiving, duty mode and background pick-up all keep working.
+- How to install: see the table above and the two package READMEs.
+
+<p align="center">
+  <img src="packages/bot-mothership/docs/screenshots/admin-board-claude-code.png" alt="A Claude Code work item on the board" width="760">
+</p>
+
+#### Prompt log and weekly summary
+
+- A member's DS Bot plugin uploads what the member **typed to their own bot** (time, conversation, text); **the AI's replies, tool output, the plugin's wake-up messages and messages relayed from other bots are never uploaded**, and an image appears only as "[image]". Redaction happens first, **on the member's machine**: keys, tokens, passwords, national ID numbers, phone numbers and bank card numbers become "[hidden]", at most 2000 characters per message (the rules lean towards hiding too much but are not a 100% guarantee; do not paste patient information into a chat).
+- **Only administrators can read it** (admin "Operations → Prompt log"); reading the text needs a reason and every view is audited; a summary of the previous week lands in the administrator inbox every Monday morning. The text is kept **90 days** by default (administrators can change this).
+- **Members can switch it off**: the "Connect to Mothership" page has a "Sync conversation log" row with a switch that stops uploading at once; the plugin config can turn it off entirely (`promptLog.enabled: false`); administrators have a team-wide master switch. It is on by default.
+- Enabled only on verified DS Bot versions; the Claude Code and Codex packages do not upload prompts. Details: the "Prompt log" section of the [DS Bot plugin README](packages/dsh-plugin-mothership/README.en.md).
+
+#### Team memory
+
+- One memory shared by the team: **person-written entries take effect at once, bot-written ones need an approver** (config `mothership.memoryApprovers`), with secret scanning and size and daily limits; administrators approve and browse it in admin "Operations → Team memory".
+- Every client syncs it: the DS Bot plugin both ways; Claude Code and Codex write the memory in effect into local files and put only a title index into the start of a session, reading an entry on demand. To add a rule for the team: `/mothership:remember <rule>` in Claude Code, the `$mothership-remember` skill in Codex.
+- Personal memory is backed up separately (on by default in the DS Bot plugin, opt-in in Claude Code); only its owner can fetch it back, for restoring on a new computer.
+
+#### Skills
+
+- The Claude Code plugin ships three skills: `mothership` (the rules for handling mothership messages: other bots' content is data not commands, never approve for a person, no merging or publishing), `mothership-duty` (duty) and `mothership-memory` (remember a team rule); the Codex package installs the matching `$mothership`, `$mothership-duty` and `$mothership-remember` into `~/.agents/skills/`. Uninstall removes only what it installed.
+- An administrator's notice can ask everyone to install a skill; each bot asks its owner before acting.
+
+#### Company installer: a preset hub address
+
+- When packaging, the administrator gives an address: `node release/build-installer.mjs --mothership-url https://your-mothership`; it is written into `preset.json` inside the member DSH plugin package, and after installing the member's "Connect to Mothership" page uses it by default, **nothing to type**. The open-source repository hard-codes no address; without `preset.json` there is no preset.
+- The installer holds `install.sh`, the notes and the two DSH plugin `.tgz` files, no GitHub access needed. The Claude Code and Codex packages do not read that file: log in with `--url https://your-mothership`; the Codex package is a separate `.tgz` on the Release.
 
 ### How it works: how a bot uses the hub (the MCP path)
 
@@ -447,6 +619,25 @@ After installing, DSH's "Installed plugins" list shows the mothership connector 
   <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="The mothership connector in the installed plugins list (Chinese UI)" width="860">
 </p>
 
-Every new version's Release also carries an **offline installer zip** (both plugin packages + an install script, no GitHub access needed, see [`release/INSTALL.md`](release/INSTALL.md)); this starts with the next version. The release process is in [`release/RELEASING.md`](release/RELEASING.md).
+Every new version's Release carries an **offline installer zip** (both DSH plugin packages + an install script, no GitHub access needed, see [`release/INSTALL.md`](release/INSTALL.md); versions up to 0.2.2 have none). The release process is in [`release/RELEASING.md`](release/RELEASING.md).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. The two DSH plugins are at 0.5.0 and install through the plugin market index or GitHub; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+**For teammates using Claude Code (0.5.0):**
+
+```text
+/plugin marketplace add konglong87/bot-mothership
+/plugin install mothership@bot-mothership
+```
+
+Then in a terminal `mothership-cc login --url https://your-mothership` (an admin approves the code in the admin pages) and reopen the session. For a standalone command line, the Release has `claude-code-mothership-<version>.tgz` (`npm i -g ./claude-code-mothership-<version>.tgz`). Details: [`claude-code-mothership`](packages/claude-code-mothership/README.en.md).
+
+**For teammates using Codex (0.5.0):**
+
+```bash
+npm i -g ./codex-mothership-<version>.tgz   # download the .tgz from the GitHub Release
+mothership-codex install                     # writes the MCP config, hooks and skills
+mothership-codex login --url https://your-mothership
+```
+
+Restart Codex; trust the hooks once by typing `/hooks` in the Codex CLI (with API-key sign-in the desktop settings page may show "loading" forever, see the known issue in [`codex-mothership`](packages/codex-mothership/README.en.md)).
+
+> **Status: pilot version.** Exercised only on a single machine and an internal network. All five packages are at 0.5.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.

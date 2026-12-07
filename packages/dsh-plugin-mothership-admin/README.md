@@ -8,7 +8,7 @@
 
 ## 版本要求
 
-DSH 0.2.1-rc.3（验证过的版本）；母舰 `bot-mothership` 0.1.x；Node ≥ 22.19。
+DSH 0.2.1-rc.3（验证过的版本）；母舰 `bot-mothership`（同仓库，建议用同一个版本，现在 0.5.0）；Node ≥ 22.19。
 
 ## 安装
 
@@ -55,7 +55,7 @@ dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.5.0
 
 ```bash
 pnpm install
-pnpm test          # 14 个：浏览器那一半（jsdom）、Host 路由、包的声明
+pnpm test          # 18 个：浏览器那一半（jsdom）、Host 路由、DSH 准入检查、包的声明
 pnpm typecheck     # 语法检查（node --check）
 ```
 
@@ -64,6 +64,7 @@ pnpm typecheck     # 语法检查（node --check）
 ## 安全说明
 
 - 地址只接受 `http(s)://`，拒绝 `javascript:` 和带账号密码的地址（Host 和浏览器两边都校验）。
+- 0.4.1 起，插件在 Host 上注册的那一条配置路由会先问 DSH 自己的请求准入检查（`connection.requestRejection` / `connection.admit`）：没登录 401，来源不对 403，检查本身出错也按拒绝处理；DSH 没有这个服务时（无界面的 profile）只剩路由原有的方法检查。
 - 插件不保存、不转发任何令牌；嵌入模式需要母舰明确放行来源，默认不放行。
 - 新窗口用 `noopener,noreferrer`；iframe 带 `sandbox` 和 `referrerpolicy=no-referrer`。
 
