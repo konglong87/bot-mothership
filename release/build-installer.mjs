@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// 构建「离线安装包 zip」：两个插件的 .tgz + install.sh + INSTALL.md + SHA256SUMS。
+// 构建「离线安装包 zip」：两个 DSH 插件的 .tgz + install.sh + INSTALL.md + SHA256SUMS。
+// 另外把两个编程助手客户端（claude-code-mothership、codex-mothership）各打一个 .tgz，放在输出目录里、不进 zip（它们不是 DSH 插件，装法不同），一起附到 Release。
 //   node release/build-installer.mjs [--out <目录>] [--mothership-url <地址>]      默认输出到 release/dist/
 //   --mothership-url：把母舰地址预置进成员插件包（写进 tgz 里的 preset.json），「接入母舰」页面默认用它、成员不用填。开源仓库里不写死任何地址，打包时才给。
 // 版本号取两个插件的 package.json（必须一致）。zip 和里面的 .tgz 都放进输出目录，发版时一起附到 GitHub Release。
@@ -11,6 +12,7 @@ import { addFileToTgz, inspectTgz } from './tgz.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const PLUGINS = ['dsh-plugin-mothership', 'dsh-plugin-mothership-admin']
+const CLIENTS = ['claude-code-mothership', 'codex-mothership']
 const args = process.argv.slice(2)
 const out = resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : join(ROOT, 'release', 'dist'))
 
@@ -30,8 +32,8 @@ if (args.includes('--mothership-url')) {
   if (!preset) throw new Error('--mothership-url 要写成 http(s)://…（不带账号密码、查询和锚点）')
 }
 
-const versions = PLUGINS.map(n => JSON.parse(readFileSync(join(ROOT, 'packages', n, 'package.json'), 'utf8')).version)
-if (new Set(versions).size !== 1) throw new Error(`两个插件的版本号要一致，现在是 ${versions.join(' / ')}`)
+const versions = [...PLUGINS, ...CLIENTS].map(n => JSON.parse(readFileSync(join(ROOT, 'packages', n, 'package.json'), 'utf8')).version)
+if (new Set(versions).size !== 1) throw new Error(`两个插件和两个客户端的版本号要一致，现在是 ${versions.join(' / ')}`)
 const version = versions[0]
 
 rmSync(out, { recursive: true, force: true })
@@ -68,6 +70,18 @@ execFileSync('zip', ['-r', '-q', '-X', zip, `mothership-plugins-${version}`], { 
 const zipList = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8' }).split('\n')
 if (zipList.some(n => n.includes('__MACOSX') || n.split('/').at(-1).startsWith('._'))) throw new Error('zip 里有 macOS 的 AppleDouble 条目（__MACOSX 或 ._*）')
 for (const f of tgz) copyFileSync(join(stage, f), join(out, f)) // 单独的 .tgz 也一起附到 Release
-writeFileSync(join(out, 'SHA256SUMS'), [...tgz.map(f => `${sha(join(stage, f))}  ${f}`), `${sha(zip)}  mothership-plugins-${version}.zip`].join('\n') + '\n')
 rmSync(stage, { recursive: true, force: true })
-console.log(`已生成 ${zip}\n同目录还有：${tgz.join('、')}、SHA256SUMS`)
+
+// 两个客户端：打成 .tgz（codex 的 prepack 会先重新打包单文件），同样检查有没有 macOS 附加属性；不进 zip
+const clientTgz = []
+for (const n of CLIENTS) {
+  execFileSync('pnpm', ['pack', '--pack-destination', out], { cwd: join(ROOT, 'packages', n), stdio: 'inherit', env: { ...process.env, COPYFILE_DISABLE: '1' } })
+}
+for (const f of readdirSync(out).filter(f => CLIENTS.some(n => f.startsWith(`${n}-`)) && f.endsWith('.tgz')).sort()) {
+  const { problems } = inspectTgz(join(out, f))
+  if (problems.length > 0) throw new Error(`${f} 里有 macOS 附加属性：\n  ${problems.slice(0, 8).join('\n  ')}`)
+  clientTgz.push(f)
+}
+if (clientTgz.length !== CLIENTS.length) throw new Error(`应该有 ${CLIENTS.length} 个客户端 .tgz，实际 ${clientTgz.length}`)
+writeFileSync(join(out, 'SHA256SUMS'), [...tgz, ...clientTgz].map(f => `${sha(join(out, f))}  ${f}`).concat(`${sha(zip)}  mothership-plugins-${version}.zip`).join('\n') + '\n')
+console.log(`已生成 ${zip}\n同目录还有：${[...tgz, ...clientTgz].join('、')}、SHA256SUMS`)

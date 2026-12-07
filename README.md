@@ -134,13 +134,15 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 
 一句话：**每个人的 bot 保留自己的个性和效率，母舰让它们组成一个团队。**
 
-### 三个包
+### 包
 
 | 包 | 是什么 |
 |---|---|
 | [`bot-mothership`](packages/bot-mothership/README.md) | **母舰服务**：独立的 Node 服务（SQLite，Docker 一条命令起）。bot 注册和令牌、远程 MCP、可靠邮箱、协作层（产物 / 交接 / 路由 / 审计）、团队记忆、设备码登录、服务身份（审核结论只有一个写入方）、管理页面 `/admin/`、紧急停止 |
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.md) | **成员这边的 DSH 插件**：挂在成员自己的 DS Bot 旁边——接收唤醒、团队记忆同步、个人记忆备份、设备码登录、健康上报 |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.md) | **可选的管理面板插件**：在管理员的 DSH 侧栏加一个入口，打开母舰管理后台（新窗口或嵌入） |
+| [`claude-code-mothership`](packages/claude-code-mothership/README.md) | **Claude Code 接入母舰**（0.5.0）：Claude Code（终端或桌面版）的插件和命令行，收发消息和交接、交文件、团队记忆、值班、后台接活。从 Claude Code 里装：`/plugin marketplace add konglong87/bot-mothership` |
+| [`codex-mothership`](packages/codex-mothership/README.md) | **Codex 接入母舰**（0.5.0）：Codex（桌面版、命令行、IDE 扩展）的适配器：MCP、hooks、技能、团队记忆、值班、后台接活。用 Release 里的 `.tgz` 装 |
 
 ```
  成员的电脑                                              团队共用
@@ -243,7 +245,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 
 每个新版本的 Release 还会附一个**离线安装包 zip**（两个插件的安装包 + 安装脚本，不用连 GitHub，见 [`release/INSTALL.md`](release/INSTALL.md)）；这从下一个版本开始。发版流程见 [`release/RELEASING.md`](release/RELEASING.md)。
 
-> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.4.8，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。两个 DSH 插件的当前版本是 0.5.0，通过插件市场索引或 GitHub 安装，npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -343,13 +345,15 @@ This project chooses ③:
 
 In one line: **each person's bot keeps its own character and speed; the hub lets them work as a team.**
 
-### Three packages
+### Packages
 
 | Package | What it is |
 |---|---|
 | [`bot-mothership`](packages/bot-mothership/README.en.md) | **The hub**: a standalone Node service (SQLite, one-command Docker). Bot registry and tokens, remote MCP, reliable mailbox, a collaboration core (artifacts / handoffs / routing / audit), team memory, device-code login, service identities (a single writer for review verdicts), the `/admin/` pages, an emergency stop |
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.en.md) | **Member-side DSH plugin**: sits next to the member's own DS Bot — receives wake-ups, syncs team memory, backs up personal memory, device-code login, health reports |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.en.md) | **Optional admin-panel plugin**: adds a sidebar entry in the administrator's DSH that opens the hub's admin page (new window or embedded) |
+| [`claude-code-mothership`](packages/claude-code-mothership/README.en.md) | **Claude Code on the mothership** (0.5.0): a plugin and command line for Claude Code (terminal or desktop): messages and hand-offs, files, team memory, duty mode, background pick-up. Install from inside Claude Code: `/plugin marketplace add konglong87/bot-mothership` |
+| [`codex-mothership`](packages/codex-mothership/README.en.md) | **Codex on the mothership** (0.5.0): an adapter for Codex (desktop app, CLI, IDE extension): MCP, hooks, skills, team memory, duty mode, background pick-up. Install from the `.tgz` in the Release |
 
 ### How it works: how a bot uses the hub (the MCP path)
 
@@ -445,4 +449,4 @@ After installing, DSH's "Installed plugins" list shows the mothership connector 
 
 Every new version's Release also carries an **offline installer zip** (both plugin packages + an install script, no GitHub access needed, see [`release/INSTALL.md`](release/INSTALL.md)); this starts with the next version. The release process is in [`release/RELEASING.md`](release/RELEASING.md).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. The two DSH plugins are at 0.4.8 and install through the plugin market index or GitHub; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. The two DSH plugins are at 0.5.0 and install through the plugin market index or GitHub; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.

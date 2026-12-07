@@ -2,20 +2,23 @@
 
 中文 · [English](#english)
 
-**每个新版本都要同时做两样**：① GitHub Release；② 一份「离线安装包 zip」（两个插件的 `.tgz` + `install.sh` + `INSTALL.md` + `SHA256SUMS`）。两样都附在同一个 Release 里。（0.2.2 及更早的版本没有 zip，不补。）
+**每个新版本都要同时做两样**：① GitHub Release；② 一份「离线安装包 zip」（两个插件的 `.tgz` + `install.sh` + `INSTALL.md` + `SHA256SUMS`）。两样都附在同一个 Release 里。（从 0.5.0 起，Release 里还附 `claude-code-mothership-<版本>.tgz` 和 `codex-mothership-<版本>.tgz`：它们不是 DSH 插件，**不进 zip**，由 `build-installer.mjs` 一起打好；Claude Code 插件本身走 GitHub marketplace 安装。）（0.2.2 及更早的版本没有 zip，不补。）
 
 ## 步骤
 
-1. **改版本号**：两个插件的 `packages/dsh-plugin-mothership*/package.json`（两个必须一样），`packages/dsh-plugin-mothership/src/version.ts`，README 里写着旧版本号的地方。
-2. **测试和构建**（三个包都要）：
+1. **改版本号**：五个包的 `package.json`（必须一样）、`packages/claude-code-mothership/.claude-plugin/plugin.json`、根目录 `.claude-plugin/marketplace.json`、两个客户端的 `src/version.ts`（改完要 `pnpm bundle` 重新打单文件）、`packages/dsh-plugin-mothership/src/version.ts`，README 里写着旧版本号的地方。
+2. **测试和构建**（五个包都要；claude-code-mothership 和 codex-mothership 的 `pnpm install` 会提示忽略 esbuild 的构建脚本，用 `--ignore-scripts` 即可，esbuild 照样能用）：
    ```bash
-   for d in bot-mothership dsh-plugin-mothership dsh-plugin-mothership-admin; do (cd packages/$d && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test); done
+   for d in bot-mothership dsh-plugin-mothership dsh-plugin-mothership-admin claude-code-mothership codex-mothership; do (cd packages/$d && pnpm install --frozen-lockfile --ignore-scripts && pnpm typecheck && pnpm test); done
+   (cd packages/claude-code-mothership && pnpm bundle) && (cd packages/codex-mothership && pnpm bundle) && git diff --exit-code -- packages/*/dist   # dist/ 里的单文件要提交，必须和源码一致
+   claude plugin validate packages/claude-code-mothership && claude plugin validate .   # Claude Code 插件和根目录的 marketplace
    (cd packages/bot-mothership && pnpm build)
    (cd packages/dsh-plugin-mothership && pnpm build && pnpm check:lib)   # lib/ 要提交
    ```
 3. **扫一遍**：没有公司专用词、密钥、本机路径（`git grep -n "/Users/"`）；没有符号链接被提交（`git ls-tree -r HEAD | awk '$1=="120000"'` 应该是空的）。
 4. **提交**，再 `node market/generate.mjs`（把这个版本固定到刚才的提交）、`node market/generate.mjs --check`，提交索引。
 5. **构建安装包**：`node release/build-installer.mjs`，输出在 `release/dist/`：`mothership-plugins-<版本>.zip`、两个 `.tgz`、`SHA256SUMS`。构建脚本会自动检查每个 `.tgz` 和 zip：有 macOS 的 AppleDouble 条目（`._*`）或 xattr 就直接失败（预置地址时用纯 Node 改包，不经系统 tar，见 `release/tgz.mjs`）。**手工检查 `.tgz` 要用能看到 pax 头的工具（例如 Python 的 `tarfile`）**：macOS 的 `tar -t` 会把 AppleDouble 藏起来，看不出问题。**先在临时目录里试装一遍**（解压 → `./install.sh <profile> --admin`，用临时的 `DSH_HOME`）。
+6. **推送前**：`git log <发布分支> -- docs/acceptance` 要是空的；GitHub 推送保护会拦住像密钥的字符串（测试里的假令牌也算），遇到就把例子改成运行时拼接并重写还没推送的提交，**不要点放行链接**。**先推 main，确认远端 main 就是本地 HEAD，再打 tag、发 Release**（`gh release create --verify-tag`）：
 6. **推送、打 tag、发 Release**：
    ```bash
    git push origin main && git tag v<版本> && git push origin v<版本>
@@ -35,13 +38,14 @@
 
 ## English
 
-**Every new version ships two things together**: (1) a GitHub Release; (2) an offline installer zip (the two plugin `.tgz` files + `install.sh` + `INSTALL.md` + `SHA256SUMS`). Both are attached to the same Release. (Versions up to 0.2.2 have no zip and will not get one.)
+**Every new version ships two things together**: (1) a GitHub Release; (2) an offline installer zip (the two plugin `.tgz` files + `install.sh` + `INSTALL.md` + `SHA256SUMS`). Both are attached to the same Release. (Versions up to 0.2.2 have no zip and will not get one.) From 0.5.0 the Release also carries `claude-code-mothership-<version>.tgz` and `codex-mothership-<version>.tgz`: they are not DSH plugins and are **not in the zip**; `build-installer.mjs` packs them next to it. The Claude Code plugin itself installs through the GitHub marketplace.
 
-1. **Bump versions**: both plugins' `package.json` (they must match), `packages/dsh-plugin-mothership/src/version.ts`, and the READMEs that name the old version.
-2. **Test and build** all three packages (typecheck, test; `pnpm build`; for the member plugin also `pnpm check:lib`, `lib/` is committed).
+1. **Bump versions**: the `package.json` of all five packages (they must match), `packages/claude-code-mothership/.claude-plugin/plugin.json`, the root `.claude-plugin/marketplace.json`, the two clients' `src/version.ts` (then `pnpm bundle` again), `packages/dsh-plugin-mothership/src/version.ts`, and the READMEs that name the old version.
+2. **Test and build** all five packages (`pnpm install --frozen-lockfile --ignore-scripts` for the two clients, then typecheck, test; `pnpm build`; for the member plugin also `pnpm check:lib`, `lib/` is committed). Rebuild the two clients' bundles (`pnpm bundle`) and check `git diff --exit-code -- packages/*/dist` (the bundled files are committed and must match the source); run `claude plugin validate packages/claude-code-mothership` and `claude plugin validate .`.
 3. **Scan**: no company-specific words, secrets or local paths (`git grep -n "/Users/"`); no committed symlinks (`git ls-tree -r HEAD | awk '$1=="120000"'` must be empty).
 4. **Commit**, then `node market/generate.mjs` (pins this version to that commit) and `--check`; commit the index.
 5. **Build the installer**: `node release/build-installer.mjs` → `release/dist/` (`mothership-plugins-<version>.zip`, the two `.tgz`, `SHA256SUMS`). The script checks every `.tgz` and the zip and fails on macOS AppleDouble (`._*`) entries or xattr headers (presetting an address edits the package in pure Node, not with the system tar — see `release/tgz.mjs`). **When checking a `.tgz` by hand, use a tool that shows pax headers (for example Python's `tarfile`)**: macOS `tar -t` hides AppleDouble entries. **Try it in a throw-away `DSH_HOME` first** (unzip → `./install.sh <profile> --admin`).
+6. **Before pushing**: `git log <release branch> -- docs/acceptance` must be empty. GitHub push protection blocks secret-looking strings (fake tokens in tests included): build such examples at run time and rewrite the unpushed commits, **never use the bypass link**. Push main first, check the remote main equals the local HEAD, only then tag and release (`gh release create --verify-tag`).
 6. **Push, tag, Release**: `git push origin main && git tag v<version> && git push origin v<version>`, then `gh release create` with the zip, both `.tgz` and `SHA256SUMS`, `--prerelease`. The notes state what is new, what upgrading requires (e.g. "stop DSH, run `mothership-plugin setup --bot <local bot>` once"), and the install options (index, `github:` command, **offline installer zip**).
 7. **Verify online**: the live index equals the local one; install from the pinned commit, from the tag, from the Release `.tgz`, and **from the zip's `install.sh`** (throw-away `DSH_HOME`).
 8. npm is a separate channel, to be done once there is an account.

@@ -7,7 +7,8 @@ Sister package of `claude-code-mothership`: the client, device-code login, crede
 ## Install (members)
 
 ```bash
-npm i -g codex-mothership          # command: mothership-codex (Node >= 22.19; the package is one bundled file with no runtime dependencies)
+npm i -g ./codex-mothership-0.5.0.tgz   # command: mothership-codex; download the .tgz from the GitHub Release (installing by name from npm is coming: npm i -g codex-mothership)
+#                                    (Node >= 22.19; the package is one bundled file with no runtime dependencies)
 mothership-codex install           # wire it into Codex (below)
 mothership-codex login --url https://your-mothership   # device-code login; an admin approves the code
 ```
