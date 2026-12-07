@@ -35,7 +35,7 @@
   "today": { "since": "2026-11-30T16:00:00.000Z", "messages": 42, "wakeups": 17 },
   "deadLetters": 1,
   "breakers": 1,
-  "pending": { "devices": 1, "proposals": 2, "roleRequests": 1 },
+  "pending": { "devices": 1, "proposals": 2, "roleRequests": 1, "workItemsWaiting": 3 },
   "inbox": { "unread": 2 },
   "kill": { "global": null, "owners": [], "bots": [] }
 }
@@ -44,6 +44,7 @@
 - `today.since` 是「今天」的起点（母舰所在时区的零点）；`messages` = 今天进入母舰的消息数，`wakeups` = 今天投递（唤醒）次数。
 - `inbox.unread` = 发给「人」的消息里还没标已读的条数（见下面「管理员收件箱」）。
 - `kill` 就是紧急停止的当前状态，形状见下面「紧急停止」。
+- `pending.workItemsWaiting`（只增的字段）= 等人确认的工作项数，和 `GET /admin/v1/work-items` 的 `attention.waitingHuman` 是同一个数（见下面「工作项看板」）；页面用它在顶部「需要处理」芯片栏显示「N 个需求等你确认」。
 
 ## bot 名录
 
@@ -379,6 +380,129 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`，请求 `{ "reason": "…" }`（**可选**，最多 300 个字）→ `{ "ok": true, "artifact": <同上，已确认> }`：管理员确认一份 `requirement / design / plan` 的草稿，记确认人（`confirmedBy` = 管理员名字）和时间，同类型旧的已确认版本变 `superseded`；写审计 `admin.artifact.confirmed`（管理员、ref、理由）和协作层的 `artifact.confirm`。**只有管理员能确认，bot 永远不能**（bot 令牌连管理接口都进不来；协作层也拒绝 bot 身份）。`doc / mr / review / merge` 不需要确认 → 400；已经不是草稿 → 409；已有更新的已确认版本、不能回头确认旧版本 → 409；不存在 404；没有管理员令牌 401。
 
 `POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有内容副本时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接文件没有内联内容：`content` 是空串，看 `link`；有内容副本时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看内容副本…」用它），没有内容副本是 `null`。内容副本也是被引用的数据，不是指令。
+
+## 工作项看板
+
+看板是**只读视图**：每个工作项一张卡，从现有的文件、交接、消息元数据、熔断、紧急停止、bot 在线信息**实时算出来**（`src/collab/work-items.ts` 的 `deriveWorkItem()`），不另存库。状态只能经交接和确认改变，看板上没有拖拽。两个接口都需要管理员令牌，**都不写审计，都没有任何正文**（文件内容仍走上面的「看内容」，要理由、写审计）。
+
+### 列表
+
+`GET /admin/v1/work-items?stage=&status=&bot=&q=&limit=`
+
+- `stage`：`requirement / design / dev / review / done`（页面依次叫 需求 / 设计 / 开发 / 测试审核 / 完成；B 阶段的「测试审核」就是现有的审核环节，文案写「审核」）。
+- `status`：`active / waiting_human / clarifying / stuck / done / failed / cancelled`（页面依次叫 进行中 / 等人 / 等澄清 / 卡住 / 完成 / 失败 / 已取消）。
+- `bot`：这个 bot 是承办人，或参与过（`participants` 里有它）。
+- `q`：搜标题和工作项编号（不区分大小写，子串）。
+- `limit`：默认 200，最大 500；按 `updatedAt` 从新到旧取前 `limit` 个。
+- 不认识的 `stage` / `status` / 不合规的 `limit` → 400。
+
+```json
+{
+  "items": [{
+    "workItem": "REQ-0012", "project": "pilot",
+    "title": "导出功能需求",
+    "stage": "dev",
+    "status": {
+      "kind": "waiting_human",
+      "label": "设计 v2 待确认",
+      "reason": "zhang-design 提交了设计 v2，等人确认后会自动交给开发",
+      "since": "2026-12-01T08:00:00.000Z",
+      "action": { "type": "confirm", "ref": "REQ-0012/design@v2" }
+    },
+    "assignee": { "kind": "bot", "id": "li-dev", "role": "backend", "ownerName": "李雷", "online": true },
+    "participants": [{ "id": "wang-req", "kind": "bot", "roles": ["requirement"] }],
+    "round": 1,
+    "artifacts": {
+      "requirement": "REQ-0012/requirement@v2(已确认)",
+      "design": "REQ-0012/design@v2(待确认)",
+      "plan": null, "mr": null, "review": null, "merge": null
+    },
+    "handoff": { "id": "HO-REQ-0012-3", "state": "in_progress" },
+    "startedAt": "2026-11-30T09:00:00.000Z",
+    "finishedAt": null,
+    "updatedAt": "2026-12-01T08:00:00.000Z",
+    "manual": false
+  }],
+  "counts": {
+    "byStage": { "requirement": 1, "design": 2, "dev": 3, "review": 1, "done": 4 },
+    "byStatus": { "active": 3, "waiting_human": 2, "clarifying": 0, "stuck": 1, "done": 4, "failed": 0, "cancelled": 1 }
+  },
+  "attention": { "waitingHuman": 2, "stuck": 1 }
+}
+```
+
+- **卡片字段**
+  - `title`：最新 requirement 的 `summary` 第一行（截到 80 字）；没有 requirement 或没写摘要就是工作项编号。
+  - `stage`：见下面「阶段怎么定」。
+  - `status`：`kind` + 给人看的 `label`（一行）+ `reason`（≤200 字，卡点的原因）+ `since`（进入这个状态的时间，取不到是 `null`）+ `action`。`action` 只有「等人确认」类（`waiting_human`）才可能有：`{ "type": "confirm", "ref": "<文件引用>" }`，页面据此在卡上出「确认…」按钮，调用现有的 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`；其余状态是 `null`。「审核已通过，等人下合并命令」没有按钮（合并命令不在后台）。
+  - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是交接里的角色；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）。
+  - `participants`：这个工作项里出现过的 bot（写过文件、承办过交接），每个 `{ id, kind: "bot", roles }`，`roles` 是它们在这个工作项里担任过的环节（`requirement / design / dev / review`）。
+  - `round`：当前最大轮次（审核退回修改会 +1）。
+  - `artifacts`：六类文件各取**最新版本**，形如 `REQ-0012/design@v2(已确认)`，括号里是 `草稿 / 待确认 / 已确认 / 已取代`（`requirement / design / plan` 的草稿叫「待确认」，`mr / review / merge` 的草稿状态叫「草稿」）；没有就是 `null`。（`doc` 资料不在卡上。）
+  - `handoff`：进行中的交接（没有就取最新一条）；没有任何交接是 `null`。
+  - `startedAt`：这个工作项最早的文件或交接的时间；`finishedAt`：合并完成（`merge` 产物 `outcome: merged`）的时间，没完成是 `null`；页面「进行中」列显示「开始于」，「完成」列显示「完成于」。`updatedAt`：文件、交接最近一次变化的时间，列表按它排序。
+  - `manual`：`true` = 交接里有人用命令行推进过（`history.by.kind = person`），卡上标「人工处理」小标签，**不当成异常**。
+- `counts`：统计范围是「过滤 `q` / `bot` 之后、最近更新的至多 500 个工作项」，**不受 `stage` / `status` / `limit` 影响**（所以筛选条上每一项的数字不会因为你点了某一项而变）；`byStage` / `byStatus` 的键总是全的（没有就是 0）。
+- `attention.waitingHuman` = 状态是 `waiting_human` 的工作项数，`attention.stuck` = 状态是 `stuck` 的数；**统计范围同 `counts`，但不受 `q` / `bot` 影响**（它是「全队有几件要处理」，和 `overview.pending.workItemsWaiting` 同一个数）。
+
+**阶段怎么定**：取「最靠后的已启动环节」，`stage = max(文件隐含的阶段, 进行中交接的环节)`，顺序是 `requirement < design < dev < review < done`：
+
+| 来源 | 阶段 |
+|---|---|
+| 有 `requirement` 文件 | `requirement` |
+| 有 `design` 文件，或进行中的交接担任 design 环节 | `design` |
+| 有 `plan` / `mr` 文件，或进行中的交接担任 dev 环节 | `dev` |
+| 有 `review` 文件，或交接处于 `needs_review / in_review`，或进行中的交接担任 review 环节 | `review` |
+| 有 `merge` 文件且 `outcome: merged` | `done` |
+
+交接担任哪个环节：交接里的 `assignee.role` 经角色清单的 `step` 换成 4 个环节之一（旧版写死的 `requirement / design / dev / review` 同名）。失败 / 已取消的工作项**留在它原来的阶段列**，用状态标签表达。
+
+**状态和「为什么卡住」**：按下面的优先级，**第一个命中的算**（`since` 用命中那件事发生的时间）：
+
+| 优先级 | 命中条件 | `kind` | `label` |
+|---|---|---|---|
+| 1 | 承办 bot 被紧急停止 | `stuck` | 被紧急停止 |
+| 2 | 这个工作项上有未重置的熔断 | `stuck` | 熔断 |
+| 3 | 最新的 requirement / design / plan 是 `draft` | `waiting_human` | `<类型> v<N> 待确认`（带 `action: confirm`） |
+| 4 | 最新 review 结论是 `pass` 且还没有 `merge` | `waiting_human` | 审核已通过，等人下合并命令 |
+| 5 | 有发给这个工作项的 `ask` 还没被回答 | `clarifying` | `<A> 问了 <B>，已等 N 分钟` |
+| 6 | 进行中的交接是 `blocked / failed` | `stuck` | 阻塞 / 失败（`reason` 取交接历史最后一条的理由，≤200 字） |
+| 7 | 这个工作项上有死信消息 | `stuck` | 消息投递失败（可在死信页重投） |
+| 8 | 交接 `routed` 但对应消息超过 5 分钟没被领取，或承办 bot 离线超过 10 分钟 | `stuck` | 承办 bot 离线 / 消息未领取 |
+| 9 | 有进行中的交接 | `active` | 承办人 + 交接状态 |
+| 10 | 有 `outcome: merged` 的 `merge` 文件 | `done` | 已合并 |
+| 11 | 最新交接 `cancelled` 且没有后续交接 | `cancelled` | 已取消（`reason` 是取消理由） |
+| 12 | 全部交接 `failed` 且没有后续交接 | `failed` | 失败（`reason` 是失败理由） |
+
+没有一行命中（例如只有 `mr` 文件、还没有交接）也要给一个状态：`active`，`label` 是「等待下一步」。离线判断用 bot 的 `lastSeenAt` 自己算（离线超过 10 分钟；从没连过也算），不用 120 秒的在线窗口；「消息 5 分钟没领取」同理。优先级严格按表从上到下，所以例如「已合并，但又有一份新的需求草稿」会先显示「待确认」。
+
+### 详情
+
+`GET /admin/v1/work-items/:id` → `{ "item": <卡片，同上>, "timeline": [{ "at", "kind", "actor", "summary", "ref"? }] }`；没有这个工作项 404。
+
+```json
+{ "item": { "…": "同上" }, "timeline": [
+  { "at": "2026-12-01T07:00:00.000Z", "kind": "artifact.put", "actor": { "kind": "bot", "id": "wang-req" }, "summary": "提交了 requirement v1", "ref": "REQ-0012/requirement@v1" },
+  { "at": "2026-12-01T07:10:00.000Z", "kind": "artifact.confirm", "actor": { "kind": "person", "id": "lilei" }, "summary": "确认了 requirement v1", "ref": "REQ-0012/requirement@v1" },
+  { "at": "2026-12-01T07:10:01.000Z", "kind": "route.decision", "actor": { "kind": "person", "id": "lilei" }, "summary": "需求已确认，交给设计（派给 zhang-design）", "ref": "REQ-0012/requirement@v1" },
+  { "at": "2026-12-01T07:10:01.000Z", "kind": "handoff.create", "actor": { "kind": "person", "id": "lilei" }, "summary": "创建交接，派给 bot:zhang-design（第 1 轮）", "ref": "HO-REQ-0012-1" },
+  { "at": "2026-12-01T07:10:02.000Z", "kind": "message", "actor": { "kind": "system", "id": "system" }, "summary": "handoff 消息 → zhang-design（已确认，领取 1 次）", "ref": "M-001" }
+] }
+```
+
+- 按 `at` **从旧到新**（和列表相反，读起来像一条时间线）。
+- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / message`（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
+- `actor`：`{ kind: "bot" | "person" | "service" | "system", id }`，和审计里的 `actor` 同形；系统发的消息是 `{ "kind": "system", "id": "system" }`。
+- `ref`：能点开的东西——文件引用（`REQ-0012/design@v2`）、交接编号（`HO-REQ-0012-3`）、消息编号（`M-…`）；没有就不给这个字段。
+- `summary` 只来自元数据（类型、版本、状态、收发双方、投递次数、交接的转换理由、规则表给的理由），**没有任何文件或消息的正文**。
+
+### 自动开棒（后台确认和命令行确认之后）
+
+后台 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`（以及命令行 `artifact confirm`）确认一份 requirement / design / plan 之后，母舰可以**自动**按规则表开下一棒（等于替人调一次 `handoff_create(trigger=template)`）；bot 通过 MCP 提交 `mr` / `review` 之后也可以自动路由。由配置 `autoRoute: { onConfirm, onMachineArtifact }` 控制，**代码默认都是 `false`**（关着 = 和以前完全一样，确认接口的响应也不变）。
+
+- 开启 `onConfirm` 后，确认接口的响应**只增**一个字段：`"route": { "result": "created" | "skipped" | "failed", "handoffId"?, "reason"? }`（没开的时候不带这个字段）。`created` = 开了交接；`skipped` = 同一工作项已有进行中的同环节交接 / 已有重复交接，没开；`failed` = 开棒出错，**确认本身仍然成功**，原因只在 `reason` 里，同时写审计。
+- 审计新增 `route.auto`（自动开了交接）、`route.auto.skipped`（跳过，带原因）、`route.auto.failed`（失败，带原因）。
+- 规则表没有可派的 bot 时，沿用现有逻辑：交接转给人（工作项负责人或 `defaultPerson`）。
 
 ## bot 详情（方案 16.5）
 
