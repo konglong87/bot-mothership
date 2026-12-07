@@ -1,0 +1,54 @@
+{
+  "name": "codex-mothership",
+  "version": "0.5.0",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/konglong87/bot-mothership.git",
+    "directory": "packages/codex-mothership"
+  },
+  "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/codex-mothership#readme",
+  "bugs": {
+    "url": "https://github.com/konglong87/bot-mothership/issues"
+  },
+  "author": "konglong87",
+  "keywords": [
+    "codex",
+    "mcp",
+    "mothership",
+    "multi-agent"
+  ],
+  "type": "module",
+  "description": "Connects a member's own Codex (desktop app, CLI, IDE) to a bot-mothership: messages, hand-offs, duty session, team memory. Codex 母舰接入：让成员自己的 Codex 接入母舰。",
+  "bin": {
+    "mothership-codex": "./bin/mothership-codex"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "README.md",
+    "README.en.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "cli": "node bin/mothership-codex",
+    "bundle": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/mothership-codex.mjs --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\"",
+    "prepack": "pnpm bundle"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@types/node": "22.20.0",
+    "claude-code-mothership": "link:../claude-code-mothership",
+    "esbuild": "0.25.12",
+    "smol-toml": "1.4.2",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

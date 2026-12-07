@@ -1,0 +1,12 @@
+#!/usr/bin/env node
+import { existsSync } from 'node:fs'
+
+// 打包好的单文件（dist/）优先；其次编译好的 lib/；在仓库里直接开发时用 src/（Node 22.19+ 能直接跑 .ts）。
+const bundled = new URL('../dist/mothership-codex.mjs', import.meta.url)
+if (existsSync(bundled)) {
+  await import(bundled.href) // 它自己跑 runCli 并退出
+} else {
+  const built = new URL('../lib/cli.js', import.meta.url)
+  const { runCli } = await import(existsSync(built) ? built.href : new URL('../src/cli.ts', import.meta.url).href)
+  process.exit(await runCli(process.argv.slice(2)))
+}
