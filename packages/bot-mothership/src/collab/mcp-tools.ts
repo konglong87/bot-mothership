@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
-import { listArtifacts, readArtifact } from './collab.ts'
+import { listArtifacts, readArtifact, routeAfterPut } from './collab.ts'
 import type { Collab } from './collab.ts'
 import { ArtifactFormatSchema, ArtifactStatusSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, RefSchema, TriggerSchema, formatRef, parseRef } from './types.ts'
 import type { Ctx } from './types.ts'
@@ -79,7 +79,9 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
     },
     async (a, cx) => {
       const m = await c.store.put(cx, a)
-      return { ref: formatRef(m.workItem, m.type, m.version), manifest: m }
+      // 自动开棒（配置 autoRoute.onMachineArtifact，默认关）：只有本来就能创建交接的 bot 才触发（external 没有 handoff_create）；失败只记审计，提交本身照常成功
+      const route = !opts.allow || opts.allow('handoff_create') ? await routeAfterPut(c, cx, m) : undefined
+      return { ref: formatRef(m.workItem, m.type, m.version), manifest: m, ...(route ? { route } : {}) }
     }
   )
 

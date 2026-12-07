@@ -213,6 +213,23 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 `artifacts.linkAllowlist`（文件链接的域名白名单）在协作层配置里；`mothership.adminInbox`（举报和自动隔离通知发给谁）在 `mothership` 键下。没配置审批人 = 谁都批不了（bot 写的提议会一直待审批）。设备码的期限和限速可以用 `startMothership({ deviceLimits })` 改（默认值在 `device-login.ts`）。
 
 
+
+### 任务看板和自动开棒
+
+后台「看板」页（只读，只给管理员）按工作项一张卡，从现有的文件、交接、消息元数据、熔断、紧急停止、bot 在线信息**实时算出来**，不另存库：接口是 `GET /admin/v1/work-items`（列表）和 `GET /admin/v1/work-items/:id`（详情和时间线），形状、阶段判定和「为什么卡住」的优先级表见 `admin-ui/API.md`「工作项看板」。两个接口只读、不写审计、没有任何正文；`GET /admin/v1/overview` 的 `pending.workItemsWaiting` 是等人确认的工作项数。
+
+**自动开棒**（可选，配置里打开，**代码默认都是关**）：协作层配置（和 `artifacts` 同一层）的 `autoRoute`：
+
+```json
+{ "autoRoute": { "onConfirm": true, "onMachineArtifact": true } }
+```
+
+- `onConfirm`：人确认 requirement / design / plan 之后（后台确认接口、命令行 `artifact confirm`），母舰自动按规则表开下一棒的交接（等于替人调一次 `handoff_create(trigger=template)`）。后台确认接口的响应多一个 `route: { result: "created" | "skipped" | "failed", handoffId?, reason? }`。
+- `onMachineArtifact`：bot 通过 MCP `artifact_put` 提交 `mr` / `review` 之后也自动路由（mr → 审核；review 的结论 → 退回开发 / 转人下合并命令 / 转人）；返回里多同样的 `route`。不能创建交接的 bot（external 信任等级）提交时不触发。
+- 出错不影响本身：开棒失败只写审计 `route.auto.failed`（带原因），**确认 / 提交仍然成功**；同一工作项已经有进行中的同环节交接（还在做、没提交审核）时跳过并写 `route.auto.skipped`；同一个文件同一承办人沿用交接自己的防重；规则表没有可派的 bot 时沿用现有逻辑转人；成功写 `route.auto`。
+- 两项都关着（默认）时，行为和以前完全一样，响应里也没有 `route`。
+- **注意（命令行）**：命令行是另一个进程，读的是配置文件里的 `bots` 名单，不是母舰注册表；要用命令行确认 + 自动开棒，配置文件里的 `bots` 要写全，否则会因为「没有可派的 bot」转给人。后台确认前会先刷新注册表里的名单，没有这个问题。
+
 ### 邀请码（一次性链接）
 
 除了「设备码登录 + 管理员逐个批准」，管理员还可以给同事发一个一次性邀请链接 `<母舰地址>/join/<code>`（`code` = `msi_` + 32 个 base64url 字符，库里只存 sha256，默认 72 小时有效、最长 720 小时，用一次就作废）。同事把链接粘进自己的 DS Bot，插件调 `POST /v1/invites/redeem { code, name?, description?, avatar? }`（不用令牌）直接拿到令牌，返回体和设备码领令牌成功时完全一样。兑换、注册、标记已使用在同一个事务里；注册走和设备码批准同一条路（人自动建、新 bot 默认名录可见范围、审计）；bot 编号已存在且主人相同 = 换电脑，换发令牌、旧令牌作废。错误：404 无效、410 已使用 / 过期 / 作废、409 bot 编号被占用、429 太频繁（按来源 IP 限速）。`GET /join/<code>` 只给人看一句说明，不透露邀请是否有效。管理员在后台名录页「邀请同事…」生成（链接只显示一次），或命令行 `invite create|list|revoke`；接口细节见 `admin-ui/API.md`。邀请链接里的地址按请求的 Host 推出来，放在反向代理后面时配置 `mothership.publicUrl`。

@@ -1,0 +1,439 @@
+import type { AuditEntry } from './audit.ts'
+import type { ArtifactStore } from './artifacts.ts'
+import { ReviewContentSchema, MergeContentSchema, formatRef } from './types.ts'
+import type { ArtifactType, Handoff, HandoffState, Manifest } from './types.ts'
+
+/**
+ * 任务看板的派生层：一个工作项一张卡，从现有的文件、交接、消息元数据、熔断、紧急停止、bot 在线信息实时算出来。
+ * `deriveWorkItem()` 是纯函数：只读输入、算出结果，不碰数据库、磁盘和 HTTP；读数据的事由调用方（admin-api）做。
+ * 规格见方案 3.1–3.3；接口形状见 admin-ui/API.md「工作项看板」。
+ */
+
+export const WORK_STAGES = ['requirement', 'design', 'dev', 'review', 'done'] as const
+export type WorkStage = (typeof WORK_STAGES)[number]
+
+export const WORK_STATUS_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled'] as const
+export type WorkStatusKind = (typeof WORK_STATUS_KINDS)[number]
+
+/** 协作层的四个环节（和 model.ts 的 RouteStep 同一份）。 */
+export type WorkStep = 'requirement' | 'design' | 'dev' | 'review'
+const STEPS: readonly WorkStep[] = ['requirement', 'design', 'dev', 'review']
+
+/** bot 离线超过这么久算「卡住」（用 lastSeenAt 自己算，不用注册表 120 秒的在线窗口）。 */
+export const OFFLINE_MS = 10 * 60_000
+/** 交接消息超过这么久没被领取算「卡住」。 */
+export const UNCLAIMED_MS = 5 * 60_000
+
+export interface WorkItemBot {
+  id: string
+  owner: string
+  /** 主人的显示名（没设过 = 编号）。 */
+  ownerName: string
+  /** 注册表里的角色 key（例如 backend）。 */
+  role: string
+  /** 此刻是否在线（和 bot 名录同一口径，仅用于卡上显示）。持有租约的 bot 一定在线。 */
+  online: boolean
+  lastSeenAt: string | null
+  /** 被紧急停止时的信息（调用方用 pausedIn 算好传入），没停是 null。 */
+  paused: { scope: string; reason: string; by: string; at: string } | null
+}
+
+/** 一条消息的元数据（不含正文）。sender / recipient 是 `bot:x` / `person:x` / `system` / `admin:x` 这样的地址。 */
+export interface WorkItemMessage {
+  id: string
+  sender: string
+  recipient: string
+  kind: string
+  status: string
+  attempts: number
+  createdAt: string
+  answeredAt: string | null
+  deadAt: string | null
+  /** handoff 消息对应的交接编号（调用方从幂等键里取）；其余消息没有。 */
+  handoffId?: string
+}
+
+export type ReviewVerdict = 'pass' | 'changes' | 'human'
+
+export interface DeriveInput {
+  now: Date
+  project: string
+  workItem: string
+  /** 这个工作项下所有文件的 manifest。 */
+  manifests: readonly Manifest[]
+  handoffs: readonly Handoff[]
+  /** 这个工作项上的消息元数据。 */
+  messages: readonly WorkItemMessage[]
+  /** review 文件的结论：文件引用 → 结论（调用方读内容算好；至少给最新一份）。 */
+  reviewVerdicts?: Readonly<Record<string, ReviewVerdict>>
+  /** merge 文件的结果：文件引用 → 结果（所有 merge 文件）。 */
+  mergeOutcomes?: Readonly<Record<string, 'merged' | 'rejected'>>
+  /** 这个工作项上未重置的熔断。 */
+  breakers?: ReadonlyArray<{ openedAt: string }>
+  /** 涉及到的 bot（承办人、作者）；查不到的 bot 当作未知（不判离线、不判停止）。 */
+  bots?: ReadonlyMap<string, WorkItemBot> | Readonly<Record<string, WorkItemBot>>
+  /** 角色换环节（roles.stepOf 的同步版）；不给 = 角色本身就是环节（旧版写死的名字）。 */
+  stepOf?: (role: string) => WorkStep | null
+  /** 人的显示名；不给 = 编号。 */
+  personName?: (id: string) => string
+  offlineMs?: number
+  unclaimedMs?: number
+}
+
+export interface WorkItemStatus {
+  kind: WorkStatusKind
+  label: string
+  reason: string
+  since: string | null
+  action: { type: 'confirm'; ref: string } | null
+}
+
+export interface WorkItemCard {
+  workItem: string
+  project: string
+  title: string
+  stage: WorkStage
+  status: WorkItemStatus
+  assignee: { kind: 'bot' | 'person'; id: string; role: string | null; ownerName: string | null; online: boolean | null } | null
+  participants: Array<{ id: string; kind: 'bot'; roles: WorkStep[] }>
+  round: number
+  artifacts: Record<'requirement' | 'design' | 'plan' | 'mr' | 'review' | 'merge', string | null>
+  handoff: { id: string; state: HandoffState } | null
+  startedAt: string | null
+  finishedAt: string | null
+  updatedAt: string
+  manual: boolean
+}
+
+const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', doc: '资料' }
+const HUMAN_TYPES = ['requirement', 'design', 'plan'] as const
+const CARD_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge'] as const
+const STATE_LABEL: Record<HandoffState, string> = { new: '新建', routed: '已派发', in_progress: '进行中', needs_review: '待审核', in_review: '审核中', done: '已完成', blocked: '阻塞', failed: '失败', cancelled: '已取消' }
+const STATUS_LABEL: Record<string, string> = { pending: '等待领取', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期', withdrawn: '已撤回' }
+
+const clip = (text: string, n: number): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
+const bare = (addr: string): string => addr.replace(/^(bot|person|admin|service):/, '')
+const minutesSince = (iso: string, now: Date): number => Math.max(0, Math.floor((now.getTime() - Date.parse(iso)) / 60_000))
+const maxIso = (a: string | null, b: string | null): string | null => (a && b ? (a > b ? a : b) : (a ?? b))
+const handoffNo = (h: Handoff): number => Number(/-([0-9]+)$/.exec(h.id)?.[1] ?? 0)
+/** 文件状态在卡上的叫法：要人确认的类型，草稿叫「待确认」。 */
+const statusLabel = (m: Manifest): string => (m.status === 'confirmed' ? '已确认' : m.status === 'superseded' ? '已取代' : (HUMAN_TYPES as readonly string[]).includes(m.type) ? '待确认' : '草稿')
+
+const isStep = (v: string | undefined): v is WorkStep => !!v && (STEPS as readonly string[]).includes(v)
+const STAGE_ORDER: Record<WorkStage, number> = { requirement: 0, design: 1, dev: 2, review: 3, done: 4 }
+const STEP_STAGE: Record<WorkStep, WorkStage> = { requirement: 'requirement', design: 'design', dev: 'dev', review: 'review' }
+const TYPE_STAGE: Partial<Record<ArtifactType, WorkStage>> = { requirement: 'requirement', design: 'design', plan: 'dev', mr: 'dev', review: 'review' }
+
+/** 交接担任哪个环节：assignee.role 经 stepOf 换成环节；需要审核的状态一定属于审核环节。 */
+function stepOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) | undefined): WorkStep | null {
+  const role = h.assignee.role
+  if (!role) return null
+  return stepOf ? stepOf(role) : isStep(role) ? role : null
+}
+
+const lookup = (bots: DeriveInput['bots'], id: string): WorkItemBot | undefined => (bots instanceof Map ? bots.get(id) : bots ? (bots as Record<string, WorkItemBot>)[id] : undefined)
+
+export function deriveWorkItem(input: DeriveInput): WorkItemCard {
+  const { now, workItem, project, manifests, messages } = input
+  const offlineMs = input.offlineMs ?? OFFLINE_MS
+  const unclaimedMs = input.unclaimedMs ?? UNCLAIMED_MS
+  const reviewVerdicts = input.reviewVerdicts ?? {}
+  const mergeOutcomes = input.mergeOutcomes ?? {}
+  const personName = input.personName ?? ((id: string) => id)
+  const handoffs = [...input.handoffs].sort((a, b) => handoffNo(a) - handoffNo(b))
+  const refOf = (m: Manifest) => formatRef(m.workItem, m.type, m.version)
+
+  // ---------- 文件：每类取最新版本 ----------
+  const latest = new Map<ArtifactType, Manifest>()
+  for (const m of manifests) {
+    const cur = latest.get(m.type)
+    if (!cur || m.version > cur.version) latest.set(m.type, m)
+  }
+  const mergedMerge = manifests.filter(m => m.type === 'merge' && mergeOutcomes[refOf(m)] === 'merged').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  const isMerged = !!mergedMerge
+
+  // ---------- 交接 ----------
+  // 「进行中」= 还没结束也没失败（blocked 算在内）；failed 在状态机里不是终态（可以改派），但在看板上单独算「失败」。
+  const open = handoffs.filter(h => h.state !== 'done' && h.state !== 'cancelled' && h.state !== 'failed')
+  const latestHandoff = handoffs[handoffs.length - 1]
+  const focus = open[open.length - 1] ?? latestHandoff
+  const manual = handoffs.some(h => h.history.some(t => t.from !== null && t.by.kind === 'person'))
+
+  // ---------- 阶段：最靠后的已启动环节 ----------
+  let stage: WorkStage = 'requirement'
+  const bump = (s: WorkStage | undefined) => {
+    if (s && STAGE_ORDER[s] > STAGE_ORDER[stage]) stage = s
+  }
+  for (const m of manifests) bump(TYPE_STAGE[m.type])
+  for (const h of handoffs) {
+    const step = stepOfHandoff(h, input.stepOf)
+    if (step) bump(STEP_STAGE[step])
+    if (h.state === 'needs_review' || h.state === 'in_review') bump('review')
+  }
+  if (isMerged) stage = 'done'
+
+  // ---------- 参与者 ----------
+  const roles = new Map<string, Set<WorkStep>>()
+  const join = (id: string, step: WorkStep | null) => {
+    const set = roles.get(id) ?? new Set<WorkStep>()
+    if (step) set.add(step)
+    roles.set(id, set)
+  }
+  for (const m of manifests) {
+    if (m.author.kind !== 'bot') continue
+    const s = TYPE_STAGE[m.type]
+    join(m.author.id, s && s !== 'done' && isStep(s) ? s : null)
+  }
+  for (const h of handoffs) if (h.assignee.kind === 'bot') join(h.assignee.id, stepOfHandoff(h, input.stepOf))
+  const participants = [...roles.entries()].map(([id, set]) => ({ id, kind: 'bot' as const, roles: STEPS.filter(s => set.has(s)) }))
+
+  // ---------- 承办人 ----------
+  const assigneeBot = (h: Handoff | undefined) => (h && h.assignee.kind === 'bot' ? lookup(input.bots, h.assignee.id) : undefined)
+  const assignee: WorkItemCard['assignee'] = focus
+    ? focus.assignee.kind === 'bot'
+      ? (() => {
+          const b = assigneeBot(focus)
+          return { kind: 'bot' as const, id: focus.assignee.id, role: b?.role ?? focus.assignee.role ?? null, ownerName: b?.ownerName ?? null, online: b ? b.online : null }
+        })()
+      : { kind: 'person' as const, id: focus.assignee.id, role: focus.assignee.role ?? null, ownerName: personName(focus.assignee.id), online: null }
+    : null
+  const assigneeName = focus ? (focus.assignee.kind === 'bot' ? focus.assignee.id : personName(focus.assignee.id)) : ''
+
+  // ---------- 时间 ----------
+  let startedAt: string | null = null
+  let updatedAt = ''
+  const touch = (iso: string | undefined | null) => {
+    if (!iso) return
+    if (!startedAt || iso < startedAt) startedAt = iso
+  }
+  for (const m of manifests) {
+    touch(m.createdAt)
+    updatedAt = maxIso(updatedAt || null, m.createdAt) ?? updatedAt
+    if (m.confirmedAt) updatedAt = maxIso(updatedAt, m.confirmedAt) ?? updatedAt
+  }
+  for (const h of handoffs) {
+    touch(h.createdAt)
+    updatedAt = maxIso(updatedAt || null, h.updatedAt) ?? updatedAt
+  }
+
+  const artifacts = Object.fromEntries(CARD_TYPES.map(t => [t, latest.get(t) ? `${refOf(latest.get(t)!)}(${statusLabel(latest.get(t)!)})` : null])) as WorkItemCard['artifacts']
+
+  // ---------- 标题 ----------
+  const req = latest.get('requirement')
+  const firstLine = (req?.summary ?? '').split('\n').map(l => l.trim()).find(Boolean)
+  const title = firstLine ? clip(firstLine, 80) : workItem
+
+  const status = deriveStatus()
+
+  return {
+    workItem,
+    project,
+    title,
+    stage,
+    status,
+    assignee,
+    participants,
+    round: manifests.reduce((n, m) => Math.max(n, m.round), handoffs.reduce((n, h) => Math.max(n, h.round), 1)),
+    artifacts,
+    handoff: focus ? { id: focus.id, state: focus.state } : null,
+    startedAt,
+    finishedAt: mergedMerge?.createdAt ?? null,
+    updatedAt,
+    manual
+  }
+
+  /** 状态：按方案 3.3 的优先级表，第一个命中的算。 */
+  function deriveStatus(): WorkItemStatus {
+    const make = (kind: WorkStatusKind, label: string, reason: string, since: string | null, action: WorkItemStatus['action'] = null): WorkItemStatus => ({ kind, label: clip(label, 60), reason: clip(reason, 200), since, action })
+
+    // 1. 承办 bot 被紧急停止
+    for (const h of open) {
+      const b = assigneeBot(h)
+      if (b?.paused) {
+        const scope = b.paused.scope === 'global' ? '全局' : b.paused.scope === 'owner' ? '按人' : '按 bot'
+        return make('stuck', `被紧急停止：${clip(b.paused.reason, 30)}`, `${b.id} 被${scope}紧急停止（${b.paused.by}）：${b.paused.reason}`, b.paused.at)
+      }
+    }
+    // 2. 未重置的熔断
+    if (input.breakers && input.breakers.length) {
+      const since = input.breakers.map(b => b.openedAt).sort()[0]!
+      return make('stuck', 'bot 间往来被熔断', `这个工作项上两个 bot 来回消息过多，母舰已暂停它们的往来，要管理员在熔断页重置后才能继续（${input.breakers.length} 处）`, since)
+    }
+    // 3. 最新的 requirement / design / plan 是草稿
+    const drafts = HUMAN_TYPES.map(t => latest.get(t)).filter((m): m is Manifest => !!m && m.status === 'draft').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    if (drafts[0]) {
+      const m = drafts[0]
+      const who = m.author.kind === 'bot' ? m.author.id : personName(m.author.id)
+      return make('waiting_human', `${TYPE_LABEL[m.type]} v${m.version} 待确认`, `${who} 提交了${TYPE_LABEL[m.type]} v${m.version}，等人确认，确认后交给下一环节`, m.createdAt, { type: 'confirm', ref: refOf(m) })
+    }
+    // 4. 最新 review 通过且还没有合并
+    const review = latest.get('review')
+    const mr = latest.get('mr')
+    if (review && reviewVerdicts[refOf(review)] === 'pass' && !isMerged && !(mr && mr.createdAt > review.createdAt)) {
+      return make('waiting_human', '审核已通过，等人下合并命令', `${refOf(review)} 的结论是通过，合并命令只能由人下`, review.createdAt)
+    }
+    // 5. 发给这个工作项的 ask 还没被回答
+    const asks = messages.filter(m => m.kind === 'ask' && !m.answeredAt && ['pending', 'claimed', 'acked'].includes(m.status)).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    if (asks[0]) {
+      const a = asks[0]
+      const mins = minutesSince(a.createdAt, now)
+      return make('clarifying', `${bare(a.sender)} 问了 ${bare(a.recipient)}，已等 ${mins} 分钟`, `${bare(a.sender)} 向 ${bare(a.recipient)} 提了问题还没得到回答，已等 ${mins} 分钟；问询到期没回答会转给提问 bot 的主人`, a.createdAt)
+    }
+    // 6. 进行中的交接阻塞（blocked）。failed 不在这里：看第 12 条
+    const blocked = open.filter(h => h.state === 'blocked')
+    if (blocked.length) {
+      const h = blocked[blocked.length - 1]!
+      const last = h.history[h.history.length - 1]
+      return make('stuck', `交接 ${h.id} 阻塞`, last?.reason ?? '交接阻塞', last?.at ?? h.updatedAt)
+    }
+    // 7. 死信消息
+    const dead = messages.filter(m => m.status === 'dead').sort((a, b) => (b.deadAt ?? b.createdAt).localeCompare(a.deadAt ?? a.createdAt))
+    if (dead[0]) return make('stuck', '消息投递失败', `${bare(dead[0].sender)} → ${bare(dead[0].recipient)} 的 ${dead[0].kind} 消息投递失败，可在死信页重投`, dead[0].deadAt ?? dead[0].createdAt)
+    // 8. 消息没被领取，或承办 bot 离线
+    for (const h of open) {
+      if (h.assignee.kind !== 'bot') continue
+      if (h.state === 'routed') {
+        const msg = messages.find(m => m.kind === 'handoff' && m.handoffId === h.id && m.status === 'pending')
+        if (msg && now.getTime() - Date.parse(msg.createdAt) > unclaimedMs) {
+          return make('stuck', `${h.assignee.id} 没有领取交接消息`, `交接 ${h.id} 的消息已发出 ${minutesSince(msg.createdAt, now)} 分钟，${h.assignee.id} 还没领取`, msg.createdAt)
+        }
+      }
+      if (h.state === 'routed' || h.state === 'in_progress') {
+        const b = lookup(input.bots, h.assignee.id)
+        if (b && !b.online) {
+          const gone = b.lastSeenAt ? now.getTime() - Date.parse(b.lastSeenAt) : Infinity
+          if (gone > offlineMs) {
+            return make('stuck', `${b.id} 离线`, b.lastSeenAt ? `${b.id} 已离线 ${minutesSince(b.lastSeenAt, now)} 分钟（交接 ${h.id}）` : `${b.id} 还没连上过母舰（交接 ${h.id}）`, b.lastSeenAt ?? h.updatedAt)
+          }
+        }
+      }
+    }
+    // 9. 有进行中的交接
+    if (focus && open.length) return make('active', `${assigneeName} · ${STATE_LABEL[focus.state]}`, `交接 ${focus.id}（第 ${focus.round} 轮）派给 ${focus.assignee.kind}:${focus.assignee.id}，当前 ${STATE_LABEL[focus.state]}`, focus.updatedAt)
+    // 10. 已合并
+    if (mergedMerge) return make('done', '已合并', `${refOf(mergedMerge)} 记录了合并`, mergedMerge.createdAt)
+    // 11. 最新交接已取消
+    if (latestHandoff?.state === 'cancelled') {
+      const last = latestHandoff.history[latestHandoff.history.length - 1]
+      return make('cancelled', '已取消', last?.reason ?? '交接已取消', last?.at ?? latestHandoff.updatedAt)
+    }
+    // 12. 最新交接失败（没有后续交接）
+    if (latestHandoff?.state === 'failed') {
+      const last = latestHandoff.history[latestHandoff.history.length - 1]
+      return make('failed', '失败', last?.reason ?? '交接失败', last?.at ?? latestHandoff.updatedAt)
+    }
+    return make('active', '等待下一步', '还没有进行中的交接', updatedAt || null)
+  }
+}
+
+// ---------- 读内容里的结论（调用方在 deriveWorkItem 之前做） ----------
+
+/** 读最新 review 的结论和所有 merge 的结果；内容读不出来 / 格式不对就当没有（卡片上不判这一项）。 */
+export async function readContentFacts(store: Pick<ArtifactStore, 'content'>, manifests: readonly Manifest[]): Promise<{ reviewVerdicts: Record<string, ReviewVerdict>; mergeOutcomes: Record<string, 'merged' | 'rejected'> }> {
+  const reviewVerdicts: Record<string, ReviewVerdict> = {}
+  const mergeOutcomes: Record<string, 'merged' | 'rejected'> = {}
+  const latestReview = manifests.filter(m => m.type === 'review' && !m.link).sort((a, b) => b.version - a.version)[0]
+  if (latestReview) {
+    try {
+      const parsed = ReviewContentSchema.safeParse(JSON.parse(await store.content(latestReview)))
+      if (parsed.success) reviewVerdicts[formatRef(latestReview.workItem, 'review', latestReview.version)] = parsed.data.verdict
+    } catch {
+      // 读不出来就不判
+    }
+  }
+  for (const m of manifests) {
+    if (m.type !== 'merge' || m.link) continue
+    try {
+      const parsed = MergeContentSchema.safeParse(JSON.parse(await store.content(m)))
+      if (parsed.success) mergeOutcomes[formatRef(m.workItem, 'merge', m.version)] = parsed.data.outcome
+    } catch {
+      // 同上
+    }
+  }
+  return { reviewVerdicts, mergeOutcomes }
+}
+
+// ---------- 时间线 ----------
+
+export interface TimelineEntry {
+  at: string
+  kind: string
+  actor: { kind: 'bot' | 'person' | 'service' | 'system'; id: string }
+  summary: string
+  ref?: string
+}
+
+const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed'])
+
+function actorOfAddr(addr: string): TimelineEntry['actor'] {
+  const m = /^(bot|person|service):(.+)$/.exec(addr)
+  if (m) return { kind: m[1] as 'bot' | 'person' | 'service', id: m[2]! }
+  const admin = /^admin:(.+)$/.exec(addr)
+  if (admin) return { kind: 'person', id: admin[1]! }
+  return { kind: 'system', id: 'system' }
+}
+
+function refParts(ref: unknown): { type: ArtifactType; version: number } | undefined {
+  const m = /\/([a-z]+)@v([0-9]+)$/.exec(String(ref ?? ''))
+  return m ? { type: m[1] as ArtifactType, version: Number(m[2]) } : undefined
+}
+const refText = (ref: unknown): string => {
+  const p = refParts(ref)
+  return p ? `${TYPE_LABEL[p.type] ?? p.type} v${p.version}` : String(ref ?? '')
+}
+const addrText = (a: unknown): string => {
+  const t = a as { kind?: string; id?: string } | null | undefined
+  return t && t.kind && t.id ? `${t.kind}:${t.id}` : '?'
+}
+
+/**
+ * 时间线：审计里和这个工作项有关的事 + 这个工作项的消息元数据，从旧到新。
+ * 只有元数据（类型、版本、状态、收发双方、交接转换理由、规则表给的理由），没有文件或消息的正文。
+ */
+export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet<string>; audit: readonly AuditEntry[]; messages: readonly WorkItemMessage[] }): TimelineEntry[] {
+  const { workItem, handoffIds } = input
+  const out: TimelineEntry[] = []
+  const prefix = `${workItem}/`
+  for (const e of input.audit) {
+    if (!TIMELINE_AUDIT.has(e.kind)) continue
+    const actor = { kind: e.actor.kind, id: e.actor.id }
+    const add = (summary: string, ref?: string) => out.push({ at: e.at, kind: e.kind, actor, summary: clip(summary, 200), ...(ref ? { ref } : {}) })
+    switch (e.kind) {
+      case 'artifact.put':
+        if (String(e.ref ?? '').startsWith(prefix)) add(`提交了${refText(e.ref)}`, String(e.ref))
+        break
+      case 'artifact.confirm':
+        if (String(e.ref ?? '').startsWith(prefix)) add(`确认了${refText(e.ref)}`, String(e.ref))
+        break
+      case 'artifact.supersede':
+        if (String(e.ref ?? '').startsWith(prefix)) add(`${refText(e.ref)} 被 ${refText(e.supersededBy)} 取代`, String(e.ref))
+        break
+      case 'handoff.create':
+        if (handoffIds.has(String(e.handoffId))) add(`创建交接，派给 ${addrText(e.assignee)}（第 ${String(e.round ?? 1)} 轮）`, String(e.handoffId))
+        break
+      case 'handoff.transition':
+        if (handoffIds.has(String(e.handoffId))) add(`${String(e.from ?? '新建')} → ${String(e.to)}：${String(e.reason ?? '')}`, String(e.handoffId))
+        break
+      case 'route.decision': {
+        const d = e.decision as { workItem?: string; reason?: string; source?: string } | undefined
+        if (d?.workItem === workItem) add(String(d.reason ?? '路由决策'), d.source)
+        break
+      }
+      case 'breaker.open':
+        if (e.workItem === workItem) add(`熔断：${String(e.pairKey ?? '')} 在这个工作项上互发了 ${String(e.messages ?? '?')} 条消息`)
+        break
+      default:
+        if (e.workItem === workItem) {
+          const ref = e.kind === 'route.auto' && typeof e.handoffId === 'string' ? e.handoffId : typeof e.ref === 'string' ? e.ref : undefined // 开成了：点到新交接；跳过 / 失败：点到触发它的文件
+          const text = e.kind === 'route.auto' ? '自动开交接' : e.kind === 'route.auto.skipped' ? '自动开交接：跳过' : '自动开交接：失败'
+          add(`${text}${typeof e.reason === 'string' && e.reason ? `（${e.reason}）` : ''}`, ref)
+        }
+    }
+  }
+  for (const m of input.messages) {
+    if (m.kind === 'broadcast') continue
+    out.push({ at: m.createdAt, kind: 'message', actor: actorOfAddr(m.sender), summary: `${m.kind} 消息 ${bare(m.sender)} → ${bare(m.recipient)}（${STATUS_LABEL[m.status] ?? m.status}，领取 ${m.attempts} 次）`, ref: m.id })
+    if (m.status === 'dead' && m.deadAt) out.push({ at: m.deadAt, kind: 'message', actor: { kind: 'system', id: 'system' }, summary: `${m.kind} 消息 ${bare(m.sender)} → ${bare(m.recipient)} 投递失败（死信）`, ref: m.id })
+  }
+  return out.sort((a, b) => a.at.localeCompare(b.at))
+}

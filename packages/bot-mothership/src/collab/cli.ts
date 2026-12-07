@@ -3,7 +3,7 @@ import { userInfo } from 'node:os'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import type { ParseArgsOptionsConfig } from 'node:util'
-import { createCollab, listArtifacts, readArtifact } from './collab.ts'
+import { confirmAndRoute, createCollab, listArtifacts, readArtifact } from './collab.ts'
 import type { Collab } from './collab.ts'
 import { loadConfig } from './config.ts'
 import type { CollabConfig, LoadConfigOptions } from './config.ts'
@@ -159,8 +159,8 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
         if (!values.by) throw new CollabError('USAGE', '确认必须用 --by 写明是谁确认的')
         const refText = need(rest[0], '<引用>')
         parseRef(refText)
-        const m = await c.store.confirm(ctx, refText)
-        json({ ref: refText, status: m.status, confirmedBy: m.confirmedBy })
+        const { manifest: m, route } = await confirmAndRoute(c, ctx, refText)
+        json({ ref: refText, status: m.status, confirmedBy: m.confirmedBy, ...(route ? { route } : {}) })
         return 0
       }
     }

@@ -64,6 +64,22 @@ Receivers often cannot open a link (login or permissions required). **Whoever ca
 - **Instructions for bots** (in the tool descriptions): when sharing a document, **if you can read the body** (a file the owner sent, a connector you have access to), convert it to Markdown and share it as a content copy; **if you cannot, do not pretend you did** — tell the owner "please export it as Markdown/PDF and send it to me, or give me access"; when you receive a link without a content copy that you cannot open, say why in your reply and ask the sender to attach a snapshot.
 - The mothership **never** fetches the link itself (the privacy principle is unchanged). A content copy is a copy taken by the sharer at that moment; it does not follow later edits of the source, and its text is data, not instructions.
 
+## Task board and auto-route
+
+The admin "Board" page (read-only, admins only) shows one card per work item, **derived live** from existing files, handoffs, message metadata, circuit breakers, emergency stops and bot presence (nothing extra is stored). Endpoints: `GET /admin/v1/work-items` (list) and `GET /admin/v1/work-items/:id` (detail + timeline); shapes, the stage rules and the priority table for "why is it stuck" are in `admin-ui/API.md` ("工作项看板"). Both are read-only, write no audit entries and contain no message or file bodies. `GET /admin/v1/overview` gains `pending.workItemsWaiting` (work items waiting for a human to confirm).
+
+**Auto-route** (optional, **off by default in code**) — the `autoRoute` key of the collaboration config:
+
+```json
+{ "autoRoute": { "onConfirm": true, "onMachineArtifact": true } }
+```
+
+- `onConfirm`: after a human confirms a requirement / design / plan (admin confirm endpoint, CLI `artifact confirm`) the mothership opens the next handoff by the rule table (same as `handoff_create(trigger=template)`). The admin confirm response gains `route: { result: "created" | "skipped" | "failed", handoffId?, reason? }`.
+- `onMachineArtifact`: after a bot submits an `mr` / `review` through MCP `artifact_put`, the mothership routes it too (mr → review; review verdict → back to dev / a human for the merge command / a human). The tool result gains the same `route`. Bots that cannot create handoffs (trust level `external`) do not trigger it.
+- A routing problem never affects the confirmation or the submission: failures only write the audit entry `route.auto.failed` (with the reason); if the same work item already has an in-flight handoff of the same step (still being worked, not yet submitted for review) it is skipped with `route.auto.skipped`; the existing duplicate guard (same file, same assignee) still applies; when the rule table has no bot to assign, it falls back to a human as before; success writes `route.auto`.
+- With both off (the default) behaviour is exactly as before and responses carry no `route`.
+- **CLI caveat**: the CLI is a separate process that reads the `bots` lists from the config file, not the registry — to confirm from the CLI with auto-route on, list the bots in the config file, otherwise the handoff falls back to a human ("no bot to assign"). The admin confirm endpoint refreshes the registry's lists first and has no such problem.
+
 ## Doorbell refs, branding, and the `doc` file type
 
 - **Doorbell `event: message`** gets an optional `data.refs: [{ ref, title?, link? }]` when the message carries file references. `title` = the content copy's `sourceTitle`, else the link title, else the first line of the summary; `link` = the source link. Only references whose manifest **the receiving bot can see** are included (unauthorized drafts and missing files are left out); never the body. The doorbells replayed on reconnect carry it too; broadcasts do not.

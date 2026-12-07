@@ -623,3 +623,237 @@ describe('对话视图', () => {
     expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.body.viewed')).toHaveLength(1)
   })
 })
+
+describe('任务看板（/admin/v1/work-items）', () => {
+  const bot = (id: string) => ({ actor: { kind: 'bot' as const, id } })
+  const SECRET = '看板测试的秘密正文'
+  const put = (rig: Rig, workItem: string, type: 'requirement' | 'design' | 'plan' | 'mr', by = 'zhang-design', over: Record<string, unknown> = {}) => rig.m.collab.store.put(bot(by), { project: 'pilot', workItem, type, content: `# ${type} ${SECRET}`, ...over } as never)
+  const confirm = (rig: Rig, ref: string) => rig.m.collab.store.confirm({ actor: { kind: 'person', id: 'lilei' } }, ref)
+  /** 让 bot 连一下母舰（记下 lastSeenAt）：从没连过的承办 bot 在看板上算离线。 */
+  const seen = async (rig: Rig, token: string) => {
+    const c = await connect(rig, token)
+    await c.call('my_settings_get') // 只是露个面，不去领收件箱里的消息
+    return c
+  }
+
+  it('要管理员令牌：没有令牌、bot 令牌都是 401（列表和详情）', async () => {
+    const { rig, dev } = await setup()
+    await put(rig, 'REQ-B001', 'requirement')
+    for (const path of ['work-items', 'work-items/REQ-B001']) {
+      expect((await adm(rig, undefined, 'GET', path)).status).toBe(401)
+      expect((await adm(rig, dev, 'GET', path)).status).toBe(401)
+    }
+  })
+
+  it('列表形状：卡片字段、counts 的键总是全的、attention；待确认的卡带确认按钮；overview.pending.workItemsWaiting 同一个数', async () => {
+    const { rig, admin } = await setup()
+    const empty = await adm(rig, admin, 'GET', 'work-items')
+    expect(empty.status).toBe(200)
+    expect(empty.body).toEqual({
+      items: [],
+      counts: { byStage: { requirement: 0, design: 0, dev: 0, review: 0, done: 0 }, byStatus: { active: 0, waiting_human: 0, clarifying: 0, stuck: 0, done: 0, failed: 0, cancelled: 0 } },
+      attention: { waitingHuman: 0, stuck: 0 }
+    })
+    expect((await adm(rig, admin, 'GET', 'overview')).body.pending.workItemsWaiting).toBe(0)
+
+    await put(rig, 'REQ-B001', 'requirement', 'zhang-design', { summary: '导出功能需求\n细节在后面' })
+    const r = await adm(rig, admin, 'GET', 'work-items')
+    expect(r.body.items).toHaveLength(1)
+    expect(r.body.items[0]).toMatchObject({
+      workItem: 'REQ-B001',
+      project: 'pilot',
+      title: '导出功能需求',
+      stage: 'requirement',
+      status: { kind: 'waiting_human', label: '需求 v1 待确认', action: { type: 'confirm', ref: 'REQ-B001/requirement@v1' } },
+      assignee: null,
+      participants: [{ id: 'zhang-design', kind: 'bot', roles: ['requirement'] }],
+      round: 1,
+      artifacts: { requirement: 'REQ-B001/requirement@v1(待确认)', design: null, plan: null, mr: null, review: null, merge: null },
+      handoff: null,
+      finishedAt: null,
+      manual: false
+    })
+    expect(Object.keys(r.body.items[0]).sort()).toEqual(['artifacts', 'assignee', 'finishedAt', 'handoff', 'manual', 'participants', 'project', 'round', 'stage', 'startedAt', 'status', 'title', 'updatedAt', 'workItem'])
+    expect(Object.keys(r.body.items[0].status).sort()).toEqual(['action', 'kind', 'label', 'reason', 'since'])
+    expect(r.body.counts.byStage.requirement).toBe(1)
+    expect(r.body.counts.byStatus.waiting_human).toBe(1)
+    expect(r.body.attention).toEqual({ waitingHuman: 1, stuck: 0 })
+    expect((await adm(rig, admin, 'GET', 'overview')).body.pending).toMatchObject({ workItemsWaiting: 1, devices: 0, proposals: 0, roleRequests: 0 })
+    expect(JSON.stringify(r.body)).not.toContain(SECRET) // 没有正文
+  })
+
+  it('列表按最近更新排序；筛选 stage / status / bot / q / limit；counts 不受 stage、status、limit 影响，attention 不受 q、bot 影响', async () => {
+    const { rig, admin } = await setup()
+    const tick = () => (rig.clock.ms += 1000) // 时钟是固定的，让每次变化的时间不一样，排序才有意义
+    await put(rig, 'REQ-B001', 'requirement', 'zhang-design', { summary: '导出功能需求' })
+    tick()
+    await put(rig, 'REQ-B002', 'design', 'li-dev', { summary: '设计稿' })
+    await confirm(rig, 'REQ-B002/design@v1')
+    tick()
+    await put(rig, 'REQ-B003', 'requirement', 'zhang-design', { summary: '登录页改版' })
+    await confirm(rig, 'REQ-B003/requirement@v1')
+    tick()
+    await put(rig, 'REQ-B003', 'design', 'li-dev') // B003 又有一份设计草稿在等
+
+    const all = await adm(rig, admin, 'GET', 'work-items')
+    expect(all.body.items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002', 'REQ-B001'])
+    expect(all.body.counts.byStage).toEqual({ requirement: 1, design: 2, dev: 0, review: 0, done: 0 })
+    expect(all.body.counts.byStatus).toMatchObject({ waiting_human: 2, active: 1 })
+
+    const list = async (qs: string) => (await adm(rig, admin, 'GET', `work-items?${qs}`)).body
+    expect((await list('stage=design')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
+    expect((await list('stage=design')).counts).toEqual(all.body.counts) // 点了某一列，筛选条上的数字不变
+    expect((await list('status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B001'])
+    expect((await list('status=active')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B002'])
+    expect((await list('stage=design&status=waiting_human')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003'])
+    expect((await list('bot=li-dev')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
+    expect((await list('q=导出')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B001'])
+    expect((await list('q=req-b002')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B002'])
+    expect((await list('q=导出')).counts.byStage).toEqual({ requirement: 1, design: 0, dev: 0, review: 0, done: 0 }) // q 缩小统计范围
+    expect((await list('q=导出')).attention).toEqual(all.body.attention) // attention 是全队的
+    expect((await list('bot=li-dev')).attention).toEqual({ waitingHuman: 2, stuck: 0 })
+    const one = await list('limit=1')
+    expect(one.items).toHaveLength(1)
+    expect(one.counts).toEqual(all.body.counts)
+    expect((await list('limit=100000')).items).toHaveLength(3) // 超过 500 按 500，不报错
+  })
+
+  it('不合规的参数是 400：stage / status / limit', async () => {
+    const { rig, admin } = await setup()
+    for (const qs of ['stage=nope', 'status=nope', 'limit=0', 'limit=abc', 'limit=-3', 'limit=1.5']) {
+      const r = await adm(rig, admin, 'GET', `work-items?${qs}`)
+      expect(r.status, qs).toBe(400)
+      expect(r.body.error).toBe('bad_request')
+    }
+  })
+
+  it('详情：卡片 + 时间线（从旧到新，来自审计和消息元数据，不含正文）；没有这个工作项 404；编号不合规 400；读接口不写审计', async () => {
+    const { rig, admin, design } = await setup({ config: { autoRoute: { onConfirm: true } } })
+    await seen(rig, design)
+    await put(rig, 'REQ-B001', 'requirement', 'zhang-design', { summary: '导出功能需求' })
+    const confirmed = await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    expect(confirmed.status).toBe(200)
+    expect(confirmed.body.route).toMatchObject({ result: 'created', handoffId: 'HO-REQ-B001-1' })
+    await rig.m.dispatcher.scan({ actor: { kind: 'service', id: 'system' } }) // 把交接变成消息
+
+    const auditBefore = (await rig.m.audit.read()).length
+    const r = await adm(rig, admin, 'GET', 'work-items/REQ-B001')
+    expect(r.status).toBe(200)
+    expect(r.body.item).toMatchObject({
+      workItem: 'REQ-B001',
+      stage: 'design',
+      status: { kind: 'active', label: 'zhang-design · 已派发' },
+      assignee: { kind: 'bot', id: 'zhang-design', ownerName: 'zhangsan', online: true },
+      handoff: { id: 'HO-REQ-B001-1', state: 'routed' },
+      artifacts: { requirement: 'REQ-B001/requirement@v1(已确认)' },
+      manual: false
+    })
+    const kinds = r.body.timeline.map((e: { kind: string }) => e.kind)
+    expect(kinds).toEqual(expect.arrayContaining(['artifact.put', 'artifact.confirm', 'route.decision', 'handoff.create', 'handoff.transition', 'route.auto', 'message']))
+    const ats = r.body.timeline.map((e: { at: string }) => e.at)
+    expect(ats).toEqual([...ats].sort())
+    const entry = (kind: string) => r.body.timeline.find((e: { kind: string }) => e.kind === kind)
+    expect(entry('artifact.put')).toMatchObject({ actor: { kind: 'bot', id: 'zhang-design' }, summary: '提交了需求 v1', ref: 'REQ-B001/requirement@v1' })
+    expect(entry('artifact.confirm')).toMatchObject({ actor: { kind: 'person', id: 'lilei' }, summary: '确认了需求 v1' })
+    expect(entry('route.auto')).toMatchObject({ ref: 'HO-REQ-B001-1' })
+    expect(entry('message')).toMatchObject({ actor: { kind: 'person', id: 'lilei' }, ref: expect.stringMatching(/^MSG-/), summary: expect.stringContaining('handoff 消息 lilei → zhang-design') })
+    for (const e of r.body.timeline) expect(Object.keys(e).filter(k => !['at', 'kind', 'actor', 'summary', 'ref'].includes(k))).toEqual([])
+    expect(JSON.stringify(r.body)).not.toContain(SECRET)
+    expect(JSON.stringify(r.body)).not.toContain('已派给你') // 消息正文也不在里面
+    expect((await rig.m.audit.read()).length).toBe(auditBefore) // 只读，不写审计
+
+    expect((await adm(rig, admin, 'GET', 'work-items/REQ-NOPE')).status).toBe(404)
+    expect((await adm(rig, admin, 'GET', 'work-items/bad%20id')).status).toBe(400)
+  })
+
+  it('卡点：紧急停止（承办 bot 被停 → 卡住，attention.stuck 计数；恢复后回到进行中）', async () => {
+    const { rig, admin, design } = await setup({ config: { autoRoute: { onConfirm: true } } })
+    await seen(rig, design)
+    await put(rig, 'REQ-B001', 'requirement')
+    await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    expect((await adm(rig, admin, 'GET', 'work-items')).body.items[0].status.kind).toBe('active')
+    expect((await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'zhang-design', on: true, reason: '演练' })).status).toBe(200)
+    const stuck = await adm(rig, admin, 'GET', 'work-items')
+    expect(stuck.body.items[0].status).toMatchObject({ kind: 'stuck', label: '被紧急停止：演练' })
+    expect(stuck.body.attention.stuck).toBe(1)
+    expect(stuck.body.counts.byStatus.stuck).toBe(1)
+    await adm(rig, admin, 'POST', 'kill', { scope: 'bot', target: 'zhang-design', on: false, reason: '演练结束' })
+    expect((await adm(rig, admin, 'GET', 'work-items')).body.items[0].status.kind).toBe('active')
+  })
+
+  it('离线超过 10 分钟的承办 bot → 卡住；5 分钟只是不在 120 秒窗口里，还不算', async () => {
+    const { rig, admin, design } = await setup({ config: { autoRoute: { onConfirm: true } } })
+    await put(rig, 'REQ-B001', 'requirement')
+    await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    await rig.m.dispatcher.scan({ actor: { kind: 'service', id: 'system' } })
+    const c = await connect(rig, design)
+    const pulled = await c.call('inbox_pull')
+    await c.call('inbox_ack', { ids: pulled.data.messages.map((m: { id: string }) => m.id) })
+    expect((await c.call('handoff_transition', { handoffId: 'HO-REQ-B001-1', to: 'in_progress', reason: '开始' })).isError).toBe(false)
+    await c.client.close()
+    const status = async () => (await adm(rig, admin, 'GET', 'work-items')).body.items[0].status
+    expect(await status()).toMatchObject({ kind: 'active', label: 'zhang-design · 进行中' })
+    rig.clock.ms += 5 * 60_000
+    expect((await status()).kind).toBe('active')
+    rig.clock.ms += 6 * 60_000
+    expect(await status()).toMatchObject({ kind: 'stuck', label: 'zhang-design 离线' })
+  })
+
+  it('交接消息超过 5 分钟没人领取 → 卡住（bot 在线，只是没领）', async () => {
+    const { rig, admin, design } = await setup({ config: { autoRoute: { onConfirm: true } } })
+    await put(rig, 'REQ-B001', 'requirement')
+    await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    await rig.m.dispatcher.scan({ actor: { kind: 'service', id: 'system' } })
+    const status = async () => {
+      await seen(rig, design)
+      return (await adm(rig, admin, 'GET', 'work-items')).body.items[0].status
+    }
+    rig.clock.ms += 4 * 60_000
+    expect((await status()).kind).toBe('active')
+    rig.clock.ms += 2 * 60_000
+    expect(await status()).toMatchObject({ kind: 'stuck', label: 'zhang-design 没有领取交接消息' })
+  })
+
+  it('后台确认 + 自动开棒：开着 onConfirm 时响应只多一个 route；刷新注册表后挑到刚注册的 bot；开棒失败不影响确认', async () => {
+    const { rig, admin } = await setup({ config: { autoRoute: { onConfirm: true } } })
+    await put(rig, 'REQ-B001', 'requirement')
+    await rig.add('late-design', 'design', 'local', 'zhangsan') // 启动之后才注册的 bot：确认前会刷新名单
+    expect(rig.m.collab.config.bots.design).not.toContain('late-design')
+    const ok = await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    expect(ok.body.route).toMatchObject({ result: 'created', handoffId: 'HO-REQ-B001-1' })
+    expect(rig.m.collab.config.bots.design).toContain('late-design')
+    await put(rig, 'REQ-B002', 'requirement')
+    rig.m.collab.handoffs.create = async () => {
+      throw new Error('磁盘满了')
+    }
+    const failed = await adm(rig, admin, 'POST', 'artifacts/REQ-B002/requirement/1/confirm', {})
+    expect(failed.status).toBe(200)
+    expect(failed.body).toMatchObject({ ok: true, artifact: { status: 'confirmed' }, route: { result: 'failed', reason: '磁盘满了' } })
+    expect((await adm(rig, admin, 'GET', 'artifacts/REQ-B002/requirement/1')).body.artifact.status).toBe('confirmed')
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'route.auto.failed')).toHaveLength(1)
+  })
+
+  it('默认关：后台确认的响应和以前一样（没有 route），不开交接', async () => {
+    const { rig, admin } = await setup()
+    await put(rig, 'REQ-B001', 'requirement')
+    const r = await adm(rig, admin, 'POST', 'artifacts/REQ-B001/requirement/1/confirm', {})
+    expect(Object.keys(r.body).sort()).toEqual(['artifact', 'ok'])
+    expect(await rig.m.collab.handoffs.list({})).toEqual([])
+    expect((await rig.m.audit.read()).filter(e => e.kind.startsWith('route.auto'))).toEqual([])
+    const card = (await adm(rig, admin, 'GET', 'work-items')).body.items[0]
+    expect(card.status).toMatchObject({ kind: 'active', label: '等待下一步' })
+  })
+
+  it('bot 经 MCP 提交 mr 后自动路由（onMachineArtifact），看板上卡片进入测试审核列', async () => {
+    const { rig, admin, dev } = await setup({ config: { autoRoute: { onMachineArtifact: true } } })
+    await rig.add('rev-bot', 'review', 'hosted', 'lilei')
+    const devClient = await connect(rig, dev)
+    await put(rig, 'REQ-B001', 'design')
+    await confirm(rig, 'REQ-B001/design@v1')
+    const r = await devClient.call('artifact_put', { project: 'pilot', workItem: 'REQ-B001', type: 'mr', content: '# MR', ref: { repo: 'r', mrId: 'mr-1', sourceSha: 'abcdef1234567' } })
+    expect(r.isError).toBe(false)
+    expect(r.data.route).toMatchObject({ result: 'created' })
+    const card = (await adm(rig, admin, 'GET', 'work-items/REQ-B001')).body.item
+    expect(card).toMatchObject({ stage: 'review', assignee: { id: 'rev-bot' }, handoff: { state: 'routed' } })
+  })
+})
