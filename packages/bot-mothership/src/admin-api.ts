@@ -3,7 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Manifest } from './collab/types.ts'
+import { confirmAndRoute } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
+import type { AuditEntry } from './collab/audit.ts'
 import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
 import { logoOrigin } from './branding.ts'
@@ -20,6 +22,8 @@ import { Invites } from './invites.ts'
 import { pausedIn } from './kill.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
+import { WORK_STAGES, WORK_STATUS_KINDS, buildTimeline, deriveWorkItem, readContentFacts } from './collab/work-items.ts'
+import type { WorkItemBot, WorkItemCard, WorkItemMessage, WorkStep } from './collab/work-items.ts'
 import type { Profiles } from './profile.ts'
 import { parseAdminFilter } from './prompt-log.ts'
 import type { PromptLog } from './prompt-log.ts'
@@ -46,6 +50,8 @@ export interface AdminDeps {
   kill: KillSwitch
   adminTokens: AdminTokens
   collab: Collab
+  /** 把注册表里各环节的 bot 名单刷新进协作层配置（路由挑 bot 用）；自动开棒前调一次，免得用到上次 bot 请求时的旧名单。 */
+  refreshRoles?: () => Promise<void>
   audit: MothershipAudit
   limitSettings: LimitSettings
   promptLog: PromptLog
@@ -409,6 +415,84 @@ export function createAdminHandler(d: AdminDeps) {
   }
   const convMeta = ({ messages: _m, ...c }: Conv & { messages: MessageRecord[] }): Conv => c
 
+  // ---------- 任务看板 ----------
+  /** 看板一次最多算最近更新的这么多个工作项（按文件的最近变化排序后截断）。 */
+  const BOARD_SCAN_MAX = 500
+  const HANDOFF_MSG_KEY = /^(HO-.+-[0-9]+):/
+
+  /** 看板每个请求都要的共同输入：bot（在线 / 停止）、人的显示名、角色换环节、未重置的熔断。 */
+  async function boardContext() {
+    const [views, names, roleRows, breakers] = await Promise.all([botViews(), d.people.names(), d.registry.roles.list(), d.mailbox.openBreakers()])
+    const bots = new Map<string, WorkItemBot>(views.map(v => [v.id, { id: v.id, owner: v.owner, ownerName: v.ownerName, role: v.role, online: v.online, lastSeenAt: v.lastSeenAt, paused: v.paused }]))
+    const steps = new Map(roleRows.map(r => [r.key, r.step]))
+    const stepOf = (role: string): WorkStep | null => (steps.get(role) as WorkStep | null | undefined) ?? (['requirement', 'design', 'dev', 'review'].includes(role) ? (role as WorkStep) : null)
+    const breakerBy = new Map<string, Array<{ openedAt: string }>>()
+    for (const b of breakers) breakerBy.set(b.workItem, [...(breakerBy.get(b.workItem) ?? []), { openedAt: b.openedAt }])
+    return { bots, names, stepOf, breakerBy }
+  }
+  type BoardContext = Awaited<ReturnType<typeof boardContext>>
+
+  const messageFacts = (m: MessageRecord): WorkItemMessage => ({ id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, status: m.status, attempts: m.attempts, createdAt: m.createdAt, answeredAt: m.answeredAt, deadAt: m.deadAt, ...(m.kind === 'handoff' && m.idempotencyKey && HANDOFF_MSG_KEY.test(m.idempotencyKey) ? { handoffId: HANDOFF_MSG_KEY.exec(m.idempotencyKey)![1]! } : {}) })
+
+  /** 派生一个工作项的卡片（只读：文件、交接、消息元数据，不含正文）。 */
+  async function deriveBoardItem(bc: BoardContext, project: string, workItem: string, manifests: Manifest[]) {
+    const handoffs = await d.collab.handoffs.listIn(project, workItem)
+    const messages = (await d.store.messages.search({ workItem, order: 'asc', limit: 1000 })).map(messageFacts)
+    const facts = await readContentFacts(d.collab.store, manifests)
+    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
+    return { card, handoffs, messages }
+  }
+
+  /** 最近更新的至多 BOARD_SCAN_MAX 个工作项的卡片，按 updatedAt 从新到旧。 */
+  async function boardCards(): Promise<WorkItemCard[]> {
+    const groups = new Map<string, { project: string; manifests: Manifest[]; recent: string }>()
+    for (const m of await d.collab.store.list()) {
+      const g = groups.get(m.workItem) ?? { project: m.project, manifests: [], recent: '' }
+      g.manifests.push(m)
+      for (const t of [m.createdAt, m.confirmedAt ?? '']) if (t > g.recent) g.recent = t
+      groups.set(m.workItem, g)
+    }
+    const picked = [...groups.entries()].sort((a, b) => b[1].recent.localeCompare(a[1].recent)).slice(0, BOARD_SCAN_MAX)
+    const bc = await boardContext()
+    const cards: WorkItemCard[] = []
+    for (const [workItem, g] of picked) cards.push((await deriveBoardItem(bc, g.project, workItem, g.manifests)).card)
+    return cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.workItem.localeCompare(b.workItem))
+  }
+
+  async function workItemsList(q: URLSearchParams) {
+    const stage = q.get('stage') || ''
+    const status = q.get('status') || ''
+    if (stage && !(WORK_STAGES as readonly string[]).includes(stage)) throw bad(`stage 应为 ${WORK_STAGES.join(' / ')}`)
+    if (status && !(WORK_STATUS_KINDS as readonly string[]).includes(status)) throw bad(`status 应为 ${WORK_STATUS_KINDS.join(' / ')}`)
+    let limit = 200
+    if (q.get('limit') !== null && q.get('limit') !== '') {
+      limit = Number(q.get('limit'))
+      if (!Number.isInteger(limit) || limit < 1) throw bad('limit 应为正整数（最大 500）')
+      limit = Math.min(limit, 500)
+    }
+    const all = await boardCards()
+    const needle = (q.get('q') ?? '').trim().toLowerCase()
+    const bot = q.get('bot') ?? ''
+    const scoped = all.filter(c => (!needle || c.workItem.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle)) && (!bot || (c.assignee?.kind === 'bot' && c.assignee.id === bot) || c.participants.some(p => p.id === bot)))
+    const byStage = Object.fromEntries(WORK_STAGES.map(s => [s, 0])) as Record<string, number>
+    const byStatus = Object.fromEntries(WORK_STATUS_KINDS.map(s => [s, 0])) as Record<string, number>
+    for (const c of scoped) {
+      byStage[c.stage]! += 1
+      byStatus[c.status.kind]! += 1
+    }
+    const items = scoped.filter(c => (!stage || c.stage === stage) && (!status || c.status.kind === status)).slice(0, limit)
+    return { items, counts: { byStage, byStatus }, attention: { waitingHuman: all.filter(c => c.status.kind === 'waiting_human').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
+  }
+
+  async function workItemDetail(workItem: string) {
+    const project = await d.collab.store.findProject(workItem)
+    if (!project) throw notFound(`没有这个工作项：${workItem}`)
+    const manifests = await d.collab.store.manifestsOf(project, workItem)
+    const { card, handoffs, messages } = await deriveBoardItem(await boardContext(), project, workItem, manifests)
+    const timeline = buildTimeline({ workItem, handoffIds: new Set(handoffs.map(h => h.id)), audit: (await d.audit.read()) as unknown as AuditEntry[], messages })
+    return { item: card, timeline }
+  }
+
   async function overview(admin: string) {
     const [all, kills, devices, pending, breakers, dead, unreadPersonMail, roleRequests] = await Promise.all([bots(), d.kill.state(), d.deviceLogin.list(false), d.teamMemory.list('pending'), d.mailbox.openBreakers(), d.store.messages.listByStatus('dead', 1000), d.store.messages.search({ toPerson: true, unread: true, limit: 5000 }), d.profiles.listRequests('pending')])
     const since = startOfToday(d.now())
@@ -422,7 +506,7 @@ export function createAdminHandler(d: AdminDeps) {
       deadLetters: dead.length,
       breakers: breakers.length,
       inbox: { unread: unreadPersonMail.length },
-      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length },
+      pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length, workItemsWaiting: (await boardCards()).filter(c => c.status.kind === 'waiting_human').length },
       kill: await withOwnerNames(kills)
     }
   }
@@ -657,9 +741,10 @@ export function createAdminHandler(d: AdminDeps) {
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       if (!HUMAN_DECIDED_TYPES.includes(m.type)) throw bad(`${m.type} 不需要确认（只有 ${HUMAN_DECIDED_TYPES.join(' / ')} 要人确认）`)
       const ref = formatRef(m.workItem, m.type, m.version)
-      const confirmed = await d.collab.store.confirm(ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层
+      if (d.collab.config.autoRoute.onConfirm) await d.refreshRoles?.()
+      const { manifest: confirmed, route } = await confirmAndRoute(d.collab, ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层；autoRoute.onConfirm 打开时确认后自动开下一棒（失败不影响确认）
       audit(admin, 'artifact.confirmed', { ref, ...(reason ? { reason } : {}) })
-      return { ok: true, artifact: await artifactView(confirmed, await ownersMap(), await d.people.names()) }
+      return { ok: true, artifact: await artifactView(confirmed, await ownersMap(), await d.people.names()), ...(route ? { route } : {}) }
     }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
@@ -671,6 +756,9 @@ export function createAdminHandler(d: AdminDeps) {
       audit(admin, 'artifact.viewed', { ref, reason, ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
       return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接文件没有内联内容（content 是空串），看 link
     }
+
+    if (is('GET', 'work-items')) return workItemsList(q)
+    if (is('GET', 'work-items', '*')) return workItemDetail(seg[1]!)
 
     if (is('GET', 'conversations')) {
       const group = q.get('group') === 'pair' ? 'pair' : 'workItem'
