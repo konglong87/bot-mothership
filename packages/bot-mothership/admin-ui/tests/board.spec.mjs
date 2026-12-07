@@ -15,6 +15,9 @@ async function open(options = {}, hash) {
     location.hash = hash
     await waitFor(() => $('.view-body[data-view="board"]') && !$('.loading', $('.view-body[data-view="board"]')))
   } else await env.view('board')
+  // bot 显示名是登录后异步从名录读来的；等它到了、再手动刷一次（手动刷新会盖掉还在路上的静默刷新），以后读到的卡片才是稳定的
+  await waitFor(() => env.app.ctx.hasBotName('li-dev'))
+  await refresh()
 }
 
 const cards = root => $$('.board-card', root)
