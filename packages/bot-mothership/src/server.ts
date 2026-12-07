@@ -24,6 +24,7 @@ import { DeviceLogin } from './device-login.ts'
 import type { DeviceLimits } from './device-login.ts'
 import { Directory } from './directory.ts'
 import { HandoffDispatcher } from './dispatcher.ts'
+import { dispatchFacts } from './dispatch.ts'
 import { JournalStore, MAX_ROWS_PER_PUSH } from './journal-store.ts'
 import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
@@ -239,7 +240,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const promptLog = new PromptLog(store, audit, now)
   await promptLog.load() // 管理员在后台改过的团队总开关和保留天数（存在库里），启动时读进来
   const summaryConfig = opts.promptSummary === false ? undefined : (opts.promptSummary ?? summaryConfigFromEnv(process.env))
-  const dispatcher = new HandoffDispatcher(collab, mailbox)
+  const dispatcher = new HandoffDispatcher(collab, mailbox, registry)
+  collab.handoffs.dispatch = dispatchFacts({ store, registry, mailbox }) // 同角色多个 bot 时按在线、手上的活、轮流来挑（见 collab/router.ts pickAssignee）
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
   deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
   const invites = new Invites(store, registry, audit, now, deviceLogin, opts.inviteLimits)
@@ -267,6 +269,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
+  await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
   mailbox.events.on('quarantine', (c: KillChange) => kill.events.emit('change', c))
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
@@ -415,7 +418,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           sendAdmin({ action: 'resume', reason: c.reason, by: c.by, scope: c.scope })
           res.write(`event: resumed\ndata: ${JSON.stringify({ by: c.by, ...(c.reason ? { reason: c.reason } : {}) })}\n\n`)
           paused = null
-          for (const e of await mailbox.claimable(bot.id)) send(e) // 恢复后把停止期间攒下的消息重新响铃
+          for (const e of await mailbox.bellable(bot.id)) send(e) // 恢复后把停止期间攒下的消息重新响铃（手动接单的交接、预算用完以后的不补）
         }
         paused = now2
       })().catch(() => res.end())
@@ -427,7 +430,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       res.end()
     }
     mailbox.events.on(`disconnect:${bot.id}`, onDisconnect)
-    if (!paused) for (const e of await mailbox.claimable(bot.id)) send(e)
+    if (!paused) for (const e of await mailbox.bellable(bot.id)) send(e)
     const timer = setInterval(() => {
       void (async () => {
         // 令牌可能在命令行里被吊销（另一个进程改了数据库）：心跳时重新核对，吊销或过期就断开

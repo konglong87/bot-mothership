@@ -49,6 +49,8 @@ export interface RoleRequestRow {
 export const DIRECTORY_MODES = ['team', 'role', 'hidden'] as const
 export const PRESENCE_MODES = ['show', 'invisible'] as const
 export const ACCEPT_MODES = ['all', 'allowlist', 'dnd', 'none'] as const
+/** 自动接单：auto = 交接一到就按门铃唤醒 bot（默认）；manual = 母舰不按门铃，消息留在收件箱，通知主人决定要不要让 bot 接。 */
+export const PICKUP_MODES = ['auto', 'manual'] as const
 export interface BotSettings {
   directory: (typeof DIRECTORY_MODES)[number]
   presence: (typeof PRESENCE_MODES)[number]
@@ -58,6 +60,10 @@ export interface BotSettings {
   /** 勿扰到什么时候（ISO）；accept = dnd 且没给 = 一直勿扰到主人改回去。 */
   dndUntil?: string
   blocked: string[]
+  /** 自动接单档位（见 PICKUP_MODES）。主人和管理员都能改。 */
+  pickup: (typeof PICKUP_MODES)[number]
+  /** 这个 bot 每天最多被母舰唤醒几次；没设 = 用全局默认。只有管理员能改。 */
+  wakeBudget?: number
 }
 
 export interface BotRow {

@@ -780,5 +780,25 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect((await s.messages.countByStatus()).withdrawn).toBe(1)
       })
     )
+
+    it(
+      'messages：wakeupCounts 按收件 bot 汇总领取次数（attempts），从首次投递时间（没投递过的按创建时间）起算，只算发给 bot 的',
+      withStore(async s => {
+        await s.messages.insert(msg({ id: 'W1', sender: 'bot:a', recipient: 'bot:b', createdAt: at(1000), body: '一' }))
+        await s.messages.insert(msg({ id: 'W2', sender: 'bot:a', recipient: 'bot:b', createdAt: at(2000), body: '二' }))
+        await s.messages.insert(msg({ id: 'W3', sender: 'bot:a', recipient: 'bot:c', createdAt: at(3000), body: '三' }))
+        await s.messages.insert(msg({ id: 'W4', sender: 'bot:a', recipient: 'person:lilei', createdAt: at(4000), body: '给人' }))
+        await s.messages.insert(msg({ id: 'W5', sender: 'bot:a', recipient: 'bot:b', createdAt: at(0), body: '昨天创建、今天才投递' }))
+        await s.messages.update('W1', { status: 'claimed', attempts: 2, deliveredAt: at(1500) })
+        await s.messages.update('W2', { status: 'acked', attempts: 1, deliveredAt: at(2500) })
+        await s.messages.update('W3', { status: 'acked', attempts: 1, deliveredAt: at(3500) })
+        await s.messages.update('W4', { status: 'acked', attempts: 1, deliveredAt: at(4500) })
+        await s.messages.update('W5', { status: 'acked', attempts: 1, deliveredAt: at(1200) })
+        expect([...(await s.messages.wakeupCounts(at(1000))).entries()].sort()).toEqual([['bot:b', 4], ['bot:c', 1]])
+        expect([...(await s.messages.wakeupCounts(at(1300))).entries()].sort()).toEqual([['bot:b', 3], ['bot:c', 1]]) // W5 的首次投递在 at(1200)，早于起点
+        expect([...(await s.messages.wakeupCounts(at(1000), 'bot:c')).entries()]).toEqual([['bot:c', 1]])
+        expect((await s.messages.wakeupCounts(at(9000))).size).toBe(0)
+      })
+    )
   })
 }

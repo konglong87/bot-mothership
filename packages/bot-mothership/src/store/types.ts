@@ -86,6 +86,11 @@ export interface MessageRepo {
   /** 没人领取、超过保留期的：pending，expiresAt ≤ now（问询另有自己的 deadline）。 */
   listUnclaimedPastRetention(nowIso: string, limit: number): Promise<MessageRecord[]>
   countByStatus(): Promise<Record<MessageStatus, number>>
+  /**
+   * 每个 bot 从 sinceIso（含）起被唤醒了几次：发给 bot 的消息的领取次数（attempts）之和，按首次投递时间（没投递过的按创建时间）算。
+   * 和后台总览的「今天唤醒」同一口径（领取次数）。给了 recipient（`bot:<id>`）只算这一个。返回 recipient → 次数，没有记录的不在里面。
+   */
+  wakeupCounts(sinceIso: string, recipient?: string): Promise<Map<string, number>>
   /** 管理后台查消息：按 seq 从新到旧，筛选条件都可选；bot 匹配发件人或收件人（bot:<id>）。 */
   search(filter: MessageSearch): Promise<MessageRecord[]>
 

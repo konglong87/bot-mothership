@@ -5,9 +5,10 @@ import type { AuditLog } from './audit.ts'
 import type { CollabConfig } from './config.ts'
 import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
 import { parseReview, pickAssignee, route, sameMr } from './router.ts'
+import type { PoolBot, Pools } from './router.ts'
 import { assertTransition, isReassign } from './state-machine.ts'
 import { CollabError, HANDOFF_STATES, HUMAN_DECIDED_TYPES, HandoffSchema, ROLES, TERMINAL_STATES, parseRef } from './types.ts'
-import type { Assignee, Ctx, Handoff, HandoffState, RouteDecision, Trigger } from './types.ts'
+import type { Assignee, Ctx, Handoff, HandoffState, RouteDecision, Role, Trigger } from './types.ts'
 
 export interface CreateInput {
   workItem: string
@@ -31,11 +32,21 @@ export interface HandoffFilter {
 
 const ID_RE = /^HO-(.+)-([1-9][0-9]*)$/
 
+/** 母舰装上：每个角色现在有哪些能派的候选 bot（注册表现读，已排除吊销 / 停用），以及它们在线与否、能不能派。协作层自己不知道注册表；单机用法不装，路由就按配置里 bots 名单的顺序挑。 */
+export interface DispatchFacts {
+  roster(): Promise<Partial<Record<Role, ReadonlyArray<Pick<PoolBot, 'id' | 'online' | 'hosted' | 'blocked'>>>>>
+}
+
+/** 这些状态的交接不算「手上的活」。 */
+const NOT_LOAD: readonly HandoffState[] = ['done', 'cancelled', 'failed']
+
 export class HandoffService {
   private readonly store: ArtifactStore
   private readonly audit: AuditLog
   private readonly config: CollabConfig
   private readonly now: () => Date
+  /** 母舰启动时装上，见 DispatchFacts。 */
+  dispatch?: DispatchFacts
 
   constructor(store: ArtifactStore, audit: AuditLog, config: CollabConfig, now: () => Date = () => new Date()) {
     this.store = store
@@ -129,6 +140,27 @@ export class HandoffService {
     return handoff
   }
 
+  /**
+   * 挑 bot 要用的候选名单：每个角色里每个 bot 的在线、能不能派（母舰给），加上这里算出的手上的活和上次被派的时间。
+   * 没装 DispatchFacts（单机用法）返回 undefined。
+   */
+  async pools(): Promise<Pools | undefined> {
+    if (!this.dispatch) return undefined
+    const roster = await this.dispatch.roster()
+    const load = new Map<string, number>()
+    const last = new Map<string, number>()
+    for (const h of await this.list()) {
+      if (h.assignee.kind === 'bot' && !NOT_LOAD.includes(h.state)) load.set(h.assignee.id, (load.get(h.assignee.id) ?? 0) + 1)
+      for (const r of h.routing) {
+        if (r.target?.kind !== 'bot') continue
+        last.set(r.target.id, Math.max(last.get(r.target.id) ?? 0, Date.parse(r.at)))
+      }
+    }
+    const out: Pools = {}
+    for (const role of ROLES) out[role] = (roster[role] ?? []).map(b => ({ ...b, load: load.get(b.id) ?? 0, lastDispatchedAt: last.get(b.id) ?? 0 }))
+    return out
+  }
+
   /** 只算路由决策（并写进审计），不创建交接。 */
   async decide(ctx: Ctx, sourceRef: string, trigger: Trigger, workItem?: string): Promise<{ decision: RouteDecision; mr?: string }> {
     const out = await this.peek(sourceRef, trigger, workItem)
@@ -154,7 +186,8 @@ export class HandoffService {
     } else if (source.type === 'mr') {
       mr = source.ref?.mrId
     }
-    const decision = route(this.config, { trigger, source, sourceRef, ...(review ? { review } : {}), ...(reviewRounds ? { reviewRounds } : {}) }, this.now())
+    const pools = await this.pools()
+    const decision = route(this.config, { trigger, source, sourceRef, ...(review ? { review } : {}), ...(reviewRounds ? { reviewRounds } : {}), ...(pools ? { pools } : {}) }, this.now())
     return { decision, ...(mr ? { mr } : {}) }
   }
 
@@ -214,8 +247,9 @@ export class HandoffService {
       if (isReassign(h.state, to)) {
         const tried = [...new Set([h.assignee.id, ...h.routing.map(r => r.target?.id).filter((x): x is string => !!x)])]
         const role = h.assignee.role
+        const pools = await this.pools()
         const picked = role
-          ? pickAssignee(this.config, role, h.workItem, tried)
+          ? pickAssignee(this.config, role, h.workItem, tried, pools)
           : { assignee: { kind: 'person' as const, id: this.config.owners[h.workItem] ?? this.config.defaultPerson }, fellBack: true }
         assignee = picked.assignee
         decision = {
@@ -226,7 +260,7 @@ export class HandoffService {
           ruleId: picked.fellBack ? 'reassign-no-bot' : 'reassign',
           target: assignee,
           round: h.round,
-          reason: picked.fellBack ? `${h.assignee.id} 未能完成，同角色没有其他可派的 bot，转人工（${assignee.id}）` : `${h.assignee.id} 未能完成，改派给同角色的 ${assignee.id}`
+          reason: picked.fellBack ? `${h.assignee.id} 未能完成，同角色没有其他可派的 bot${picked.why ? `（${picked.why}）` : ''}，转人工（${assignee.id}）` : picked.why ? `${h.assignee.id} 未能完成，改派：${picked.why}` : `${h.assignee.id} 未能完成，改派给同角色的 ${assignee.id}`
         }
         routing.push(decision)
       }

@@ -34,8 +34,10 @@ export class Social {
 
   /** 改设置：bot 改自己的（via = bot），管理员覆盖（via = admin）。 */
   async setSettings(botId: string, input: unknown, ctx: Ctx, via: 'bot' | 'admin' = 'bot'): Promise<BotSettings> {
-    const { after, changed } = await this.mailbox.settings.set(botId, input)
-    void this.audit.append('settings.update', ctx, { bot: botId, via, fields: changed, accept: after.accept, directory: after.directory, presence: after.presence })
+    const { before, after, changed } = await this.mailbox.settings.set(botId, input, via === 'admin')
+    // 自动接单档位和每天唤醒上限：审计里记下改前改后（母舰按这两项决定按不按门铃）
+    const dispatch = changed.some(k => k === 'pickup' || k === 'wakeBudget') ? { dispatch: { before: { pickup: before.pickup, wakeBudget: before.wakeBudget ?? null }, after: { pickup: after.pickup, wakeBudget: after.wakeBudget ?? null } } } : {}
+    void this.audit.append('settings.update', ctx, { bot: botId, via, fields: changed, accept: after.accept, directory: after.directory, presence: after.presence, ...dispatch })
     return after
   }
 

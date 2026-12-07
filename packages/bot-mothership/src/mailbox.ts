@@ -8,6 +8,7 @@ import type { BroadcastPriority, BroadcastRow, Kind, MessageRecord, NewMessage }
 import { pausedIn, pausedMessage } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { BotSettingsService, dndActive } from './settings.ts'
+import { WakePolicy } from './wake-policy.ts'
 import type { BotSettings } from './model.ts'
 import type { Registry } from './registry.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
@@ -191,6 +192,8 @@ export class Mailbox {
   readonly baseLimits: Readonly<Limits>
   /** 每个 bot 的收发设置（名录可见、隐身、接收规则、联系请求、屏蔽）。 */
   readonly settings: BotSettingsService
+  /** 什么时候给 bot 按门铃：自动接单档位和每天唤醒预算（见 WakePolicy）。 */
+  readonly wake: WakePolicy
 
   constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, now: () => Date = () => new Date(), limits: Partial<Limits> = {}) {
     this.store = store
@@ -201,10 +204,11 @@ export class Mailbox {
     this.limits = { ...this.baseLimits }
     this.events.setMaxListeners(200)
     this.settings = new BotSettingsService(store, now)
-    // 勿扰结束（主人提前改回来了）：把勿扰期间攒下的消息补响门铃
+    this.wake = new WakePolicy(store, this.settings, audit, now)
+    // 勿扰结束（主人提前改回来了）、改回自动接单、预算上限调高了：把攒下的消息补响门铃（门铃自己会再判断一次，该拦的还是拦）
     this.settings.events.on('change', (c: { botId: string; before: BotSettings; after: BotSettings }) => {
       const t = this.now().getTime()
-      if (dndActive(c.before, t) && !dndActive(c.after, t)) void this.ringPending(c.botId)
+      if ((dndActive(c.before, t) && !dndActive(c.after, t)) || c.before.pickup !== c.after.pickup || c.before.wakeBudget !== c.after.wakeBudget) void this.ringPending(c.botId)
     })
   }
 
@@ -280,17 +284,32 @@ export class Mailbox {
 
   /** 把现在可以领取的消息都响一遍门铃（勿扰提前结束时用）。 */
   async ringPending(botId: string): Promise<void> {
-    for (const m of await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50)) if (m.status === 'pending') this.ring(m)
+    for (const m of await this.store.messages.listClaimable(`bot:${botId}`, this.now().toISOString(), 50)) if (m.status === 'pending') await this.ring(m)
   }
 
-  /** 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。勿扰中的 bot 只响管理员公告和系统消息的铃。 */
-  ring(m: MessageRecord): void {
+  /**
+   * 响门铃（只对 bot 收件人；先落库再响铃，调用方要在事务提交之后调）。勿扰中的 bot 只响管理员公告和系统消息的铃。
+   * 两道闸（见 WakePolicy）：手动接单的 bot 不响交接的铃；今天的唤醒预算用完了就不响。管理员公告和系统消息不受限（走同步路径，马上响）。
+   * 被拦下的消息留在收件箱，没有丢：改回自动 / 调高上限 / 第二天，都会补响（ringPending、ringDue）。
+   */
+  async ring(m: MessageRecord): Promise<void> {
     if (!m.recipient.startsWith('bot:')) return
-    if (!Mailbox.exempt(m.sender) && this.settings.isDnd(m.recipient.slice(4))) return
-    const to = `to:${m.recipient.slice(4)}`
+    const botId = m.recipient.slice(4)
+    const exempt = Mailbox.exempt(m.sender)
+    if (!exempt && this.settings.isDnd(botId)) return
+    if (!exempt && (await this.wake.block(botId, m.kind))) return
+    const to = `to:${botId}`
     if (!m.broadcastId) return void this.events.emit(to, toEnvelope(m))
     // 周知：门铃里多带标题、重要程度、要不要确认（不带正文）
     void this.envelopes([m]).then(([e]) => this.events.emit(to, e!), () => this.events.emit(to, toEnvelope(m)))
+  }
+
+  /** 推送通道连上 / 恢复时要补推的门铃：可领取的消息里，现在允许按门铃的（手动接单的交接、预算用完以后的消息不补推）。 */
+  async bellable(botId: string): Promise<Envelope[]> {
+    const list = await this.claimable(botId)
+    if (list.length === 0) return list
+    const block = await this.wake.verdict(botId)
+    return list.filter(e => Mailbox.exempt(e.from) || !block(e.kind))
   }
 
   private runAfter(after: After): void {
@@ -458,7 +477,7 @@ export class Mailbox {
     if (outcome.kind === 'duplicate') return { ...toEnvelope(outcome.message), duplicate: true }
     this.runAfter(outcome.after)
     if (outcome.kind === 'reject') throw reject(outcome.code, outcome.message, outcome.extra)
-    this.ring(outcome.message) // 先落库（上面事务已提交）再投递
+    await this.ring(outcome.message) // 先落库（上面事务已提交）再投递
     return { ...toEnvelope(outcome.message), delivery: outcome.queuedDnd ? 'queued_dnd' : 'sent' }
   }
 
@@ -510,7 +529,7 @@ export class Mailbox {
     const record = await tx.messages.insert(this.fresh({ sender: 'system', recipient: fmtAddr(to), toSpec: fmtAddr(to), kind: 'notify', workItem: workItem ?? null, refs: [], body, hop: 1, deadline: null, replyTo: null, causedBy: null, pairKey: null, wiKey: null, idempotencyKey: null }))
     after.push(() => {
       void this.audit.append('message.send', ctx, { id: record.id, from: 'system', to: fmtAddr(to), msgKind: 'notify', workItem, hop: 1, bodyChars: [...body].length, bodySha: sha8(body) })
-      this.ring(record)
+      void this.ring(record)
     })
     return record
   }
@@ -705,7 +724,7 @@ export class Mailbox {
       }
       return out
     })
-    for (const m of rung) this.ring(m)
+    for (const m of rung) await this.ring(m)
     return rung.length
   }
 
@@ -799,7 +818,7 @@ export class Mailbox {
       return { ...m, ...patch }
     })
     void this.audit.append('message.requeue', ctx, { id, to: record.recipient })
-    this.ring(record)
+    await this.ring(record)
     return toEnvelope(record)
   }
 

@@ -188,14 +188,14 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
 
   tool(
     'my_settings_get',
-    '看自己的收发设置：directory（名录可见 team 团队可见 | role 仅同角色 | hidden 隐藏）、presence（show | invisible 隐身）、accept（接收消息 all | allowlist 只收白名单 | dnd 勿扰 | none 不接收）、allowlist、contactRequests（on | off）、dndUntil、blocked。',
+    '看自己的收发设置：directory（名录可见 team 团队可见 | role 仅同角色 | hidden 隐藏）、presence（show | invisible 隐身）、accept（接收消息 all | allowlist 只收白名单 | dnd 勿扰 | none 不接收）、allowlist、contactRequests（on | off）、dndUntil、blocked、pickup（自动接单 auto 自动开干：交接一到母舰就按门铃唤醒你 | manual 手动：母舰不唤醒你，交接留在收件箱，并通知主人决定要不要让你接）。',
     {},
     async () => deps.social.getSettings(bot.id)
   )
 
   tool(
     'my_settings_set',
-    '改自己的收发设置（只改给出的项；只能改自己的，管理员可以覆盖）。accept=dnd 时可以给 dndUntil（ISO 时间；不给 = 一直勿扰到你改回去；null = 清掉）；勿扰期间只收管理员公告和系统消息，其余排队，结束后才响门铃。管理员公告和系统消息不受这些设置限制。',
+    '改自己的收发设置（只改给出的项；只能改自己的，管理员可以覆盖）。accept=dnd 时可以给 dndUntil（ISO 时间；不给 = 一直勿扰到你改回去；null = 清掉）；勿扰期间只收管理员公告和系统消息，其余排队，结束后才响门铃。pickup 是自动接单档位（auto | manual）：只有主人明确要求时才改，不要自己决定。每天被唤醒的次数上限由管理员定，你改不了。管理员公告和系统消息不受这些设置限制。',
     {
       directory: z.enum(['team', 'role', 'hidden']).optional(),
       presence: z.enum(['show', 'invisible']).optional(),
@@ -203,7 +203,8 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
       allowlist: z.array(z.string()).max(200).optional().describe('白名单（bot id）：accept=allowlist 时只收这些 bot 的消息'),
       contactRequests: z.enum(['on', 'off']).optional(),
       dndUntil: z.string().nullable().optional(),
-      blocked: z.array(z.string()).max(200).optional().describe('屏蔽名单（bot id）；加减单个用 block_bot / unblock_bot')
+      blocked: z.array(z.string()).max(200).optional().describe('屏蔽名单（bot id）；加减单个用 block_bot / unblock_bot'),
+      pickup: z.enum(['auto', 'manual']).optional().describe('自动接单：auto 自动开干（默认）| manual 手动（母舰不按门铃，交接留在收件箱，通知主人）。只有主人明确要求时才改')
     },
     async (a, cx) => deps.social.setSettings(bot.id, a, cx)
   )

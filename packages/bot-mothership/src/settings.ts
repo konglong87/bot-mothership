@@ -1,12 +1,22 @@
 import { EventEmitter } from 'node:events'
 import { CollabError, SAFE_ID } from './collab/types.ts'
-import { ACCEPT_MODES, DIRECTORY_MODES, PRESENCE_MODES } from './model.ts'
+import { ACCEPT_MODES, DIRECTORY_MODES, PICKUP_MODES, PRESENCE_MODES } from './model.ts'
 import type { BotSettings } from './model.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
 
-export const DEFAULT_SETTINGS: BotSettings = { directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] }
+export const DEFAULT_SETTINGS: BotSettings = { directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [], pickup: 'auto' }
 
 export const MAX_LIST = 200
+
+/** 每个 bot 每天被唤醒次数上限的合法范围（全局默认和单个 bot 的上限都按这个校验）。 */
+export const WAKE_BUDGET_MIN = 1
+export const WAKE_BUDGET_MAX = 10_000
+
+/** 校验「每天唤醒上限」：整数，WAKE_BUDGET_MIN～WAKE_BUDGET_MAX。 */
+export const parseWakeBudget = (v: unknown, name = 'wakeBudget'): number => {
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < WAKE_BUDGET_MIN || v > WAKE_BUDGET_MAX) throw new CollabError('BAD_INPUT', `${name} 要是 ${WAKE_BUDGET_MIN}～${WAKE_BUDGET_MAX} 之间的整数（每个 bot 每天最多被唤醒几次）`)
+  return v
+}
 
 /** 勿扰生效中：accept 是 dnd，并且没给结束时间（一直勿扰）或结束时间还没到。 */
 export const dndActive = (s: BotSettings, nowMs: number): boolean => s.accept === 'dnd' && (!s.dndUntil || Date.parse(s.dndUntil) > nowMs)
@@ -57,14 +67,18 @@ export class BotSettingsService {
     return dndActive(this.cached(botId), this.now().getTime())
   }
 
-  /** 校验一份「部分设置」：只认已知字段；dndUntil 给 null 表示清掉。 */
-  parse(input: unknown): Partial<BotSettings> & { dndUntil?: string | undefined } {
+  /**
+   * 校验一份「部分设置」：只认已知字段；dndUntil、wakeBudget 给 null 表示清掉（wakeBudget 清掉 = 回到全局默认）。
+   * wakeBudget 只有管理员能改（admin = true）：bot 自己改会被拒绝。
+   */
+  parse(input: unknown, admin = false): Partial<BotSettings> & { dndUntil?: string | undefined; wakeBudget?: number | undefined } {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new CollabError('BAD_INPUT', '设置要是 JSON 对象')
     const b = input as Record<string, unknown>
-    const known = ['directory', 'presence', 'accept', 'allowlist', 'contactRequests', 'dndUntil', 'blocked']
+    const known = ['directory', 'presence', 'accept', 'allowlist', 'contactRequests', 'dndUntil', 'blocked', 'pickup', ...(admin ? ['wakeBudget'] : [])]
     const extra = Object.keys(b).find(k => !known.includes(k))
+    if (extra === 'wakeBudget') throw new CollabError('BAD_INPUT', 'wakeBudget（每天唤醒上限）只有管理员能改')
     if (extra) throw new CollabError('BAD_INPUT', `不认识的设置项：${extra}（可改：${known.join(' / ')}）`)
-    const out: Partial<BotSettings> & { dndUntil?: string | undefined } = {}
+    const out: Partial<BotSettings> & { dndUntil?: string | undefined; wakeBudget?: number | undefined } = {}
     const oneOf = <T extends string>(k: string, list: readonly T[]): T => {
       if (typeof b[k] !== 'string' || !(list as readonly string[]).includes(b[k] as string)) throw new CollabError('BAD_INPUT', `${k} 应为 ${list.join(' | ')}`)
       return b[k] as T
@@ -72,6 +86,8 @@ export class BotSettingsService {
     if (b.directory !== undefined) out.directory = oneOf('directory', DIRECTORY_MODES)
     if (b.presence !== undefined) out.presence = oneOf('presence', PRESENCE_MODES)
     if (b.accept !== undefined) out.accept = oneOf('accept', ACCEPT_MODES)
+    if (b.pickup !== undefined) out.pickup = oneOf('pickup', PICKUP_MODES)
+    if (b.wakeBudget !== undefined) out.wakeBudget = b.wakeBudget === null ? undefined : parseWakeBudget(b.wakeBudget)
     if (b.contactRequests !== undefined) out.contactRequests = oneOf('contactRequests', ['on', 'off'] as const)
     if (b.allowlist !== undefined) out.allowlist = idList(b.allowlist, 'allowlist')
     if (b.blocked !== undefined) out.blocked = idList(b.blocked, 'blocked')
@@ -84,8 +100,8 @@ export class BotSettingsService {
   }
 
   /** 改（只改给出的字段）。返回改前和改后。 */
-  async set(botId: string, input: unknown): Promise<{ before: BotSettings; after: BotSettings; changed: string[] }> {
-    const patch = this.parse(input)
+  async set(botId: string, input: unknown, admin = false): Promise<{ before: BotSettings; after: BotSettings; changed: string[] }> {
+    const patch = this.parse(input, admin)
     const keys = Object.keys(patch)
     if (keys.length === 0) throw new CollabError('BAD_INPUT', '至少要改一项')
     const { before, after } = await this.store.transaction(async tx => {
@@ -93,6 +109,7 @@ export class BotSettingsService {
       const after: BotSettings = { ...before, ...patch }
       if (patch.dndUntil === undefined && ('dndUntil' in patch || patch.accept === 'dnd')) delete (after as { dndUntil?: string }).dndUntil // 给 null 清掉；重新设成勿扰又没给结束时间 = 一直勿扰（不沿用旧的结束时间）
       if (after.accept !== 'dnd') delete (after as { dndUntil?: string }).dndUntil // 不勿扰了，结束时间没有意义
+      if (after.wakeBudget === undefined) delete (after as { wakeBudget?: number }).wakeBudget // 给 null 清掉 = 用全局默认
       await tx.settings.put(botId, after, this.now().toISOString())
       return { before, after }
     })

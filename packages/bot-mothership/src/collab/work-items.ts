@@ -39,6 +39,8 @@ export interface WorkItemBot {
   lastSeenAt: string | null
   /** 被紧急停止时的信息（调用方用 pausedIn 算好传入），没停是 null。 */
   paused: { scope: string; reason: string; by: string; at: string } | null
+  /** 母舰按不按门铃的两道闸（手动接单、今天的唤醒预算）；调用方算好传入，不给 = 不判。 */
+  wake?: { manual: boolean; overBudget: boolean; used: number; limit: number }
 }
 
 /** 一条消息的元数据（不含正文）。sender / recipient 是 `bot:x` / `person:x` / `system` / `admin:x` 这样的地址。 */
@@ -318,6 +320,9 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       if (h.assignee.kind !== 'bot') continue
       if (h.state === 'routed') {
         const msg = messages.find(m => m.kind === 'handoff' && m.handoffId === h.id && m.status === 'pending')
+        const wake = lookup(input.bots, h.assignee.id)?.wake
+        if (msg && wake?.manual) return make('waiting_human', '等主人手动接单', `${h.assignee.id} 设成了手动接单，母舰没有唤醒它；交接 ${h.id} 留在它的收件箱里，等主人（${lookup(input.bots, h.assignee.id)!.ownerName}）决定要不要让它接`, msg.createdAt)
+        if (msg && wake?.overBudget) return make('stuck', '超出今日唤醒预算', `${h.assignee.id} 今天已被唤醒 ${wake.used} 次，达到上限 ${wake.limit}，母舰今天不再按门铃；交接 ${h.id} 的消息留着，明天自动恢复（管理员也可以调高它的上限）`, msg.createdAt)
         if (msg && now.getTime() - Date.parse(msg.createdAt) > unclaimedMs) {
           return make('stuck', `${h.assignee.id} 没有领取交接消息`, `交接 ${h.id} 的消息已发出 ${minutesSince(msg.createdAt, now)} 分钟，${h.assignee.id} 还没领取`, msg.createdAt)
         }

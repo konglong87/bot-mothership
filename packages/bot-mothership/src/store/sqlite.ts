@@ -919,6 +919,14 @@ class SqliteMessages implements MessageRepo {
     })
   }
 
+  wakeupCounts(sinceIso: string, recipient?: string): Promise<Map<string, number>> {
+    return this.wrap(() => {
+      const where = `recipient LIKE 'bot:%' AND attempts > 0 AND COALESCE(delivered_at, created_at) >= ?${recipient ? ' AND recipient = ?' : ''}`
+      const rows = this.db.prepare(`SELECT recipient, SUM(attempts) AS n FROM messages WHERE ${where} GROUP BY recipient`).all(...(recipient ? [sinceIso, recipient] : [sinceIso])) as unknown as Array<{ recipient: string; n: number }>
+      return new Map(rows.map(r => [r.recipient, Number(r.n)]))
+    })
+  }
+
   countPair(pairKey: string, wiKey: string, sinceIso?: string): Promise<number> {
     return this.wrap(() => {
       const row = (

@@ -16,7 +16,7 @@ describe('收发设置（18.2）：GET/PATCH /v1/me/settings、my_settings_get /
   it('默认值；只改给出的项；格式不对被拒；MCP 工具和 REST 是同一份', async () => {
     const { rig, z, zt } = await pair()
     const def = await api(rig, 'GET', '/v1/me/settings', { token: zt })
-    expect(def.body).toEqual({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] })
+    expect(def.body).toEqual({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [], pickup: 'auto' })
     const r = await patch(rig, zt, { accept: 'allowlist', allowlist: ['li-dev', 'li-dev', 'wang-qa'], directory: 'role' })
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ accept: 'allowlist', allowlist: ['li-dev', 'wang-qa'], directory: 'role', presence: 'show' })

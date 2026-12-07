@@ -20,6 +20,7 @@ import { parsePersonName } from './people.ts'
 import type { People } from './people.ts'
 import { Invites } from './invites.ts'
 import { pausedIn } from './kill.ts'
+import { DEFAULT_SETTINGS } from './settings.ts'
 import type { KillSwitch } from './kill.ts'
 import type { Mailbox } from './mailbox.ts'
 import { WORK_STAGES, WORK_STATUS_KINDS, buildTimeline, deriveWorkItem, readContentFacts } from './collab/work-items.ts'
@@ -155,7 +156,7 @@ export function createAdminHandler(d: AdminDeps) {
     return { ...k, owners: k.owners.map(o => ({ ...o, targetName: names.get(o.target) ?? o.target })) }
   }
 
-  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }>; people: Map<string, string> }) {
+  async function botView(b: BotRow, ctx: { leases: Map<string, { instance: string; acquiredAt: string; expiresAt: number }>; kills: Awaited<ReturnType<KillSwitch['list']>>; health: Map<string, HealthRow>; presence: Map<string, PresenceRow>; roleLabels: Map<string, string>; pending: Map<string, { devices: number; roleRequests: number; proposals: number }>; people: Map<string, string>; dispatch: Map<string, { pickup: 'auto' | 'manual'; wakeBudget: number | null; limit: number; wakesToday: number }> }) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
@@ -183,6 +184,8 @@ export function createAdminHandler(d: AdminDeps) {
       /** 等管理员批准的事：想换发令牌的设备码、改角色申请、它提交的记忆提议（名录「座位」视图的黄点用） */
       pending: ctx.pending.get(b.id) ?? { devices: 0, roleRequests: 0, proposals: 0 },
       client: b.clientName ? { name: b.clientName, version: b.clientVersion ?? '' } : null,
+      /** 自动接单档位（auto 自动开干 | manual 手动）、管理员单独设的每天唤醒上限（null = 用全局默认）、实际上限、今天已被唤醒的次数 */
+      dispatch: ctx.dispatch.get(b.id) ?? { pickup: 'auto' as const, wakeBudget: null, limit: d.mailbox.wake.dailyDefault, wakesToday: 0 },
       health: h ? { reportedAt: h.reportedAt, plugin: h.plugin, dsh: h.dsh, dsBot: h.dsBot, binding: h.binding, wakeups1h: h.wakeups1h, failures1h: h.failures1h, ...(h.usage ? { usage: h.usage } : {}), ...(h.capability ? { capability: h.capability, ...(h.capabilityNote ? { capabilityNote: h.capabilityNote } : {}) } : {}) } : null
     }
   }
@@ -205,7 +208,15 @@ export function createAdminHandler(d: AdminDeps) {
       if (l) leases.set(b.id, l)
     }
     const roleLabels = new Map((await d.registry.roles.list()).map(r => [r.key, r.label]))
-    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending, people: await d.people.names() }
+    const used = await d.mailbox.wake.usedTodayAll()
+    const stored = new Map((await d.store.settings.all()).map(r => [r.botId, { ...DEFAULT_SETTINGS, ...r.settings }]))
+    const dispatch = new Map(
+      all.map(b => {
+        const s = stored.get(b.id) ?? DEFAULT_SETTINGS
+        return [b.id, { pickup: s.pickup, wakeBudget: s.wakeBudget ?? null, limit: d.mailbox.wake.budgetOf(s), wakesToday: used.get(b.id) ?? 0 }] as const
+      })
+    )
+    const ctx = { leases, kills, health: new Map(health.map(h => [h.botId, h])), presence: new Map(presence.map(p => [p.botId, p])), roleLabels, pending, people: await d.people.names(), dispatch }
     const views = []
     for (const b of all) views.push(await botView(b, ctx))
     return views.filter(v => (!filter.owner || v.owner === filter.owner) && (!filter.role || v.role === filter.role) && (!filter.trust || v.trust === filter.trust) && (!filter.status || v.status === filter.status))
@@ -423,7 +434,7 @@ export function createAdminHandler(d: AdminDeps) {
   /** 看板每个请求都要的共同输入：bot（在线 / 停止）、人的显示名、角色换环节、未重置的熔断。 */
   async function boardContext() {
     const [views, names, roleRows, breakers] = await Promise.all([botViews(), d.people.names(), d.registry.roles.list(), d.mailbox.openBreakers()])
-    const bots = new Map<string, WorkItemBot>(views.map(v => [v.id, { id: v.id, owner: v.owner, ownerName: v.ownerName, role: v.role, online: v.online, lastSeenAt: v.lastSeenAt, paused: v.paused }]))
+    const bots = new Map<string, WorkItemBot>(views.map(v => [v.id, { id: v.id, owner: v.owner, ownerName: v.ownerName, role: v.role, online: v.online, lastSeenAt: v.lastSeenAt, paused: v.paused, wake: { manual: v.dispatch.pickup === 'manual', overBudget: v.dispatch.wakesToday >= v.dispatch.limit, used: v.dispatch.wakesToday, limit: v.dispatch.limit } }]))
     const steps = new Map(roleRows.map(r => [r.key, r.step]))
     const stepOf = (role: string): WorkStep | null => (steps.get(role) as WorkStep | null | undefined) ?? (['requirement', 'design', 'dev', 'review'].includes(role) ? (role as WorkStep) : null)
     const breakerBy = new Map<string, Array<{ openedAt: string }>>()
@@ -649,6 +660,21 @@ export function createAdminHandler(d: AdminDeps) {
       const r = await d.promptLog.adminView(filter)
       audit(admin, 'prompts.viewed', { reason, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
       return { prompts: r.rows.map(({ receivedAt: _r, ...p }) => ({ ...p, ownerName: names.get(p.owner) ?? p.owner })), count: r.rows.length, next: r.next }
+    }
+
+    // ---------- 设置：每个 bot 每天最多被唤醒几次（全局默认；单个 bot 的上限在 PATCH bots/:id/settings 里改 wakeBudget） ----------
+    if (is('GET', 'settings', 'wake')) return d.mailbox.wake.view()
+    if (is('PATCH', 'settings', 'wake')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.mailbox.wake.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'wake', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.mailbox.wake.reset(admin, reason || undefined, ctx)) }
     }
 
     // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------

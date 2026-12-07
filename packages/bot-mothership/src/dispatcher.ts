@@ -1,7 +1,8 @@
 import type { Collab } from './collab/collab.ts'
-import type { Ctx } from './collab/types.ts'
+import type { Ctx, Handoff } from './collab/types.ts'
 import { CollabError } from './collab/types.ts'
 import type { Addr, Mailbox } from './mailbox.ts'
+import type { Registry } from './registry.ts'
 
 /**
  * 调度器：把协作层的交接变成收件箱里的 `handoff` 消息。
@@ -12,14 +13,17 @@ import type { Addr, Mailbox } from './mailbox.ts'
 export class HandoffDispatcher {
   private readonly collab: Collab
   private readonly mailbox: Mailbox
+  /** 给手动接单的 bot 派了交接时，要找它的主人（没给就不通知）。 */
+  private readonly registry: Registry | undefined
   private queued: Promise<number> | undefined
   private current: Promise<unknown> | undefined
   /** 已经处理过（发出、重复、被拒）的 key，下次扫描直接跳过，免得每次都往审计里写同一条拒绝。 */
   private readonly handled = new Set<string>()
 
-  constructor(collab: Collab, mailbox: Mailbox) {
+  constructor(collab: Collab, mailbox: Mailbox, registry?: Registry) {
     this.collab = collab
     this.mailbox = mailbox
+    this.registry = registry
   }
 
   /**
@@ -61,12 +65,35 @@ export class HandoffDispatcher {
           },
           ctx
         )
-        if (!sentMessage.duplicate) sent += 1
+        if (!sentMessage.duplicate) {
+          sent += 1
+          await this.notifyOwnerIfManual(h, ctx)
+        }
       } catch (error) {
         // 已经通知过、对方已被吊销、熔断：都不该让扫描停下来（审计里有记录）
         if (!(error instanceof CollabError)) throw error
       }
     }
     return sent
+  }
+
+  /**
+   * 派给「手动接单」的 bot：母舰不按门铃（Mailbox.ring 拦住了），消息留在它的收件箱；这里通知它的主人，由主人决定要不要让 bot 接。
+   * 只在这条交接消息第一次发出时通知一次；通知失败不影响派发。
+   */
+  private async notifyOwnerIfManual(h: Handoff, ctx: Ctx): Promise<void> {
+    if (!this.registry || h.assignee.kind !== 'bot') return
+    try {
+      const bot = await this.registry.get(h.assignee.id)
+      if (!bot || (await this.mailbox.settings.get(bot.id)).pickup !== 'manual') return
+      await this.mailbox.systemNotify(
+        { kind: 'person', id: bot.owner },
+        `有一单交接等你决定要不要让 bot 接：${h.id}（工作项 ${h.workItem}，第 ${h.round} 轮）派给了 ${bot.id}。它现在是「手动接单」，母舰没有唤醒它，消息留在它的收件箱里。要让它接：让 ${bot.id} 去读收件箱，或把它改回「自动开干」；不想让它接：让管理员改派或取消这个交接。`,
+        h.workItem,
+        ctx
+      )
+    } catch (error) {
+      if (!(error instanceof CollabError)) throw error
+    }
   }
 }
