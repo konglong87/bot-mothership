@@ -34,6 +34,8 @@ export interface WorkItemBot {
   ownerName: string
   /** 注册表里的角色 key（例如 backend）。 */
   role: string
+  /** 客户端类型（ds-bot | claude-code | codex | other），卡片上标出来；不给 = 不显示。 */
+  clientKind?: string
   /** 此刻是否在线（和 bot 名录同一口径，仅用于卡上显示）。持有租约的 bot 一定在线。 */
   online: boolean
   lastSeenAt: string | null
@@ -101,7 +103,7 @@ export interface WorkItemCard {
   title: string
   stage: WorkStage
   status: WorkItemStatus
-  assignee: { kind: 'bot' | 'person'; id: string; role: string | null; ownerName: string | null; online: boolean | null } | null
+  assignee: { kind: 'bot' | 'person'; id: string; role: string | null; ownerName: string | null; online: boolean | null; clientKind?: string } | null
   participants: Array<{ id: string; kind: 'bot'; roles: WorkStep[] }>
   round: number
   artifacts: Record<'requirement' | 'design' | 'plan' | 'mr' | 'review' | 'merge', string | null>
@@ -222,7 +224,7 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
     ? focus.assignee.kind === 'bot'
       ? (() => {
           const b = assigneeBot(focus)
-          return { kind: 'bot' as const, id: focus.assignee.id, role: b?.role ?? focus.assignee.role ?? null, ownerName: b?.ownerName ?? null, online: b ? b.online : null }
+          return { kind: 'bot' as const, id: focus.assignee.id, role: b?.role ?? focus.assignee.role ?? null, ownerName: b?.ownerName ?? null, online: b ? b.online : null, ...(b?.clientKind ? { clientKind: b.clientKind } : {}) }
         })()
       : { kind: 'person' as const, id: focus.assignee.id, role: focus.assignee.role ?? null, ownerName: personName(focus.assignee.id), online: null }
     : null
@@ -393,7 +395,10 @@ export interface TimelineEntry {
   ref?: string
 }
 
-const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed', 'route.auto.closed', 'route.auto.close.failed'])
+const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed', 'route.auto.closed', 'route.auto.close.failed', 'wake.reported'])
+
+/** 客户端上报的唤醒结果（POST /v1/me/wakes）在时间线上的说法。 */
+const WAKE_LABEL: Record<string, string> = { started: '开始处理', done: '处理完成', failed: '处理失败', waiting_approval: '等待批准', idle: '没有可做的事' }
 
 function actorOfAddr(addr: string): TimelineEntry['actor'] {
   const m = /^(bot|person|service):(.+)$/.exec(addr)
@@ -447,6 +452,11 @@ export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet
       case 'route.decision': {
         const d = e.decision as { workItem?: string; reason?: string; source?: string } | undefined
         if (d?.workItem === workItem) add(String(d.reason ?? '路由决策'), d.source)
+        break
+      }
+      case 'wake.reported': {
+        const items = Array.isArray(e.workItems) ? e.workItems : e.workItem ? [e.workItem] : []
+        if (items.includes(workItem)) add(`${WAKE_LABEL[String(e.event)] ?? String(e.event)}${typeof e.detail === 'string' && e.detail ? `：${e.detail}` : ''}`, typeof e.handoffId === 'string' ? e.handoffId : undefined)
         break
       }
       case 'breaker.open':

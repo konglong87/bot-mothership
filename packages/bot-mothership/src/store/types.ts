@@ -1,4 +1,4 @@
-import type { Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -43,6 +43,8 @@ export interface BotRepo {
   setRole(id: string, role: string): Promise<void>
   /** 改资料：给了哪个字段就改哪个；null = 清空（displayName 清空后名录里显示 id）。 */
   setProfile(id: string, patch: { displayName?: string | null; description?: string | null; avatar?: string | null }): Promise<void>
+  /** 改客户端类型（同一个 bot 换了客户端重新登录时）。 */
+  setClientKind(id: string, kind: ClientKind): Promise<void>
   /** 记最后在线时间；给了 client 就同时记下客户端名、版本和协商出的协议版本。 */
   touch(id: string, at: string, client?: { name: string; version?: string; protocolVersion?: string }): Promise<void>
 }

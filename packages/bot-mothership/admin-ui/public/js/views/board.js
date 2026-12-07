@@ -1,5 +1,5 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
-import { BOARD_KINDS, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
+import { BOARD_KINDS, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
 
@@ -121,7 +121,7 @@ export default {
       if (!a) return '未指派'
       if (a.kind !== 'bot') return actorLabel(a)
       const name = ctx.botName(a.id)
-      return [name === a.id ? a.id : `${name}（${a.id}）`, a.role ? ` · ${roleLabel(a.role)}` : '', a.ownerName || a.owner ? ` · 主人 ${a.ownerName || a.owner}` : '', a.online === false ? ' · 离线' : ''].join('')
+      return [name === a.id ? a.id : `${name}（${a.id}）`, a.role ? ` · ${roleLabel(a.role)}` : '', a.ownerName || a.owner ? ` · 主人 ${a.ownerName || a.owner}` : '', a.clientKind && a.clientKind !== 'ds-bot' ? ` · ${clientKindLabel(a.clientKind)}` : '', a.online === false ? ' · 离线' : ''].join('')
     }
     async function confirm(ref) {
       const done = await confirmArtifactDialog(ctx, ref)
@@ -137,7 +137,7 @@ export default {
       const reasonText = [headline, st.reason].filter(Boolean).join(' · ')
       const a = it.assignee
       const who = !a ? '未指派' : a.kind === 'bot' ? ctx.botName(a.id) : actorLabel(a)
-      const owner = a?.kind === 'bot' && (a.ownerName || a.owner) ? ` · 主人 ${a.ownerName || a.owner}` : ''
+      const owner = (a?.kind === 'bot' && (a.ownerName || a.owner) ? ` · 主人 ${a.ownerName || a.owner}` : '') + (a?.kind === 'bot' && a.clientKind && a.clientKind !== 'ds-bot' ? ` · ${clientKindLabel(a.clientKind)}` : '')
       const when = st.since ?? it.updatedAt
       const hint = kind === 'waiting_human' ? boardWaitHint(st.waitingFor) : null
       return h(

@@ -4,7 +4,8 @@ import { CollabError, SAFE_ID } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
-import type { BotRole, BotRow, DeviceMode, DeviceRequestRow, Trust } from './model.ts'
+import { CLIENT_KINDS } from './model.ts'
+import type { BotRole, BotRow, ClientKind, DeviceMode, DeviceRequestRow, Trust } from './model.ts'
 import { AvatarSchema, noControl, text } from './profile.ts'
 import { suggestBotId, suggestOwnerId } from './ids.ts'
 import { People, parsePersonName } from './people.ts'
@@ -93,7 +94,9 @@ const StartSchema = z
     profile: ProfileSchema.optional(),
     /** cli（默认）= 命令行 / 插件的设备码登录；apply = 申请加入：管理员在后台审核，期限更长。 */
     mode: z.enum(['cli', 'apply']).optional(),
-    applicant: z.object({ personName: text(32), machine: text(60).optional() }).optional()
+    applicant: z.object({ personName: text(32), machine: text(60).optional() }).optional(),
+    /** 客户端类型：ds-bot（默认，DS Bot 插件）| claude-code（Claude Code 接入包）| codex（Codex）| other。只用来在名录和后台里标出来，不影响权限。 */
+    clientKind: z.enum(CLIENT_KINDS).optional()
   })
   .refine(b => b.displayName || b.profile || (b.mode === 'apply' && b.applicant), { message: '要给 profile.displayName（或老写法的 displayName）', path: ['profile'] })
   .refine(b => b.mode !== 'apply' || b.applicant, { message: 'mode 是 apply 时要给 applicant.personName（你的名字）', path: ['applicant'] })
@@ -140,6 +143,8 @@ export interface NewApplyInput {
   personName: string
   machine: string | null
   inviteId: string | null
+  /** 不给 = ds-bot。 */
+  clientKind?: ClientKind
 }
 
 /**
@@ -199,7 +204,7 @@ export class DeviceLogin {
       throw new CollabError('RATE_LIMITED', '现在挂着的登录请求太多，请稍后再试')
     }
     if (mode === 'apply') {
-      const { row, result } = await this.createApplication(this.store, { clientName: body.client.name, clientVersion: body.client.version ?? null, localBotId: body.localBotId, displayName: profile.displayName, description: profile.description, avatar: profile.avatar, role: profile.role, wantBotId: body.wantBotId ?? null, remote, personName: personName!, machine: body.applicant?.machine ?? null, inviteId: null }, nowMs)
+      const { row, result } = await this.createApplication(this.store, { clientName: body.client.name, clientVersion: body.client.version ?? null, localBotId: body.localBotId, displayName: profile.displayName, description: profile.description, avatar: profile.avatar, role: profile.role, wantBotId: body.wantBotId ?? null, remote, personName: personName!, machine: body.applicant?.machine ?? null, inviteId: null, clientKind: body.clientKind ?? 'ds-bot' }, nowMs)
       this.announceApplication(row)
       return result
     }
@@ -231,7 +236,8 @@ export class DeviceLogin {
         applicantName: null,
         machine: null,
         inviteId: null,
-        denyReason: null
+        denyReason: null,
+        clientKind: body.clientKind ?? 'ds-bot'
       }
       try {
         await this.store.devices.insert(row)
@@ -239,7 +245,7 @@ export class DeviceLogin {
         if (error instanceof StoreConflictError) continue // 短码撞了：换一个
         throw error
       }
-      void this.audit.append('device.start', ANONYMOUS, { request: row.id, userCode, client: body.client, localBotId: body.localBotId, displayName: profile.displayName, ...(profile.role ? { role: profile.role } : {}), ...(profile.avatar ? { avatar: true } : {}), wantBotId: body.wantBotId, remote })
+      void this.audit.append('device.start', ANONYMOUS, { request: row.id, userCode, client: body.client, clientKind: body.clientKind ?? 'ds-bot', localBotId: body.localBotId, displayName: profile.displayName, ...(profile.role ? { role: profile.role } : {}), ...(profile.avatar ? { avatar: true } : {}), wantBotId: body.wantBotId, remote })
       return { deviceCode, userCode, expiresIn: Math.round(this.limits.codeTtlMs / 1000), interval: this.limits.intervalSec }
     }
     throw new Error('短码连续撞车，放弃')
@@ -281,7 +287,8 @@ export class DeviceLogin {
         applicantName: input.personName,
         machine: input.machine,
         inviteId: input.inviteId,
-        denyReason: null
+        denyReason: null,
+        clientKind: input.clientKind ?? 'ds-bot'
       }
       try {
         await tx.devices.insert(row)
@@ -412,8 +419,13 @@ export class DeviceLogin {
         if (!swapped) throw new CollabError('INTERNAL', '换发令牌失败')
         ;({ bot, token } = swapped)
         rotated = true
+        // 同一个 bot 换了客户端重新登录（例如从 DS Bot 换成 Claude Code）：以这次自报的为准
+        if (bot.clientKind !== row.clientKind) {
+          await tx.bots.setClientKind(bot.id, row.clientKind)
+          bot = { ...bot, clientKind: row.clientKind }
+        }
       } else {
-        ;({ bot, token } = await this.registry.register({ id: input.botId, owner: input.owner, role, trust: input.trust, displayName: row.displayName, ...(row.description ? { description: row.description } : {}), ...(row.avatar ? { avatar: row.avatar } : {}) }, tx))
+        ;({ bot, token } = await this.registry.register({ id: input.botId, owner: input.owner, role, trust: input.trust, displayName: row.displayName, ...(row.description ? { description: row.description } : {}), ...(row.avatar ? { avatar: row.avatar } : {}), clientKind: row.clientKind }, tx))
       }
       const at = new Date(nowMs).toISOString()
       const deadline = Math.max(Date.parse(row.expiresAt), nowMs + this.limits.deliveryGraceMs)

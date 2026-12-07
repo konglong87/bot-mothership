@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { CollabError, SAFE_ID } from './collab/types.ts'
 import { DIRECTORY_MODES, TRUST_LEVELS } from './model.ts'
-import type { BotRole, BotRow, BotSettings, RouteStep, Trust } from './model.ts'
+import type { BotRole, ClientKind, BotRow, BotSettings, RouteStep, Trust } from './model.ts'
 import { Roles } from './roles.ts'
 import { StoreConflictError } from './store/types.ts'
 import type { MothershipStore, Tx } from './store/types.ts'
@@ -45,7 +45,7 @@ export class Registry {
   }
 
   /** 注册一个 bot，返回令牌明文（只此一次）。给了 tx 就在那个事务里写（设备码批准要和请求状态一起提交）。 */
-  async register(input: { id: string; owner: string; role: BotRole; trust: Trust; ttlDays?: number; displayName?: string; description?: string; avatar?: string }, tx?: Tx): Promise<{ bot: BotRow; token: string }> {
+  async register(input: { id: string; owner: string; role: BotRole; trust: Trust; ttlDays?: number; displayName?: string; description?: string; avatar?: string; clientKind?: ClientKind }, tx?: Tx): Promise<{ bot: BotRow; token: string }> {
     if (!SAFE_ID.test(input.id)) throw new CollabError('BAD_ID', `bot id 不合法：${input.id}`)
     if (!SAFE_ID.test(input.owner)) throw new CollabError('BAD_ID', `主人不合法：${input.owner}（每个 bot 必须有一个真人主人）`)
     await this.roles.mustGet(input.role, tx)
@@ -72,7 +72,8 @@ export class Registry {
       displayName: input.displayName ?? null,
       description: input.description ?? null,
       avatar: input.avatar ?? null,
-      disabledAt: null
+      disabledAt: null,
+      clientKind: input.clientKind ?? 'ds-bot'
     }
     try {
       await (tx ?? this.store).bots.insert(bot, sha256(token))

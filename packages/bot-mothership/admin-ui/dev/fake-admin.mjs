@@ -91,7 +91,7 @@ export async function startFakeAdmin(options = {}) {
     }
     const set = settingsOf(bot.id)
     const dispatch = { pickup: set.pickup, wakeBudget: set.wakeBudget ?? null, limit: set.wakeBudget ?? wakeDefault.value, wakesToday: state.wakes?.[bot.id] ?? 0 }
-    return { ...bot, ownerName: nameOf(bot.owner), avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending, dispatch }
+    return { ...bot, clientKind: bot.clientKind ?? 'ds-bot', ownerName: nameOf(bot.owner), avatar: bot.avatar ?? null, roleLabel: roleLabelOf(bot.role), online, connectedSince: online ? (open?.from ?? null) : null, paused: pausedOf(bot), pending, dispatch }
   }
   const roleLabelOf = key => state.roles.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? key
   const roleKnown = key => state.roles.some(r => r.key === key) || key in LEGACY_ROLES
@@ -123,7 +123,7 @@ export async function startFakeAdmin(options = {}) {
     const e = effectiveDevice(d)
     const apply = e.mode === 'apply' && !!e.applicantName
     return {
-      mode: 'cli', applicantName: null, machine: null, inviteId: null, denyReason: null, ...e,
+      mode: 'cli', applicantName: null, machine: null, inviteId: null, denyReason: null, clientKind: 'ds-bot', ...e,
       inviteNote: e.inviteId ? (state.invites.find(i => i.id === e.inviteId)?.note ?? null) : null,
       suggested: apply && e.status === 'pending' ? suggestFor(e) : null,
       defaultRole: defaultRoleKey(),
@@ -495,7 +495,7 @@ export async function startFakeAdmin(options = {}) {
     if (before !== undefined && ownerNameGiven !== undefined && before !== ownerNameGiven) writeAudit('admin.person.renamed', { person: owner, before, after: ownerNameGiven, via: 'device-approve' })
     if (!existing) {
       state.bots.push({
-        id: botId, displayName: device.displayName, description: device.description ?? '', avatar: device.avatar ?? null, owner, role, trust, status: 'active',
+        id: botId, displayName: device.displayName, description: device.description ?? '', avatar: device.avatar ?? null, owner, role, trust, clientKind: device.clientKind ?? 'ds-bot', status: 'active',
         lastSeenAt: null, createdAt: iso(), expiresAt: null, lease: null, client: { name: device.clientName, version: device.clientVersion }, health: null
       })
       // 新 bot 的名录可见范围按「新 bot 默认值」设（只影响这一个新 bot）；默认的团队可见不用存

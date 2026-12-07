@@ -53,7 +53,7 @@
 ```json
 { "bots": [{
   "id": "li-dev", "displayName": "李雷的开发 bot", "description": "写代码",
-  "owner": "lilei", "ownerName": "李雷", "role": "backend", "roleLabel": "后端", "avatar": null, "trust": "local",
+  "owner": "lilei", "ownerName": "李雷", "role": "backend", "roleLabel": "后端", "avatar": null, "trust": "local", "clientKind": "ds-bot",
   "status": "active",
   "online": true, "lastSeenAt": "…", "connectedSince": "…", "createdAt": "…", "expiresAt": null,
   "lease": { "instance": "mac-lilei", "acquiredAt": "…", "expiresAt": "…" },
@@ -247,7 +247,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ```json
 { "devices": [{
   "userCode": "ABCD-1234",
-  "clientName": "dsh-mothership-plugin", "clientVersion": "0.1.0",
+  "clientName": "dsh-mothership-plugin", "clientVersion": "0.1.0", "clientKind": "ds-bot",
   "localBotId": "wang-dev", "displayName": "王五的开发 bot", "description": "…",
   "avatar": null, "role": "frontend",
   "wantBotId": "wang-dev", "wantBotExists": false,
@@ -424,7 +424,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
       "action": { "type": "confirm", "ref": "REQ-0012/design@v2" },
       "waitingFor": "confirm"
     },
-    "assignee": { "kind": "bot", "id": "li-dev", "role": "backend", "ownerName": "李雷", "online": true },
+    "assignee": { "kind": "bot", "id": "li-dev", "role": "backend", "ownerName": "李雷", "online": true, "clientKind": "ds-bot" },
     "participants": [{ "id": "wang-req", "kind": "bot", "roles": ["requirement"] }],
     "round": 1,
     "artifacts": {
@@ -450,7 +450,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   - `title`：最新 requirement 的 `summary` 第一行（截到 80 字）；没有 requirement 或没写摘要就是工作项编号。
   - `stage`：见下面「阶段怎么定」。
   - `status`：`kind` + 给人看的 `label`（一行）+ `reason`（≤200 字，卡点的原因）+ `since`（进入这个状态的时间，取不到是 `null`）+ `action`。`action` 只有「等人确认」类（`waiting_human`）才可能有：`{ "type": "confirm", "ref": "<文件引用>" }`，页面据此在卡上出「确认…」按钮，调用现有的 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`；其余状态是 `null`。「审核已通过，等人下合并命令」没有按钮（合并命令不在后台）。
-  - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是这个 bot 在名录里的角色 key（例如 `backend`；查不到 bot 时用交接里的环节）；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）。
+  - `assignee`：当前承办人（进行中的交接、没有就是最新交接的承办人）；没有任何交接是 `null`。`kind` 是 `bot / person`；`role` 是这个 bot 在名录里的角色 key（例如 `backend`；查不到 bot 时用交接里的环节）；`ownerName` 是 bot 主人的显示名（承办人是人时就是这个人的显示名）；`online` 是 bot 此刻是否在线（和 bot 名录里的 `online` 同一口径；承办人是人时是 `null`）；`clientKind`（`ds-bot / claude-code / codex / other`，可选：承办人是人、或查不到 bot 时没有）是这个 bot 登录时自报的客户端类型，页面在承办人旁边标出 Claude Code 等非默认的。
   - `participants`：这个工作项里出现过的 bot（写过文件、承办过交接），每个 `{ id, kind: "bot", roles }`，`roles` 是它们在这个工作项里担任过的环节（`requirement / design / dev / review`）。
   - `round`：当前最大轮次（审核退回修改会 +1）；大于 1 就是返工，页面在卡上标「返工 · 第 N 轮」。
   - `artifacts`：六类文件各取**最新版本**，形如 `REQ-0012/design@v2(已确认)`，括号里是 `草稿 / 待确认 / 已确认 / 已取代`（`requirement / design / plan` 的草稿叫「待确认」，`mr / review / merge` 的草稿状态叫「草稿」）；没有就是 `null`。（`doc` 资料不在卡上。）
@@ -513,7 +513,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ```
 
 - 按 `at` **从旧到新**（和列表相反，读起来像一条时间线）。
-- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / route.auto.closed / route.auto.close.failed / message`（死信消息在 `deadAt` 多一条 `message`：「投递失败（死信）」）（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`message` 来自这个工作项的消息元数据。
+- `kind`：`artifact.put / artifact.confirm / artifact.supersede / handoff.create / handoff.transition / route.decision / breaker.open / route.auto / route.auto.skipped / route.auto.failed / route.auto.closed / route.auto.close.failed / wake.reported / message`（死信消息在 `deadAt` 多一条 `message`：「投递失败（死信）」）（页面遇到不认识的 `kind` 要原样显示 `summary`，不要丢）。`route.auto*` 是自动开棒（见下）写的审计；`wake.reported` 是客户端自己上报的唤醒结果（`POST /v1/me/wakes`，`summary` 形如「开始处理」「等待批准：要确认设计」「处理完成」「处理失败」「没有可做的事」，`ref` 是上报里的交接编号；只有关联到这个工作项的才出现）；`message` 来自这个工作项的消息元数据。
 - `actor`：`{ kind: "bot" | "person" | "service" | "system", id }`，和审计里的 `actor` 同形；消息的 `actor` 是发件人（人 / bot），系统发的是 `{ "kind": "system", "id": "system" }`。
 - `ref`：能点开的东西——文件引用（`REQ-0012/design@v2`）、交接编号（`HO-REQ-0012-3`）、消息编号（`MSG-…`）；没有就不给这个字段。`route.auto`（开成了）的 `ref` 是新交接编号，`route.auto.skipped / failed` 的 `ref` 是触发它的文件引用。
 - `summary` 只来自元数据（类型、版本、状态、收发双方、投递次数、交接的转换理由、规则表给的理由），**没有任何文件或消息的正文**。
@@ -897,3 +897,10 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 | `publicUrl` | 不填 | 对外的母舰地址 |
 
 (English) Round 26 adds three ways in, simplest first: members **apply to join** from the plugin (`POST /v1/device/start` with `mode: "apply"` and `applicant: { personName, machine? }`; 24 h expiry, `mothership.applyTtlHours`; cap on pending applications `mothership.applyMaxPending` = 50 → 429 `apply_full`; per-IP rate limit (`applyPerIpPerHour` 30 / `applyPerIpPerMinute` 10 — raise them for teams behind one office / VPN exit); `mothership.applyEnabled: false` → 403 `apply_disabled`) and an admin approves with one click in "Pending" (the list's `suggested` pre-fills owner id — lowercase-hyphen for ASCII names, `m-xxxx` for others —, display name = applicant name, bot id `<owner>-bot`, role); **group invites** (`maxUses` 2–100, `requireApproval`; redeem needs `personName` → else 400 `person_name_required`; ids generated; 200 with the token, or 202 `{ deviceCode, interval, expiresIn }` when approval is required, then the same polling); and the old CLI device-code login. Polling `POST /v1/device/token`: 428 `authorization_pending`, 403 `access_denied` (+ `reason` when the admin wrote one), 410 `expired_token`, 410 `already_delivered`, 200 `{ token, botId, owner, ownerName, role, trust, expiresAt }`. `GET /v1/public/info` (no token) returns only `{ name, roles: [{ key, label }], applyEnabled, version }`. `/join/<code>` is a three-step illustrated guide (install DeepSeek Harness → install the mothership plugin → open "Connect" and paste the link, restart) that still never reveals whether a code is valid; `mothership.pluginPackagePath` adds a "Download plugin" button (`GET /join/plugin.tgz`); `mothership.publicUrl` fixes the address used in invite links and on the page.
+
+## 附：客户端类型 `clientKind` 与唤醒上报（给 Claude Code 接入包加的，向后兼容）
+
+- 设备码登录 `POST /v1/device/start` 可选 `clientKind: "ds-bot" | "claude-code" | "codex" | "other"`（缺省 `ds-bot`，别的值 400）；批准时写进 bot 记录。管理接口里多了**可选的**只读字段 `clientKind`：`GET /admin/v1/bots`（和 `bots/:id` 里的 `bot`）、`GET /admin/v1/devices`（待批准列表，批准前就能看出来）、`GET /admin/v1/work-items` 卡片的 `assignee.clientKind`。名录接口 `GET /v1/directory` 的每个 bot 也带 `clientKind`。页面遇到没有这个字段的旧数据，按 `ds-bot` 处理。同一个 bot 换客户端重新登录，以最近一次自报的为准。
+- `POST /v1/me/wakes`（bot 令牌，每个 bot 每分钟 30 次）写审计 `wake.reported`（字段 `event / messageIds? / handoffId? / detail? / workItem? / workItems? / clientKind`），工作项详情的时间线（上面）显示关联到该工作项的事件；审计页（`GET /admin/v1/audit`）按普通审计事件列出。接口细节见 `docs/reference.zh.md`。
+- (English) `clientKind` (`ds-bot` default, `claude-code`, `codex`, `other`) is self-reported at device-code login, stored on the bot and shown (optional read-only field) in the admin bot list / bot detail, the pending device list, the board card's `assignee.clientKind` and the directory. Treat a missing field as `ds-bot`. `POST /v1/me/wakes` writes the `wake.reported` audit event; the work-item timeline shows those linked to the item (`kind: "wake.reported"`, summaries such as "started" are localized in the Chinese UI). See `docs/reference.en.md`.
+- `GET /v1/inbox/summary` 的每一项多了 `wakeable`（母舰此刻会不会为这条消息响门铃，和门铃同一处判断）、可选 `workItem`、可选 `handoffId`（只有交接消息有）。(English) Each summary item gains `wakeable` (would the mothership ring the doorbell for it now — same decision as the doorbell), optional `workItem` and optional `handoffId` (handoff messages only). Old clients ignore them.

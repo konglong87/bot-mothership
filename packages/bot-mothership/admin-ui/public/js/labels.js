@@ -13,6 +13,8 @@ export const roleLabel = key => roleCatalog.find(r => r.key === key)?.label ?? L
 export const roleOptions = () => (roleCatalog.length ? roleCatalog.map(r => [r.key, r.label]) : Object.entries(LEGACY_ROLES))
 export const stepLabel = table({ requirement: '需求环节', design: '设计环节', dev: '开发环节', review: '审核环节' })
 export const trustLabel = table({ hosted: '托管', local: '本地', external: '外部' })
+/** 客户端类型（设备码登录时自报）：DS Bot 插件 / Claude Code 接入包 / 其他。 */
+export const clientKindLabel = table({ 'ds-bot': 'DS Bot', 'claude-code': 'Claude Code', codex: 'Codex', other: '其他客户端' })
 export const kindLabel = table({ handoff: '交接', ask: '问询', answer: '回答', notify: '通知', broadcast: '周知', contact_request: '联系请求' })
 export const messageStatusLabel = table({ pending: '待投递', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期', withdrawn: '已撤回' })
 export const handoffStateLabel = table({
@@ -127,5 +129,5 @@ export const boardKindFallbackReason = table({ active: '', waiting_human: '等�
 /** 时间线里每条记录的类型（审计和消息元数据来的）。 */
 export const timelineKindLabel = table({
   'artifact.put': '提交文件', 'artifact.confirm': '确认文件', 'artifact.supersede': '文件被取代',
-  'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', message: '消息'
+  'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', 'wake.reported': '唤醒上报', message: '消息'
 })

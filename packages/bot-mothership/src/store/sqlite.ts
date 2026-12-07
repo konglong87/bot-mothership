@@ -491,6 +491,14 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         people_json TEXT NOT NULL
       );
     `
+  },
+  {
+    // 客户端类型（ds-bot | claude-code | codex | other）：设备码登录时自报，批准时写进 bot 记录；老数据都是 ds-bot。
+    version: 16,
+    sql: `
+      ALTER TABLE bots ADD COLUMN client_kind TEXT NOT NULL DEFAULT 'ds-bot';
+      ALTER TABLE device_requests ADD COLUMN client_kind TEXT NOT NULL DEFAULT 'ds-bot';
+    `
   }
 ]
 
@@ -521,6 +529,7 @@ interface RawBot {
   description: string | null
   disabled_at: string | null
   avatar: string | null
+  client_kind: string | null
 }
 
 const toBot = (r: RawBot): BotRow => ({
@@ -539,7 +548,8 @@ const toBot = (r: RawBot): BotRow => ({
   displayName: r.display_name,
   description: r.description,
   avatar: r.avatar ?? null,
-  disabledAt: r.disabled_at ?? null
+  disabledAt: r.disabled_at ?? null,
+  clientKind: (r.client_kind ?? 'ds-bot') as BotRow['clientKind']
 })
 
 /** MessageRecord 字段 → 列名（update 只允许改这里列出的列）。 */
@@ -623,8 +633,8 @@ class SqliteBots implements BotRepo {
     return this.wrap(() => {
       try {
         this.db
-          .prepare('INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at, expires_at, display_name, description, avatar) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-          .run(bot.id, bot.owner, bot.role, bot.trust, tokenHash, bot.status, bot.createdAt, bot.expiresAt, bot.displayName, bot.description, bot.avatar)
+          .prepare('INSERT INTO bots (id, owner, role, trust, token_hash, status, created_at, expires_at, display_name, description, avatar, client_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(bot.id, bot.owner, bot.role, bot.trust, tokenHash, bot.status, bot.createdAt, bot.expiresAt, bot.displayName, bot.description, bot.avatar, bot.clientKind)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('bots')
         throw error
@@ -675,6 +685,9 @@ class SqliteBots implements BotRepo {
   }
   setRole(id: string, role: string): Promise<void> {
     return this.wrap(() => void this.db.prepare('UPDATE bots SET role = ? WHERE id = ?').run(role, id))
+  }
+  setClientKind(id: string, kind: BotRow['clientKind']): Promise<void> {
+    return this.wrap(() => void this.db.prepare('UPDATE bots SET client_kind = ? WHERE id = ?').run(kind, id))
   }
   setProfile(id: string, patch: { displayName?: string | null; description?: string | null; avatar?: string | null }): Promise<void> {
     return this.wrap(() => {
@@ -1104,7 +1117,8 @@ const DEVICE_COLUMNS: Record<keyof Omit<DeviceRequestRow, 'id'>, string> = {
   applicantName: 'applicant_name',
   machine: 'machine',
   inviteId: 'invite_id',
-  denyReason: 'deny_reason'
+  denyReason: 'deny_reason',
+  clientKind: 'client_kind'
 }
 
 const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =>
@@ -1133,7 +1147,8 @@ const toDevice = (r: Record<string, string | number | null>): DeviceRequestRow =
     applicantName: r.applicant_name ?? null,
     machine: r.machine ?? null,
     inviteId: r.invite_id ?? null,
-    denyReason: r.deny_reason ?? null
+    denyReason: r.deny_reason ?? null,
+    clientKind: r.client_kind ?? 'ds-bot'
   }) as DeviceRequestRow
 
 class SqliteDevices implements DeviceRepo {
@@ -1148,10 +1163,10 @@ class SqliteDevices implements DeviceRepo {
       try {
         this.db
           .prepare(
-            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, avatar, role, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at, mode, applicant_name, machine, invite_id, deny_reason)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO device_requests (id, device_code_hash, user_code, client_name, client_version, local_bot_id, display_name, description, want_bot_id, avatar, role, remote, created_at, expires_at, status, decided_by, decided_at, bot_id, token_pending, delivered_at, mode, applicant_name, machine, invite_id, deny_reason, client_kind)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.avatar, r.role, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt, r.mode, r.applicantName, r.machine, r.inviteId, r.denyReason)
+          .run(r.id, r.deviceCodeHash, r.userCode, r.clientName, r.clientVersion, r.localBotId, r.displayName, r.description, r.wantBotId, r.avatar, r.role, r.remote, r.createdAt, r.expiresAt, r.status, r.decidedBy, r.decidedAt, r.botId, r.tokenPending, r.deliveredAt, r.mode, r.applicantName, r.machine, r.inviteId, r.denyReason, r.clientKind)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('device_requests')
         throw error

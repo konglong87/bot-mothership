@@ -23,10 +23,10 @@ export function buildSampleState(nowMs) {
       health: { reportedAt: at(2 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 5, failures1h: 0, usage: { tokens1h: 48200 } }
     },
     {
-      id: 'zhang-design', displayName: '张三的设计 bot', description: '出设计稿和切图说明', owner: 'zhangsan', role: 'ui-design', trust: 'local',
+      id: 'zhang-design', displayName: '张三的设计 bot', description: '出设计稿和切图说明', owner: 'zhangsan', role: 'ui-design', trust: 'local', clientKind: 'claude-code',
       status: 'active', lastSeenAt: at(45_000), createdAt: at(8 * 24 * HOUR), expiresAt: null,
       lease: { instance: 'mac-zhangsan', acquiredAt: at(5 * HOUR), expiresAt: ahead(30_000) },
-      client: { name: 'dsh-mothership-plugin', version: '0.1.0' },
+      client: { name: 'claude-code-mothership', version: '0.1.0' },
       health: { reportedAt: at(3 * MIN), plugin: '0.1.0', dsh: '0.2.1-rc.3', dsBot: '0.4.3', binding: 'bound', wakeups1h: 9, failures1h: 3 }
     },
     {
@@ -164,7 +164,7 @@ export function buildSampleState(nowMs) {
   // ---------- 设备码登录 ----------
   const devices = [
     {
-      userCode: 'KQ7M-2XPD', clientName: 'dsh-mothership-plugin', clientVersion: '0.1.0', localBotId: 'wang-dev', displayName: '王五的开发 bot',
+      userCode: 'KQ7M-2XPD', clientName: 'claude-code-mothership', clientVersion: '0.1.0', clientKind: 'claude-code', localBotId: 'wang-dev', displayName: '王五的开发 bot',
       description: '写代码', wantBotId: 'wang-dev', remote: '127.0.0.1', createdAt: at(2 * MIN), expiresAt: ahead(58 * MIN),
       status: 'pending', decidedBy: null, decidedAt: null, botId: null
     },
@@ -465,7 +465,7 @@ export function buildPromptDemo(nowMs) {
 export function buildWorkItems(nowMs) {
   const at = ago => new Date(nowMs - ago).toISOString()
   const li = { kind: 'bot', id: 'li-dev', role: 'backend', ownerName: '李雷', online: true }
-  const zhang = { kind: 'bot', id: 'zhang-design', role: 'ui-design', ownerName: '张三', online: true }
+  const zhang = { kind: 'bot', id: 'zhang-design', role: 'ui-design', ownerName: '张三', online: true, clientKind: 'claude-code' }
   const wang = { kind: 'bot', id: 'wang-req', role: 'product', ownerName: '王五', online: false }
   const review = { kind: 'bot', id: 'review-1', role: 'review', ownerName: '李雷', online: true }
   const partner = { kind: 'bot', id: 'partner-x', role: 'frontend', ownerName: 'acme', online: false }
@@ -532,7 +532,7 @@ export function buildWorkItems(nowMs) {
 
   const timelines = {
     'REQ-0012': [e(12 * MIN, 'handoff.create', person('lilei'), '发起需求整理'), e(9 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1（链接文件，附内容副本）', 'REQ-0012/requirement@v1')],
-    'REQ-0011': [e(60 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v1', 'REQ-0011/requirement@v1'), e(58 * MIN, 'route.decision', bot('-'), '规则表选了设计 bot：张三的设计 bot'), e(57 * MIN, 'handoff.create', bot('-'), '自动开棒：交给设计环节'), e(15 * MIN, 'artifact.put', bot('zhang-design'), '提交设计 v1（链接文件）', 'REQ-0011/design@v1')],
+    'REQ-0011': [e(60 * MIN, 'artifact.confirm', person('lilei'), '确认需求 v1', 'REQ-0011/requirement@v1'), e(58 * MIN, 'route.decision', bot('-'), '规则表选了设计 bot：张三的设计 bot'), e(57 * MIN, 'handoff.create', bot('-'), '自动开棒：交给设计环节'), e(40 * MIN, 'wake.reported', bot('zhang-design'), '开始处理', 'HO-REQ-0011-1'), e(22 * MIN, 'wake.reported', bot('zhang-design'), '等待批准：要确认设计稿里的配色', 'HO-REQ-0011-1'), e(15 * MIN, 'artifact.put', bot('zhang-design'), '提交设计 v1（链接文件）', 'REQ-0011/design@v1'), e(14 * MIN, 'wake.reported', bot('zhang-design'), '处理完成', 'HO-REQ-0011-1')],
     'BUG-3454': [e(150 * MIN, 'handoff.create', bot('wang-req'), 'Bug 触发修复'), e(140 * MIN, 'artifact.put', person('lilei'), '写下排查计划 v1', 'BUG-3454/plan@v1')],
     'REQ-0009': [
       e(300 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1', 'REQ-0009/requirement@v1'),

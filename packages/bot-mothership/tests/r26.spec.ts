@@ -606,11 +606,11 @@ describe('迁移 v14', () => {
       expect(list.find(i => i.id === 'INV-A')).toMatchObject({ maxUses: 1, useCount: 1, requireApproval: false, usedBotId: 'zhang-bot' })
       expect(list.find(i => i.id === 'INV-B')).toMatchObject({ maxUses: 1, useCount: 0 })
       expect((await store.invites.listUses(['INV-A', 'INV-B'])).map(u => [u.inviteId, u.botId])).toEqual([['INV-A', 'zhang-bot']])
-      expect(await store.devices.getByUserCode('ABCD-0001')).toMatchObject({ mode: 'cli', applicantName: null, machine: null, inviteId: null, denyReason: null })
+      expect(await store.devices.getByUserCode('ABCD-0001')).toMatchObject({ mode: 'cli', applicantName: null, machine: null, inviteId: null, denyReason: null, clientKind: 'ds-bot' })
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(15)
+      expect(MIGRATIONS.at(-1)!.version).toBe(16)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })

@@ -28,6 +28,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     protocolVersion: null,
     displayName: null,
     description: null,
+    clientKind: 'ds-bot',
     ...over
   })
 
@@ -92,6 +93,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     machine: null,
     inviteId: null,
     denyReason: null,
+    clientKind: 'ds-bot',
     ...over
   })
 
@@ -451,6 +453,22 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
         expect(await s.messages.countPair('p', 'w')).toBe(5)
         // 事务出错以后后面的调用还能正常用
         expect(await s.messages.countPair('p', 'w')).toBe(5)
+      })
+    )
+    it(
+      'bots / devices：客户端类型往返（默认 ds-bot），setClientKind 能改',
+      withStore(async s => {
+        await s.bots.insert(bot('a'), 'h1')
+        await s.bots.insert(bot('b', { clientKind: 'claude-code' }), 'h2')
+        expect((await s.bots.get('a'))?.clientKind).toBe('ds-bot')
+        expect((await s.bots.get('b'))?.clientKind).toBe('claude-code')
+        await s.bots.setClientKind('a', 'other')
+        expect((await s.bots.get('a'))?.clientKind).toBe('other')
+        expect((await s.bots.list()).find(x => x.id === 'b')?.clientKind).toBe('claude-code')
+        await s.devices.insert(device('d1', { clientKind: 'claude-code' }))
+        await s.devices.insert(device('d2'))
+        expect((await s.devices.getByUserCode('ABCD-0001'))?.clientKind).toBe('claude-code')
+        expect((await s.devices.getByUserCode('ABCD-0002'))?.clientKind).toBe('ds-bot')
       })
     )
     it(

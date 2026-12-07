@@ -8,6 +8,7 @@ import type { Directory } from './directory.ts'
 import type { Profiles } from './profile.ts'
 import type { Registry } from './registry.ts'
 import type { Social } from './social.ts'
+import type { TeamMemory } from './team-memory.ts'
 import { DATA_NOTICE } from './mailbox.ts'
 import type { Envelope, Mailbox } from './mailbox.ts'
 import type { BotRow, Trust } from './model.ts'
@@ -19,6 +20,7 @@ export interface McpDeps {
   social: Social
   profiles: Profiles
   registry: Registry
+  teamMemory: TeamMemory
 }
 
 /**
@@ -30,18 +32,20 @@ export interface McpDeps {
 export const DENIED_TOOLS: Record<Trust, readonly string[]> = {
   hosted: [],
   local: [],
-  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'ask', 'notify', 'contact_request', 'artifact_share']
+  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'ask', 'notify', 'contact_request', 'artifact_share', 'team_memory_propose']
 }
 
 export const MAILBOX_TOOL_NAMES = ['inbox_pull', 'inbox_ack', 'inbox_nack', 'ask', 'answer', 'notify'] as const
 /** 分享文档（写文件 + 通知收件人）。 */
 export const SHARE_TOOL_NAMES = ['artifact_share'] as const
+/** 团队记忆：bot 提议一条值得共享的事实（进后台「待批准」，管理员批准后才生效）。 */
+export const MEMORY_TOOL_NAMES = ['team_memory_propose'] as const
 export const DIRECTORY_TOOL_NAMES = ['bot_directory'] as const
 /** 收发设置、联系请求、屏蔽、举报（18.2、18.3）。 */
 export const SOCIAL_TOOL_NAMES = ['my_settings_get', 'my_settings_set', 'my_role_request', 'contact_request', 'contact_respond', 'block_bot', 'unblock_bot', 'report_bot'] as const
 
 /** 这个信任等级的 bot 能看到、能调用的工具。 */
-export const toolsFor = (trust: Trust): string[] => [...BOT_TOOL_NAMES, ...SHARE_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES].filter(n => !DENIED_TOOLS[trust].includes(n))
+export const toolsFor = (trust: Trust): string[] => [...BOT_TOOL_NAMES, ...SHARE_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES, ...MEMORY_TOOL_NAMES].filter(n => !DENIED_TOOLS[trust].includes(n))
 
 const view = (e: Envelope) => ({
   id: e.id,
@@ -169,6 +173,18 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     '名录：列出母舰里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
     { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
     async a => deps.directory.list(bot, a)
+  )
+
+  tool(
+    'team_memory_propose',
+    '提议一条团队记忆：你觉得某条事实、约定或经验值得全队共享时用（一两句话的事实，不是长文档；不要包含密钥、令牌、密码）。一律按「bot 写的提议」处理：进后台「待批准」，管理员批准后才对全队生效，不会马上写进去。返回提议编号 proposalId；之后可用 GET /v1/memory/team/proposals?ids= 查批准结果。正文最多 500 字，topic（主题，可不填）最多 60 字。每个 bot 每 24 小时最多提议 50 条。只在主人希望共享、或你确信对全队有用时才提，不要把对话里的临时信息当团队记忆。',
+    { text: z.string().min(1).max(2000).describe('记忆正文（≤500 字，一两句话的事实）'), topic: z.string().min(1).max(200).optional().describe('主题（≤60 字，可不填；不填归入 general）') },
+    async (a, cx) => {
+      const r = await deps.teamMemory.propose(bot, { op: 'add', text: a.text, ...(a.topic ? { topic: a.topic } : {}), source: { kind: 'bot', id: bot.id } }, undefined, cx)
+      return r.status === 'rejected'
+        ? { proposalId: r.proposalId, status: r.status, reason: r.reason, message: '被母舰的规则拒绝了（TEXT_TOO_LONG 太长 | TOPIC_TOO_LONG 主题太长 | LOOKS_SECRET 像密钥），没有进待批准。改一下再提。 / Rejected by the mothership rules; fix it and propose again.' }
+        : { proposalId: r.proposalId, status: r.status, message: '已提交，进了后台「待批准」，管理员批准后才对全队生效；批准或拒绝的结果可以用提议编号查询。 / Submitted. An admin must approve it before it takes effect for the team.' }
+    }
   )
 
   tool(

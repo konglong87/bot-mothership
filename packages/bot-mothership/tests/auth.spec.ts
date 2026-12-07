@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { BOT_TOOL_NAMES } from '../src/collab/mcp-tools.ts'
-import { DIRECTORY_TOOL_NAMES, MAILBOX_TOOL_NAMES, SHARE_TOOL_NAMES, SOCIAL_TOOL_NAMES } from '../src/mcp.ts'
+import { DIRECTORY_TOOL_NAMES, MAILBOX_TOOL_NAMES, MEMORY_TOOL_NAMES, SHARE_TOOL_NAMES, SOCIAL_TOOL_NAMES } from '../src/mcp.ts'
 import { bots, connect, startRig } from './helpers.ts'
 
 const initBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'raw', version: '0' } } })
@@ -133,7 +133,7 @@ describe('冒充和越权', () => {
     const rig = await startRig()
     const b = await bots(rig, [['dev-a', 'dev']])
     const names = (await b['dev-a']!.client.listTools()).tools.map(t => t.name).sort()
-    expect(names).toEqual([...BOT_TOOL_NAMES, ...SHARE_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES].sort())
+    expect(names).toEqual([...BOT_TOOL_NAMES, ...SHARE_TOOL_NAMES, ...MAILBOX_TOOL_NAMES, ...DIRECTORY_TOOL_NAMES, ...SOCIAL_TOOL_NAMES, ...MEMORY_TOOL_NAMES].sort())
     expect(names.join(',')).not.toMatch(/confirm|merge/)
     for (const name of ['artifact_confirm', 'merge', 'merge_command']) {
       const r = await b['dev-a']!.call(name, { ref: 'REQ-M001/requirement@v1' })

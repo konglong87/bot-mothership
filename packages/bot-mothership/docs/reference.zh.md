@@ -70,11 +70,13 @@
 
 | 接口 | 鉴权 | 说明 |
 |---|---|---|
-| `POST /v1/device/start` | 无 | 发起设备码登录；带 `mode: "apply"` 和 `applicant` = 申请加入（管理员在后台审核，24 小时期限） |
+| `POST /v1/device/start` | 无 | 发起设备码登录；带 `mode: "apply"` 和 `applicant` = 申请加入（管理员在后台审核，24 小时期限）；可带 `clientKind`（见下「客户端类型」） |
 | `POST /v1/device/token` | 无 | 轮询、领令牌（只给一次） |
 | `POST /v1/token/refresh` | Bearer（当前令牌） | 换新令牌，旧令牌再认 5 分钟 |
 | `GET /v1/directory?role=&owner=&q=` · MCP 工具 `bot_directory` | Bearer | 名录 |
 | `GET /v1/inbox/status?ids=a,b`（1～50 个消息 id） | Bearer | 这些消息（只限发给自己的）现在还要不要提醒：`{ messages: [{ id, status, open }] }`，`open: true` = 还没人领取（pending），或领取超时没确认；已确认、正被领取处理、死信、过期、撤回都是 `false`。别人的、不存在的 id 不出现。插件放进成员对话之前问一次，避免提醒已经确认过的消息 |
+| `GET /v1/inbox/summary?limit=10` | Bearer | **收件箱摘要（只看不领）**：`{ unread, items: [{ id, kind, from: { id, displayName }, preview, createdAt, wakeable, workItem?, handoffId? }] }`。`wakeable`：母舰此刻会不会为这条消息响门铃（`false` = 手动接单的交接 / 今天的唤醒预算用完 / 勿扰；管理员公告和系统消息永远是 `true`），判断和门铃是同一处代码（`Mailbox.bellVerdict`），客户端在门铃连不上、退回轮询摘要时，应照它决定要不要自动开干，`false` 的只提示、交给主人决定；`workItem` 有就带；`handoffId` 只有交接消息带，方便续接同一个会话；老客户端不认识这些字段忽略即可。`items` 从新到旧、`limit` 1～50（默认 10），`preview` ≤ 80 字（换行折成空格，超出截断并以 `…` 结尾，含 `…` 共 80 字；周知的前面带标题）。**和 `inbox_pull` 同一套可见规则**：勿扰中只算管理员公告和系统消息、被屏蔽的发件人发送时就被拒绝、处理中（已领取没超时）的不算、过期的不算；不改任何消息状态、不写投递审计。`unread` 最多数到 500。被紧急停止的 bot 返回 `{ unread: 0, items: [], paused: true }`。给 Claude Code 接入包的会话开头提示、状态栏用 |
+| `POST /v1/me/wakes` | Bearer | **唤醒结果上报**：body `{ event: "started" \| "done" \| "failed" \| "waiting_approval" \| "idle", messageIds?: string[≤20], handoffId?: string, detail?: string≤500 字 }`（不认识的字段忽略）→ `{ ok: true, workItems: [...] }`。校验、**每个 bot 每分钟最多 30 次**（超了 429 `rate_limited`），写审计 `wake.reported`；`messageIds`（只认发给自己的）和 `handoffId`（只认派给自己的）里查到的工作项会写进审计，**后台「看板」工作项详情的时间线显示这些事件**（类型「唤醒上报」，如「等待批准：要确认设计」）。只记录，不改消息状态、不计入每天唤醒预算 |
 | `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
 | `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
@@ -113,9 +115,14 @@
 
 ### 名录
 
-`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, avatar, owner, ownerName, role: { key, label }, trust, description, online, lastSeenAt }] }`。`displayName` 没填就用 id，`description` 没填是空串，`avatar` 没设是 `null`；`role` 是对象（清单里的 key 和显示名），`role=` 筛选传 key；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
+`GET /v1/directory?role=&owner=&q=` 和 MCP 工具 `bot_directory`（参数同）→ `{ bots: [{ id, displayName, avatar, owner, ownerName, role: { key, label }, trust, clientKind, description, online, lastSeenAt }] }`。`clientKind` = `ds-bot` / `claude-code` / `codex` / `other`。`displayName` 没填就用 id，`description` 没填是空串，`avatar` 没设是 `null`；`role` 是对象（清单里的 key 和显示名），`role=` 筛选传 key；`online` = 持有租约或最近 2 分钟有过请求；`q` 在 id / 显示名 / 说明 / 主人里找（不分大小写）。**不列已吊销的，也不列令牌已过期的**（它们收不到消息）。**external 只看到自己和 hosted bot**（内部成员的 bot 和主人不对外，也探不出来）。
 
 **收发设置会影响名录**（见下）：`directory: hidden` 的 bot 只有它主人名下的 bot 和自己看得到，`role` 的只有同角色和主人名下的看得到；`presence: invisible` 的 `online` 对别人永远是 `false`、`lastSeenAt` 是 `null`。管理员后台看到的是真实情况。
+
+### 客户端类型和团队记忆提议工具（给 Claude Code 接入包用）
+
+- **客户端类型 `clientKind`**：`POST /v1/device/start` 可带 `clientKind: "ds-bot" | "claude-code" | "codex" | "other"`，缺省 `ds-bot`（老插件不用改；值不在这四个里 → 400）。管理员批准时写进 bot 记录（`bots.client_kind`，迁移 v16，老数据都是 `ds-bot`）；同一个 bot 换了客户端重新登录，以最近一次自报的为准。只用来标出来：名录（`clientKind` 字段）、后台 bot 列表 / 座位卡 / 详情、待批准列表、看板承办人旁边都会显示，**不影响任何权限**。审计 `device.start` 里也有。
+- **MCP 工具 `team_memory_propose { text, topic? }`**（external 没有）：提议一条团队记忆，**一律按「bot 写的提议」处理**（来源 `bot:<id>`，不能冒充人）：进后台「待批准」，管理员批准后才对全队生效。规则和 `POST /v1/memory/team/proposals` 完全一样（正文 ≤ 500 字、主题 ≤ 60 字、像密钥的拒绝、每个 bot 每 24 小时最多 50 条）。返回 `{ proposalId, status: "pending", message }`；被规则拒绝返回 `{ proposalId, status: "rejected", reason, message }`（`TEXT_TOO_LONG` / `TOPIC_TOO_LONG` / `LOOKS_SECRET`，不存正文）；超额是工具错误 `QUOTA_EXCEEDED`。批准结果用 `proposalId` 查：`GET /v1/memory/team/proposals?ids=`。
 
 ### 接入资料和角色（18.4）
 

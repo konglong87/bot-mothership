@@ -1,6 +1,6 @@
 /** bot 名录的「座位」视图：每个 bot 一个小方格，按角色分排；颜色 + 小图标 + 文字标签一起表示状态（颜色不是唯一信号）。 */
 import { fmtRel, fmtSpan, fmtTime, h } from '../dom.js'
-import { bindingLabel, personLabel, roleLabel, roleOptions, toolsNotice, trustLabel } from '../labels.js'
+import { bindingLabel, clientKindLabel, personLabel, roleLabel, roleOptions, toolsNotice, trustLabel } from '../labels.js'
 import { emptyState } from '../ui.js'
 
 /** 状态（一个 bot 只算一种，按这个顺序挑第一个符合的）。 */
@@ -198,6 +198,7 @@ export function renderSeats(ctx, bots, { layout = 'flat', matches = () => true, 
           line('id', h('code', { class: 'bot-id' }, bot.id)),
           line('主人', personLabel(bot.owner, bot.ownerName)),
           line('角色', `${bot.role ? bot.roleLabel || roleLabel(bot.role) : '未分角色'} · ${trustLabel(bot.trust)}`),
+          line('客户端', clientKindLabel(bot.clientKind ?? 'ds-bot')),
           line('状态', stateText(ctx, bot, state)),
           line('健康', healthText(bot)),
           line('接单', bot.dispatch?.pickup === 'manual' ? '手动（母舰不按门铃，通知主人）' : '自动开干'),

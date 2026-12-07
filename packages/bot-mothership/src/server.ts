@@ -49,6 +49,7 @@ import { ServiceTokens } from './service-auth.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
 import { TeamMemory } from './team-memory.ts'
+import { WakeReports } from './wake-report.ts'
 import type { TeamMemoryLimits } from './team-memory.ts'
 
 export interface MothershipOptions {
@@ -128,6 +129,7 @@ export interface Mothership {
   deviceLogin: DeviceLogin
   directory: Directory
   teamMemory: TeamMemory
+  wakeReports: WakeReports
   kill: KillSwitch
   adminTokens: AdminTokens
   serviceTokens: ServiceTokens
@@ -249,6 +251,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const social = new Social(store, registry, mailbox, audit, now)
   const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
   teamMemory.events.setMaxListeners(200)
+  const wakeReports = new WakeReports(store, collab.handoffs, audit, now)
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
   const adminTokens = new AdminTokens(store, now)
@@ -325,7 +328,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()
@@ -652,6 +655,22 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, { messages: await mailbox.statusOf(bot.id, ids) })
   }
 
+  /**
+   * 收件箱摘要（只看不领）：GET /v1/inbox/summary?limit=10 → { unread, items: [{ id, kind, from: { id, displayName }, preview, createdAt }] }。
+   * 和 inbox_pull 同一套可见规则；不会把消息标成处理中，也不写投递审计。preview ≤ 80 字，按时间从新到旧。
+   */
+  async function handleInboxSummary(req: IncomingMessage, res: ServerResponse, bot: BotRow, url: URL): Promise<void> {
+    if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+    const limit = intParam(url, 'limit', 1) ?? 10
+    json(res, 200, await mailbox.summary(bot.id, Math.min(limit, 50)), { 'cache-control': 'no-store' })
+  }
+
+  /** 唤醒结果上报：POST /v1/me/wakes，body = { event, messageIds?, handoffId?, detail? }；校验、限流（每 bot 每分钟 30 次）、写审计 wake.reported，后台工作项时间线能看到。 */
+  async function handleWakeReport(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    json(res, 200, await wakeReports.report(bot, await readJson(req, 8192), { actor: { kind: 'bot', id: bot.id } }))
+  }
+
   /** 角色清单（给 bot 看，登录后选角色、申请改角色用）。 */
   async function handleRoles(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
@@ -842,9 +861,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
         if (url.pathname === '/v1/inbox/status') return await handleInboxStatus(req, res, bot, url)
+        if (url.pathname === '/v1/inbox/summary') return await handleInboxSummary(req, res, bot, url)
         if (url.pathname === '/v1/roles') return await handleRoles(req, res)
         if (url.pathname === '/v1/branding') return await handleBranding(req, res)
         if (url.pathname === '/v1/me/settings') return await handleSettings(req, res, bot)
+        if (url.pathname === '/v1/me/wakes') return await handleWakeReport(req, res, bot)
         if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
@@ -901,6 +922,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     deviceLogin,
     directory,
     teamMemory,
+    wakeReports,
     kill,
     adminTokens,
     serviceTokens,

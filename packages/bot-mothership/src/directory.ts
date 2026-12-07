@@ -16,6 +16,8 @@ export interface DirectoryEntry {
   /** 角色清单里的 key 和显示名。 */
   role: { key: string; label: string }
   trust: BotRow['trust']
+  /** 客户端类型：ds-bot | claude-code | codex | other。 */
+  clientKind: BotRow['clientKind']
   description: string
   online: boolean
   lastSeenAt: string | null
@@ -62,7 +64,7 @@ export class Directory {
       if (filter.role && b.role !== filter.role) continue
       if (filter.owner && b.owner !== filter.owner) continue
       if (q && ![b.id, b.displayName ?? '', b.description ?? '', b.owner, names.get(b.owner) ?? ''].some(v => v.toLowerCase().includes(q))) continue
-      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, ownerName: names.get(b.owner) ?? b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, description: b.description ?? '', online: invisible ? false : await this.registry.isOnline(b), lastSeenAt: invisible ? null : b.lastSeenAt })
+      bots.push({ id: b.id, displayName: b.displayName ?? b.id, avatar: b.avatar, owner: b.owner, ownerName: names.get(b.owner) ?? b.owner, role: { key: b.role, label: labels.get(b.role) ?? LEGACY_ROLES[b.role] ?? b.role }, trust: b.trust, clientKind: b.clientKind, description: b.description ?? '', online: invisible ? false : await this.registry.isOnline(b), lastSeenAt: invisible ? null : b.lastSeenAt })
       if (bots.length >= MAX_RESULTS) break
     }
     return { bots }

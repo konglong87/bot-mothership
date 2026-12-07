@@ -66,6 +66,10 @@ export interface BotSettings {
   wakeBudget?: number
 }
 
+/** 客户端类型：DS Bot 插件（ds-bot，默认）、Claude Code 接入包（claude-code）、Codex 桌面端（codex）、其他（other）。设备码登录时自报，后台和名录里显示；不影响任何权限。 */
+export const CLIENT_KINDS = ['ds-bot', 'claude-code', 'codex', 'other'] as const
+export type ClientKind = (typeof CLIENT_KINDS)[number]
+
 export interface BotRow {
   id: string
   owner: string
@@ -86,6 +90,8 @@ export interface BotRow {
   avatar: string | null
   /** 管理员停用的时间（没停用是 null）：令牌暂时不认，可以再启用。和吊销不同，吊销不可恢复。 */
   disabledAt: string | null
+  /** 客户端类型（设备码登录时自报；老 bot 和命令行注册的都是 ds-bot）。 */
+  clientKind: ClientKind
 }
 
 export interface LeaseRow {
@@ -295,6 +301,8 @@ export interface DeviceRequestRow {
   inviteId: string | null
   /** 管理员拒绝时写的理由（可不填），插件轮询时能看到。 */
   denyReason: string | null
+  /** 客户端类型（start 时自报，缺省 ds-bot）；批准时写进 bot 记录。 */
+  clientKind: ClientKind
 }
 
 /** 团队记忆：先有「提议」，生效后才进入按 seq 递增的「条目」日志。space 现在只有 team，字段留给以后的角色记忆。 */

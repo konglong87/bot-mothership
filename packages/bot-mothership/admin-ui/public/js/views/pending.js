@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { TRUSTS, authorLabel, deviceStatusLabel, opLabel, personLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, setOwnerName, trustLabel } from '../labels.js'
+import { TRUSTS, authorLabel, clientKindLabel, deviceStatusLabel, opLabel, personLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, setOwnerName, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, section } from '../ui.js'
 import { avatarEl } from './shared.js'
 
@@ -126,7 +126,7 @@ export default {
           h('dt', null, '来自'),
           h('dd', null, device.inviteId ? ['群邀请 ', h('code', null, device.inviteId), device.inviteNote ? `（${device.inviteNote}）` : ''] : '直接申请（没有邀请）'),
           h('dt', null, '来源'),
-          h('dd', null, `${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
+          h('dd', null, `${device.clientKind && device.clientKind !== 'ds-bot' ? `${clientKindLabel(device.clientKind)} · ` : ''}${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
           device.status === 'denied' && device.denyReason ? [h('dt', null, '拒绝理由'), h('dd', null, device.denyReason)] : null,
           device.decidedBy ? [h('dt', null, '处理'), h('dd', null, `${device.decidedBy} · `, timeEl(device.decidedAt, ctx.now()), device.botId ? ` · bot ${device.botId}` : '')] : null
         ),
@@ -163,7 +163,7 @@ export default {
           h('dt', null, '想要的角色'),
           h('dd', null, device.role ? roleLabel(device.role) : h('span', { class: 'muted' }, '没选（批准时由你定）')),
           h('dt', null, '来源'),
-          h('dd', null, `${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
+          h('dd', null, `${device.clientKind && device.clientKind !== 'ds-bot' ? `${clientKindLabel(device.clientKind)} · ` : ''}${device.clientName ?? '?'} ${device.clientVersion ?? ''} · ${device.remote ?? '?'}`),
           device.decidedBy ? [h('dt', null, '处理'), h('dd', null, `${device.decidedBy} · `, timeEl(device.decidedAt, ctx.now()), device.botId ? ` · bot ${device.botId}` : '')] : null
         ),
         isPending

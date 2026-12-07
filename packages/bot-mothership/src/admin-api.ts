@@ -172,6 +172,8 @@ export function createAdminHandler(d: AdminDeps) {
       roleLabel: ctx.roleLabels.get(b.role) ?? b.role,
       avatar: b.avatar,
       trust: b.trust,
+      /** 客户端类型：ds-bot（DS Bot 插件）| claude-code | codex | other（设备码登录时自报） */
+      clientKind: b.clientKind,
       status: b.status === 'revoked' ? 'revoked' : b.disabledAt ? 'disabled' : 'active',
       online,
       lastSeenAt: b.lastSeenAt,
@@ -434,7 +436,7 @@ export function createAdminHandler(d: AdminDeps) {
   /** 看板每个请求都要的共同输入：bot（在线 / 停止）、人的显示名、角色换环节、未重置的熔断。 */
   async function boardContext() {
     const [views, names, roleRows, breakers] = await Promise.all([botViews(), d.people.names(), d.registry.roles.list(), d.mailbox.openBreakers()])
-    const bots = new Map<string, WorkItemBot>(views.map(v => [v.id, { id: v.id, owner: v.owner, ownerName: v.ownerName, role: v.role, online: v.online, lastSeenAt: v.lastSeenAt, paused: v.paused, wake: { manual: v.dispatch.pickup === 'manual', overBudget: v.dispatch.wakesToday >= v.dispatch.limit, used: v.dispatch.wakesToday, limit: v.dispatch.limit } }]))
+    const bots = new Map<string, WorkItemBot>(views.map(v => [v.id, { id: v.id, owner: v.owner, ownerName: v.ownerName, role: v.role, clientKind: v.clientKind, online: v.online, lastSeenAt: v.lastSeenAt, paused: v.paused, wake: { manual: v.dispatch.pickup === 'manual', overBudget: v.dispatch.wakesToday >= v.dispatch.limit, used: v.dispatch.wakesToday, limit: v.dispatch.limit } }]))
     const steps = new Map(roleRows.map(r => [r.key, r.step]))
     const stepOf = (role: string): WorkStep | null => (steps.get(role) as WorkStep | null | undefined) ?? (['requirement', 'design', 'dev', 'review'].includes(role) ? (role as WorkStep) : null)
     const breakerBy = new Map<string, Array<{ openedAt: string }>>()
@@ -993,6 +995,7 @@ export function createAdminHandler(d: AdminDeps) {
           defaultRole,
           clientName: r.clientName,
           clientVersion: r.clientVersion,
+          clientKind: r.clientKind,
           localBotId: r.localBotId,
           displayName: r.displayName,
           description: r.description,

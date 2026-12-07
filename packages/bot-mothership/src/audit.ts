@@ -51,6 +51,7 @@ export type MothershipAuditKind =
   | 'bot.unblock'
   | 'bot.report'
   | 'bot.quarantine'
+  | 'wake.reported'
   | 'message.withdrawn'
   | `admin.${string}`
 
