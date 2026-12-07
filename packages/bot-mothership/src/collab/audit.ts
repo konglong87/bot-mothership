@@ -13,6 +13,9 @@ export type CollabAuditKind =
   | 'handoff.transition'
   | 'handoff.denied'
   | 'route.decision'
+  | 'route.auto'
+  | 'route.auto.skipped'
+  | 'route.auto.failed'
 
 export type AuditKind = CollabAuditKind | (string & {})
 

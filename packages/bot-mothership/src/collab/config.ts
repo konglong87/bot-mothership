@@ -37,6 +37,16 @@ export const ConfigSchema = z.looseObject({
    * 例：{ "review": ["review-gate"] } —— 审核结论只有审核服务一个写入方。
    */
   serviceWriters: z.partialRecord(ArtifactTypeSchema, SafeIds).default({}),
+  /**
+   * 自动开棒（任务看板）：onConfirm = 人确认 requirement / design / plan 之后，按规则表自动开下一棒的交接；
+   * onMachineArtifact = bot 通过 MCP 提交 mr / review 之后也自动路由。代码默认都是关：关着就和以前完全一样，线上验证后在配置里打开。
+   */
+  autoRoute: z
+    .object({
+      onConfirm: z.boolean().default(false),
+      onMachineArtifact: z.boolean().default(false)
+    })
+    .default(() => ({ onConfirm: false, onMachineArtifact: false })),
   /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */
   artifacts: z
     .object({

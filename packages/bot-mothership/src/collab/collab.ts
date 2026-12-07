@@ -3,8 +3,8 @@ import type { ListFilter, Selector } from './artifacts.ts'
 import { AuditLog } from './audit.ts'
 import type { CollabConfig } from './config.ts'
 import { HandoffService } from './handoffs.ts'
-import { CollabError, formatRef } from './types.ts'
-import type { ArtifactType, Ctx, Manifest } from './types.ts'
+import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
+import type { ArtifactType, Ctx, HandoffState, Manifest } from './types.ts'
 
 /** 内容副本读权限要问母舰的两件事（协作层自己不知道注册表和邮箱）；单机用法（没有母舰）不设，见 canReadSnapshot。 */
 export interface SnapshotAccess {
@@ -101,4 +101,70 @@ export async function listArtifacts(c: Collab, ctx: Ctx, filter: ListFilter): Pr
   const out: Manifest[] = []
   for (const m of all) if (await canRead(c, ctx, m)) out.push(m)
   return out
+}
+
+// ---------- 自动开棒（任务看板） ----------
+
+export interface AutoRouteResult {
+  /** created = 开了交接；skipped = 跳过（同环节已有进行中的交接、重复、没有下游）；failed = 开棒出错。 */
+  result: 'created' | 'skipped' | 'failed'
+  handoffId?: string
+  reason?: string
+}
+
+/** 「同环节进行中」：这一环节的活还在做、还没提交审核（提交审核之后，审核要求修改的返工要能开新交接）。 */
+const WORKING_STATES: readonly HandoffState[] = ['new', 'routed', 'in_progress', 'blocked']
+
+/**
+ * 按规则表给 sourceRef 自动开下一棒的交接（等于替人调一次 handoff_create(trigger=template)）。永远不抛异常：
+ * 失败只写审计 route.auto.failed，调用方（确认、提交文件）自己的结果不受影响。
+ * 同一工作项已经有进行中的同环节交接时跳过（例如 design 和 plan 都确认了，不给开发 bot 派两单），写 route.auto.skipped。
+ * 其余防重沿用交接自己的（同一文件同一承办人只允许一个进行中的交接）；规则表没有可派 bot 时由路由转人，这里不额外处理。
+ */
+export async function autoRoute(c: Collab, ctx: Ctx, sourceRef: string, via: 'confirm' | 'artifact_put'): Promise<AutoRouteResult> {
+  const [workItem] = sourceRef.split('/') as [string]
+  const log = async (kind: 'route.auto' | 'route.auto.skipped' | 'route.auto.failed', data: Record<string, unknown>) => {
+    try {
+      await c.audit.append(kind, ctx, { workItem, ref: sourceRef, via, ...data })
+    } catch {
+      // 审计写不进去不能影响确认 / 提交本身
+    }
+  }
+  const skipped = async (reason: string): Promise<AutoRouteResult> => {
+    await log('route.auto.skipped', { reason })
+    return { result: 'skipped', reason }
+  }
+  try {
+    const { decision } = await c.handoffs.peek(sourceRef, 'template', workItem)
+    if (!decision.target) return await skipped(decision.reason)
+    const step = decision.target.role
+    if (step) {
+      const busy = (await c.handoffs.list({ workItem })).find(h => WORKING_STATES.includes(h.state) && h.assignee.role === step)
+      if (busy) return await skipped(`同一工作项已有进行中的 ${step} 环节交接 ${busy.id}（${busy.state}），不再重复开`)
+    }
+    const h = await c.handoffs.create(ctx, { workItem, trigger: 'template', source: sourceRef })
+    await log('route.auto', { handoffId: h.id, assignee: h.assignee, round: h.round })
+    return { result: 'created', handoffId: h.id }
+  } catch (error) {
+    if (error instanceof CollabError && (error.code === 'DUPLICATE_HANDOFF' || error.code === 'NOT_ROUTABLE')) return skipped(error.message)
+    const reason = (error as Error).message
+    await log('route.auto.failed', { reason, ...(error instanceof CollabError ? { code: error.code } : {}) })
+    return { result: 'failed', reason }
+  }
+}
+
+/**
+ * 确认 + （配置 autoRoute.onConfirm 打开时）自动开下一棒。后台确认接口和命令行 `artifact confirm` 都走它。
+ * 确认本身出错照常抛；确认成功后开棒的任何问题都只记审计，不影响返回。关着 onConfirm 时和直接调 store.confirm 完全一样（不带 route）。
+ */
+export async function confirmAndRoute(c: Collab, ctx: Ctx, ref: string): Promise<{ manifest: Manifest; route?: AutoRouteResult }> {
+  const manifest = await c.store.confirm(ctx, ref)
+  if (!c.config.autoRoute.onConfirm || !HUMAN_DECIDED_TYPES.includes(manifest.type)) return { manifest }
+  return { manifest, route: await autoRoute(c, ctx, ref, 'confirm') }
+}
+
+/** bot 提交 mr / review 之后（配置 autoRoute.onMachineArtifact 打开时）自动路由；其余情况返回 undefined（什么都不做）。 */
+export async function routeAfterPut(c: Collab, ctx: Ctx, m: Manifest): Promise<AutoRouteResult | undefined> {
+  if (!c.config.autoRoute.onMachineArtifact || (m.type !== 'mr' && m.type !== 'review')) return undefined
+  return autoRoute(c, ctx, formatRef(m.workItem, m.type, m.version), 'artifact_put')
 }

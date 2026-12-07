@@ -131,6 +131,13 @@ export class HandoffService {
 
   /** 只算路由决策（并写进审计），不创建交接。 */
   async decide(ctx: Ctx, sourceRef: string, trigger: Trigger, workItem?: string): Promise<{ decision: RouteDecision; mr?: string }> {
+    const out = await this.peek(sourceRef, trigger, workItem)
+    await this.audit.append('route.decision', ctx, { decision: out.decision })
+    return out
+  }
+
+  /** 和 decide 一样算路由决策，但不写审计（自动开棒先看一眼下一棒是谁，再决定要不要真的开）。 */
+  async peek(sourceRef: string, trigger: Trigger, workItem?: string): Promise<{ decision: RouteDecision; mr?: string }> {
     const ref = parseRef(sourceRef)
     if (workItem && ref.workItem !== workItem) throw new CollabError('WORK_ITEM_MISMATCH', `${sourceRef} 不属于工作项 ${workItem}`)
     const source = await this.store.findByRef(sourceRef)
@@ -148,7 +155,6 @@ export class HandoffService {
       mr = source.ref?.mrId
     }
     const decision = route(this.config, { trigger, source, sourceRef, ...(review ? { review } : {}), ...(reviewRounds ? { reviewRounds } : {}) }, this.now())
-    await this.audit.append('route.decision', ctx, { decision })
     return { decision, ...(mr ? { mr } : {}) }
   }
 
@@ -271,7 +277,8 @@ export class HandoffService {
     }
   }
 
-  private async listIn(project: string, workItem: string): Promise<Handoff[]> {
+  /** 一个工作项下的所有交接（按序号升序）；看板按工作项读时用它，不用再扫所有工作项。 */
+  async listIn(project: string, workItem: string): Promise<Handoff[]> {
     const dir = this.dir(project, workItem)
     let names: string[]
     try {
