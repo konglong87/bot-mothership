@@ -195,6 +195,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 - **失败怎么办**：审核要求修改、冲突、构建失败、测试不过，都退回开发，各有轮数上限（测试默认 3 轮），超了交给人，并把每一轮的原因都带上；服务 bot 明确报失败时不等超时，立刻转人。
 - **按提交（SHA）作废**：开发推了新提交，旧提交上的审核、合并、部署、测试结论和待确认关卡自动作废，不会拿旧结论放行新代码。**同一个测试环境同一时间只服务一个工作项**。
 - **看得见**：看板有 7 列（需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成），机器产物标成「机器产物」而不是「草稿」；负责人在后台收件箱收到「测试环境已验收」、待确认关卡等通知。
+- **实况图**（0.6.1）：后台多一页「接力实况」，一行一条链路（灰 / 蓝 / 绿 / 红 / 黄 / 紫的点和线、打回弧线「第 N / M 轮 · 原因」、测试环境被谁占着），工作项详情顶部也有同一张图；每 3 秒刷新、只在页面看得见时刷；接口 `GET /admin/v1/relay/live` 是现算的只读视图，不存新数据、不写审计、不带正文。
 - **先在本机演练**：[`examples/relay-drill`](examples/relay-drill/README.md) 是配套的演练套件（带故意埋了 Bug 的玩具项目、本机裸仓库、假流水线、脚本化的开发和审核，跑场景 A～I 并输出报告），第一期的适配器是本机裸仓库和本机脚本；接真实代码托管和流水线是以后的事。演练结果见[演练报告](examples/relay-drill/REPORT.md)。设计和接口见 [`docs/relay.zh.md`](packages/bot-mothership/docs/relay.zh.md)。
 
 #### 同一角色多个 bot：怎么挑、自动接单、每天唤醒预算（0.4.8）
@@ -354,7 +355,7 @@ mothership-codex login --url https://你们的母舰地址
 
 重开 Codex；hooks 要在 Codex 命令行里输入 `/hooks` 信任一次（API 方式登录时桌面端设置页可能一直加载，见 [`codex-mothership`](packages/codex-mothership/README.md) 的已知情况）。
 
-> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 0.6.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 0.6.1：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -505,6 +506,7 @@ The full description of each is in the package README and [`docs/reference.en.md
 - **Failures**: review changes, a conflict, a build failure or a failed test go back to dev, each with a round limit (3 for tests by default), then to a person with the reason of every round; when a service bot reports a failure outright the work item goes to a person at once instead of waiting for the timeout.
 - **Invalidation by commit (SHA)**: when dev pushes a new commit, the review, merge, deploy and test verdicts and the pending gates of the old commit are void, so an old verdict never lets new code through. **A test environment serves one work item at a time**.
 - **Visible**: the board has 7 columns (requirement / design / dev / review / merge+deploy / test / done), machine artifacts are labelled "machine artifact" rather than "draft", and the owner gets "test environment accepted" and pending-gate notices in the admin inbox.
+- **Live graph** (0.6.1): the admin gets a "Relay live" page with one row per chain (grey / blue / green / red / amber / purple dots and lines, bounce arcs "round N / M · reason", who holds the test environment), and the same graph at the top of the work-item detail; polled every 3 s while visible; `GET /admin/v1/relay/live` is a derived read-only view that stores nothing, writes no audit and carries no content.
 - **Rehearse it on one machine first**: [`examples/relay-drill`](examples/relay-drill/README.en.md) is the matching kit (a toy project with planted bugs, a local bare repository, a fake pipeline, a scripted developer and reviewer, scenarios A to I and a report); the first adapters are a local bare repository and a local script, connecting a real code host and pipeline comes later. Results: the [drill report](examples/relay-drill/REPORT.md). Design and interfaces: [`docs/relay.en.md`](packages/bot-mothership/docs/relay.en.md).
 
 #### Several bots in one role: choosing, auto pick-up, daily wake-up budget (0.4.8)
@@ -664,4 +666,4 @@ mothership-codex login --url https://your-mothership
 
 Restart Codex; trust the hooks once by typing `/hooks` in the Codex CLI (with API-key sign-in the desktop settings page may show "loading" forever, see the known issue in [`codex-mothership`](packages/codex-mothership/README.en.md)).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 0.6.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 0.6.1: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
