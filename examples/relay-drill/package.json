@@ -1,0 +1,22 @@
+{
+  "name": "relay-drill",
+  "version": "0.5.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Local drill kit for the mothership relay flow: toy project, local bare repo, fake pipeline, scripted dev bot and reviewer, scenario runner. 母舰接力链路的本机演练套件。",
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "drill": "node src/cli.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "jsdom": "29.1.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  }
+}

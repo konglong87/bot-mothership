@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "workItem": "TOY-2",
+  "title": "The list refreshes after saving",
+  "expectation": "After pressing Save the new reading must appear in the list without reloading the page.",
+  "steps": [
+    {
+      "name": "save a reading and see it in the list",
+      "type": "ui",
+      "do": [{ "goto": "/" }, { "fill": { "selector": "#value", "text": "97" } }, { "fill": { "selector": "#note", "text": "{{rand}}" } }, { "click": "#save" }],
+      "expect": [
+        { "selector": "#msg", "text": "Saved" },
+        { "selector": "#list li", "containsText": "{{rand}}", "timeoutMs": 2000 }
+      ]
+    }
+  ]
+}

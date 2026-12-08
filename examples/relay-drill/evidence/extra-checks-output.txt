@@ -1,0 +1,9 @@
+PASS  environment lock: deploy+test windows of different work items never overlap  (28 windows, 0 overlaps)
+PASS  service token cannot confirm a gate  (status 401)
+PASS  rejecting a gate without a reason is refused  (status 400)
+PASS  the refused calls changed nothing (gate still pending)
+PASS  relay settings refuse environment "prod"  (status 400)
+PASS  settings unchanged after the refused change
+PASS  only relay roles appear in handoffs (no release / verify step)  (deploy,dev,merge,review,test,)
+
+7/7 extra checks passed

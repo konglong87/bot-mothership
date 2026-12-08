@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# One command to run the drill: ./run-scenarios --mothership http://127.0.0.1:PORT --auto-setup   (tokens in RELAY_DRILL_*_TOKEN, see README)
+exec node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/src/cli.ts" run-scenarios "$@"

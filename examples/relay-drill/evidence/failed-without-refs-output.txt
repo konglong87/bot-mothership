@@ -1,0 +1,9 @@
+PASS  P1 the review handoff is routed to the review service
+PASS  P1 `failed` with only a reason (no artifactRefs key) is accepted  (status 200)
+PASS  P1 the handoff is `failed` (not stuck in_progress)  (state failed)
+PASS  P1 a person handoff exists within 4 s (immediately, not at the 30 min timeout)  (found after 1 ms of polling; reason: service:drill-review 没能完成「审核」：probe: the review service cannot finish and has nothing to hand in)
+PASS  P2 `blocked` with only a reason (empty artifactRefs) is accepted
+PASS  P2 a person handoff exists within 4 s  (service:drill-review 没能完成「审核」：probe: cannot review, the repository is not reachable)
+INFO  P3 dev handoff blocked before any mr exists: no person handoff (the first dev handoff is not supervised as a relay step)
+
+all probe checks passed

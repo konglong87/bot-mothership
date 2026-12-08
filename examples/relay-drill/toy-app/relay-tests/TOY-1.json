@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "workItem": "TOY-1",
+  "title": "Out-of-range readings are rejected",
+  "expectation": "Saving a reading outside 0..100 must fail with a 400; a normal reading is accepted.",
+  "steps": [
+    { "name": "reading 150 is rejected", "type": "api", "request": { "method": "POST", "path": "/api/readings", "json": { "value": 150, "note": "{{rand}}" } }, "expect": { "status": 400 } },
+    { "name": "reading -5 is rejected", "type": "api", "request": { "method": "POST", "path": "/api/readings", "json": { "value": -5, "note": "{{rand}}" } }, "expect": { "status": 400 } },
+    { "name": "reading 97 is accepted", "type": "api", "request": { "method": "POST", "path": "/api/readings", "json": { "value": 97, "note": "{{rand}}" } }, "expect": { "status": 201 } }
+  ]
+}
