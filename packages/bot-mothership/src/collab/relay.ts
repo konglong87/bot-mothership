@@ -90,10 +90,10 @@ export async function relayEnabledFor(c: Collab, m: Manifest): Promise<boolean> 
 }
 
 /** 工作项属于哪个仓库：取它第一份带 repo 的文件（通常是 mr）；仓库没启用接力 / 还没有 mr = undefined。 */
-async function resolve(c: Collab, workItem: string): Promise<State | undefined> {
-  const project = await c.store.findProject(workItem)
+async function resolve(c: Collab, workItem: string, known?: { project: string; manifests: Manifest[] }): Promise<State | undefined> {
+  const project = known?.project ?? (await c.store.findProject(workItem))
   if (!project) return undefined
-  const manifests = await c.store.manifestsOf(project, workItem)
+  const manifests = known?.manifests ?? (await c.store.manifestsOf(project, workItem))
   const repo = repoOfManifests(manifests)
   if (!repo) return undefined
   const cfg = await relayRepo(c, repo)
@@ -567,6 +567,16 @@ export async function relayFacts(c: Collab, workItem: string): Promise<RelayFact
     if (v?.verdict === 'pass' && sha && shaMatches(sha, st.sha) && (!endedAt || m.createdAt > endedAt)) endedAt = m.createdAt
   }
   return { enabled: true, repo: st.repo, sha: st.sha, env: st.cfg.env, testBranch: st.cfg.testBranch, gates: await c.relay.gates.listIn(st.project, st.workItem), endedAt }
+}
+
+/**
+ * 画接力实况图要的事实（后台 admin-api 用，deriveRelayGraph 的输入）：仓库、测试环境、负责人、两个循环的轮数上限、关卡。
+ * 只读，不读文件正文；调用方已经读过这个工作项的 manifest 时传进来（known），省得再扫一遍磁盘。仓库没启用接力 = undefined。
+ */
+export async function relayGraphFacts(c: Collab, workItem: string, known?: { project: string; manifests: Manifest[] }): Promise<{ repo: string; env: string; owner: string; rounds: { review: number; test: number }; gates: Gate[] } | undefined> {
+  const st = await resolve(c, workItem, known)
+  if (!st) return undefined
+  return { repo: st.repo, env: st.cfg.env, owner: ownerOf(c, workItem, st.manifests), rounds: { review: st.cfg.rounds.review ?? c.config.maxReviewRounds, test: st.cfg.rounds.test }, gates: await c.relay.gates.listIn(st.project, workItem) }
 }
 
 export type { ArtifactType }

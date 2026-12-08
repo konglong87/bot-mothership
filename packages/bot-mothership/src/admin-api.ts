@@ -2,9 +2,11 @@ import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
-import type { ArtifactType, Manifest } from './collab/types.ts'
+import type { ArtifactType, Handoff, Manifest } from './collab/types.ts'
 import { confirmAndRoute } from './collab/collab.ts'
-import { decideGate, relayFacts, relayRepos } from './collab/relay.ts'
+import { decideGate, relayFacts, relayGraphFacts, relayRepos } from './collab/relay.ts'
+import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
+import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
 import type { RelaySettings } from './relay-settings.ts'
 import type { Collab } from './collab/collab.ts'
@@ -518,14 +520,73 @@ export function createAdminHandler(d: AdminDeps) {
     return { items, counts: { byStage, byStatus }, attention: attentionOf(all) }
   }
 
-  async function workItemDetail(workItem: string) {
+  /** 工作项详情；?only=graph 只返回接力实况图（详情弹窗每 3 秒刷新用：不算看板卡片、不读审计和消息，很轻）。 */
+  async function workItemDetail(workItem: string, q: URLSearchParams) {
     const project = await d.collab.store.findProject(workItem)
     if (!project) throw notFound(`没有这个工作项：${workItem}`)
     const manifests = await d.collab.store.manifestsOf(project, workItem)
+    if (q.get('only') === 'graph') {
+      const handoffs = await d.collab.handoffs.listIn(project, workItem)
+      return { relayGraph: (await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))) ?? null }
+    }
     const { card, handoffs, messages } = await deriveBoardItem(await boardContext(), project, workItem, manifests)
     const timeline = buildTimeline({ workItem, handoffIds: new Set(handoffs.map(h => h.id)), audit: (await d.audit.read()) as unknown as AuditEntry[], messages })
     const gates = await d.collab.relay.gates.listIn(project, workItem) // 接力：这个工作项的所有关卡；gate = 当前待确认的那个（没有 = null）
-    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates }
+    // 接力实况图（含全部轮次）：只在这个工作项排着队时才扫所有交接去找谁占着环境，平时只用它自己的交接
+    const relayGraph = await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))
+    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates, relayGraph: relayGraph ?? null }
+  }
+
+  /** 这个工作项有部署在排队吗：有才去扫所有交接找谁占着环境（平时只用它自己的交接）。 */
+  const relayLocksIfQueued = async (handoffs: Handoff[]) => (handoffs.some(h => h.relay?.queued && h.state === 'new') ? deriveEnvLocks(await d.collab.handoffs.list({ active: true })) : undefined)
+
+  /** 一个接力工作项的实况图（只读：交接、关卡、文件清单，不含正文；仓库没启用接力 = undefined）。 */
+  async function relayGraphOf(project: string, workItem: string, manifests: Manifest[], handoffs: Handoff[], locks?: ReturnType<typeof deriveEnvLocks>): Promise<RelayGraph | undefined> {
+    const facts = await relayGraphFacts(d.collab, workItem, { project, manifests })
+    return facts ? deriveRelayGraph({ now: d.now(), workItem, manifests, handoffs, ...facts, ...(locks ? { locks } : {}) }) : undefined
+  }
+
+  /** 「接力实况」：正在跑的接力工作项 + 最近 24 小时结束的，每个一张图；环境锁、等你确认的关卡、今天的打回。每 3 秒会被轮询，所以只读文件清单、交接和关卡，不读正文、不算看板。 */
+  async function relayLive() {
+    const DAY = 24 * 3_600_000
+    const now = d.now()
+    const groups = new Map<string, { project: string; manifests: Manifest[] }>()
+    for (const m of await d.collab.store.list()) {
+      const g = groups.get(m.workItem) ?? { project: m.project, manifests: [] }
+      g.manifests.push(m)
+      groups.set(m.workItem, g)
+    }
+    const found: Array<{ project: string; workItem: string; manifests: Manifest[]; handoffs: Handoff[] }> = []
+    for (const [workItem, g] of groups) {
+      if (!g.manifests.some(m => m.type === 'mr' && m.ref)) continue // 还没有 mr，不在接力里
+      found.push({ ...g, workItem, handoffs: await d.collab.handoffs.listIn(g.project, workItem) })
+    }
+    const locks = deriveEnvLocks(found.flatMap(f => f.handoffs))
+    const graphs: RelayGraph[] = []
+    for (const f of found) {
+      const g = await relayGraphOf(f.project, f.workItem, f.manifests, f.handoffs, locks)
+      if (!g) continue
+      const live = g.nodes.some(n => n.state === 'in_progress' || n.state === 'waiting_human' || n.state === 'queued')
+      const fresh = (iso: string | null) => !!iso && now.getTime() - Date.parse(iso) <= DAY
+      if (g.state === 'done' ? fresh(g.finishedAt) : live || fresh(g.updatedAt)) graphs.push(g)
+    }
+    graphs.sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || b.updatedAt.localeCompare(a.updatedAt) || a.workItem.localeCompare(b.workItem))
+    const since = startOfToday(now)
+    const envs = new Set<string>([...Object.values(await relayRepos(d.collab)).filter(r => r.enabled).map(r => r.env), ...locks.map(l => l.env)])
+    const envLocks = [...envs].sort().map(env => locks.find(l => l.env === env) ?? { env, heldBy: null, step: null, since: null, queue: [] })
+    const bounces = graphs.flatMap(g => [...g.edges, ...g.earlier.flatMap(r => r.edges)]).filter(e => e.kind === 'bounce')
+    return {
+      now: now.toISOString(),
+      items: graphs,
+      locks: envLocks,
+      summary: {
+        active: graphs.filter(g => g.state !== 'done').length,
+        done24h: graphs.filter(g => g.state === 'done').length,
+        waitingGates: graphs.filter(g => g.nodes.some(n => n.kind === 'gate' && n.state === 'waiting_human')).length,
+        waitingHuman: graphs.filter(g => g.human).length,
+        bouncesToday: new Set(bounces.filter(e => e.at && e.at >= since).map(e => `${e.at}|${e.from}|${e.reason ?? ''}`)).size
+      }
+    }
   }
 
   async function overview(admin: string) {
@@ -851,8 +912,9 @@ export function createAdminHandler(d: AdminDeps) {
       return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接文件没有内联内容（content 是空串），看 link
     }
 
+    if (is('GET', 'relay', 'live')) return relayLive()
     if (is('GET', 'work-items')) return workItemsList(q)
-    if (is('GET', 'work-items', '*')) return workItemDetail(seg[1]!)
+    if (is('GET', 'work-items', '*')) return workItemDetail(seg[1]!, q)
 
     if (is('GET', 'conversations')) {
       const group = q.get('group') === 'pair' ? 'pair' : 'workItem'
