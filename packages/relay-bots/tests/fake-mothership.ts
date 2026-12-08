@@ -32,6 +32,8 @@ export interface FakeArtifact {
   round?: number
   content: unknown
   author: string
+  /** 作者类型（真母舰的 manifest.author.kind）；默认 service。 */
+  authorKind?: 'bot' | 'service' | 'person'
   ref: string
   /** 交产物时带的 ref {repo, mrId, sourceSha}（真母舰要求 deploy / test 必须带）。 */
   mrRef?: { repo: string; mrId: string; sourceSha: string }
@@ -54,7 +56,7 @@ export interface FakeMothership {
   failNext: Map<string, number>
   addToken(token: string, name: string, roles: string[], types: string[]): void
   addHandoff(h: { role: string; workItem: string; project?: string; round?: number; artifactRefs?: string[]; extra?: Record<string, unknown> }): FakeHandoff
-  putArtifact(a: { workItem: string; type: string; content: unknown; project?: string; author?: string }): FakeArtifact
+  putArtifact(a: { workItem: string; type: string; content: unknown; project?: string; author?: string; authorKind?: 'bot' | 'service' | 'person'; mrRef?: { repo: string; mrId: string; sourceSha: string } }): FakeArtifact
   latest(workItem: string, type: string): FakeArtifact | undefined
   close(): Promise<void>
 }
@@ -113,7 +115,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     },
     putArtifact(a) {
       const version = artifacts.filter(x => x.workItem === a.workItem && x.type === a.type).length + 1
-      const art: FakeArtifact = { project: a.project ?? 'demo', workItem: a.workItem, type: a.type, version, content: a.content, author: a.author ?? 'test-setup', ref: `${a.workItem}/${a.type}@v${version}` }
+      const art: FakeArtifact = { project: a.project ?? 'demo', workItem: a.workItem, type: a.type, version, content: a.content, author: a.author ?? 'test-setup', ...(a.authorKind ? { authorKind: a.authorKind } : {}), ...(a.mrRef ? { mrRef: a.mrRef } : {}), ref: `${a.workItem}/${a.type}@v${version}` }
       artifacts.push(art)
       return art
     },
@@ -189,6 +191,15 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       if ((b.type === 'deploy' || b.type === 'test') && !b.ref) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: `${b.type} 文件必须带 ref：{repo, mrId, sourceSha}` })
       if (b.ref && (typeof b.ref.repo !== 'string' || !b.ref.repo || typeof b.ref.mrId !== 'string' || !b.ref.mrId || typeof b.ref.sourceSha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(b.ref.sourceSha))) return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT', message: 'ref needs repo, mrId, sourceSha (7-64 hex)' })
       if (b.type === 'merge' && b.ref && typeof content.sourceSha === 'string' && !(b.ref.sourceSha as string).toLowerCase().startsWith(content.sourceSha.toLowerCase()) && !content.sourceSha.toLowerCase().startsWith((b.ref.sourceSha as string).toLowerCase())) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: 'merge 的 ref.sourceSha 和内容里的 sourceSha 不一致' })
+      // 和真母舰一样：review 要有 mr、sourceSha、verdict、findings、summary；带 ref 就必须和内容里的 mr、sourceSha 一致
+      if (b.type === 'review') {
+        const c = content as { mr?: unknown; sourceSha?: unknown; verdict?: unknown; findings?: unknown; summary?: unknown }
+        const bad = typeof c.mr !== 'string' || typeof c.sourceSha !== 'string' || !/^[0-9a-f]{7,64}$/i.test(c.sourceSha) || !['pass', 'changes', 'human'].includes(String(c.verdict)) || !Array.isArray(c.findings) || typeof c.summary !== 'string'
+        if (bad) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: 'review 内容格式不对' })
+        if (b.ref && (String(b.ref.mrId).replace(/^!/, '') !== (c.mr as string).replace(/^!/, '') || String(b.ref.sourceSha).toLowerCase() !== (c.sourceSha as string).toLowerCase())) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: 'review 的 ref 和内容里的 mr、sourceSha 不一致' })
+        const current = artifacts.filter(a => a.workItem === b.workItem && a.type === 'mr').at(-1)?.mrRef
+        if (current && String(current.sourceSha).toLowerCase() !== (c.sourceSha as string).toLowerCase()) return json(res, 409, { error: 'conflict', code: 'STALE_SHA', message: '不是当前提交' })
+      }
       const verdicts = TYPES_VERDICTS[b.type]
       if (verdicts && (!verdicts.includes(String(content.verdict)) || typeof content.workItem !== 'string' || typeof content.repo !== 'string' || typeof content.sha !== 'string')) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: 'bad verdict / missing workItem, repo, sha' })
       const art = self.putArtifact({ project: b.project, workItem: b.workItem, type: b.type, content, author: who.name })
@@ -204,7 +215,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       const v = url.searchParams.get('version')
       const art = v ? list.find(a => a.version === Number(v)) : list.at(-1)
       if (!art) return json(res, 404, { error: 'not_found', code: 'ARTIFACT_NOT_FOUND' })
-      return json(res, 200, { ref: art.ref, manifest: { version: art.version, type: art.type, workItem: art.workItem }, content: typeof art.content === 'string' ? art.content : JSON.stringify(art.content) })
+      return json(res, 200, { ref: art.ref, manifest: { version: art.version, type: art.type, workItem: art.workItem, author: { kind: art.authorKind ?? 'service', id: art.author }, ...(art.mrRef ? { ref: art.mrRef } : {}) }, content: typeof art.content === 'string' ? art.content : JSON.stringify(art.content) })
     }
     if (url.pathname === '/v1/service/push' && method === 'GET') {
       const role = url.searchParams.get('role') ?? ''

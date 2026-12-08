@@ -28,6 +28,9 @@ export interface ArtifactRead {
   version: number
   /** 内容；json 格式已解析成对象。 */
   content: unknown
+  /** 母舰记的作者（manifest.author）和 ref（mr 等文件带的 {repo, mrId, sourceSha}）；审核闸门要靠它们认人、认提交。 */
+  author?: { kind: string; id: string }
+  mrRef?: { repo: string; mrId: string; sourceSha: string }
 }
 
 const HandoffList = z.union([z.array(z.unknown()), z.looseObject({ handoffs: z.array(z.unknown()) }), z.looseObject({ items: z.array(z.unknown()) })])
@@ -120,7 +123,7 @@ export class ServiceClient {
     else q.set('which', 'latest')
     if (project) q.set('project', project)
     try {
-      const json = (await this.call('GET', `/v1/service/artifacts?${q}`)) as { ref?: string; manifest?: { version?: number }; content?: unknown }
+      const json = (await this.call('GET', `/v1/service/artifacts?${q}`)) as { ref?: string; manifest?: { version?: number; author?: { kind?: unknown; id?: unknown }; ref?: { repo?: unknown; mrId?: unknown; sourceSha?: unknown } }; content?: unknown }
       let content = json.content
       if (typeof content === 'string') {
         try {
@@ -129,7 +132,14 @@ export class ServiceClient {
           // 非 JSON（md）原样给
         }
       }
-      return { ref: json.ref ?? `${workItem}/${type}@v${json.manifest?.version ?? 0}`, version: json.manifest?.version ?? 0, content }
+      const a = json.manifest?.author, r = json.manifest?.ref
+      return {
+        ref: json.ref ?? `${workItem}/${type}@v${json.manifest?.version ?? 0}`,
+        version: json.manifest?.version ?? 0,
+        content,
+        ...(typeof a?.kind === 'string' && typeof a.id === 'string' ? { author: { kind: a.kind, id: a.id } } : {}),
+        ...(typeof r?.repo === 'string' && typeof r.mrId === 'string' && typeof r.sourceSha === 'string' ? { mrRef: { repo: r.repo, mrId: r.mrId, sourceSha: r.sourceSha } } : {})
+      }
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) return undefined
       throw error

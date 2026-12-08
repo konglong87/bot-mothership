@@ -3,6 +3,7 @@ import { buildHandler } from './build.ts'
 import { ConfigError, loadConfig, readToken } from './config.ts'
 import { createBot } from './framework.ts'
 import { makeLog } from './log.ts'
+import { GATE_HELP, runGateCli } from './review-gate/cli.ts'
 
 const HELP = `relay-bot — 母舰接力链路的服务 bot（合并 / 部署 / 测试）
 
@@ -10,6 +11,7 @@ const HELP = `relay-bot — 母舰接力链路的服务 bot（合并 / 部署 / 
   relay-bot run   --config <relay-bot.json>   持续运行（15 秒轮询，配置里 push=true 时加门铃）
   relay-bot once  --config <relay-bot.json>   只处理一轮（最多 1 个交接）后退出，演练脚本用
   relay-bot check --config <relay-bot.json>   只检查配置和令牌格式，不连母舰
+  relay-bot gate  run|once|check --config <gate.json>   审核闸门（见 relay-bot gate --help）
 令牌：环境变量 RELAY_BOT_TOKEN（或配置里的 mothership.tokenFile），服务令牌，mss_ 开头。
 `
 
@@ -20,6 +22,7 @@ function arg(args: string[], name: string): string | undefined {
 
 export async function runCli(args: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: s => console.log(s), err: s => console.error(s) }): Promise<number> {
   const [cmd] = args
+  if (cmd === 'gate') return args[1] === '--help' || args[1] === '-h' ? (io.out(GATE_HELP), 0) : runGateCli(args.slice(1), io)
   if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
     io.out(HELP)
     return cmd ? 0 : 1
