@@ -23,7 +23,7 @@
 母舰服务**不发 npm，也没有现成的 Docker 镜像**，要从源码构建（Docker 或 Node 都可以）：
 
 ```bash
-git clone --branch v0.6.1 https://github.com/konglong87/bot-mothership.git
+git clone --branch v0.6.2 https://github.com/konglong87/bot-mothership.git
 cd bot-mothership/packages/bot-mothership
 ```
 

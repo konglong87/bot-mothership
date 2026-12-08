@@ -10,10 +10,10 @@ import { makeEnv, waitFor } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
 /**
- * 反向代理后面的网页版 DSH（--public-url / --trusted-host 指到 auto-fix.example.com）：
+ * 反向代理后面的网页版 DSH（--public-url / --trusted-host 指到 dsh.example.com）：
  * 回环以外的 Host 只在 DSH 自己的准入检查存在并放行时才收；其余各条照旧。
  */
-const PROXIED = 'auto-fix.example.com'
+const PROXIED = 'dsh.example.com'
 const JSON_POST = { 'content-type': 'application/json' }
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void

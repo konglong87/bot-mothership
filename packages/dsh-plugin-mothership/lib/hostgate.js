@@ -60,6 +60,15 @@ export function connectHostGate(ctx) {
             return 403;
         }
     };
+    check.available = () => {
+        try {
+            const source = scoped ?? ctx;
+            return gateFromConnection(typeof source.get === 'function' ? source.get('connection') : undefined) !== undefined;
+        }
+        catch {
+            return false;
+        }
+    };
     const dispose = () => {
         scoped = undefined;
         const s = scope;
