@@ -8,7 +8,7 @@ import { parseReview, pickAssignee, route, sameMr } from './router.ts'
 import type { PoolBot, Pools } from './router.ts'
 import { assertTransition, isReassign } from './state-machine.ts'
 import { CollabError, HANDOFF_STATES, HUMAN_DECIDED_TYPES, HandoffSchema, ROLES, TERMINAL_STATES, parseRef } from './types.ts'
-import type { Assignee, Ctx, Handoff, HandoffState, RouteDecision, Role, Trigger } from './types.ts'
+import type { Actor, Assignee, Ctx, Handoff, HandoffRole, HandoffState, RelayInfo, RouteDecision, Role, Trigger } from './types.ts'
 
 export interface CreateInput {
   workItem: string
@@ -224,13 +224,16 @@ export class HandoffService {
     }
 
     try {
-      assertTransition(current.state, to)
+      assertTransition(current.state, to, current.assignee.kind === 'service')
     } catch (error) {
       return deny((error as CollabError).code, (error as Error).message)
     }
     const denial = this.authorize(ctx, current, to)
     if (denial) return deny('NOT_ALLOWED', denial)
     if (to === 'needs_review' && artifactRefs.length === 0) return deny('NO_REFS', '提交审核必须带上产出的文件引用')
+    // 服务承办人交了本棒产物后直接 done（不走 needs_review / in_review），必须带上那份产物的引用；
+    // failed / blocked 是「交不出产物」，只要理由，refs 可选（否则服务做不出产物时只能卡到超时）
+    if (current.assignee.kind === 'service' && to === 'done' && artifactRefs.length === 0) return deny('NO_REFS', '服务承办的交接转到 done 必须带 artifactRefs（本棒交出的产物引用）')
     try {
       await this.checkRefs(current.workItem, artifactRefs, false)
     } catch (error) {
@@ -246,7 +249,7 @@ export class HandoffService {
       const routing = [...h.routing]
       if (isReassign(h.state, to)) {
         const tried = [...new Set([h.assignee.id, ...h.routing.map(r => r.target?.id).filter((x): x is string => !!x)])]
-        const role = h.assignee.role
+        const role = (ROLES as readonly string[]).includes(h.assignee.role ?? '') ? (h.assignee.role as Role) : undefined // 接力的服务环节（merge / deploy / test）没有 bot 可挑，改派就是转人
         const pools = await this.pools()
         const picked = role
           ? pickAssignee(this.config, role, h.workItem, tried, pools)
@@ -283,6 +286,10 @@ export class HandoffService {
   /** bot 只能推进派给自己的交接；审核环节必须由「别人」来做；人不受限。 */
   private authorize(ctx: Ctx, h: Handoff, to: HandoffState): string | undefined {
     if (ctx.actor.kind === 'person') return undefined
+    if (ctx.actor.kind === 'service') {
+      // 服务参与方只能推进「已经领取、派给自己」的交接（领取走 claim，不走这里）
+      return h.assignee.kind === 'service' && h.assignee.id === ctx.actor.id ? undefined : `服务 ${ctx.actor.id} 不是这个交接的承办方（当前派给 ${h.assignee.kind}:${h.assignee.id}）`
+    }
     const id = ctx.actor.id
     const isAssignee = h.assignee.kind === 'bot' && h.assignee.id === id
     const isCreator = h.createdBy.kind === 'bot' && h.createdBy.id === id
@@ -309,6 +316,117 @@ export class HandoffService {
         throw new CollabError('NOT_CONFIRMED', `${text} 还没有被人确认（${m.status}），不能交给 bot`)
       }
     }
+  }
+
+  // ---------- 接力引擎用的 ----------
+
+  /**
+   * 接力引擎开交接：承办方（bot / 人 / 服务）和规则理由都由引擎决定，不走规则表。
+   * queued = 排在环境锁后面：状态停在 new，调度器和服务都不会看到它，轮到它时 promote 把它转成 routed。
+   */
+  async createRelay(ctx: Ctx, input: { workItem: string; assignee: Assignee; relay: RelayInfo; round: number; refs: string[]; reason: string; ruleId: string; queued?: boolean; awaiting?: RouteDecision['awaiting'] }): Promise<Handoff> {
+    const project = await this.store.requireProject(input.workItem)
+    const refs = [...new Set(input.refs)]
+    if (refs.length === 0) throw new CollabError('NO_REFS', '交接必须带至少一个文件引用')
+    await this.checkRefs(input.workItem, refs, input.assignee.kind === 'bot')
+    const at = this.now().toISOString()
+    const decision: RouteDecision = { id: `RD-relay-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, at, trigger: 'template', workItem: input.workItem, source: refs[0]!, ruleId: input.ruleId, target: input.assignee, round: input.round, ...(input.awaiting ? { awaiting: input.awaiting } : {}), reason: input.reason }
+    const state: HandoffState = input.queued ? 'new' : 'routed'
+    const handoff = await withLock(join(this.dir(project, input.workItem), '.lock'), async () => {
+      const existing = await this.listIn(project, input.workItem)
+      const n = existing.reduce((max, h) => Math.max(max, Number(ID_RE.exec(h.id)?.[2] ?? 0)), 0) + 1
+      const router: Actor = { kind: 'bot', id: 'router' }
+      const h: Handoff = {
+        id: `HO-${input.workItem}-${n}`,
+        project,
+        workItem: input.workItem,
+        trigger: 'template',
+        createdAt: at,
+        createdBy: router,
+        assignee: input.assignee,
+        round: input.round,
+        ...(input.relay.mr ? { mr: input.relay.mr } : {}),
+        artifactRefs: refs,
+        state,
+        relay: { ...input.relay, ...(input.queued ? { queued: true } : {}) },
+        history: [
+          { from: null, to: 'new', by: router, reason: `接力：${input.ruleId}`, at, artifactRefs: refs },
+          ...(input.queued ? [] : [{ from: 'new' as const, to: 'routed' as const, by: router, reason: input.reason.slice(0, 200), at, artifactRefs: [] }])
+        ],
+        routing: [decision],
+        updatedAt: at
+      }
+      await this.write(h)
+      return h
+    })
+    await this.audit.append('route.decision', ctx, { decision, handoffId: handoff.id })
+    await this.audit.append('handoff.create', ctx, { handoffId: handoff.id, trigger: handoff.trigger, assignee: handoff.assignee, round: handoff.round, artifactRefs: refs, relay: handoff.relay })
+    await this.audit.append('handoff.transition', ctx, { handoffId: handoff.id, from: 'new', to: handoff.state, by: { kind: 'bot', id: 'router' }, reason: input.reason, artifactRefs: [] })
+    return handoff
+  }
+
+  /**
+   * 接力引擎直接改状态（不走状态机和授权）：产物到了就给那一棒的交接结案、新提交到了就取消旧提交的交接、轮到排队的交接就放行、超时就改派。
+   * 只有引擎调用；每次都写审计。已经在目标状态、或已经是终态的交接原样返回。
+   */
+  async force(ctx: Ctx, id: string, to: HandoffState, reason: string, opts: { artifactRefs?: string[]; assignee?: Assignee; relay?: Partial<RelayInfo> & { queued?: boolean } } = {}): Promise<Handoff> {
+    const current = await this.get(id)
+    const same = (state: HandoffState) => state === to && !opts.assignee // 改派（换承办方）同状态也要写
+    if (same(current.state) || TERMINAL_STATES.includes(current.state)) return current
+    const at = this.now().toISOString()
+    const refs = opts.artifactRefs ?? []
+    const updated = await withLock(join(this.dir(current.project, current.workItem), '.lock'), async () => {
+      const h = await this.get(id)
+      if (same(h.state) || TERMINAL_STATES.includes(h.state)) return h
+      const by: Actor = { kind: 'bot', id: 'router' }
+      const relay = opts.relay && h.relay ? { ...h.relay, ...opts.relay } : h.relay
+      if (relay && opts.relay?.queued === false) delete relay.queued
+      const next: Handoff = { ...h, state: to, ...(opts.assignee ? { assignee: opts.assignee } : {}), ...(relay ? { relay } : {}), updatedAt: at, history: [...h.history, { from: h.state, to, by, reason: reason.slice(0, 200), at, artifactRefs: refs }] }
+      await this.write(next)
+      return next
+    })
+    await this.audit.append('handoff.transition', ctx, { handoffId: id, from: current.state, to, reason, artifactRefs: refs, system: true })
+    return updated
+  }
+
+  /**
+   * 服务参与方领取：routed → in_progress。承办方是「环节」（role:merge）的，领取后改成领取它的服务名；
+   * 已经派给某个具体服务的（自动修复的返工）只有它自己能领。roles = 服务令牌的角色清单。
+   */
+  async claim(ctx: Ctx, id: string, roles: readonly string[]): Promise<Handoff> {
+    if (ctx.actor.kind !== 'service') throw new CollabError('NOT_ALLOWED', '只有服务身份能用 claim')
+    const current = await this.get(id)
+    const deny = async (code: string, message: string): Promise<never> => {
+      await this.audit.append('handoff.denied', ctx, { handoffId: id, from: current.state, to: 'in_progress', reason: message })
+      throw new CollabError(code, message)
+    }
+    if (current.assignee.kind !== 'service') return deny('NOT_ALLOWED', `${id} 不是派给服务的交接（派给 ${current.assignee.kind}:${current.assignee.id}）`)
+    const pool = `role:${current.assignee.role ?? ''}`
+    if (current.assignee.id === pool) {
+      if (!current.assignee.role || !roles.includes(current.assignee.role)) return deny('NOT_ALLOWED', `服务 ${ctx.actor.id} 的令牌没有 ${current.assignee.role ?? '?'} 角色，不能领这个交接（它的角色：${roles.join('、') || '无'}）`)
+    } else if (current.assignee.id !== ctx.actor.id) return deny('NOT_ALLOWED', `${id} 派给了服务 ${current.assignee.id}，不是 ${ctx.actor.id}`)
+    if (current.state !== 'routed') return deny('ILLEGAL_TRANSITION', `不能从 ${current.state} 领取（只有 routed 能领）`)
+    const at = this.now().toISOString()
+    const updated = await withLock(join(this.dir(current.project, current.workItem), '.lock'), async () => {
+      const h = await this.get(id)
+      if (h.state !== 'routed') throw new CollabError('STATE_CHANGED', `${id} 刚被别人改成了 ${h.state}，请重新读取后再试`)
+      const next: Handoff = { ...h, assignee: { ...h.assignee, id: ctx.actor.id }, state: 'in_progress', updatedAt: at, history: [...h.history, { from: 'routed', to: 'in_progress', by: ctx.actor, reason: '服务领取', at, artifactRefs: [] }] }
+      await this.write(next)
+      return next
+    })
+    await this.audit.append('handoff.transition', ctx, { handoffId: id, from: 'routed', to: 'in_progress', reason: '服务领取', artifactRefs: [] })
+    return updated
+  }
+
+  /** 服务参与方能看到的待办：派给「它有的角色」的环节（还没人领的），或者已经派给它自己的。 */
+  async listForService(serviceName: string, roles: readonly string[], filter: { role?: string; state?: HandoffState } = {}): Promise<Handoff[]> {
+    return (await this.list({ active: true })).filter(h => {
+      if (h.assignee.kind !== 'service') return false
+      if (filter.state && h.state !== filter.state) return false
+      const role = h.assignee.role
+      if (filter.role && role !== filter.role) return false
+      return h.assignee.id === serviceName || (h.assignee.id === `role:${role}` && !!role && roles.includes(role))
+    })
   }
 
   /** 一个工作项下的所有交接（按序号升序）；看板按工作项读时用它，不用再扫所有工作项。 */

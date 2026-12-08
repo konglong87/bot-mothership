@@ -3,6 +3,9 @@ import type { ListFilter, Selector } from './artifacts.ts'
 import { AuditLog } from './audit.ts'
 import type { CollabConfig } from './config.ts'
 import { HandoffService } from './handoffs.ts'
+import { relayAfterPut, relayEnabledFor, relayGuard } from './relay.ts'
+import type { RelayHooks, RelayResult } from './relay.ts'
+import { GateStore } from './relay-gates.ts'
 import { AUTO_CLOSE_PREFIX } from './work-items.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
 import type { ArtifactType, Ctx, Handoff, HandoffState, Manifest } from './types.ts'
@@ -22,13 +25,17 @@ export interface Collab {
   audit: AuditLog
   store: ArtifactStore
   handoffs: HandoffService
+  /** 接力引擎：关卡存储 + 母舰装上的钩子（后台改的仓库设置、给人发通知）。 */
+  relay: RelayHooks & { gates: GateStore }
   now: () => Date
 }
 
 export function createCollab(config: CollabConfig, now: () => Date = () => new Date()): Collab {
   const audit = new AuditLog(config.auditPath, now)
   const store = new ArtifactStore(config.root, audit, now, config.serviceWriters, config.artifacts?.linkAllowlist ?? [])
-  return { config, audit, store, handoffs: new HandoffService(store, audit, config, now), now }
+  const c: Collab = { config, audit, store, handoffs: new HandoffService(store, audit, config, now), relay: { gates: new GateStore(store, now) }, now }
+  store.guard = (ctx, input) => relayGuard(c, ctx, input) // 接力仓库：拒绝针对旧提交的结论；没启用接力的仓库什么都不查
+  return c
 }
 
 /**
@@ -111,6 +118,8 @@ export interface AutoRouteResult {
   result: 'created' | 'skipped' | 'failed'
   handoffId?: string
   reason?: string
+  /** 接力仓库：引擎怎么处理的（开了哪一棒、停在哪个关卡、转人……）。 */
+  relay?: RelayResult
 }
 
 /** 「同环节进行中」：这一环节的活还在做、还没提交审核（提交审核之后，审核要求修改的返工要能开新交接）。 */
@@ -198,13 +207,21 @@ async function closeProducerHandoffs(c: Collab, ctx: Ctx, manifest: Manifest, re
  */
 export async function confirmAndRoute(c: Collab, ctx: Ctx, ref: string): Promise<{ manifest: Manifest; route?: AutoRouteResult }> {
   const manifest = await c.store.confirm(ctx, ref)
-  if (!c.config.autoRoute.onConfirm || !HUMAN_DECIDED_TYPES.includes(manifest.type)) return { manifest }
+  if (!HUMAN_DECIDED_TYPES.includes(manifest.type)) return { manifest }
+  // 全局 autoRoute.onConfirm 打开，或者这个工作项的仓库开了接力（文件带 repo），确认后自动开下一棒；都没有就和以前完全一样
+  if (!c.config.autoRoute.onConfirm && !(await relayEnabledFor(c, manifest))) return { manifest }
   await closeProducerHandoffs(c, ctx, manifest, ref)
   return { manifest, route: await autoRoute(c, ctx, ref, 'confirm') }
 }
 
-/** bot 提交 mr / review 之后（配置 autoRoute.onMachineArtifact 打开时）自动路由；其余情况返回 undefined（什么都不做）。 */
-export async function routeAfterPut(c: Collab, ctx: Ctx, m: Manifest): Promise<AutoRouteResult | undefined> {
-  if (!c.config.autoRoute.onMachineArtifact || (m.type !== 'mr' && m.type !== 'review')) return undefined
+/**
+ * 文件写好之后自动路由。接力仓库（relay.repos.<repo>.enabled）的 mr / review / merge / deploy / test 交给接力引擎，不看 autoRoute 的开关；
+ * 其余情况和以前一样：配置 autoRoute.onMachineArtifact 打开、bot 提交 mr / review 时按规则表自动开棒，不满足返回 undefined（什么都不做）。
+ * legacy = false 表示调用方本来就不能创建交接（external 没有 handoff_create），只走接力，不走规则表。
+ */
+export async function routeAfterPut(c: Collab, ctx: Ctx, m: Manifest, opts: { legacy?: boolean } = {}): Promise<AutoRouteResult | undefined> {
+  const relay = await relayAfterPut(c, ctx, m)
+  if (relay) return { result: relay.result === 'failed' ? 'failed' : relay.result === 'skipped' || relay.result === 'stale' ? 'skipped' : 'created', ...(relay.handoffId ? { handoffId: relay.handoffId } : {}), ...(relay.reason ? { reason: relay.reason } : {}), relay }
+  if (opts.legacy === false || !c.config.autoRoute.onMachineArtifact || (m.type !== 'mr' && m.type !== 'review')) return undefined
   return autoRoute(c, ctx, formatRef(m.workItem, m.type, m.version), 'artifact_put')
 }

@@ -18,12 +18,15 @@ export const TRANSITIONS: Record<HandoffState, readonly HandoffState[]> = {
   cancelled: []
 }
 
-export function canTransition(from: HandoffState, to: HandoffState): boolean {
-  return TRANSITIONS[from].includes(to)
+/** 服务参与方（合并 / 部署 / 测试 bot）做完就直接 done：它们没有「提交审核」这一步，结论是它们交的产物。 */
+const SERVICE_EXTRA: Partial<Record<HandoffState, readonly HandoffState[]>> = { in_progress: ['done'] }
+
+export function canTransition(from: HandoffState, to: HandoffState, service = false): boolean {
+  return TRANSITIONS[from].includes(to) || (service && !!SERVICE_EXTRA[from]?.includes(to))
 }
 
-export function assertTransition(from: HandoffState, to: HandoffState): void {
-  if (!canTransition(from, to)) {
+export function assertTransition(from: HandoffState, to: HandoffState, service = false): void {
+  if (!canTransition(from, to, service)) {
     const allowed = TRANSITIONS[from]
     throw new CollabError('ILLEGAL_TRANSITION', `不能从 ${from} 转到 ${to}${allowed.length ? `（可转：${allowed.join('、')}）` : '（已是终态）'}`)
   }

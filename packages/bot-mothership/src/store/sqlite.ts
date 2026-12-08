@@ -499,6 +499,13 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       ALTER TABLE bots ADD COLUMN client_kind TEXT NOT NULL DEFAULT 'ds-bot';
       ALTER TABLE device_requests ADD COLUMN client_kind TEXT NOT NULL DEFAULT 'ds-bot';
     `
+  },
+  {
+    // 服务令牌的角色清单（--roles：能领哪类接力交接）。老令牌是 NULL，读出来当作等于 types。
+    version: 17,
+    sql: `
+      ALTER TABLE services ADD COLUMN roles_json TEXT;
+    `
   }
 ]
 
@@ -507,10 +514,14 @@ type Wrap = <T>(work: () => T) => Promise<T>
 interface RawService {
   name: string
   types_json: string
+  roles_json: string | null
   created_at: string
   revoked_at: string | null
 }
-const serviceOf = (r: RawService): ServiceRow => ({ name: r.name, types: JSON.parse(r.types_json) as string[], createdAt: r.created_at, revokedAt: r.revoked_at })
+const serviceOf = (r: RawService): ServiceRow => {
+  const types = JSON.parse(r.types_json) as string[]
+  return { name: r.name, types, roles: r.roles_json ? (JSON.parse(r.roles_json) as string[]) : types, createdAt: r.created_at, revokedAt: r.revoked_at }
+}
 
 interface RawBot {
   id: string
@@ -1239,10 +1250,10 @@ class SqliteAdmin implements AdminRepo {
   revokeAdmin(name: string, at: string): Promise<boolean> {
     return this.wrap(() => Number(this.db.prepare('UPDATE admins SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)
   }
-  insertService(name: string, types: string[], tokenHash: string, at: string): Promise<void> {
+  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[]): Promise<void> {
     return this.wrap(() => {
       try {
-        this.db.prepare('INSERT INTO services (name, token_hash, types_json, created_at) VALUES (?, ?, ?, ?)').run(name, tokenHash, JSON.stringify(types), at)
+        this.db.prepare('INSERT INTO services (name, token_hash, types_json, created_at, roles_json) VALUES (?, ?, ?, ?, ?)').run(name, tokenHash, JSON.stringify(types), at, roles ? JSON.stringify(roles) : null)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('services')
         throw error
@@ -1251,12 +1262,12 @@ class SqliteAdmin implements AdminRepo {
   }
   getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined> {
     return this.wrap(() => {
-      const r = this.db.prepare('SELECT name, types_json, created_at, revoked_at FROM services WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as RawService | undefined
+      const r = this.db.prepare('SELECT name, types_json, roles_json, created_at, revoked_at FROM services WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as RawService | undefined
       return r ? serviceOf(r) : undefined
     })
   }
   listServices(): Promise<ServiceRow[]> {
-    return this.wrap(() => (this.db.prepare('SELECT name, types_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
+    return this.wrap(() => (this.db.prepare('SELECT name, types_json, roles_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
   }
   revokeService(name: string, at: string): Promise<boolean> {
     return this.wrap(() => Number(this.db.prepare('UPDATE services SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)

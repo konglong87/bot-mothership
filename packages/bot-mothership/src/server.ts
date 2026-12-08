@@ -7,8 +7,9 @@ import { LATEST_PROTOCOL_VERSION, SUPPORTED_PROTOCOL_VERSIONS } from '@modelcont
 import { createCollab } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
 import type { CollabConfig } from './collab/config.ts'
-import { canRead, readArtifact } from './collab/collab.ts'
-import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, MrRefSchema, ROLES, tryParseRef } from './collab/types.ts'
+import { canRead, readArtifact, routeAfterPut } from './collab/collab.ts'
+import { relayHandoffStopped, relaySweep } from './collab/relay.ts'
+import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, ROLES, tryParseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { dirname, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -45,6 +46,7 @@ import { buildMcpServer, toolsFor } from './mcp.ts'
 import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS } from './registry.ts'
+import { RelaySettings } from './relay-settings.ts'
 import { ServiceTokens } from './service-auth.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -72,6 +74,8 @@ export interface MothershipOptions {
   leaseTtlMs?: number
   heartbeatMs?: number
   scanIntervalMs?: number
+  /** 接力环节超时扫描并在后台维护循环里（周期 = sweepIntervalMs，默认 5 秒）；0 = 不扫（测试里手动调 relaySweep）。 */
+  relaySweepMs?: number
   sweepIntervalMs?: number
   /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
   promptMaintainMs?: number
@@ -133,6 +137,7 @@ export interface Mothership {
   kill: KillSwitch
   adminTokens: AdminTokens
   serviceTokens: ServiceTokens
+  relaySettings: RelaySettings
   /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
   refreshRoles: () => Promise<void>
   close: () => Promise<void>
@@ -244,6 +249,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const summaryConfig = opts.promptSummary === false ? undefined : (opts.promptSummary ?? summaryConfigFromEnv(process.env))
   const dispatcher = new HandoffDispatcher(collab, mailbox, registry)
   collab.handoffs.dispatch = dispatchFacts({ store, registry, mailbox }) // 同角色多个 bot 时按在线、手上的活、轮流来挑（见 collab/router.ts pickAssignee）
+  // 接力引擎给负责人的通知（测试环境已验收、关卡待确认、转人……）进后台收件箱
+  collab.relay.notify = async (person, text, workItem, ctx) => {
+    await mailbox.systemNotify({ kind: 'person', id: person }, text, workItem, ctx)
+  }
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
   deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
   const invites = new Invites(store, registry, audit, now, deviceLogin, opts.inviteLimits)
@@ -267,9 +276,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
+  const relaySettings = new RelaySettings(store, collab, audit, now)
+  await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
   const serviceTokens = new ServiceTokens(store, now)
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -760,7 +771,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
    * 服务身份的接口（/v1/service/*）：用 `service token create` 发的令牌（mss_ 开头），不是 bot 令牌。
    * 目前只有产物：POST 写入（类型要在令牌的清单里，配置里 serviceWriters 列了名单的类型还要在名单里）、GET 读取。
    */
-  const ServicePut = z.object({ project: z.string(), workItem: z.string(), type: ArtifactTypeSchema, content: z.string(), format: ArtifactFormatSchema.optional(), round: z.number().int().min(1).optional(), parentVersion: z.number().int().min(1).optional(), ref: MrRefSchema.optional() })
+  const ServicePut = z.object({ project: z.string(), workItem: z.string(), type: ArtifactTypeSchema, content: z.string(), format: ArtifactFormatSchema.optional(), round: z.number().int().min(1).optional(), parentVersion: z.number().int().min(1).optional(), ref: MrRefSchema.optional(), repo: z.string().max(200).optional() })
   const SERVICE_ERRORS: Record<string, { status: number; error: string }> = {
     SERVICE_ONLY: { status: 403, error: 'forbidden' },
     BAD_INPUT: { status: 400, error: 'bad_request' },
@@ -774,7 +785,16 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     PROJECT_MISMATCH: { status: 409, error: 'conflict' },
     AMBIGUOUS_WORK_ITEM: { status: 409, error: 'conflict' },
     ARTIFACT_NOT_FOUND: { status: 404, error: 'not_found' },
-    WORK_ITEM_NOT_FOUND: { status: 404, error: 'not_found' }
+    WORK_ITEM_NOT_FOUND: { status: 404, error: 'not_found' },
+    STALE_SHA: { status: 409, error: 'conflict' },
+    NO_GATE: { status: 409, error: 'conflict' },
+    NO_REVIEW: { status: 409, error: 'conflict' },
+    NOT_ALLOWED: { status: 403, error: 'forbidden' },
+    HANDOFF_NOT_FOUND: { status: 404, error: 'not_found' },
+    ILLEGAL_TRANSITION: { status: 409, error: 'conflict' },
+    STATE_CHANGED: { status: 409, error: 'conflict' },
+    BAD_STATE: { status: 400, error: 'bad_request' },
+    BAD_REASON: { status: 400, error: 'bad_request' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -784,6 +804,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
     const who: Ctx = { actor: { kind: 'service', id: service.name } }
     try {
+      const handoffPath = /^\/v1\/service\/handoffs(?:\/([^/]+)(?:\/(claim|transition))?)?$/.exec(url.pathname)
+      if (handoffPath) return await handleServiceHandoffs(req, res, url, service, who, handoffPath[1] ? decodeURIComponent(handoffPath[1]) : undefined, handoffPath[2])
       if (url.pathname !== '/v1/service/artifacts') return json(res, 404, { error: 'not found' })
       if (req.method === 'POST') {
         const parsed = ServicePut.safeParse(await readJson(req))
@@ -793,8 +815,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           void audit.append('service.denied', who, { type: input.type, workItem: input.workItem, reason: 'type_not_in_token', allowedTypes: service.types })
           return json(res, 403, { error: 'forbidden', code: 'TYPE_NOT_ALLOWED', message: `服务 ${service.name} 的令牌不能写 ${input.type}（它的清单：${service.types.join('、')}）` })
         }
-        const m = await collab.store.put(who, { project: input.project, workItem: input.workItem, type: input.type, content: input.content, ...(input.format ? { format: input.format } : {}), ...(input.round ? { round: input.round } : {}), ...(input.parentVersion ? { parentVersion: input.parentVersion } : {}), ...(input.ref ? { ref: input.ref } : {}) })
-        return json(res, 200, { ref: `${m.workItem}/${m.type}@v${m.version}`, manifest: m })
+        const m = await collab.store.put(who, { project: input.project, workItem: input.workItem, type: input.type, content: input.content, ...(input.format ? { format: input.format } : {}), ...(input.round ? { round: input.round } : {}), ...(input.parentVersion ? { parentVersion: input.parentVersion } : {}), ...(input.ref ? { ref: input.ref } : {}), ...(input.repo !== undefined ? { repo: input.repo } : {}) })
+        // 接力仓库：结论交上来，引擎按规则开下一棒（返回里带 route，说明开了哪一棒、停在哪个关卡）；没启用接力的仓库没有 route
+        const route = await routeAfterPut(collab, who, m, { legacy: false })
+        return json(res, 200, { ref: `${m.workItem}/${m.type}@v${m.version}`, manifest: m, ...(route ? { route } : {}) })
       }
       if (req.method === 'GET') {
         const p = url.searchParams
@@ -812,6 +836,51 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       const api = SERVICE_ERRORS[error.code] ?? { status: 400, error: 'bad_request' }
       json(res, api.status, { error: api.error, code: error.code, message: error.message })
     }
+  }
+
+  /**
+   * 服务参与方的交接通道（接力）：
+   *   GET  /v1/service/handoffs?role=merge&state=routed   领待办（只看得到「派给它有的角色」和「派给它本人」的）
+   *   GET  /v1/service/handoffs/:id                       读一个
+   *   POST /v1/service/handoffs/:id/claim                 领取（routed → in_progress，承办方记成它）
+   *   POST /v1/service/handoffs/:id/transition {to, reason, artifactRefs?}   汇报：done / failed / blocked
+   * 做完交产物（POST /v1/service/artifacts）时引擎已经给这一棒结案了，之后再 transition 到 done 是幂等的（返回 200，不报错）。
+   */
+  const ServiceTransition = z.object({ to: z.string(), reason: z.string(), artifactRefs: z.array(z.string()).optional() })
+  async function handleServiceHandoffs(req: IncomingMessage, res: ServerResponse, url: URL, service: { name: string; roles: string[] }, who: Ctx, id: string | undefined, action: string | undefined): Promise<void> {
+    const visible = async (hid: string) => {
+      const h = await collab.handoffs.get(hid)
+      const role = h.assignee.role
+      const ok = h.assignee.kind === 'service' && (h.assignee.id === service.name || (h.assignee.id === `role:${role}` && !!role && service.roles.includes(role)))
+      if (!ok) throw new CollabError('HANDOFF_NOT_FOUND', `找不到交接：${hid}`) // 看不到的当作不存在，不透露别人的交接
+      return h
+    }
+    if (!id) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+      const role = url.searchParams.get('role') ?? undefined
+      const state = url.searchParams.get('state') ?? undefined
+      if (state && !HandoffStateSchema.safeParse(state).success) return json(res, 400, { error: 'bad_request', code: 'BAD_STATE', message: `未知状态：${state}` })
+      return json(res, 200, { handoffs: await collab.handoffs.listForService(service.name, service.roles, { ...(role ? { role } : {}), ...(state ? { state: state as never } : {}) }) })
+    }
+    if (!action) {
+      if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+      return json(res, 200, await visible(id))
+    }
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    if (action === 'claim') {
+      await visible(id)
+      return json(res, 200, await collab.handoffs.claim(who, id, service.roles))
+    }
+    const parsed = ServiceTransition.safeParse(await readJson(req))
+    if (!parsed.success) return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT', message: parsed.error.message })
+    const to = HandoffStateSchema.safeParse(parsed.data.to)
+    if (!to.success) return json(res, 400, { error: 'bad_request', code: 'BAD_STATE', message: `未知状态：${parsed.data.to}` })
+    const cur = await visible(id)
+    if (cur.state === to.data) return json(res, 200, { ...cur, note: '已经是这个状态' }) // 幂等：引擎在产物到达时已经结案
+    const updated = await collab.handoffs.transition(who, id, to.data, parsed.data.reason, parsed.data.artifactRefs ?? [])
+    // 服务自己说做不了（failed / blocked）：没有产物可路由，引擎转人
+    const route = to.data === 'failed' || to.data === 'blocked' ? await relayHandoffStopped(collab, who, updated, parsed.data.reason) : undefined
+    return json(res, 200, { ...updated, ...(route ? { route } : {}) })
   }
 
   const hosts = new Set<string>(opts.extraHosts ?? [])
@@ -897,10 +966,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         void (async () => {
           await deviceLogin.maintain()
           await teamMemory.announce()
+          if (opts.relaySweepMs !== 0) await relaySweep(collab) // 接力超时：每个维护周期（默认 5 秒）扫一遍，所以超时秒数的精度约 5 秒
         })().catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)),
       opts.sweepIntervalMs ?? 5000
     )
   ]
+  // 接力环节超时：bot 改派、服务转人（见 collab/relay.ts relaySweep）
   if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void Promise.all([promptLog.maintain(), promptSummaries.maintain()]).catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
   for (const t of timers) t.unref()
 
@@ -926,6 +997,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     kill,
     adminTokens,
     serviceTokens,
+    relaySettings,
     refreshRoles,
     close: async () => {
       for (const t of timers) clearInterval(t)

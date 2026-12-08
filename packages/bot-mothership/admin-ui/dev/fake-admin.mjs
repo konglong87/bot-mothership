@@ -152,7 +152,13 @@ export async function startFakeAdmin(options = {}) {
 
 
   // ---------- 看板（工作项）：卡片是固定的示例；「等人确认」的卡在对应文件被确认以后转成「进行中」 ----------
-  const workItemData = (state.workItems = buildWorkItems(now().getTime()))
+  const workItemData = (state.workItems = buildWorkItems(now().getTime(), { relay: !!options.relay }))
+  // 接力：关卡和后台「接力设置」（假数据：一个待确认的合并关卡、一个自动放行的部署关卡、一个测试仓库）
+  state.gates = !options.relay ? [] : [
+    { id: 'GT-REQ-0030-1', project: 'pilot', workItem: 'REQ-0030', kind: 'merge', state: 'pending', auto: false, repo: 'Toy/relay-toy', mr: '!204', sha: 'a1b2c3d4e5f60718', reviewRef: 'REQ-0030/review@v1', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 4 * 60_000), updatedAt: iso(now().getTime() - 4 * 60_000) },
+    { id: 'GT-REQ-0031-2', project: 'pilot', workItem: 'REQ-0031', kind: 'deploy', state: 'confirmed', auto: true, repo: 'Toy/relay-toy', mr: '!205', sha: 'f6e5d4c3b2a10987', mergeRef: 'REQ-0031/merge@v2', mergedSha: 'c0ffee1234567890', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 30 * 60_000), decidedAt: iso(now().getTime() - 30 * 60_000), decidedBy: 'auto', updatedAt: iso(now().getTime() - 30 * 60_000) }
+  ]
+  state.relayRepos = !options.relay ? {} : { 'Toy/relay-toy': { enabled: true, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 }, source: 'config' } }
   const TYPE_NAME = { requirement: '需求', design: '设计', plan: '方案' }
   const workItemView = card => {
     const ref = card.status.action?.type === 'confirm' ? card.status.action.ref : null
@@ -189,7 +195,8 @@ export async function startFakeAdmin(options = {}) {
         proposals: state.proposals.filter(p => p.status === 'pending').length,
         roleRequests: state.roleRequests.filter(r => r.status === 'pending').length,
         workItemsWaiting: workItems().filter(c => c.status.waitingFor === 'confirm').length,
-        workItemsWaitingMerge: workItems().filter(c => c.status.waitingFor === 'merge').length
+        workItemsWaitingMerge: workItems().filter(c => c.status.waitingFor === 'merge').length,
+        gates: state.gates.filter(g => g.state === 'pending').length
       },
       kill: killView()
     }
@@ -981,6 +988,50 @@ export async function startFakeAdmin(options = {}) {
     return { ok: true, changed, person: personView(p) }
   })
 
+  // ---------- 接力：关卡、接力设置 ----------
+  const GATE_STATES = ['pending', 'confirmed', 'rejected', 'superseded']
+  route('GET', '/gates', ({ query }) => {
+    const st = query.get('state') || ''
+    if (st && !GATE_STATES.includes(st)) throw bad(`state 应为 ${GATE_STATES.join(' / ')}`)
+    return { gates: state.gates.filter(g => (!st || g.state === st) && (!query.get('workItem') || g.workItem === query.get('workItem'))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
+  })
+  route('GET', '/gates/:id', ({ params }) => state.gates.find(g => g.id === params.id) ?? (() => { throw notFound(`找不到关卡：${params.id}`) })())
+  const decideGate = (id, decision, body) => {
+    const g = state.gates.find(x => x.id === id) ?? (() => { throw notFound(`找不到关卡：${id}`) })()
+    const reason = String(body?.reason ?? '').trim()
+    if (decision === 'reject' && !reason) throw bad('驳回关卡必须写理由')
+    if (g.state === 'superseded') throw new ApiError(409, 'stale_sha', `${id} 针对的提交已经被新提交取代，结论作废，不能确认`)
+    if (g.state !== 'pending') throw conflict(`${id} 当前是 ${g.state}，只有待确认的关卡能确认或驳回`)
+    Object.assign(g, { state: decision === 'approve' ? 'confirmed' : 'rejected', decidedBy: adminName, decidedAt: iso(), updatedAt: iso(), ...(reason ? { reason } : {}) })
+    const card = workItemData.cards.find(c => c.workItem === g.workItem)
+    if (card) Object.assign(card, { relay: { ...(card.relay ?? {}), step: decision === 'approve' ? 'merge' : 'human', label: decision === 'approve' ? '合并中' : '转人处理', gate: null }, status: { kind: decision === 'approve' ? 'active' : 'waiting_human', label: decision === 'approve' ? '合并服务 · 已派发' : `等人处理：${reason}`, reason: '', since: iso(), action: null, waitingFor: decision === 'approve' ? null : 'human' }, updatedAt: iso() })
+    writeAudit(`admin.gate.${decision}`, { gateId: id, workItem: g.workItem, ...(reason ? { reason } : {}) })
+    return { ok: true, gate: g, next: decision === 'approve' ? { result: 'created', step: 'merge' } : { result: 'human', step: g.kind } }
+  }
+  route('POST', '/gates/:id/approve', ({ params, body }) => decideGate(params.id, 'approve', body))
+  route('POST', '/gates/:id/confirm', ({ params, body }) => decideGate(params.id, 'approve', body))
+  route('POST', '/gates/:id/reject', ({ params, body }) => decideGate(params.id, 'reject', body))
+  const relayView = () => ({ repos: Object.entries(state.relayRepos).sort(([a], [b]) => a.localeCompare(b)).map(([repo, cfg]) => ({ repo, ...cfg })), timeoutMinutes: 30, updatedAt: state.relayUpdatedAt ?? null, updatedBy: state.relayUpdatedAt ? adminName : null })
+  route('GET', '/settings/relay', () => relayView())
+  route('PATCH', '/settings/relay', ({ body }) => {
+    if (typeof body?.repo !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(body.repo) || body.repo.includes('..')) throw bad('repo 要写仓库名（Codeup 路径）')
+    const p = body.settings ?? {}
+    const cur = state.relayRepos[body.repo] ?? { enabled: false, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 } }
+    if (p.env !== undefined && /^(prod|production|prd|live|release|online)$/i.test(String(p.env))) throw bad('生产环境永远不在接力链路里，请填测试环境的名字')
+    const next = { ...cur, ...p, gates: { ...cur.gates, ...(p.gates ?? {}) }, rounds: { ...cur.rounds, ...(p.rounds ?? {}) }, source: 'admin' }
+    if (next.rounds.review === null) delete next.rounds.review
+    state.relayRepos[body.repo] = next
+    state.relayUpdatedAt = iso()
+    writeAudit('admin.relay.update', { repo: body.repo, after: next, ...(body.reason ? { reason: body.reason } : {}) })
+    return { ok: true, repo: { repo: body.repo, ...next } }
+  })
+  route('POST', '/settings/relay/reset', ({ body }) => {
+    if (!state.relayRepos[body?.repo] || state.relayRepos[body.repo].source !== 'admin') throw notFound(`后台没有改过仓库 ${body?.repo} 的接力设置`)
+    delete state.relayRepos[body.repo]
+    writeAudit('admin.relay.reset', { repo: body.repo })
+    return { ok: true, ...relayView() }
+  })
+
   route('GET', '/work-items', ({ query }) => {
     const all = workItems().sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')))
     const q = (query.get('q') ?? '').trim().toLowerCase()
@@ -992,7 +1043,7 @@ export async function startFakeAdmin(options = {}) {
     if (query.get('stage')) list = list.filter(c => c.stage === query.get('stage'))
     if (query.get('status')) list = list.filter(c => c.status.kind === query.get('status'))
     const limit = Math.min(Math.max(Number.parseInt(query.get('limit') ?? '200', 10) || 200, 1), 500)
-    return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.waitingFor === 'confirm').length, waitingMerge: all.filter(c => c.status.waitingFor === 'merge').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
+    return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.waitingFor === 'confirm').length, waitingMerge: all.filter(c => c.status.waitingFor === 'merge').length, waitingGate: all.filter(c => c.status.waitingFor === 'gate').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
   })
   route('GET', '/work-items/:id', ({ params }) => {
     const item = workItems().find(c => c.workItem === params.id) ?? (() => { throw notFound(`没有这个工作项：${params.id}`) })()

@@ -27,12 +27,15 @@ export interface Ctx {
 
 // ---------- 文件 ----------
 
-/** doc = 资料：分享出去的文档（来源链接 + 可选内容副本），不需要确认，bot 之间直接用。 */
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'] as const
+/**
+ * doc = 资料：分享出去的文档（来源链接 + 可选内容副本），不需要确认，bot 之间直接用。
+ * deploy / test 是接力链路（合并 → 部署测试环境 → 端到端测试）里服务参与方交的结论，和 review / merge 一样内联、机器校验。
+ */
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc'] as const
 export const ArtifactTypeSchema = z.enum(ARTIFACT_TYPES)
 export type ArtifactType = z.infer<typeof ArtifactTypeSchema>
 
-/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge 是机器产出、doc 是分享的资料，都不要求确认。 */
+/** 这三类的内容由人拍板，交给 bot 之前必须已确认；mr / review / merge / deploy / test 是机器产出、doc 是分享的资料，都不要求确认。 */
 export const HUMAN_DECIDED_TYPES: readonly ArtifactType[] = ['requirement', 'design', 'plan']
 
 export const ArtifactStatusSchema = z.enum(['draft', 'confirmed', 'superseded'])
@@ -67,6 +70,10 @@ export const ManifestSchema = z.object({
   ref: MrRefSchema.optional(),
   /** ≤500 字的摘要（给人和 bot 一眼看出这份文件是什么）。 */
   summary: z.string().max(500).optional(),
+  /** requirement / design / plan 可以带：这个工作项做在哪个仓库。该仓库开了接力（relay.repos.<repo>.enabled），确认后就按接力路由，不依赖全局 autoRoute.onConfirm。 */
+  repo: z.string().min(1).max(200).optional(),
+  /** 接力：新提交（新 sha）到来后，针对旧提交的 review / merge / deploy / test 被标成 superseded，这里记是哪份 mr 取代了它们。 */
+  supersededByRef: z.string().optional(),
   /** 链接文件：内容在别处（在线文档、claude.ai artifact……），母舰只记 url 和登记时间；sha256 是 url 的哈希，不是内容的。没有 link = 内容存在母舰（内联）。 */
   link: z.object({ url: z.string(), title: z.string().optional(), registeredAt: z.string() }).optional(),
   /**
@@ -93,8 +100,10 @@ export const ReviewContentSchema = z.object({
 })
 export type ReviewContent = z.infer<typeof ReviewContentSchema>
 
+/** merged 合并了；conflict 有冲突（接力里退回开发）；blocked 权限或 CI 不满足（转人）；rejected 被拒绝（旧的合并命令用这个，接力里转人）。 */
+export const MERGE_OUTCOMES = ['merged', 'conflict', 'blocked', 'rejected'] as const
 export const MergeContentSchema = z.object({
-  outcome: z.enum(['merged', 'rejected']),
+  outcome: z.enum(MERGE_OUTCOMES),
   code: z.string().optional(),
   reason: z.string(),
   mr: z.string(),
@@ -105,6 +114,37 @@ export const MergeContentSchema = z.object({
   reviewRef: z.string().optional()
 })
 export type MergeContent = z.infer<typeof MergeContentSchema>
+
+/** 部署结论：部署 bot 交。version = 部署的版本（合并后的 SHA）；failureKind = build 表示是本次代码编译不过（退回开发），其余转人。 */
+export const DeployContentSchema = z.object({
+  verdict: z.enum(['ok', 'failed']),
+  env: z.string().min(1),
+  version: z.string().min(1),
+  workItems: z.array(z.string()).optional(),
+  pipelineUrl: z.string().optional(),
+  logUrl: z.string().optional(),
+  failureKind: z.enum(['build', 'infra', 'unknown']).optional(),
+  reason: z.string().optional()
+})
+export type DeployContent = z.infer<typeof DeployContentSchema>
+
+/** 端到端测试结论：测试 bot 交。sha = 被测的开发提交（不给就用文件的 ref.sourceSha）；version = 测试环境里跑的版本。 */
+export const TestContentSchema = z.object({
+  verdict: z.enum(['pass', 'fail', 'human']),
+  env: z.string().min(1),
+  version: z.string().min(1),
+  sha: z.string().optional(),
+  summary: z.string(),
+  verified: z.array(z.string()).default([]),
+  unverified: z.array(z.string()).default([]),
+  steps: z.array(z.object({ name: z.string(), ok: z.boolean(), detail: z.string().optional(), screenshot: z.string().optional() })).default([]),
+  links: z.array(z.union([z.string(), z.object({ title: z.string().optional(), url: z.string() })])).default([]),
+  suspectUnrelated: z.boolean().optional()
+})
+export type TestContent = z.infer<typeof TestContentSchema>
+
+/** 带 ref（{repo, mrId, sourceSha}）的文件类型：mr 必须带；其余接力文件带上它，母舰据此把文件对到工作项的仓库和提交上。 */
+export const REF_TYPES: readonly ArtifactType[] = ['mr', 'review', 'merge', 'deploy', 'test']
 
 // ---------- 引用：REQ-P001/requirement@v2 ----------
 
@@ -154,11 +194,18 @@ export const ROLES = ['requirement', 'design', 'dev', 'review'] as const
 export const RoleSchema = z.enum(ROLES)
 export type Role = z.infer<typeof RoleSchema>
 
+/** 接力链路里只由服务参与方担任的环节（不在注册表的 bot 角色里，母舰不挑 bot）。 */
+export const RELAY_ROLES = ['merge', 'deploy', 'test'] as const
+/** 交接承办人的角色：四个 bot 环节 + 三个服务环节。 */
+export const HandoffRoleSchema = z.enum([...ROLES, ...RELAY_ROLES])
+export type HandoffRole = z.infer<typeof HandoffRoleSchema>
+
 export const TRIGGERS = ['instant', 'template', 'scheduled'] as const
 export const TriggerSchema = z.enum(TRIGGERS)
 export type Trigger = z.infer<typeof TriggerSchema>
 
-export const AssigneeSchema = z.object({ kind: z.enum(['bot', 'person']), id: z.string().min(1), role: RoleSchema.optional() })
+/** service = 服务参与方（合并 / 部署 / 测试 bot、自动修复这类后端程序，用服务令牌走 REST 收发）；id 是服务名，还没人领取时是环节名（任何有这个角色的服务都能领）。 */
+export const AssigneeSchema = z.object({ kind: z.enum(['bot', 'person', 'service']), id: z.string().min(1), role: HandoffRoleSchema.optional() })
 export type Assignee = z.infer<typeof AssigneeSchema>
 
 export const RouteDecisionSchema = z.object({
@@ -170,7 +217,7 @@ export const RouteDecisionSchema = z.object({
   ruleId: z.string(),
   target: AssigneeSchema.nullable(), // null = 这一步没有下游
   round: z.number().int().min(1),
-  awaiting: z.enum(['merge_command']).optional(),
+  awaiting: z.enum(['merge_command', 'gate']).optional(),
   reason: z.string()
 })
 export type RouteDecision = z.infer<typeof RouteDecisionSchema>
@@ -185,6 +232,22 @@ export const TransitionSchema = z.object({
 })
 export type Transition = z.infer<typeof TransitionSchema>
 
+/** 接力引擎开的交接带的上下文：哪个仓库、哪个提交、哪个环节（服务参与方凭它知道要做什么）。 */
+export const RELAY_STEPS = ['dev', 'review', 'merge', 'deploy', 'test'] as const
+export const RelayInfoSchema = z.object({
+  step: z.enum(RELAY_STEPS),
+  repo: z.string(),
+  sha: z.string(),
+  mr: z.string().optional(),
+  env: z.string().optional(),
+  testBranch: z.string().optional(),
+  /** 这个交接是不是排在环境锁后面（还没轮到它，状态是 new）。 */
+  queued: z.boolean().optional(),
+  /** 转人时的原因（人收到的交接）。 */
+  humanFor: z.string().optional()
+})
+export type RelayInfo = z.infer<typeof RelayInfoSchema>
+
 export const HandoffSchema = z.object({
   id: z.string(),
   project: SafeId,
@@ -197,6 +260,8 @@ export const HandoffSchema = z.object({
   mr: z.string().optional(),
   artifactRefs: z.array(RefSchema), // 交接时给到下游的输入，只有引用，没有内容
   state: HandoffStateSchema,
+  /** 接力引擎开的交接才有。 */
+  relay: RelayInfoSchema.optional(),
   history: z.array(TransitionSchema),
   routing: z.array(RouteDecisionSchema),
   updatedAt: z.string()

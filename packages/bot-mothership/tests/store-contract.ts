@@ -705,8 +705,9 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
       'services：增、按令牌哈希查（吊销后查不到）、列出带类型清单、吊销；名字重复 → StoreConflictError',
       withStore(async s => {
         await s.admin.insertService('review-gate', ['review'], 'svc-hash-1', at(0))
-        await s.admin.insertService('multi', ['review', 'mr'], 'svc-hash-2', at(1000))
-        expect(await s.admin.getServiceByTokenHash('svc-hash-1')).toEqual({ name: 'review-gate', types: ['review'], createdAt: at(0), revokedAt: null })
+        await s.admin.insertService('multi', ['review', 'mr'], 'svc-hash-2', at(1000), ['merge'])
+        expect((await s.admin.getServiceByTokenHash('svc-hash-2'))?.roles).toEqual(['merge']) // --roles 单独存；没给 = 等于 types
+        expect(await s.admin.getServiceByTokenHash('svc-hash-1')).toEqual({ name: 'review-gate', types: ['review'], roles: ['review'], createdAt: at(0), revokedAt: null })
         expect(await s.admin.getServiceByTokenHash('nope')).toBeUndefined()
         await expect(s.admin.insertService('review-gate', ['review'], 'other-hash', at(5))).rejects.toBeInstanceOf(StoreConflictError)
         expect((await s.admin.listServices()).map(x => [x.name, x.types])).toEqual([['review-gate', ['review']], ['multi', ['review', 'mr']]])

@@ -197,6 +197,12 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     shell = { adminLabel, updated, banner, status, nav, main, toasts, links: new Map() }
     // 紧急停止横幅在宽屏里吸在最上面，侧栏要让出它的高度
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => layout.style.setProperty('--banner-h', `${banner.offsetHeight}px`)).observe(banner)
+    // 侧栏高度会在页面载入后变化（紧急停止横幅晚到、窗口变矮）：导航区尺寸一变，就把选中项重新滚到露出来，不然它会被压在底部渐隐区里
+    if (typeof ResizeObserver !== 'undefined')
+      new ResizeObserver(() => {
+        const active = nav.querySelector('a.active')
+        if (active) revealInNav(active)
+      }).observe(nav)
     for (const group of navGroups()) {
       const box = h('div', { class: 'nav-group', role: 'group', 'aria-label': group.title }, h('div', { class: 'nav-group-title', 'aria-hidden': 'true' }, group.title))
       for (const view of group.views) {
@@ -255,6 +261,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     const admin = overview.admin
     shell.adminLabel.textContent = ''
     append(shell.adminLabel, [`管理员：${admin?.name ?? '?'}`, admin?.canApproveMemory ? ' · 记忆审批人' : ''])
+    shell.adminLabel.title = shell.adminLabel.textContent // 侧栏里名字单行省略，悬停看全名
 
     const k = overview.kill
     clear(shell.banner)
@@ -272,6 +279,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
     if (pendingN) chips.push(h('a', { class: 'chip warn', href: '#/pending' }, `${pendingN} 项待批准`))
     if (overview.pending?.workItemsWaiting > 0) chips.push(h('a', { class: 'chip warn', href: '#/board/waiting_human' }, `${overview.pending.workItemsWaiting} 个需求等你确认`))
     if (overview.pending?.workItemsWaitingMerge > 0) chips.push(h('a', { class: 'chip warn', href: '#/board/waiting_human' }, `${overview.pending.workItemsWaitingMerge} 个等你下合并命令`))
+    if (overview.pending?.gates > 0) chips.push(h('a', { class: 'chip warn', href: '#/gates' }, `${overview.pending.gates} 个关卡等你确认`))
     if (overview.deadLetters) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.deadLetters} 条死信`))
     if (overview.breakers) chips.push(h('a', { class: 'chip warn', href: '#/dead' }, `${overview.breakers} 个熔断`))
     if (overview.inbox?.unread) chips.push(h('a', { class: 'chip info', href: '#/inbox' }, `${overview.inbox.unread} 条收件箱未读`))
@@ -281,6 +289,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
       pending: pendingTotal(overview),
       dead: (overview.deadLetters ?? 0) + (overview.breakers ?? 0),
       inbox: overview.inbox?.unread ?? 0,
+      gates: overview.pending?.gates ?? 0,
       kill: hasKill(k) ? '!' : 0
     }
     for (const view of views) {
@@ -343,13 +352,14 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   }
 
   /** 当前页的导航项在侧栏（竖着滚）或窄屏标签（横着滚）的可见范围外时，把导航自己滚到能看见它；不带动整个页面滚。 */
+  const FADE = 28
   function revealInNav(link) {
     const box = shell.nav
     const a = link.getBoundingClientRect()
     const b = box.getBoundingClientRect()
     const above = (link.previousElementSibling?.matches('.nav-group-title') ? link.previousElementSibling : link).getBoundingClientRect() // 组里第一项：连小标题一起露出来
-    if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom + 8
-    else if (above.top < b.top) box.scrollTop -= b.top - above.top + 8
+    if (a.bottom > b.bottom - FADE) box.scrollTop += a.bottom - (b.bottom - FADE) // 侧栏导航上下有渐隐区，露出来的位置要在渐隐区之外
+    else if (above.top < b.top + FADE) box.scrollTop -= b.top + FADE - above.top
     if (a.right > b.right) box.scrollLeft += a.right - b.right + 8
     else if (a.left < b.left) box.scrollLeft -= b.left - a.left + 8
   }

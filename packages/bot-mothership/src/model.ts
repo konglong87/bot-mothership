@@ -360,6 +360,8 @@ export interface AdminRow {
 export interface ServiceRow {
   name: string
   types: string[]
+  /** 能领哪类交接（接力：merge / deploy / test，自动修复的返工是 dev）；创建时没给 --roles 就等于 types。 */
+  roles: string[]
   createdAt: string
   revokedAt: string | null
 }

@@ -7,13 +7,17 @@ import { checkLink } from './links.ts'
 import type { ArtifactLink } from './links.ts'
 import {
   ARTIFACT_TYPES,
+  HUMAN_DECIDED_TYPES,
   ArtifactTypeSchema,
   CollabError,
+  DeployContentSchema,
   ManifestSchema,
   MergeContentSchema,
   MrRefSchema,
+  REF_TYPES,
   ReviewContentSchema,
   SAFE_ID,
+  TestContentSchema,
   formatRef,
   parseRef
 } from './types.ts'
@@ -52,6 +56,8 @@ export interface PutInput {
   round?: number
   parentVersion?: number
   ref?: MrRef
+  /** 仅 requirement / design / plan：工作项做在哪个仓库（见 Manifest.repo）。 */
+  repo?: string
 }
 
 export interface ListFilter {
@@ -64,15 +70,18 @@ export interface ListFilter {
 
 export type Selector = { version: number } | { latest: true } | { latestConfirmed: true }
 
-const defaultFormat = (type: ArtifactType): ArtifactFormat => (type === 'review' || type === 'merge' ? 'json' : 'md')
+/** 要机器校验的类型：必须内联 JSON，不能只给链接。 */
+const MACHINE_JSON_TYPES: readonly ArtifactType[] = ['review', 'merge', 'deploy', 'test']
+const defaultFormat = (type: ArtifactType): ArtifactFormat => (MACHINE_JSON_TYPES.includes(type) ? 'json' : 'md')
+const CONTENT_SCHEMAS = { review: ReviewContentSchema, merge: MergeContentSchema, deploy: DeployContentSchema, test: TestContentSchema } as const
 
-/** 校验内容：review / merge 必须是符合格式的 JSON；mr 必须带 ref；json 格式必须能解析。 */
+/** 校验内容：review / merge / deploy / test 必须是符合格式的 JSON；mr（以及 deploy / test）必须带 ref；json 格式必须能解析。 */
 function validateContent(type: ArtifactType, format: ArtifactFormat, content: string, ref: MrRef | undefined): void {
   if (Buffer.byteLength(content, 'utf8') > MAX_CONTENT_BYTES) throw new CollabError('CONTENT_TOO_LARGE', `内联内容最多 ${MAX_CONTENT_BYTES / 1024} KB，大内容请放在文档里，用 link（链接）登记 / Inline content is limited to ${MAX_CONTENT_BYTES / 1024} KB; for large content register a link instead`)
   if (content.trim() === '') throw new CollabError('EMPTY_CONTENT', '内容不能为空')
-  if ((type === 'review' || type === 'merge') && format !== 'json') throw new CollabError('BAD_CONTENT', `${type} 的内容必须是 JSON`)
-  if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 文件必须带 ref：{repo, mrId, sourceSha}')
-  if (type !== 'mr' && type !== 'review' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 文件可以带 ref')
+  if (MACHINE_JSON_TYPES.includes(type) && format !== 'json') throw new CollabError('BAD_CONTENT', `${type} 的内容必须是 JSON`)
+  if ((type === 'mr' || type === 'deploy' || type === 'test') && !ref) throw new CollabError('BAD_CONTENT', `${type} 文件必须带 ref：{repo, mrId, sourceSha}（repo 是仓库，sourceSha 是开发提交）`)
+  if (!REF_TYPES.includes(type) && ref) throw new CollabError('BAD_CONTENT', '只有 mr、review、merge、deploy、test 文件可以带 ref')
   if (format === 'json') {
     let parsed: unknown
     try {
@@ -80,9 +89,9 @@ function validateContent(type: ArtifactType, format: ArtifactFormat, content: st
     } catch {
       throw new CollabError('BAD_CONTENT', '内容不是合法 JSON')
     }
-    const schema = type === 'review' ? ReviewContentSchema : type === 'merge' ? MergeContentSchema : undefined
+    const schema = (CONTENT_SCHEMAS as Partial<Record<ArtifactType, { safeParse: (v: unknown) => { success: boolean; data?: unknown; error?: { message: string } } }>>)[type]
     const result = schema?.safeParse(parsed)
-    if (result && !result.success) throw new CollabError('BAD_CONTENT', `${type} 内容格式不对：${result.error.message}`)
+    if (result && !result.success) throw new CollabError('BAD_CONTENT', `${type} 内容格式不对：${result.error?.message}`)
     // review 带 ref 时，ref 必须和内容里的 MR、sourceSha 一致（ref 是给人和别的 bot 快速看的，不能和内容说两样的话）
     if (type === 'review' && ref && result?.success) {
       const review = result.data as { mr: string; sourceSha: string }
@@ -91,10 +100,27 @@ function validateContent(type: ArtifactType, format: ArtifactFormat, content: st
         throw new CollabError('BAD_CONTENT', 'review 的 ref（mrId、sourceSha）和内容里的 mr、sourceSha 不一致')
       }
     }
+    // merge 带 ref 又在内容里写了 sourceSha：两处必须一致
+    if (type === 'merge' && ref && result?.success) {
+      const merge = result.data as { sourceSha?: string }
+      if (merge.sourceSha && !shaMatches(ref.sourceSha, merge.sourceSha)) throw new CollabError('BAD_CONTENT', 'merge 的 ref.sourceSha 和内容里的 sourceSha 不一致')
+    }
   }
 }
 
+/** 两个提交 SHA 是不是同一个（大小写不分；一个是另一个的前缀也算，至少 7 位）。 */
+export function shaMatches(a: string, b: string): boolean {
+  const [x, y] = [a.toLowerCase(), b.toLowerCase()]
+  if (x.length < 7 || y.length < 7) return false
+  return x.startsWith(y) || y.startsWith(x)
+}
+
+/** 写入前的检查钩子：接力引擎装上它，拒绝针对旧提交的结论（STALE_SHA）。不改写内容，只会抛 CollabError。 */
+export type PutGuard = (ctx: Ctx, input: PutInput) => Promise<void>
+
 export class ArtifactStore {
+  /** 接力引擎装上；没装 = 和以前完全一样。 */
+  guard?: PutGuard
   readonly root: string
   private readonly audit: AuditLog
   private readonly now: () => Date
@@ -163,6 +189,7 @@ export class ArtifactStore {
     if (!SAFE_ID.test(input.project)) throw new CollabError('BAD_ID', `项目名不合法：${input.project}`)
     if (!SAFE_ID.test(input.workItem)) throw new CollabError('BAD_ID', `工作项编号不合法：${input.workItem}`)
     const ref = input.ref ? MrRefSchema.parse(input.ref) : undefined
+    if (input.repo !== undefined && (!HUMAN_DECIDED_TYPES.includes(type) || typeof input.repo !== 'string' || input.repo.trim() === '' || input.repo.length > 200)) throw new CollabError('BAD_CONTENT', 'repo 只有 requirement / design / plan 能带，是仓库名（≤200 字）；mr 等文件的仓库写在 ref 里')
     if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
     let snapshot: Manifest['snapshot']
@@ -172,16 +199,17 @@ export class ArtifactStore {
     }
     let link: { url: string; title?: string; registeredAt: string } | undefined
     if (input.link !== undefined) {
-      // review / merge 的内容要机器校验（合并规则要看结论和 SHA），只给链接没法验：必须内联
-      if (type === 'review' || type === 'merge') throw new CollabError('LINK_NOT_ALLOWED', `${type} 要机器校验，必须内联（content），不能只给链接`)
+      // review / merge / deploy / test 的内容要机器校验（合并规则要看结论和 SHA），只给链接没法验：必须内联
+      if (MACHINE_JSON_TYPES.includes(type)) throw new CollabError('LINK_NOT_ALLOWED', `${type} 要机器校验，必须内联（content），不能只给链接`)
       if (type === 'mr' && !ref) throw new CollabError('BAD_CONTENT', 'mr 文件必须带 ref：{repo, mrId, sourceSha}')
-      if (type !== 'mr' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 和 review 文件可以带 ref')
+      if (type !== 'mr' && ref) throw new CollabError('BAD_CONTENT', '只有 mr 文件（和 review、merge、deploy、test 内联的）可以带 ref')
       link = { ...checkLink(input.link, this.linkAllowlist), registeredAt: this.now().toISOString() }
     }
     const format = link ? 'md' : (input.format ?? defaultFormat(type))
     const content = input.content
     if (content !== undefined) validateContent(type, format, content, ref)
 
+    if (this.guard) await this.guard(ctx, { ...input, type, ...(ref ? { ref } : {}) })
     const existing = await this.findProject(input.workItem)
     if (existing && existing !== input.project) {
       throw new CollabError('PROJECT_MISMATCH', `工作项 ${input.workItem} 已属于项目 ${existing}，不能写进 ${input.project}`)
@@ -216,6 +244,7 @@ export class ArtifactStore {
         sha256: createHash('sha256').update(content ?? link!.url, 'utf8').digest('hex'),
         ...(parentVersion ? { parentVersion } : {}),
         ...(ref ? { ref } : {}),
+        ...(input.repo ? { repo: input.repo.trim() } : {}),
         ...(input.summary ? { summary: input.summary.trim() } : {}),
         ...(link ? { link } : {}),
         ...(snapshot ? { snapshot } : {})
@@ -342,6 +371,24 @@ export class ArtifactStore {
       await this.audit.append('artifact.supersede', ctx, { ref: formatRef(old.workItem, old.type, old.version), supersededBy: formatRef(old.workItem, old.type, confirmed.version) })
     }
     return confirmed
+  }
+
+  /**
+   * 接力：新提交到来后，把针对旧提交的 review / merge / deploy / test 标成 superseded（只增不改内容，只改状态），记是哪份 mr 取代了它。
+   * 已经是 superseded 的原样返回。
+   */
+  async supersede(ctx: Ctx, m: Manifest, byRef: string, reason: string): Promise<Manifest> {
+    if (m.status === 'superseded') return m
+    const dir = this.workItemDir(m.project, m.workItem)
+    const next = await withLock(join(dir, '.lock'), async () => {
+      const cur = (await this.manifestsOf(m.project, m.workItem)).find(x => x.type === m.type && x.version === m.version)
+      if (!cur || cur.status === 'superseded') return cur ?? m
+      const updated: Manifest = { ...cur, status: 'superseded', supersededByRef: byRef }
+      await this.writeManifest(updated)
+      return updated
+    })
+    await this.audit.append('artifact.supersede', ctx, { ref: formatRef(m.workItem, m.type, m.version), supersededByRef: byRef, reason })
+    return next
   }
 
   private async writeManifest(m: Manifest): Promise<void> {

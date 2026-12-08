@@ -76,7 +76,7 @@ export function buildSampleState(nowMs) {
     ['li-dev', 'review-1', 'handoff', 'REQ-0008', 5, 'claimed', 2, 35, '代码已提交 MR !140，请评审。', null, null],
     ['li-dev', 'zhang-design', 'ask', 'REQ-0008', 5, 'pending', 0, 12, '设计稿里的空状态图缺一张，能补吗？', null, null],
     ['review-1', 'li-dev', 'notify', 'REQ-0008', 6, 'acked', 1, 8, '评审通过：MR !140 无阻塞意见。', null, null],
-    ['wang-req', 'li-dev', 'handoff', 'BUG-3454', 1, 'acked', 1, 150, 'IHHY-3454：登录后偶发白屏，请排查。', null, null],
+    ['wang-req', 'li-dev', 'handoff', 'BUG-3454', 1, 'acked', 1, 150, 'BUG-3454：登录后偶发白屏，请排查。', null, null],
     ['li-dev', 'wang-req', 'ask', 'BUG-3454', 2, 'dead', 5, 140, '白屏只在 iOS 上出现吗？', '收件人 5 次领取都没有确认（处理超时）', null],
     ['zhang-design', 'li-dev', 'notify', 'REQ-0009', 1, 'acked', 1, 95, '新的图标规范已放进共享目录。', null, null],
     ['li-dev', 'zhang-design', 'notify', 'REQ-0009', 2, 'acked', 1, 90, '收到。', null, null],
@@ -462,20 +462,20 @@ export function buildPromptDemo(nowMs) {
  * 假接口在文件被确认以后会把卡片转成「进行中」（见 fake-admin.mjs 的 workItemView）。
  * 另有 12 张完成的卡，用来看「完成列只显示最近 10 张」。
  */
-export function buildWorkItems(nowMs) {
+export function buildWorkItems(nowMs, { relay = false } = {}) {
   const at = ago => new Date(nowMs - ago).toISOString()
   const li = { kind: 'bot', id: 'li-dev', role: 'backend', ownerName: '李雷', online: true }
   const zhang = { kind: 'bot', id: 'zhang-design', role: 'ui-design', ownerName: '张三', online: true, clientKind: 'claude-code' }
   const wang = { kind: 'bot', id: 'wang-req', role: 'product', ownerName: '王五', online: false }
   const review = { kind: 'bot', id: 'review-1', role: 'review', ownerName: '李雷', online: true }
   const partner = { kind: 'bot', id: 'partner-x', role: 'frontend', ownerName: 'acme', online: false }
-  const none = { requirement: null, design: null, plan: null, mr: null, review: null, merge: null }
+  const none = { requirement: null, design: null, plan: null, mr: null, review: null, merge: null, deploy: null, test: null }
   const e = (ago, kind, actor, summary, ref) => ({ at: at(ago), kind, actor, summary, ...(ref ? { ref } : {}) })
   const bot = id => ({ kind: 'bot', id })
   const person = id => ({ kind: 'person', id })
   const card = (workItem, title, stage, status, assignee, ago, extra = {}) => ({
     workItem, project: 'pilot', title, stage, status: { reason: '', action: null, waitingFor: null, ...status }, assignee,
-    participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, handoff: null, updatedAt: at(ago), manual: false, ...extra
+    participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, relay: null, handoff: null, updatedAt: at(ago), manual: false, ...extra
   })
 
   const cards = [
@@ -521,6 +521,7 @@ export function buildWorkItems(nowMs) {
     card('REQ-0019', '消息列表的未读角标', 'review',
       { kind: 'active', label: '审核中', reason: '', since: at(18 * MIN) },
       review, 18 * MIN, { handoff: { id: 'HO-REQ-0019-4', state: 'in_review' }, artifacts: { ...none, mr: 'REQ-0019/mr@v1' } }),
+    ...(relay ? relayCards() : []),
     ...Array.from({ length: 12 }, (_, i) => {
       const n = 101 + i
       const names = ['登录页改版', '导出 CSV', '设置页分组', '体征卡片动效', '消息已读回执', '搜索联想', '头像裁剪', '多语言切换', '日报邮件', '权限矩阵', '数据看板缓存', '启动页提速']
@@ -529,6 +530,17 @@ export function buildWorkItems(nowMs) {
         i % 2 ? zhang : li, (i + 1) * 5 * HOUR, { artifacts: { ...none, requirement: `REQ-0${n}/requirement@v1(已确认)`, merge: `REQ-0${n}/merge@v1` } })
     })
   ]
+  /** 接力仓库的两张示例卡（startFakeAdmin({ relay: true }) 时才有）：合并关卡等人确认、测试进行中。 */
+  function relayCards() {
+    return [
+    card('REQ-0030', '血氧值保存后显示旧值', 'merge_deploy',
+      { kind: 'waiting_human', label: '合并关卡 GT-REQ-0030-1 待确认', reason: '审核已通过，等人确认合并到 dev-test（提交 a1b2c3d4）', since: at(4 * MIN), action: { type: 'gate', ref: 'GT-REQ-0030-1', id: 'GT-REQ-0030-1', kind: 'merge' }, waitingFor: 'gate' },
+      review, 4 * MIN, { handoff: { id: 'HO-REQ-0030-2', state: 'done' }, relay: { step: 'merge_gate', label: '合并关卡待确认', env: 'test', gate: 'GT-REQ-0030-1' }, artifacts: { ...none, mr: 'REQ-0030/mr@v1', review: 'REQ-0030/review@v1' } }),
+    card('REQ-0031', '登录页扫码失败的提示', 'test',
+      { kind: 'active', label: '测试服务 · 进行中', reason: '交接 HO-REQ-0031-5（第 2 轮）派给测试服务，当前进行中', since: at(7 * MIN) },
+      { kind: 'service', id: 'test-bot', role: 'test', ownerName: null, online: null }, 7 * MIN, { round: 2, handoff: { id: 'HO-REQ-0031-5', state: 'in_progress' }, relay: { step: 'test', label: '测试中', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0031/mr@v2', deploy: 'REQ-0031/deploy@v2' } })
+    ]
+  }
 
   const timelines = {
     'REQ-0012': [e(12 * MIN, 'handoff.create', person('lilei'), '发起需求整理'), e(9 * MIN, 'artifact.put', bot('wang-req'), '提交需求 v1（链接文件，附内容副本）', 'REQ-0012/requirement@v1')],

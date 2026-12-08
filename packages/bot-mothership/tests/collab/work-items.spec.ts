@@ -296,9 +296,9 @@ describe('卡片字段', () => {
     expect(derive({ manifests: [mf('requirement', 1, { summary: '长'.repeat(200) })] }).title.length).toBe(80)
   })
 
-  it('artifacts 六类各取最新版本并标状态；doc 不上卡', () => {
+  it('artifacts 八类各取最新版本并标状态（deploy、test 没有就是 null）；doc 不上卡', () => {
     const c = derive({ manifests: [confirmed('requirement', 2), mf('design', 1, { status: 'superseded' }), mf('plan', 1), mf('mr', 1), mf('review', 1), mf('merge', 1), mf('doc', 1)] })
-    expect(c.artifacts).toEqual({ requirement: `${WI}/requirement@v2(已确认)`, design: `${WI}/design@v1(已取代)`, plan: `${WI}/plan@v1(待确认)`, mr: `${WI}/mr@v1(草稿)`, review: `${WI}/review@v1(草稿)`, merge: `${WI}/merge@v1(草稿)` })
+    expect(c.artifacts).toEqual({ requirement: `${WI}/requirement@v2(已确认)`, design: `${WI}/design@v1(已取代)`, plan: `${WI}/plan@v1(待确认)`, mr: `${WI}/mr@v1(机器产物)`, review: `${WI}/review@v1(机器产物)`, merge: `${WI}/merge@v1(机器产物)`, deploy: null, test: null })
   })
 
   it('manual：交接里有人推进过（不含创建那一条）；创建交接的是人不算', () => {

@@ -45,10 +45,10 @@ describe('看板：页面和导航', () => {
     expect(views.find(v => v.id === 'board').autoRefresh).toBe(true)
   })
 
-  it('五列：需求 / 设计 / 开发 / 测试审核 / 完成，列头带计数；没有拖拽', async () => {
+  it('七列：需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成，列头带计数；没有拖拽', async () => {
     await open()
-    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['需求', '设计', '开发', '测试审核', '完成'])
-    expect(['requirement', 'design', 'dev', 'review', 'done'].map(count)).toEqual(['3', '4', '5', '2', '12'])
+    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['需求', '设计', '开发', '审核', '合并部署', '测试', '完成'])
+    expect(['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'].map(count)).toEqual(['3', '4', '5', '2', '0', '0', '12'])
     expect($$('[draggable="true"]')).toHaveLength(0)
     expect(document.body.innerHTML).not.toMatch(/draggable|dragstart/)
   })
@@ -142,7 +142,7 @@ describe('看板：搜索和筛选', () => {
     expect(ids().sort()).toEqual(['REQ-0011', 'REQ-0012', 'REQ-0018', 'REQ-0021', 'REQ-0102'])
     type($('input[name="q"]'), '没有这个东西')
     expect(cards()).toHaveLength(0)
-    expect($$('.board-empty')).toHaveLength(5)
+    expect($$('.board-empty')).toHaveLength(7)
     type($('input[name="q"]'), '')
     expect(cards().length).toBeGreaterThan(20)
   })

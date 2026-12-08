@@ -50,8 +50,8 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
                                                         批准 / 拒绝 bot 写的团队记忆提议（--by 要是配置里 mothership.memoryApprovers 的人）；决定后通知提议 bot 的主人
   admin token create --name <人> [--token-file <文件>] | admin token revoke <人> | admin token list
                                                         管理后台的管理员令牌（只存哈希，和 bot 令牌分开；明文只显示一次）
-  service token create --name <服务名> --types review[,mr,...] [--token-file <文件>] | service token revoke <服务名> | service token list
-                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型。配置里 serviceWriters 列了名单的类型，还必须在名单里
+  service token create --name <服务名> --types review[,mr,...] [--roles merge[,...]] [--token-file <文件>] | service token revoke <服务名> | service token list
+                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型；--roles 是它能领哪类接力交接（merge / deploy / test / dev，不给 = 等于 --types）。配置里 serviceWriters 列了名单的类型，还必须在名单里
   lease release <bot id>                                强制释放这个 bot 的租约（例如旧实例死了又不想等到期）
   inbox <人> [--ack]                                    看发给某个人的消息（熔断、问询到期都会发到主人这里）
   breaker list | breaker reset <配对> <工作项>             看熔断 / 人处理完以后重置
@@ -92,6 +92,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
       'ttl-days': { type: 'string' },
       host: { type: 'string' },
       types: { type: 'string' },
+      roles: { type: 'string' },
       'token-file': { type: 'string' },
       'display-name': { type: 'string' },
       description: { type: 'string' },
@@ -302,9 +303,10 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         if (action === 'create') {
           const name = need(values.name, '--name')
           const types = need(values.types, '--types').split(',').map(t => t.trim()).filter(Boolean)
-          const { service, token } = await services.create(name, types)
-          await audit.append('service.token.create', ctx, { service: service.name, types: service.types })
-          out(`已创建服务身份 ${service.name}（可写：${service.types.join('、')}）`)
+          const roles = values.roles ? values.roles.split(',').map(t => t.trim()).filter(Boolean) : undefined
+          const { service, token } = await services.create(name, types, roles)
+          await audit.append('service.token.create', ctx, { service: service.name, types: service.types, roles: service.roles })
+          out(`已创建服务身份 ${service.name}（可写：${service.types.join('、')}；能领交接：${service.roles.join('、')}）`)
           for (const t of service.types) {
             const listed = (config.serviceWriters as Record<string, string[] | undefined>)[t]
             if (!listed) out(`提示：配置里没有把 ${t} 列为「只能由服务写」，所以 bot 和人仍然能写它。要让 ${service.name} 成为唯一写入方，在配置里加 "serviceWriters": { "${t}": ["${service.name}"] }。`)
@@ -329,7 +331,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         }
         if (action === 'list') {
           const list = await services.list()
-          for (const x of list) out(`${x.name}  可写：${x.types.join('、')}  创建于 ${x.createdAt}  ${x.revokedAt ? `已吊销 ${x.revokedAt}` : '有效'}`)
+          for (const x of list) out(`${x.name}  可写：${x.types.join('、')}  能领交接：${x.roles.join('、')}  创建于 ${x.createdAt}  ${x.revokedAt ? `已吊销 ${x.revokedAt}` : '有效'}`)
           if (list.length === 0) out('（还没有服务身份）')
           return 0
         }

@@ -1,6 +1,6 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, qs, timeAbs } from '../dom.js'
-import { ARTIFACT_STATUSES, ARTIFACT_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactTypeLabel, personLabel } from '../labels.js'
+import { ARTIFACT_STATUSES, ARTIFACT_TYPES, MACHINE_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactStatusText, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
 import { avatarEl, linkEl } from './shared.js'
 
@@ -18,7 +18,7 @@ const confirmable = a => needsConfirm(a) && a.status === 'draft'
 export function stateBadge(a) {
   if (a.type === 'doc') return badge('资料 · 无需确认', 'info', '分享出来的资料，bot 之间直接用，不需要人确认')
   if (confirmable(a)) return badge('待确认', 'warn', '需求 / 设计 / 方案要管理员确认后才算数')
-  return badge(artifactStatusLabel(a.status), tone(a.status))
+  return badge(artifactStatusText(a), tone(a.status), a.status === 'draft' && MACHINE_TYPES.includes(a.type) ? '机器产物（machine artifact）：机器产出，不用人确认' : undefined)
 }
 
 /** 卡片标题：内容副本的来源标题 → 链接标题 → 摘要首行 → 文件编号。fromSummary = 标题取自摘要首行（摘要里就不再重复这一行）。 */

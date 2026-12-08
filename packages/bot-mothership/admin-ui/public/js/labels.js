@@ -87,9 +87,12 @@ export function authorLabel(by) {
   return m ? `${m[1] === 'person' ? '人' : 'bot'} ${m[2]}` : String(by ?? '—')
 }
 
-export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '方案', doc: '资料', mr: 'MR', review: '审核结论', merge: '合并记录' })
+export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '方案', doc: '资料', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论' })
 export const artifactStatusLabel = table({ draft: '草稿', confirmed: '已确认', superseded: '旧版本' })
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 'review', 'merge']
+/** 机器产出的类型：不用人确认，状态叫「机器产物」（machine artifact），不叫草稿。 */
+export const MACHINE_TYPES = ['mr', 'review', 'merge', 'deploy', 'test']
+export const artifactStatusText = a => (a.status === 'draft' && MACHINE_TYPES.includes(a.type) ? '机器产物' : artifactStatusLabel(a.status))
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 'review', 'merge', 'deploy', 'test']
 /** 要人确认才算数的类型（接口的 needsConfirm 是同一件事；老接口没有这个字段时用它兜底）。 */
 export const NEEDS_CONFIRM_TYPES = ['requirement', 'design', 'plan']
 export const ARTIFACT_STATUSES = ['draft', 'confirmed', 'superseded']
@@ -107,9 +110,13 @@ export function fmtDuration(seconds) {
   return m % 60 ? `${h} 小时 ${m % 60} 分` : `${h} 小时`
 }
 
-/** 看板：5 个阶段（左到右）和 7 种状态。接口返回英文代号，这里翻译；不认识的原样显示。 */
-export const BOARD_STAGES = ['requirement', 'design', 'dev', 'review', 'done']
-export const boardStageLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '测试审核', done: '完成' })
+/** 看板：7 个阶段（左到右）和 7 种状态。接口返回英文代号，这里翻译；不认识的原样显示。合并和部署一列，卡片上标出具体哪一步（relay.label）。 */
+export const BOARD_STAGES = ['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done']
+export const boardStageLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '审核', merge_deploy: '合并部署', test: '测试', done: '完成' })
+/** 接力：关卡种类、状态、环节。 */
+export const gateKindLabel = table({ merge: '合并关卡', deploy: '部署关卡' })
+export const gateStateLabel = table({ pending: '待确认', confirmed: '已确认', rejected: '已驳回', superseded: '已作废' })
+export const relayStepLabel = table({ dev: '开发返工', review: '审核', merge_gate: '合并关卡', merge: '合并', deploy_gate: '部署关卡', deploy: '部署', test: '测试', human: '转人处理', done: '已验收' })
 export const BOARD_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled']
 /** 卡片上的状态标签。 */
 export const boardKindLabel = table({ active: '进行中', waiting_human: '等人确认', clarifying: '等澄清', stuck: '卡住', done: '已完成', failed: '失败', cancelled: '已取消' })
@@ -118,6 +125,8 @@ export const boardBadgeLabel = status => (status?.kind === 'waiting_human' && st
 /** 这三种卡上多一行提示：人该去哪里做（短句在卡上，全文在悬停提示里）。 */
 const WAIT_HINTS = {
   merge: ['合并命令只能在命令行下', '合并命令（examples/git-merge 的 mergeCommand）只能由合并人名单里的人在命令行执行；后台没有合并按钮。'],
+  gate: ['请在「待处理关卡」里确认或驳回', '接力链路在这里等人拍板：确认后母舰接着派下一棒；驳回必须写理由，驳回后交给负责人，不会自动退回开发。'],
+  human: ['接力停下了，等负责人处理', '轮数超过上限、关卡被驳回、合并或部署做不了……接力不再自动往下走，负责人的收件箱里有原因。'],
   pickup: ['主人决定要不要让 bot 接', '这个 bot 设成了手动接单：母舰没有唤醒它，交接留在它的收件箱里，主人已收到通知；主人让 bot 去读收件箱，或把它改回「自动开干」。'],
   route: ['请用命令行开下一棒的交接', '已确认的文件还没有交接给下一环节：用命令行 route / handoff 开交接，或在配置里打开 autoRoute 让母舰自动开。']
 }
@@ -129,5 +138,7 @@ export const boardKindFallbackReason = table({ active: '', waiting_human: '等�
 /** 时间线里每条记录的类型（审计和消息元数据来的）。 */
 export const timelineKindLabel = table({
   'artifact.put': '提交文件', 'artifact.confirm': '确认文件', 'artifact.supersede': '文件被取代',
+  'relay.gate.open': '接力关卡', 'relay.gate.approve': '关卡确认', 'relay.gate.reject': '关卡驳回', 'relay.gate.superseded': '关卡作废', 'relay.invalidate': '旧提交作废', 'relay.stale.denied': '拒绝旧结论',
+  'relay.rework': '退回开发', 'relay.human': '转人', 'relay.done': '接力完成', 'relay.env.queued': '环境排队', 'relay.env.promote': '环境放行', 'relay.timeout': '环节超时', 'relay.failed': '接力出错',
   'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', 'wake.reported': '唤醒上报', message: '消息'
 })

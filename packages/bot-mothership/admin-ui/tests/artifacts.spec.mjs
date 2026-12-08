@@ -35,7 +35,7 @@ describe('共享空间：文件卡片', () => {
     expect(badges('BUG-3454/plan@v1')).toEqual(['方案', '待确认'])
     expect(badges('REQ-0008/design@v1')).toEqual(['设计', '已确认'])
     expect(badges('REQ-0008/requirement@v1')).toEqual(['需求', '旧版本'])
-    expect(badges('REQ-0008/mr@v1')).toEqual(['MR', '草稿']) // 机器产出，不用确认
+    expect(badges('REQ-0008/mr@v1')).toEqual(['MR', '机器产物']) // 机器产出，不用确认，不叫草稿（9.7 ⑧）
     expect(badges('DOC-7f3a9c01/doc@v1')).toEqual(['资料', '资料 · 无需确认'])
   })
 

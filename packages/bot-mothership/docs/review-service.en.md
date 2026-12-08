@@ -101,5 +101,10 @@ When a bot tries to write `review` over MCP (or a person via the CLI), the error
 ## Known limitations
 
 - Writes carry no idempotency key: a retry after a timeout creates one more version (the later one is the latest). The rule table and merge checks always use the latest version, so results stay correct; there is just an extra record.
-- A service identity has only "write / read files"; it cannot advance handoffs (those stay with the assigned bot or a person).
+- A service identity writes / reads files. It can also claim and report handoffs that are assigned to a service (relay repositories only, see [relay.en.md](relay.en.md)); it cannot touch handoffs assigned to bots or people.
 - Tokens are plaintext Bearer tokens, so put TLS in front of the mothership (see the security notes in the README).
+
+
+## Service token roles (`--roles`, 0.6)
+
+`service token create --name <name> --types <types> --roles <roles>`: `--roles` is which **relay handoffs** the token may claim (`merge / deploy / test / dev / review`); default = `--types`. See [relay.en.md](relay.en.md).

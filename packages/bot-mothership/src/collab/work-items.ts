@@ -2,6 +2,7 @@ import type { AuditEntry } from './audit.ts'
 import type { ArtifactStore } from './artifacts.ts'
 import { ReviewContentSchema, MergeContentSchema, formatRef } from './types.ts'
 import type { ArtifactType, Handoff, HandoffState, Manifest } from './types.ts'
+import type { Gate } from './relay-gates.ts'
 
 /**
  * 任务看板的派生层：一个工作项一张卡，从现有的文件、交接、消息元数据、熔断、紧急停止、bot 在线信息实时算出来。
@@ -9,7 +10,8 @@ import type { ArtifactType, Handoff, HandoffState, Manifest } from './types.ts'
  * 规格见方案 3.1–3.3；接口形状见 admin-ui/API.md「工作项看板」。
  */
 
-export const WORK_STAGES = ['requirement', 'design', 'dev', 'review', 'done'] as const
+/** 看板 7 列。merge_deploy = 合并和部署（一列，卡片上标出具体哪一步）；后两列只有接力仓库的工作项会进。 */
+export const WORK_STAGES = ['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'] as const
 export type WorkStage = (typeof WORK_STAGES)[number]
 
 export const WORK_STATUS_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled'] as const
@@ -61,6 +63,15 @@ export interface WorkItemMessage {
 }
 
 export type ReviewVerdict = 'pass' | 'changes' | 'human'
+export type MergeOutcome = 'merged' | 'conflict' | 'blocked' | 'rejected'
+
+/** 接力仓库的工作项给看板的事实（relay.ts 的 relayFacts 的子集）。 */
+export interface RelayCardFacts {
+  env: string
+  gates: readonly Gate[]
+  /** 测试通过、工作项结束的时间；没结束 = null。 */
+  endedAt: string | null
+}
 
 export interface DeriveInput {
   now: Date
@@ -74,7 +85,9 @@ export interface DeriveInput {
   /** review 文件的结论：文件引用 → 结论（调用方读内容算好；至少给最新一份）。 */
   reviewVerdicts?: Readonly<Record<string, ReviewVerdict>>
   /** merge 文件的结果：文件引用 → 结果（所有 merge 文件）。 */
-  mergeOutcomes?: Readonly<Record<string, 'merged' | 'rejected'>>
+  mergeOutcomes?: Readonly<Record<string, MergeOutcome>>
+  /** 接力：这个工作项的仓库启用了接力才给（调用方用 relayFacts 算好）；不给 = 按旧规则派生，看板和以前一样。 */
+  relay?: RelayCardFacts
   /** 这个工作项上未重置的熔断。 */
   breakers?: ReadonlyArray<{ openedAt: string }>
   /** 涉及到的 bot（承办人、作者）；查不到的 bot 当作未知（不判离线、不判停止）。 */
@@ -92,9 +105,9 @@ export interface WorkItemStatus {
   label: string
   reason: string
   since: string | null
-  action: { type: 'confirm'; ref: string } | null
-  /** 等人做什么（只有 waiting_human 有）：confirm = 确认草稿（有确认按钮）；merge = 下合并命令；route = 开下一棒的交接。其余状态是 null。 */
-  waitingFor: 'confirm' | 'merge' | 'route' | 'pickup' | null
+  action: { type: 'confirm'; ref: string } | { type: 'gate'; ref: string; id: string; kind: 'merge' | 'deploy' } | null
+  /** 等人做什么（只有 waiting_human 有）：confirm = 确认草稿（有确认按钮）；merge = 下合并命令；route = 开下一棒的交接；gate = 确认接力关卡；human = 接力转人，等人处理。其余状态是 null。 */
+  waitingFor: 'confirm' | 'merge' | 'route' | 'pickup' | 'gate' | 'human' | null
 }
 
 export interface WorkItemCard {
@@ -103,10 +116,12 @@ export interface WorkItemCard {
   title: string
   stage: WorkStage
   status: WorkItemStatus
-  assignee: { kind: 'bot' | 'person'; id: string; role: string | null; ownerName: string | null; online: boolean | null; clientKind?: string } | null
+  assignee: { kind: 'bot' | 'person' | 'service'; id: string; role: string | null; ownerName: string | null; online: boolean | null; clientKind?: string } | null
   participants: Array<{ id: string; kind: 'bot'; roles: WorkStep[] }>
   round: number
-  artifacts: Record<'requirement' | 'design' | 'plan' | 'mr' | 'review' | 'merge', string | null>
+  artifacts: Record<'requirement' | 'design' | 'plan' | 'mr' | 'review' | 'merge' | 'deploy' | 'test', string | null>
+  /** 接力仓库的工作项才有：现在在接力链路的哪一步（合并部署那一列里据此标出具体哪一步）。 */
+  relay: { step: 'dev' | 'review' | 'merge_gate' | 'merge' | 'deploy_gate' | 'deploy' | 'test' | 'human' | 'done'; label: string; env: string; gate: string | null } | null
   handoff: { id: string; state: HandoffState } | null
   startedAt: string | null
   finishedAt: string | null
@@ -114,9 +129,9 @@ export interface WorkItemCard {
   manual: boolean
 }
 
-const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', doc: '资料' }
+const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论', doc: '资料' }
 const HUMAN_TYPES = ['requirement', 'design', 'plan'] as const
-const CARD_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge'] as const
+const CARD_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test'] as const
 const STATE_LABEL: Record<HandoffState, string> = { new: '新建', routed: '已派发', in_progress: '进行中', needs_review: '待审核', in_review: '审核中', done: '已完成', blocked: '阻塞', failed: '失败', cancelled: '已取消' }
 const STATUS_LABEL: Record<string, string> = { pending: '等待领取', claimed: '处理中', acked: '已确认', dead: '死信', expired: '已过期', withdrawn: '已撤回' }
 
@@ -126,12 +141,17 @@ const minutesSince = (iso: string, now: Date): number => Math.max(0, Math.floor(
 const maxIso = (a: string | null, b: string | null): string | null => (a && b ? (a > b ? a : b) : (a ?? b))
 const handoffNo = (h: Handoff): number => Number(/-([0-9]+)$/.exec(h.id)?.[1] ?? 0)
 /** 文件状态在卡上的叫法：要人确认的类型，草稿叫「待确认」。 */
-const statusLabel = (m: Manifest): string => (m.status === 'confirmed' ? '已确认' : m.status === 'superseded' ? '已取代' : (HUMAN_TYPES as readonly string[]).includes(m.type) ? '待确认' : '草稿')
+/** 机器产出的类型（母舰机器校验、不用人确认）：不叫「草稿」，叫「机器产物」（machine artifact）。 */
+export const MACHINE_TYPES = ['mr', 'review', 'merge', 'deploy', 'test'] as const
+const statusLabel = (m: Manifest): string => (m.status === 'confirmed' ? '已确认' : m.status === 'superseded' ? '已取代' : (HUMAN_TYPES as readonly string[]).includes(m.type) ? '待确认' : (MACHINE_TYPES as readonly string[]).includes(m.type) ? '机器产物' : '草稿')
 
 const isStep = (v: string | undefined): v is WorkStep => !!v && (STEPS as readonly string[]).includes(v)
-const STAGE_ORDER: Record<WorkStage, number> = { requirement: 0, design: 1, dev: 2, review: 3, done: 4 }
+const STAGE_ORDER: Record<WorkStage, number> = { requirement: 0, design: 1, dev: 2, review: 3, merge_deploy: 4, test: 5, done: 6 }
 const STEP_STAGE: Record<WorkStep, WorkStage> = { requirement: 'requirement', design: 'design', dev: 'dev', review: 'review' }
-const TYPE_STAGE: Partial<Record<ArtifactType, WorkStage>> = { requirement: 'requirement', design: 'design', plan: 'dev', mr: 'dev', review: 'review' }
+/** merge 不在这里：旧流程里合并记录不改变阶段（合并成功直接算完成），接力的阶段由关卡和交接决定。 */
+const TYPE_STAGE: Partial<Record<ArtifactType, WorkStage>> = { requirement: 'requirement', design: 'design', plan: 'dev', mr: 'dev', review: 'review', deploy: 'merge_deploy', test: 'test' }
+const RELAY_STEP_STAGE = { dev: 'dev', review: 'review', merge: 'merge_deploy', deploy: 'merge_deploy', test: 'test' } as const
+const RELAY_STEP_LABEL = { dev: '返工', review: '审核', merge: '合并', deploy: '部署', test: '测试' } as const
 
 /** 交接担任哪个环节：assignee.role 经 stepOf 换成环节；需要审核的状态一定属于审核环节。 */
 function stepOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) | undefined): WorkStep | null {
@@ -142,6 +162,7 @@ function stepOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) |
 
 /** 一个进行中的交接把卡片放在哪一列：开发环节提交审核后（needs_review / in_review）算测试审核；其余按它担任的环节。 */
 function stageOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) | undefined): WorkStage | undefined {
+  if (h.relay) return RELAY_STEP_STAGE[h.relay.step] // 接力引擎开的交接：环节写在交接里
   const step = stepOfHandoff(h, stepOf)
   const inReview = h.state === 'needs_review' || h.state === 'in_review'
   if (step === 'dev' && inReview) return 'review'
@@ -167,8 +188,11 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
     const cur = latest.get(m.type)
     if (!cur || m.version > cur.version) latest.set(m.type, m)
   }
+  const relay = input.relay
   const mergedMerge = manifests.filter(m => m.type === 'merge' && mergeOutcomes[refOf(m)] === 'merged').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
-  const isMerged = !!mergedMerge
+  // 旧流程合并成功就是完成；接力仓库合并只是中间一步，要测试通过才算完成
+  const isMerged = relay ? !!relay.endedAt : !!mergedMerge
+  const pendingGate = relay?.gates.filter(g => g.state === 'pending').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 
   // ---------- 交接 ----------
   // 「进行中」= 还没结束也没失败（blocked 算在内）；failed 在状态机里不是终态（可以改派），但在看板上单独算「失败」。
@@ -182,11 +206,12 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
   const drafts = HUMAN_TYPES.map(t => latest.get(t)).filter((m): m is Manifest => !!m && m.status === 'draft').sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   const latestReview = latest.get('review')
   const latestMr = latest.get('mr')
-  const awaitingMerge = !!(latestReview && reviewVerdicts[refOf(latestReview)] === 'pass' && !isMerged && !(latestMr && latestMr.createdAt > latestReview.createdAt))
+  const awaitingMerge = !relay && !!(latestReview && reviewVerdicts[refOf(latestReview)] === 'pass' && !isMerged && !(latestMr && latestMr.createdAt > latestReview.createdAt))
   let stage: WorkStage = 'requirement'
   if (isMerged) stage = 'done'
   else if (drafts[0]) stage = TYPE_STAGE[drafts[0].type] ?? stage
   else if (awaitingMerge) stage = 'review'
+  else if (pendingGate) stage = 'merge_deploy'
   else {
     // 最新的、还没结束的交接所在的环节（旧的产出方交接停在 needs_review 不再把卡片抬到审核列）；没有进行中的工作就按文件和交接留下的最靠后环节
     const live = [...open].reverse().map(h => stageOfHandoff(h, input.stepOf)).find(s => !!s)
@@ -226,9 +251,11 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
           const b = assigneeBot(focus)
           return { kind: 'bot' as const, id: focus.assignee.id, role: b?.role ?? focus.assignee.role ?? null, ownerName: b?.ownerName ?? null, online: b ? b.online : null, ...(b?.clientKind ? { clientKind: b.clientKind } : {}) }
         })()
-      : { kind: 'person' as const, id: focus.assignee.id, role: focus.assignee.role ?? null, ownerName: personName(focus.assignee.id), online: null }
+      : focus.assignee.kind === 'service'
+        ? { kind: 'service' as const, id: focus.assignee.id.startsWith('role:') ? `${focus.assignee.role ?? focus.assignee.id.slice(5)} 服务` : focus.assignee.id, role: focus.assignee.role ?? null, ownerName: null, online: null }
+        : { kind: 'person' as const, id: focus.assignee.id, role: focus.assignee.role ?? null, ownerName: personName(focus.assignee.id), online: null }
     : null
-  const assigneeName = focus ? (focus.assignee.kind === 'bot' ? focus.assignee.id : personName(focus.assignee.id)) : ''
+  const assigneeName = focus ? (focus.assignee.kind === 'bot' ? focus.assignee.id : focus.assignee.kind === 'service' ? assignee!.id : personName(focus.assignee.id)) : ''
 
   // ---------- 时间 ----------
   let startedAt: string | null = null
@@ -255,6 +282,7 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
   const title = firstLine ? clip(firstLine, 80) : workItem
 
   const status = deriveStatus()
+  const relayCard = relay ? deriveRelayCard() : null
 
   return {
     workItem,
@@ -266,11 +294,26 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
     participants,
     round: manifests.reduce((n, m) => Math.max(n, m.round), handoffs.reduce((n, h) => Math.max(n, h.round), 1)),
     artifacts,
+    relay: relayCard,
     handoff: focus ? { id: focus.id, state: focus.state } : null,
     startedAt,
-    finishedAt: mergedMerge?.createdAt ?? null,
+    finishedAt: relay ? relay.endedAt : (mergedMerge?.createdAt ?? null),
     updatedAt,
     manual
+  }
+
+  /** 接力仓库的工作项：现在在链路的哪一步（合并部署那一列里标出具体哪一步）。 */
+  function deriveRelayCard(): NonNullable<WorkItemCard['relay']> {
+    const env = relay!.env
+    const make = (step: NonNullable<WorkItemCard['relay']>['step'], label: string, gate: string | null = null) => ({ step, label, env, gate })
+    if (relay!.endedAt) return make('done', '测试环境已验收')
+    if (pendingGate) return pendingGate.kind === 'merge' ? make('merge_gate', '合并关卡待确认', pendingGate.id) : make('deploy_gate', '部署关卡待确认', pendingGate.id)
+    const h = focus && open.includes(focus) ? focus : undefined
+    if (!h?.relay) return make('dev', '等待下一棒')
+    if (h.assignee.kind === 'person' && h.relay.humanFor) return make('human', `转人处理（${RELAY_STEP_LABEL[h.relay.step]}）`)
+    if (h.relay.queued) return make('deploy', `部署 · 排队等 ${env} 环境`)
+    const label = h.relay.step === 'dev' ? '退回开发返工' : `${RELAY_STEP_LABEL[h.relay.step]}中`
+    return make(h.relay.step, label)
   }
 
   /** 状态：按方案 3.3 的优先级表，第一个命中的算。 */
@@ -296,6 +339,13 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       const who = m.author.kind === 'bot' ? m.author.id : personName(m.author.id)
       return make('waiting_human', `${TYPE_LABEL[m.type]} v${m.version} 待确认`, `${who} 提交了${TYPE_LABEL[m.type]} v${m.version}，等人确认，确认后交给下一环节`, m.createdAt, { type: 'confirm', ref: refOf(m) }, 'confirm')
     }
+    // 3b. 接力：关卡等人确认
+    if (pendingGate) {
+      return make('waiting_human', `${pendingGate.kind === 'merge' ? '合并' : '部署'}关卡 ${pendingGate.id} 待确认`, `${pendingGate.kind === 'merge' ? `审核已通过，等人确认合并到 ${pendingGate.testBranch ?? '测试分支'}` : `已合并，等人确认部署到 ${pendingGate.env ?? '测试'} 环境`}（提交 ${pendingGate.sha.slice(0, 8)}）`, pendingGate.createdAt, { type: 'gate', ref: pendingGate.id, id: pendingGate.id, kind: pendingGate.kind }, 'gate')
+    }
+    // 3c. 接力：转人处理（超过轮数、驳回、合并不了……）
+    const humanHandoff = [...open].reverse().find(h => h.relay?.humanFor && h.assignee.kind === 'person')
+    if (humanHandoff) return make('waiting_human', `等人处理：${clip(humanHandoff.relay!.humanFor!, 40)}`, `接力停在「${RELAY_STEP_LABEL[humanHandoff.relay!.step]}」：${humanHandoff.relay!.humanFor}`, humanHandoff.updatedAt, null, 'human')
     // 4. 最新 review 通过且还没有合并
     if (awaitingMerge && latestReview) {
       return make('waiting_human', '审核已通过，等人下合并命令', `${refOf(latestReview)} 的结论是通过，合并命令只能由人下`, latestReview.createdAt, null, 'merge')
@@ -306,6 +356,11 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       const a = asks[0]
       const mins = minutesSince(a.createdAt, now)
       return make('clarifying', `${bare(a.sender)} 问了 ${bare(a.recipient)}，已等 ${mins} 分钟`, `${bare(a.sender)} 向 ${bare(a.recipient)} 提了问题还没得到回答，已等 ${mins} 分钟；问询到期没回答会转给提问 bot 的主人`, a.createdAt)
+    }
+    // 5b. 接力：服务参与方的交接久久没人领取
+    for (const h of open) {
+      if (h.assignee.kind !== 'service' || h.state !== 'routed') continue
+      if (now.getTime() - Date.parse(h.updatedAt) > unclaimedMs) return make('stuck', `${RELAY_STEP_LABEL[h.relay?.step ?? 'merge']}服务没有领取`, `交接 ${h.id} 已派给${h.relay ? RELAY_STEP_LABEL[h.relay.step] : ''}服务 ${minutesSince(h.updatedAt, now)} 分钟，还没有服务领取（服务没在线？）`, h.updatedAt)
     }
     // 6. 进行中的交接阻塞（blocked）。failed 不在这里：看第 12 条
     const blocked = open.filter(h => h.state === 'blocked')
@@ -340,9 +395,11 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
       }
     }
     // 9. 有进行中的交接
+    if (focus?.relay?.queued && open.includes(focus)) return make('active', `部署 · 排队等 ${relay?.env ?? '测试'} 环境`, `交接 ${focus.id} 在排队：测试环境同一时间只部署测试一个工作项，轮到它会自动开始`, focus.updatedAt)
     if (focus && open.length) return make('active', `${assigneeName} · ${STATE_LABEL[focus.state]}`, `交接 ${focus.id}（第 ${focus.round} 轮）派给 ${focus.assignee.kind}:${focus.assignee.id}，当前 ${STATE_LABEL[focus.state]}`, focus.updatedAt)
-    // 10. 已合并
-    if (mergedMerge) return make('done', '已合并', `${refOf(mergedMerge)} 记录了合并`, mergedMerge.createdAt)
+    // 10. 已合并（接力仓库：测试通过才算完成）
+    if (relay?.endedAt) return make('done', '测试环境已验收', '端到端测试通过，负责人已收到通知；上线由人按现有流程做', relay.endedAt)
+    if (!relay && mergedMerge) return make('done', '已合并', `${refOf(mergedMerge)} 记录了合并`, mergedMerge.createdAt)
     // 11. 最新交接已取消
     if (latestHandoff?.state === 'cancelled') {
       const last = latestHandoff.history[latestHandoff.history.length - 1]
@@ -361,9 +418,9 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
 // ---------- 读内容里的结论（调用方在 deriveWorkItem 之前做） ----------
 
 /** 读最新 review 的结论和所有 merge 的结果；内容读不出来 / 格式不对就当没有（卡片上不判这一项）。 */
-export async function readContentFacts(store: Pick<ArtifactStore, 'content'>, manifests: readonly Manifest[]): Promise<{ reviewVerdicts: Record<string, ReviewVerdict>; mergeOutcomes: Record<string, 'merged' | 'rejected'> }> {
+export async function readContentFacts(store: Pick<ArtifactStore, 'content'>, manifests: readonly Manifest[]): Promise<{ reviewVerdicts: Record<string, ReviewVerdict>; mergeOutcomes: Record<string, MergeOutcome> }> {
   const reviewVerdicts: Record<string, ReviewVerdict> = {}
-  const mergeOutcomes: Record<string, 'merged' | 'rejected'> = {}
+  const mergeOutcomes: Record<string, MergeOutcome> = {}
   const latestReview = manifests.filter(m => m.type === 'review' && !m.link).sort((a, b) => b.version - a.version)[0]
   if (latestReview) {
     try {
@@ -395,7 +452,24 @@ export interface TimelineEntry {
   ref?: string
 }
 
-const TIMELINE_AUDIT = new Set(['artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed', 'route.auto.closed', 'route.auto.close.failed', 'wake.reported'])
+/** 接力引擎写的审计：时间线上的说法（relay.notify 的正文是给人的通知，relay.route 是每次路由的结果，都带 workItem）。 */
+const RELAY_TEXT: Record<string, string> = {
+  'relay.gate.open': '接力：开关卡',
+  'relay.gate.approve': '接力：关卡已确认',
+  'relay.gate.reject': '接力：关卡被驳回，转人',
+  'relay.gate.superseded': '接力：关卡因新提交作废',
+  'relay.invalidate': '接力：新提交到来，旧提交的结论、关卡、交接作废',
+  'relay.stale.denied': '接力：拒绝针对旧提交的结论',
+  'relay.rework': '接力：退回开发',
+  'relay.human': '接力：转人',
+  'relay.done': '接力：测试环境已验收，工作项结束',
+  'relay.env.queued': '接力：测试环境被占用，部署排队',
+  'relay.env.promote': '接力：轮到排队的部署',
+  'relay.timeout': '接力：环节超时',
+  'relay.failed': '接力：引擎出错'
+}
+
+const TIMELINE_AUDIT = new Set([...Object.keys(RELAY_TEXT), 'artifact.put', 'artifact.confirm', 'artifact.supersede', 'handoff.create', 'handoff.transition', 'route.decision', 'breaker.open', 'route.auto', 'route.auto.skipped', 'route.auto.failed', 'route.auto.closed', 'route.auto.close.failed', 'wake.reported'])
 
 /** 客户端上报的唤醒结果（POST /v1/me/wakes）在时间线上的说法。 */
 const WAKE_LABEL: Record<string, string> = { started: '开始处理', done: '处理完成', failed: '处理失败', waiting_approval: '等待批准', idle: '没有可做的事' }
@@ -441,7 +515,7 @@ export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet
         if (String(e.ref ?? '').startsWith(prefix)) add(`确认了${refText(e.ref)}`, String(e.ref))
         break
       case 'artifact.supersede':
-        if (String(e.ref ?? '').startsWith(prefix)) add(`${refText(e.ref)} 被 ${refText(e.supersededBy)} 取代`, String(e.ref))
+        if (String(e.ref ?? '').startsWith(prefix)) add(`${refText(e.ref)} 被 ${refText(e.supersededBy ?? e.supersededByRef)} 取代${typeof e.reason === 'string' && e.reason ? `（${e.reason}）` : ''}`, String(e.ref))
         break
       case 'handoff.create':
         if (handoffIds.has(String(e.handoffId))) add(`创建交接，派给 ${addrText(e.assignee)}（第 ${String(e.round ?? 1)} 轮）`, String(e.handoffId))
@@ -463,7 +537,11 @@ export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet
         if (e.workItem === workItem) add(`熔断：${String(e.pairKey ?? '')} 在这个工作项上互发了 ${String(e.messages ?? '?')} 条消息`)
         break
       default:
-        if (e.workItem === workItem) {
+        if (e.workItem === workItem && RELAY_TEXT[e.kind]) {
+          const ref = typeof e.gateId === 'string' ? e.gateId : typeof e.handoffId === 'string' ? e.handoffId : undefined
+          const why = typeof e.reason === 'string' && e.reason ? e.reason : Array.isArray(e.invalidated) ? `${e.invalidated.length} 项` : ''
+          add(`${RELAY_TEXT[e.kind]}${why ? `（${why}）` : ''}`, ref)
+        } else if (e.workItem === workItem) {
           const ref = (e.kind === 'route.auto' || e.kind === 'route.auto.closed') && typeof e.handoffId === 'string' ? e.handoffId : typeof e.ref === 'string' ? e.ref : undefined // 开成了：点到新交接；跳过 / 失败：点到触发它的文件
           const text = ({ 'route.auto': '自动开交接', 'route.auto.skipped': '自动开交接：跳过', 'route.auto.closed': '确认后自动结案产出方的交接', 'route.auto.close.failed': '确认后结案产出方的交接：失败' } as Record<string, string>)[e.kind] ?? '自动开交接：失败'
           add(`${text}${typeof e.reason === 'string' && e.reason ? `（${e.reason}）` : ''}`, ref)

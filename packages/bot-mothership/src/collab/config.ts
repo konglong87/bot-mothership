@@ -7,6 +7,34 @@ import type { Role } from './types.ts'
 
 const SafeIds = z.array(z.string().regex(SAFE_ID))
 
+/** 生产环境的常见名字：接力链路里永远不能出现。 */
+const PROD_ENV = /^(prod|production|prd|live|release|online)$/i
+
+/**
+ * 接力链路（mr → review → 关卡 → merge → 关卡 → deploy → test）按仓库设置。`enabled` 默认 false：没启用的仓库完全按原来的规则走。
+ * 键是仓库名（Codeup 路径，如 group/example-app；演练里写裸仓库名）。后台「接力设置」页改的存在数据库里，优先于这里。
+ */
+export const RelayRepoSchema = z.object({
+  enabled: z.boolean().default(false),
+  /** 合并进哪个测试分支。 */
+  testBranch: z.string().min(1).default('dev-test'),
+  /** 部署到哪个测试环境（环境锁按它算）。生产环境永远不在链里。 */
+  env: z.string().regex(SAFE_ID).refine(v => !PROD_ENV.test(v), '生产环境（prod / production / live）永远不在接力链路里，请填测试环境的名字').default('test'),
+  /** 关卡：merge 默认要人确认（可设 auto），deploy 默认自动（可设 human）。 */
+  gates: z.object({ merge: z.enum(['human', 'auto']).default('human'), deploy: z.enum(['auto', 'human']).default('auto') }).default(() => ({ merge: 'human' as const, deploy: 'auto' as const })),
+  /** 轮数：按「工作项 + 循环类型」计，超了交给人。review 不填 = 用 maxReviewRounds（老配置不用改）；test 默认 3。 */
+  rounds: z.object({ review: z.number().int().min(1).optional(), test: z.number().int().min(1).default(3) }).default(() => ({ test: 3 })),
+  /** 这个仓库的接力交接多少秒没人领取 / 没做完算超时；不填 = 用全局 relay.timeoutMinutes。 */
+  routedTimeoutSec: z.number().int().min(1).optional()
+})
+export type RelayRepoConfig = z.infer<typeof RelayRepoSchema>
+
+const RelaySchema = z.object({
+  repos: z.record(z.string().min(1), RelayRepoSchema).default({}),
+  /** 接力环节的交接多久没人领取 / 没做完就当超时（分钟）：bot 改派，没有别的就转人；服务直接转人。 */
+  timeoutMinutes: z.number().int().min(1).default(30)
+})
+
 const BotsSchema = z.object({
   requirement: SafeIds.default([]),
   design: SafeIds.default([]),
@@ -23,6 +51,11 @@ export const ConfigSchema = z.looseObject({
   root: z.string().default(() => join(dataDir(), 'artifacts')),
   /** 审计日志；默认放在 root 的上一级，避免 root 下出现「项目」之外的东西。 */
   auditPath: z.string().optional(),
+  /**
+   * 每个角色可派的服务参与方（服务令牌的名字，例如 dev: ["auto-fix"]）：角色里没有能派的 bot 时，先派给它们，再转人。
+   * 服务走 REST 领交接（令牌的 --roles 要含这个角色），不在注册表里，母舰不知道它在不在线。
+   */
+  services: z.partialRecord(z.enum(['requirement', 'design', 'dev', 'review', 'merge', 'deploy', 'test']), SafeIds).default({}),
   /** 每个角色可派的 bot，按顺序挑；改派时挑下一个。母舰运行时由注册表覆盖。 */
   bots: BotsSchema.default(() => BotsSchema.parse({})),
   /** 工作项负责人：工作项编号 → 人。转人工时找他。 */
@@ -47,6 +80,8 @@ export const ConfigSchema = z.looseObject({
       onMachineArtifact: z.boolean().default(false)
     })
     .default(() => ({ onConfirm: false, onMachineArtifact: false })),
+  /** 接力引擎：按仓库开关和设置，见 RelayRepoSchema。 */
+  relay: RelaySchema.default(() => RelaySchema.parse({})),
   /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */
   artifacts: z
     .object({

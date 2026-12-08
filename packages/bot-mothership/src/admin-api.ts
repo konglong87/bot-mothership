@@ -4,6 +4,9 @@ import { extname, join, resolve, sep } from 'node:path'
 import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Manifest } from './collab/types.ts'
 import { confirmAndRoute } from './collab/collab.ts'
+import { decideGate, relayFacts, relayRepos } from './collab/relay.ts'
+import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
+import type { RelaySettings } from './relay-settings.ts'
 import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
 import type { Ctx } from './collab/types.ts'
@@ -55,6 +58,7 @@ export interface AdminDeps {
   refreshRoles?: () => Promise<void>
   audit: MothershipAudit
   limitSettings: LimitSettings
+  relaySettings: RelaySettings
   promptLog: PromptLog
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
@@ -112,6 +116,10 @@ const CODE_STATUS: Record<string, [number, string]> = {
   BOT_REVOKED: [409, 'conflict'],
   CODE_EXPIRED: [409, 'conflict'],
   KEY_NOT_FOUND: [409, 'conflict'],
+  GATE_NOT_FOUND: [404, 'not_found'],
+  GATE_NOT_PENDING: [409, 'gate_not_pending'],
+  GATE_DENIED: [403, 'forbidden'],
+  STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
   RATE_LIMITED: [429, 'rate_limited']
 }
 
@@ -452,7 +460,8 @@ export function createAdminHandler(d: AdminDeps) {
     const handoffs = await d.collab.handoffs.listIn(project, workItem)
     const messages = (await d.store.messages.search({ workItem, order: 'asc', limit: 1000 })).map(messageFacts)
     const facts = await readContentFacts(d.collab.store, manifests)
-    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
+    const rf = await relayFacts(d.collab, workItem) // 接力仓库的工作项：看板要知道关卡、环境、有没有测试通过结束；没启用接力 = undefined，按旧规则派生
+    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(rf ? { relay: { env: rf.env, gates: rf.gates, endedAt: rf.endedAt } } : {}), breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
     return { card, handoffs, messages }
   }
 
@@ -476,11 +485,12 @@ export function createAdminHandler(d: AdminDeps) {
   const attentionOf = (cards: readonly WorkItemCard[]) => ({
     waitingHuman: cards.filter(c => c.status.waitingFor === 'confirm').length,
     waitingMerge: cards.filter(c => c.status.waitingFor === 'merge').length,
+    waitingGate: cards.filter(c => c.status.waitingFor === 'gate').length,
     stuck: cards.filter(c => c.status.kind === 'stuck').length
   })
   async function workItemsPending() {
     const a = attentionOf(await boardCards())
-    return { workItemsWaiting: a.waitingHuman, workItemsWaitingMerge: a.waitingMerge }
+    return { workItemsWaiting: a.waitingHuman, workItemsWaitingMerge: a.waitingMerge, gates: a.waitingGate }
   }
 
   async function workItemsList(q: URLSearchParams) {
@@ -514,7 +524,8 @@ export function createAdminHandler(d: AdminDeps) {
     const manifests = await d.collab.store.manifestsOf(project, workItem)
     const { card, handoffs, messages } = await deriveBoardItem(await boardContext(), project, workItem, manifests)
     const timeline = buildTimeline({ workItem, handoffIds: new Set(handoffs.map(h => h.id)), audit: (await d.audit.read()) as unknown as AuditEntry[], messages })
-    return { item: card, timeline }
+    const gates = await d.collab.relay.gates.listIn(project, workItem) // 接力：这个工作项的所有关卡；gate = 当前待确认的那个（没有 = null）
+    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates }
   }
 
   async function overview(admin: string) {
@@ -546,7 +557,7 @@ export function createAdminHandler(d: AdminDeps) {
   async function route(method: string, path: string, q: URLSearchParams, req: IncomingMessage, admin: string): Promise<unknown> {
     const ctx: Ctx = { actor: { kind: 'person', id: admin } }
     const seg = path.split('/').filter(Boolean).map(decodeURIComponent)
-    const body = async () => (method === 'POST' || method === 'PATCH' || method === 'DELETE' ? await readJsonBody(req) : {})
+    const body = async () => (method === 'POST' || method === 'PATCH' || method === 'PUT' || method === 'DELETE' ? await readJsonBody(req) : {})
     const is = (m: string, ...parts: string[]) => method === m && seg.length === parts.length && parts.every((p, i) => p === '*' || p === seg[i])
 
     if (is('GET', 'overview')) return overview(admin)
@@ -606,6 +617,50 @@ export function createAdminHandler(d: AdminDeps) {
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       if (b.keys !== undefined && (!Array.isArray(b.keys) || b.keys.some(k => typeof k !== 'string'))) throw bad('keys 要是设置项名字的数组；不给 = 全部恢复默认')
       return { ok: true, ...(await d.limitSettings.reset(admin, b.keys as string[] | undefined, reason || undefined, ctx)) }
+    }
+
+    // ---------- 接力：关卡（等人拍板）和接力设置 ----------
+    if (is('GET', 'gates')) {
+      const state = q.get('state') || ''
+      const kind = q.get('kind') || ''
+      if (state && !(GATE_STATES as readonly string[]).includes(state)) throw bad(`state 应为 ${GATE_STATES.join(' / ')}`)
+      if (kind && !(GATE_KINDS as readonly string[]).includes(kind)) throw bad(`kind 应为 ${GATE_KINDS.join(' / ')}`)
+      const list = await d.collab.relay.gates.list({ ...(state ? { state: state as never } : {}), ...(kind ? { kind: kind as never } : {}), ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}) })
+      return { gates: list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
+    }
+    if (is('GET', 'gates', '*')) return d.collab.relay.gates.get(seg[1]!)
+    if (method === 'POST' && seg[0] === 'gates' && seg.length === 3 && ['approve', 'confirm', 'reject'].includes(seg[2]!)) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const decision = seg[2] === 'reject' ? 'reject' : 'approve'
+      if (decision === 'reject' && !reason) throw bad('驳回关卡必须写理由')
+      const r = await decideGate(d.collab, ctx, seg[1]!, decision, reason || undefined) // 只有人（管理员）能确认；STALE_SHA = 针对旧提交，已作废
+      audit(admin, decision === 'approve' ? 'gate.approve' : 'gate.reject', { gateId: seg[1], workItem: r.gate.workItem, ...(reason ? { reason } : {}) })
+      return { ok: true, gate: r.gate, ...(r.next ? { next: r.next } : {}) }
+    }
+    // 读写单个仓库：仓库名是 Codeup 路径，里面有斜杠，可以写成 relay/repos/group/example-app，也可以把斜杠编码成 %2F
+    if ((method === 'GET' || method === 'PUT') && seg[0] === 'relay' && seg[1] === 'repos' && seg.length >= 3) {
+      const repo = seg.slice(2).join('/')
+      if (method === 'GET') return d.relaySettings.get(repo)
+      const { reason: r, ...fields } = await body()
+      const reason = str(r)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, repo: await d.relaySettings.update(admin, repo, fields, reason || undefined, ctx) }
+    }
+    if (is('GET', 'settings', 'relay')) return d.relaySettings.view()
+    if (is('PATCH', 'settings', 'relay')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, repo: await d.relaySettings.update(admin, b.repo, b.settings, reason || undefined, ctx) }
+    }
+    if (is('POST', 'settings', 'relay', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      await d.relaySettings.reset(admin, b.repo, reason || undefined, ctx)
+      return { ok: true, ...(await d.relaySettings.view()) }
     }
 
     // ---------- 设置：提示词记录（团队总开关、保留天数；存在库里，马上生效） ----------
@@ -780,7 +835,7 @@ export function createAdminHandler(d: AdminDeps) {
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       if (!HUMAN_DECIDED_TYPES.includes(m.type)) throw bad(`${m.type} 不需要确认（只有 ${HUMAN_DECIDED_TYPES.join(' / ')} 要人确认）`)
       const ref = formatRef(m.workItem, m.type, m.version)
-      if (d.collab.config.autoRoute.onConfirm) await d.refreshRoles?.()
+      if (d.collab.config.autoRoute.onConfirm || Object.values(await relayRepos(d.collab)).some(r => r.enabled)) await d.refreshRoles?.() // 自动开棒要用注册表里现在的 bot 名单
       const { manifest: confirmed, route } = await confirmAndRoute(d.collab, ctx, ref) // ctx 是管理员（person）；bot 永远不能确认，这条规则在协作层；autoRoute.onConfirm 打开时确认后自动开下一棒（失败不影响确认）
       audit(admin, 'artifact.confirmed', { ref, ...(reason ? { reason } : {}) })
       return { ok: true, artifact: await artifactView(confirmed, await ownersMap(), await d.people.names()), ...(route ? { route } : {}) }

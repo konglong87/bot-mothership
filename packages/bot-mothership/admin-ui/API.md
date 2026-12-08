@@ -331,11 +331,39 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 每看一次写一条审计 `admin.body.viewed`（带管理员、消息编号、理由；不记正文）。
 
+## 接力：关卡和接力设置（0.6）
+
+说明见 `docs/relay.zh.md`。都需要管理员令牌。
+
+### 关卡
+
+- `GET /admin/v1/relay/repos/<仓库>` / `PUT /admin/v1/relay/repos/<仓库>`：读写单个仓库的 `{ enabled, testBranch, env, gates, rounds, routedTimeoutSec? }`（`PUT` 给了哪项改哪项，写审计 `admin.relay.update`；`GET` 没设置过的仓库返回默认值，`source: "default"`）。
+- `GET /admin/v1/gates?state=&kind=&workItem=` → `{ "gates": [Gate] }`，按创建时间从新到旧。`state`：`pending / confirmed / rejected / superseded`（每项至少有 `id / workItem / kind / state / sha`）；`kind`：`merge / deploy`；不认识的值 → 400。
+- `GET /admin/v1/gates/:id` → Gate；不存在 404。
+- `POST /admin/v1/gates/:id/approve`（别名 `confirm`）`{ reason? }` → `{ ok: true, gate, next? }`；`next` 是引擎的结果（`{ result: "created" | "queued" | "human" | "failed", step?, handoffId? }`）。
+- `POST /admin/v1/gates/:id/reject` `{ reason }` → 同上；**`reason` 必填**（400）；驳回后交给负责人，不自动退回开发。
+- 错误：不是 `pending` → 409 `gate_not_pending`；针对旧提交（已被新提交取代）→ 409 `stale_sha`；写审计 `admin.gate.approve` / `admin.gate.reject`（引擎另写 `relay.gate.*`）。
+- Gate：`{ id: "GT-<工作项>-<n>", project, workItem, kind, state, auto, repo, mr, sha, reviewRef?, mergeRef?, mergedSha?, env?, testBranch?, createdAt, decidedAt?, decidedBy?, reason?, updatedAt }`；`auto: true` = 按设置自动放行（`decidedBy: "auto"`），`decidedBy: "router"` = 新提交作废。
+- `GET /admin/v1/overview` 的 `pending.gates` = 待确认的关卡数（只增的字段）；`GET /admin/v1/work-items` 的 `attention.waitingGate` 是同一个数；卡片 `status.waitingFor` 多两种：`gate`（带 `status.action = { type: "gate", ref, id, kind }`）和 `human`（接力转人）。
+
+### 工作项卡片的 `relay`
+
+启用了接力的仓库的工作项，卡片多 `relay: { step, label, env, gate }`（其余是 `null`）：`step` ∈ `dev / review / merge_gate / merge / deploy_gate / deploy / test / human / done`；`label` 是给人看的（合并关卡待确认、部署 · 排队等 test 环境、测试中……）；`gate` 是待确认关卡的编号。`artifacts` 多 `deploy`、`test`；`assignee.kind` 可能是 `service`（`id` 是服务名，还没人领取时是「<环节> 服务」）。接力工作项**测试通过才算完成**（`stage: "done"`）。
+
+### 接力设置
+
+- 工作项卡片 `artifacts` 里，机器产物（`mr / review / merge / deploy / test`）的草稿显示成「机器产物」（machine artifact），不再叫「草稿」；接口里的 `status` 仍是 `draft`。需求 / 设计 / 方案的草稿仍是「待确认」。
+
+- `GET /admin/v1/work-items/:id` 另带 `gate`（当前待确认的关卡，没有 = `null`）和 `gates`（这个工作项的全部关卡）。
+- `GET /admin/v1/settings/relay` → `{ repos: [{ repo, enabled, testBranch, env, gates: { merge, deploy }, rounds: { review?, test }, source: "config" | "admin" }], timeoutMinutes, updatedAt, updatedBy }`。
+- `PATCH /admin/v1/settings/relay` `{ repo, settings, reason? }`：`settings` 里给了哪项改哪项（`gates`、`rounds` 逐项合并；`rounds.review: null` = 回到 `maxReviewRounds`）；没有这个仓库就新建（`enabled` 默认 `false`）。不合法（`env` 填了 prod / production…、枚举不对、轮数小于 1、不认识的键）→ 400。→ `{ ok, repo }`，写审计 `admin.relay.update`（带前后值）。
+- `POST /admin/v1/settings/relay/reset` `{ repo, reason? }`：删掉后台改的、回到配置文件里的值；后台没改过 → 404。→ `{ ok, repos, ... }`，写审计 `admin.relay.reset`。
+
 ## 交接
 
 `GET /admin/v1/handoffs?workItem=&state=` → `{ "handoffs": [<协作层的 Handoff>] }`
 
-直接用协作层的 Handoff（`id / project / workItem / state / assignee{kind,id,role} / createdBy / round / mr / trigger / createdAt / updatedAt / history[{from,to,by,reason,at,artifactRefs}]`）。`state`：`new / routed / in_progress / needs_review / in_review / done / blocked / failed / cancelled`。
+直接用协作层的 Handoff（`id / project / workItem / state / assignee{kind,id,role} / createdBy / round / mr / trigger / createdAt / updatedAt / history[{from,to,by,reason,at,artifactRefs}]`，接力引擎开的交接还有 `relay{step,repo,sha,mr,env,testBranch,queued?,humanFor?}`；`assignee.kind` 多了 `service`，`role` 多了 `merge / deploy / test`）。`state`：`new / routed / in_progress / needs_review / in_review / done / blocked / failed / cancelled`。
 
 ## 死信
 
@@ -403,7 +431,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 `GET /admin/v1/work-items?stage=&status=&bot=&q=&limit=`
 
-- `stage`：`requirement / design / dev / review / done`（页面依次叫 需求 / 设计 / 开发 / 测试审核 / 完成；B 阶段的「测试审核」就是现有的审核环节，文案写「审核」）。
+- `stage`：`requirement / design / dev / review / merge_deploy / test / done`（页面依次叫 需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成；0.6 起 7 列，原来的 5 列是前 4 个 + `done`。`merge_deploy` 和 `test` 只有启用了接力的仓库的工作项会进）。
 - `status`：`active / waiting_human / clarifying / stuck / done / failed / cancelled`（页面依次叫 进行中 / 等人 / 等澄清 / 卡住 / 完成 / 失败 / 已取消）。
 - `bot`：这个 bot 是承办人，或参与过（`participants` 里有它）。
 - `q`：搜标题和工作项编号（不区分大小写，子串）。

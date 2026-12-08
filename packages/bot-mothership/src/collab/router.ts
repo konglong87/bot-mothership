@@ -71,12 +71,16 @@ export function personFor(config: CollabConfig, workItem: string): Assignee {
 /** 在某个角色里挑 bot：按配置顺序，跳过 exclude；没有可派的就转人。（单机用法：没有注册表，不知道在线、负载。） */
 export function pickAssignee(config: CollabConfig, role: Role, workItem: string, exclude: readonly string[] = [], pools?: Pools): { assignee: Assignee; fellBack: boolean; why?: string } {
   const pool = pools?.[role]
+  // 没有能派的 bot 时，先看这个角色有没有配置的服务参与方（config.services），再转人
+  const service = (config.services[role] ?? []).find(id => !exclude.includes(id))
   if (!pool) {
     const bot = botsFor(config, role).find(id => !exclude.includes(id))
     if (bot) return { assignee: { kind: 'bot', id: bot, role }, fellBack: false }
+    if (service) return { assignee: { kind: 'service', id: service, role }, fellBack: false, why: `没有可派的 bot，派给服务 ${service}` }
     return { assignee: { ...personFor(config, workItem), role }, fellBack: true }
   }
   const eligible = pool.filter(b => !exclude.includes(b.id) && !b.blocked && (role !== 'review' || b.hosted)) // 审核只能由 hosted bot 担任
+  if (eligible.length === 0 && service) return { assignee: { kind: 'service', id: service, role }, fellBack: false, why: `没有可派的 bot，派给服务 ${service}` }
   if (eligible.length === 0) {
     const skipped = pool.filter(b => !exclude.includes(b.id)).map(b => `${b.id}（${BLOCK_LABEL[b.blocked ?? 'not-hosted']}）`)
     return { assignee: { ...personFor(config, workItem), role }, fellBack: true, why: skipped.length ? `候选都不能派：${skipped.join('、')}` : '' }

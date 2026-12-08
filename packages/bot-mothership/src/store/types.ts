@@ -216,7 +216,7 @@ export interface AdminRepo {
   revokeAdmin(name: string, at: string): Promise<boolean>
 
   /** 服务身份令牌（只存哈希）。名字重复 → StoreConflictError。 */
-  insertService(name: string, types: string[], tokenHash: string, at: string): Promise<void>
+  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[]): Promise<void>
   /** 没吊销的才返回。 */
   getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined>
   listServices(): Promise<ServiceRow[]>

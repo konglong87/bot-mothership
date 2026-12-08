@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { ARTIFACT_TYPES, CollabError, SAFE_ID } from './collab/types.ts'
+import { ARTIFACT_TYPES, CollabError, HandoffRoleSchema, SAFE_ID } from './collab/types.ts'
 import type { ArtifactType } from './collab/types.ts'
 import type { ServiceRow } from './model.ts'
 import { StoreConflictError } from './store/types.ts'
@@ -23,20 +23,24 @@ export class ServiceTokens {
     this.now = now
   }
 
-  async create(name: string, types: string[]): Promise<{ service: ServiceRow; token: string }> {
+  /** roles = 能领哪类交接（merge / deploy / test / dev / review 等）；不给 = 等于 types（合并 bot `--types merge`，就能领 merge 交接）。 */
+  async create(name: string, types: string[], roles?: string[]): Promise<{ service: ServiceRow; token: string }> {
     if (!SAFE_ID.test(name)) throw new CollabError('BAD_ID', `服务名不合法：${name}（字母、数字、点、下划线、短横线）`)
     const unique = [...new Set(types)]
     if (unique.length === 0) throw new CollabError('USAGE', '要用 --types 写明这个服务可以写哪些文件类型')
     for (const t of unique) if (!(ARTIFACT_TYPES as readonly string[]).includes(t)) throw new CollabError('BAD_TYPE', `文件类型应为 ${ARTIFACT_TYPES.join(' | ')}，收到：${t}`)
+    const uniqueRoles = roles === undefined ? unique : [...new Set(roles)]
+    if (uniqueRoles.length === 0) throw new CollabError('USAGE', '--roles 不能是空的（不想让它领交接就不要给 --roles 以外的参数，不给时等于 --types）')
+    for (const r of uniqueRoles) if (!HandoffRoleSchema.safeParse(r).success) throw new CollabError('BAD_ROLE', `角色应为 ${HandoffRoleSchema.options.join(' | ')}，收到：${r}`)
     const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
     const at = this.now().toISOString()
     try {
-      await this.store.admin.insertService(name, unique, sha256(token), at)
+      await this.store.admin.insertService(name, unique, sha256(token), at, roles === undefined ? undefined : uniqueRoles)
     } catch (error) {
       if (error instanceof StoreConflictError) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（要换令牌：先 revoke，再用新名字创建）`)
       throw error
     }
-    return { service: { name, types: unique, createdAt: at, revokedAt: null }, token }
+    return { service: { name, types: unique, roles: uniqueRoles, createdAt: at, revokedAt: null }, token }
   }
 
   async revoke(name: string): Promise<void> {

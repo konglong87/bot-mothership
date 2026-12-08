@@ -46,6 +46,7 @@ export class HandoffDispatcher {
     let sent = 0
     for (const h of await this.collab.handoffs.list({ active: true })) {
       if (h.state !== 'routed') continue
+      if (h.assignee.kind === 'service') continue // 服务参与方走 REST（/v1/service/handoffs），不发邮箱消息、不按门铃
       const from: Addr = h.createdBy.kind === 'bot' && h.createdBy.id === 'router' ? { kind: 'system' } : { kind: h.createdBy.kind === 'person' ? 'person' : 'bot', id: h.createdBy.id }
       const to = `${h.assignee.kind}:${h.assignee.id}`
       if (from.kind !== 'system' && `${from.kind}:${from.id}` === to) continue
