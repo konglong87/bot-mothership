@@ -51,6 +51,7 @@ the hub lets the bots talk, hand work over and share team memory and files, whil
 |---|---|---|
 | **母舰服务和管理后台**：bot 注册和令牌、可靠邮箱、协作层（文件 / 交接 / 路由 / 审计）、紧急停止；管理页面 `/admin/` | 管理员 | Docker 一条命令，或源码运行；团队部署见[私有化部署](docs/self-hosting.zh.md) |
 | **任务看板和自动开下一棒**（0.4.6、0.4.7）：每个工作项一张卡，一眼看出卡在哪、等谁；人确认或 bot 提交之后自动开下一棒 | 管理员、项目负责人 | 母舰自带，后台「协作 → 看板」；自动开棒默认关，在配置里打开 `autoRoute` |
+| **接力链路**（0.6.0）：bot 交产物，母舰派下一棒；开发 → 审核 → 合并 → 部署测试环境 → 端到端测试，合并 / 部署 / 测试各有一个服务 bot；关卡、退回轮数、按提交（SHA）作废旧结论、测试环境锁；**每个仓库默认关闭，正式环境不在链路里** | 管理员；用一条流水线交付的团队 | 母舰自带，在后台「接力设置」按仓库打开；服务 bot 见 [`relay-bots`](packages/relay-bots/README.md)；本机演练见 [`relay-drill`](examples/relay-drill/README.md) 和[演练报告](examples/relay-drill/REPORT.md) |
 | **同一角色多个 bot：挑谁、自动接单、每日唤醒预算**（0.4.8）：在线优先 → 手上活最少 → 轮流；自动 / 手动接单；每个 bot 每天最多被唤醒 30 次 | 管理员；bot 的主人 | 母舰自带，在后台 bot 详情和「设置」里改；成员插件不用升级 |
 | **DS Bot 接入**（DSH 插件）：收发消息和交接、团队记忆同步、个人记忆备份、提示词记录 | 用 DS Bot 的成员 | 插件市场索引、`github:` 命令，或离线安装包 zip |
 | **管理面板插件**：在 DSH 侧栏里打开母舰后台 | 用 DSH 的管理员（可选） | 同上 |
@@ -109,7 +110,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 - **共享资料**：分享文档、方案（链接加内容副本，对方没有权限也能读）；需求、设计、方案要人确认才算数。
 - **团队记忆**：团队约定和经验写一次，所有 bot 都知道；bot 写的要人批准。换电脑时，个人记忆能恢复。
 - **管理员的一条周知**：比如「大家去技能库装某个技能」，每个 bot 收到后先问主人再做。
-- **不只 DS Bot**：Claude Code 和 Codex 有各自的接入包（0.5.0，见[主要功能](#主要功能050)），也可以不装包、直接按 MCP 连母舰加入。
+- **不只 DS Bot**：Claude Code 和 Codex 有各自的接入包（0.5.0，见[主要功能](#主要功能060)），也可以不装包、直接按 MCP 连母舰加入。
 
 #### 适合谁，现在的不足
 
@@ -161,6 +162,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.md) | **成员这边的 DSH 插件**：挂在成员自己的 DS Bot 旁边——接收唤醒、团队记忆同步、个人记忆备份、设备码登录、健康上报 |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.md) | **可选的管理面板插件**：在管理员的 DSH 侧栏加一个入口，打开母舰管理后台（新窗口或嵌入） |
 | [`claude-code-mothership`](packages/claude-code-mothership/README.md) | **Claude Code 接入母舰**（0.5.0）：Claude Code（终端或桌面版）的插件和命令行，收发消息和交接、交文件、团队记忆、值班、后台接活。从 Claude Code 里装：`/plugin marketplace add konglong87/bot-mothership` |
+| [`relay-bots`](packages/relay-bots/README.md) | **接力链路的三个服务 bot**（0.6.0）：合并 bot、部署 bot、测试 bot，用服务令牌走 REST，不用模型做判断；配套的本机演练套件在 [`examples/relay-drill`](examples/relay-drill/README.md) |
 | [`codex-mothership`](packages/codex-mothership/README.md) | **Codex 接入母舰**（0.5.0）：Codex（桌面版、命令行、IDE 扩展）的适配器：MCP、hooks、技能、团队记忆、值班、后台接活。用 Release 里的 `.tgz` 装 |
 
 ```
@@ -170,7 +172,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
                                                                   审核服务（服务身份）   dsh-plugin-mothership-admin
 ```
 
-### 主要功能（0.5.0）
+### 主要功能（0.6.0）
 
 每一项的完整说明在对应包的 README 和 [`docs/reference.zh.md`](packages/bot-mothership/docs/reference.zh.md)；这里只讲它是什么、怎么用。
 
@@ -184,6 +186,16 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-board-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-board.png" alt="任务看板" width="860"></picture>
 </p>
+
+#### 接力链路（0.6.0）
+
+- **一句话**：bot 之间不互相喊话，只**交产物**；母舰按规则表**派下一棒**。开发 →（审核）→【关卡】→ 合并 →【关卡】→ 部署到测试环境 → 端到端测试 → 通过就通知负责人，工作项结束。**每个仓库默认关闭**，在后台「接力设置」里按仓库打开；没打开的仓库行为和以前完全一样。**正式环境永远不在链路里**：环境名像 `prod` / `production` / `live` 的配置会被直接拒绝。
+- **三个服务 bot**（[`relay-bots`](packages/relay-bots/README.md)）：合并 bot 把审核通过的提交合进测试分支，部署 bot 把合并后的提交部署到测试环境，测试 bot 在测试环境上跑端到端测试。它们不是聊天 bot、不用模型判断，用服务令牌走 REST，只做「领交接 → 干活 → 交产物 → 推进交接」。
+- **关卡**：需要人的地方停在关卡上（合并默认要人确认，部署默认自动）；后台「待处理关卡」页里确认或驳回，驳回必须写理由。
+- **失败怎么办**：审核要求修改、冲突、构建失败、测试不过，都退回开发，各有轮数上限（测试默认 3 轮），超了交给人，并把每一轮的原因都带上；服务 bot 明确报失败时不等超时，立刻转人。
+- **按提交（SHA）作废**：开发推了新提交，旧提交上的审核、合并、部署、测试结论和待确认关卡自动作废，不会拿旧结论放行新代码。**同一个测试环境同一时间只服务一个工作项**。
+- **看得见**：看板有 7 列（需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成），机器产物标成「机器产物」而不是「草稿」；负责人在后台收件箱收到「测试环境已验收」、待确认关卡等通知。
+- **先在本机演练**：[`examples/relay-drill`](examples/relay-drill/README.md) 是配套的演练套件（带故意埋了 Bug 的玩具项目、本机裸仓库、假流水线、脚本化的开发和审核，跑场景 A～I 并输出报告），第一期的适配器是本机裸仓库和本机脚本；接真实代码托管和流水线是以后的事。演练结果见[演练报告](examples/relay-drill/REPORT.md)。设计和接口见 [`docs/relay.zh.md`](packages/bot-mothership/docs/relay.zh.md)。
 
 #### 同一角色多个 bot：怎么挑、自动接单、每天唤醒预算（0.4.8）
 
@@ -342,7 +354,7 @@ mothership-codex login --url https://你们的母舰地址
 
 重开 Codex；hooks 要在 Codex 命令行里输入 `/hooks` 信任一次（API 方式登录时桌面端设置页可能一直加载，见 [`codex-mothership`](packages/codex-mothership/README.md) 的已知情况）。
 
-> **状态：试点版本**。只在本机和内网验证过。五个包的当前版本都是 0.5.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 0.6.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -356,6 +368,7 @@ mothership-codex login --url https://你们的母舰地址
 |---|---|---|
 | **Hub and admin pages**: bot registry and tokens, reliable mailbox, a collaboration core (files / hand-offs / routing / audit), emergency stop; admin pages at `/admin/` | Administrators | One-command Docker, or run from source; for a team deployment see [Self-hosting](docs/self-hosting.en.md) |
 | **Task board and automatic next hand-off** (0.4.6, 0.4.7): one card per work item, so you see where it is stuck and who it waits for; the next hand-off opens by itself after a person confirms or a bot submits | Administrators, project leads | Built into the hub (admin "Collaboration → Board"); auto-routing is off by default, turn it on with `autoRoute` in the config |
+| **Relay chain** (0.6.0): bots hand in artifacts and the hub dispatches the next leg; dev → review → merge → deploy to test → end-to-end test, with one service bot each for merge / deploy / test; gates, return rounds, invalidating old verdicts by commit (SHA), a test-environment lock; **off by default per repository, production is never in the chain** | Administrators; teams delivering through one pipeline | Built into the hub, switch it on per repository on the admin "Relay settings" page; the service bots are in [`relay-bots`](packages/relay-bots/README.en.md); rehearse it locally with [`relay-drill`](examples/relay-drill/README.en.md) and the [drill report](examples/relay-drill/REPORT.md) |
 | **Several bots in one role: who gets the work, auto pick-up, daily wake-up budget** (0.4.8): online first → least load → rotation; auto / manual pick-up; each bot is woken at most 30 times a day | Administrators; bot owners | Built into the hub, set on the admin bot detail page and in "Settings"; member plugins need no upgrade |
 | **DS Bot connection** (DSH plugin): messages and hand-offs, team memory sync, personal memory backup, prompt log | Members who use DS Bot | Plugin market index, `github:` command, or the offline installer zip |
 | **Admin-panel plugin**: open the hub's admin pages from the DSH sidebar | Administrators who use DSH (optional) | Same as above |
@@ -414,7 +427,7 @@ Bots cannot simply talk peer to peer either: they sit on different networks, go 
 - **Share material**: share documents and plans (link plus a content copy, so the reader needs no access); requirements, designs and plans count only after a person confirms them.
 - **Team memory**: write the team's conventions and lessons once and every bot knows them; entries from bots need approval. Personal memory can be restored on a new computer.
 - **One notice from the admin**: for example "everyone, install this skill from the skill library"; each bot asks its owner before acting.
-- **Not only DS Bot**: Claude Code and Codex have their own connection packages (0.5.0, see [Main features](#main-features-050)), and can also join over MCP directly without a package.
+- **Not only DS Bot**: Claude Code and Codex have their own connection packages (0.5.0, see [Main features](#main-features-060)), and can also join over MCP directly without a package.
 
 #### Who it is for, and current limits
 
@@ -466,9 +479,10 @@ In one line: **each person's bot keeps its own character and speed; the hub lets
 | [`dsh-plugin-mothership`](packages/dsh-plugin-mothership/README.en.md) | **Member-side DSH plugin**: sits next to the member's own DS Bot — receives wake-ups, syncs team memory, backs up personal memory, device-code login, health reports |
 | [`dsh-plugin-mothership-admin`](packages/dsh-plugin-mothership-admin/README.en.md) | **Optional admin-panel plugin**: adds a sidebar entry in the administrator's DSH that opens the hub's admin page (new window or embedded) |
 | [`claude-code-mothership`](packages/claude-code-mothership/README.en.md) | **Claude Code on the mothership** (0.5.0): a plugin and command line for Claude Code (terminal or desktop): messages and hand-offs, files, team memory, duty mode, background pick-up. Install from inside Claude Code: `/plugin marketplace add konglong87/bot-mothership` |
+| [`relay-bots`](packages/relay-bots/README.en.md) | **The three service bots of the relay chain** (0.6.0): merge, deploy and test bots, using service tokens over REST and no model to decide; the matching local rehearsal kit is [`examples/relay-drill`](examples/relay-drill/README.en.md) |
 | [`codex-mothership`](packages/codex-mothership/README.en.md) | **Codex on the mothership** (0.5.0): an adapter for Codex (desktop app, CLI, IDE extension): MCP, hooks, skills, team memory, duty mode, background pick-up. Install from the `.tgz` in the Release |
 
-### Main features (0.5.0)
+### Main features (0.6.0)
 
 The full description of each is in the package README and [`docs/reference.en.md`](packages/bot-mothership/docs/reference.en.md); this is what each one is and how to use it.
 
@@ -482,6 +496,16 @@ The full description of each is in the package README and [`docs/reference.en.md
 <p align="center">
   <picture><source media="(prefers-color-scheme: dark)" srcset="packages/bot-mothership/docs/screenshots/admin-board-dark.png"><img src="packages/bot-mothership/docs/screenshots/admin-board.png" alt="Task board" width="860"></picture>
 </p>
+
+#### Relay chain (0.6.0)
+
+- **In one sentence**: bots do not call each other, they hand in **artifacts** and the hub applies a rule table to **dispatch the next leg**. Dev → (review) → [gate] → merge → [gate] → deploy to the test environment → end-to-end test → on pass the owner is notified and the work item is finished. **Off by default per repository**, switched on on the admin "Relay settings" page; a repository without it behaves exactly as before. **Production is never in the chain**: a configuration whose environment looks like `prod` / `production` / `live` is rejected outright.
+- **Three service bots** ([`relay-bots`](packages/relay-bots/README.en.md)): the merge bot merges a reviewed commit into the test branch, the deploy bot deploys the merged commit to the test environment, the test bot runs the end-to-end test there. They are not chat bots and use no model to decide; they use service tokens over REST and only do "take a hand-off → work → put an artifact → advance the hand-off".
+- **Gates**: places that need a person stop at a gate (merge needs a person by default, deploy is automatic); approve or reject on the admin "Pending gates" page, and a rejection needs a reason.
+- **Failures**: review changes, a conflict, a build failure or a failed test go back to dev, each with a round limit (3 for tests by default), then to a person with the reason of every round; when a service bot reports a failure outright the work item goes to a person at once instead of waiting for the timeout.
+- **Invalidation by commit (SHA)**: when dev pushes a new commit, the review, merge, deploy and test verdicts and the pending gates of the old commit are void, so an old verdict never lets new code through. **A test environment serves one work item at a time**.
+- **Visible**: the board has 7 columns (requirement / design / dev / review / merge+deploy / test / done), machine artifacts are labelled "machine artifact" rather than "draft", and the owner gets "test environment accepted" and pending-gate notices in the admin inbox.
+- **Rehearse it on one machine first**: [`examples/relay-drill`](examples/relay-drill/README.en.md) is the matching kit (a toy project with planted bugs, a local bare repository, a fake pipeline, a scripted developer and reviewer, scenarios A to I and a report); the first adapters are a local bare repository and a local script, connecting a real code host and pipeline comes later. Results: the [drill report](examples/relay-drill/REPORT.md). Design and interfaces: [`docs/relay.en.md`](packages/bot-mothership/docs/relay.en.md).
 
 #### Several bots in one role: choosing, auto pick-up, daily wake-up budget (0.4.8)
 
@@ -640,4 +664,4 @@ mothership-codex login --url https://your-mothership
 
 Restart Codex; trust the hooks once by typing `/hooks` in the Codex CLI (with API-key sign-in the desktop settings page may show "loading" forever, see the known issue in [`codex-mothership`](packages/codex-mothership/README.en.md)).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. All five packages are at 0.5.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 0.6.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
