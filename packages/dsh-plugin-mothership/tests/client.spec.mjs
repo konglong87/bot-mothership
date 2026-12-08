@@ -458,7 +458,8 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(visible()).toContain('插件已连上 · 等你重开 App')
       await click($btn('接入另一个 bot'))
       expect(visible()).toContain('我有邀请链接')
-      expect(visible()).toContain('新的邀请链接')
+      expect(visible()).toContain('接入另一个 bot：先选要接入的 bot')
+      expect(visible()).not.toContain('重新接入需要') // 不再是「重新接入」的说法
       await click($btn('取消'))
       expect(visible()).toContain('接入基本完成')
     })
@@ -510,6 +511,109 @@ describe('接入母舰页面（浏览器那一半）', () => {
       // 只剩一个没接入的 bot：不用选，也不会出现已接入的
       expect(container.querySelector('#msc-bot')).toBeNull()
       expect(visible()).not.toContain('主助手')
+    })
+
+    it('接入另一个 bot：专门的说明；选 bot 的一块排在最前面，只剩一个也显示它的名字（只读）；选了方式之后它还留在上面；第一次接入时没有这一块', async () => {
+      fakeRoutes({ status: () => TWO() })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click($btn('接入另一个 bot'))
+      expect(container.querySelector('[data-testid="intro"]').textContent).toBe('接入另一个 bot：先选要接入的 bot，再选用邀请链接还是申请加入。')
+      const fixed = container.querySelector('[data-testid="bot-fixed"]')
+      expect(fixed.textContent).toContain('开发助手')
+      expect(fixed.textContent).not.toContain('主助手')
+      expect(container.querySelector('select')).toBeNull() // 只读，不是下拉
+      expect(container.querySelector('.msc-root').textContent.indexOf('开发助手')).toBeLessThan(container.querySelector('.msc-root').textContent.indexOf('我有邀请链接')) // 排在两个选项前面
+      await click($btn('申请加入'))
+      expect(container.querySelector('[data-testid="bot-fixed"]').textContent).toContain('开发助手') // 选了方式之后还在
+      // 第一次接入（还没有任何接入的）：没有这一块
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => PENDING })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="bot-fixed"]')).toBeNull()
+      expect(container.querySelector('[data-testid="intro"]').textContent).not.toContain('接入另一个')
+    })
+
+    it('接入另一个 bot，还有好几个没接入：下拉框只列没接入的，选了哪个，请求里就带哪个', async () => {
+      const bots = [{ id: 'bot-main', name: '主助手', isMain: true, bound: false }, { id: 'bot-1', name: '审核员', isMain: false, bound: true }, { id: 'bot-ui', name: 'UI走查', isMain: false, bound: false }, { id: 'bot-dev', name: '开发助手', isMain: false, bound: false }]
+      const calls = fakeRoutes({ status: () => TWO({ bots, defaultBotId: 'bot-main' }), info: () => ({ ok: true, message: '', roles: [] }), apply: () => ({ ok: true, message: '', status: TWO() }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click($btn('接入另一个 bot'))
+      const select = container.querySelector('select#msc-bot')
+      expect([...select.options].map(o => o.textContent)).toEqual(['主助手', 'UI走查', '开发助手'])
+      expect(container.querySelectorAll('select#msc-bot')).toHaveLength(1)
+      await click($btn('申请加入'))
+      expect(container.querySelectorAll('select#msc-bot')).toHaveLength(1) // 表单里不再重复一个
+      await act(async () => { select.value = 'bot-ui'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+      await type(container.querySelector('#msc-person'), '张三')
+      await submit()
+      await settle()
+      expect(calls.find(c => c.name === 'apply').body).toMatchObject({ botId: 'bot-ui', personName: '张三' })
+    })
+
+    it('经代理的网址（remote）：「申请加入」排在前面、带「推荐」和一句说明；本机打开没有', async () => {
+      fakeRoutes({ status: () => ({ ...TWO(), remote: true }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click($btn('接入另一个 bot'))
+      const big = [...container.querySelectorAll('.msc-bigbtn')]
+      expect(big.map(b => b.querySelector('strong').textContent.replace('推荐', ''))).toEqual(['申请加入', '我有邀请链接'])
+      expect(big[0].textContent).toContain('推荐')
+      expect(container.querySelector('[data-testid="remote-hint"]').textContent).toContain('邀请链接里写的是对外地址')
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => TWO() })
+      await render(load().registered[1].component)
+      await click($btn('接入另一个 bot'))
+      expect([...container.querySelectorAll('.msc-bigbtn')].map(b => b.querySelector('strong').textContent)).toEqual(['我有邀请链接', '申请加入'])
+      expect(container.querySelector('[data-testid="remote-hint"]')).toBeNull()
+      expect(visible()).not.toContain('推荐')
+    })
+
+    it('申请加入表单：「你的名字」默认用已接入的 bot 的主人名字（同一个人的 DS Bot）；还没接入过就留空', async () => {
+      fakeRoutes({ status: () => TWO(), info: () => ({ ok: true, message: '', roles: [] }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click($btn('接入另一个 bot'))
+      await click($btn('申请加入'))
+      expect(container.querySelector('#msc-person').value).toBe('张三')
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => PENDING, info: () => ({ ok: true, message: '', roles: [] }) })
+      await render(load().registered[1].component)
+      await click($btn('申请加入'))
+      expect(container.querySelector('#msc-person').value).toBe('')
+    })
+
+    it('「高级」里的母舰地址：再接入另一个 bot 时显示已接入的那个地址（只能接到同一个母舰）；是内部地址就说明「是同一个母舰」；公网地址不说', async () => {
+      fakeRoutes({ status: () => ({ ...TWO(), mothershipUrl: 'http://127.0.0.1:18700', presetUrl: 'http://10.0.0.5:18700' }), info: () => ({ ok: true, message: '', roles: [] }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click($btn('接入另一个 bot'))
+      await click($btn('申请加入'))
+      expect(container.querySelector('[data-testid="addr-using"]').textContent).toBe('现在用的母舰地址：http://127.0.0.1:18700')
+      expect(container.querySelector('details.msc-adv input').placeholder).toBe('http://127.0.0.1:18700')
+      expect(container.querySelector('[data-testid="internal-hint"]').textContent).toContain('内部地址')
+      expect(container.querySelector('[data-testid="internal-hint"]').textContent).toContain('同一个母舰')
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => ({ ...TWO(), mothershipUrl: 'https://ms.example.com' }), info: () => ({ ok: true, message: '', roles: [] }) })
+      await render(load().registered[1].component)
+      await click($btn('接入另一个 bot'))
+      await click($btn('申请加入'))
+      expect(container.querySelector('[data-testid="addr-using"]').textContent).toContain('https://ms.example.com')
+      expect(container.querySelector('[data-testid="internal-hint"]')).toBeNull()
+      // 第一次接入、预置的是内部地址：地址不显示，但说明一句
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => ({ ...PENDING, presetUrl: 'http://192.168.1.8:18700' }), info: () => ({ ok: true, message: '', roles: [] }) })
+      await render(load().registered[1].component)
+      await click($btn('申请加入'))
+      expect(container.querySelector('[data-testid="addr-using"]')).toBeNull()
+      expect(container.querySelector('[data-testid="internal-hint"]')).not.toBeNull()
+      expect(visible()).not.toContain('192.168.1.8')
     })
 
     it('不能再加（bot 都接完了 / 有申请在等）：没有「接入另一个 bot」；等审核的申请显示在卡片上面', async () => {

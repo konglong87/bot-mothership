@@ -55,6 +55,12 @@ const TEXT = {
     retry: '再试一次',
     reconnect: '重新接入',
     addAnother: '接入另一个 bot',
+    addIntro: '接入另一个 bot：先选要接入的 bot，再选用邀请链接还是申请加入。',
+    botFixedHint: '只剩这一个 bot 还没接入。',
+    recommended: '推荐',
+    remoteHint: '你是通过网址打开这个页面的：邀请链接里写的是对外地址，这台机器可能连不上它，建议用「申请加入」。',
+    usingAddr: (u) => `现在用的母舰地址：${u}`,
+    internalHint: '这是母舰在本机 / 内网的内部地址，和对外的网址是同一个母舰（这台机器可能连不上自己的对外域名）；已经接入的 bot 用的也是它。',
     addNote: '给 DS Bot 里的另一个 bot 也接上母舰：同一个母舰，需要一个新的邀请链接（或申请加入）；已经接入的 bot 不受影响。',
     configSource: '配置文件里写的',
     disconnect: '断开母舰',
@@ -145,6 +151,12 @@ const TEXT = {
     retry: 'Try again',
     reconnect: 'Connect again',
     addAnother: 'Connect another bot',
+    addIntro: 'Connect another bot: first pick the bot to connect, then choose an invite link or an application.',
+    botFixedHint: 'Only this bot is not connected yet.',
+    recommended: 'Recommended',
+    remoteHint: 'You opened this page through a web address: an invite link carries the public address, which this machine may not be able to reach. Prefer "Apply to join".',
+    usingAddr: (u) => `Mothership address in use: ${u}`,
+    internalHint: 'This is the mothership\'s internal address on this machine / network, the same mothership as the public address (this machine may not reach its own public domain); bots already connected use it too.',
     addNote: 'Connect another bot of this DS Bot to the same mothership: it needs a new invite link (or an application); bots already connected are not affected.',
     configSource: 'From the configuration file',
     disconnect: 'Disconnect',
@@ -313,9 +325,15 @@ window.__ModuleLoader__.load({
     }
 
     /** 选 bot（只有一个时不显示）。 */
-    function BotPick({ t, status, botId, setBotId }) {
+    function BotPick({ t, status, botId, setBotId, always }) {
       const bots = (status.bots || []).filter((b) => !b.bound); // 已经接入的不能再选
-      if (bots.length <= 1) return null;
+      if (!always && bots.length <= 1) return null;
+      if (bots.length === 0) return null;
+      // 接入另一个 bot：即使只剩一个也要显示它的名字（只读），让人看得出接的是哪个
+      if (bots.length === 1) return h('div', { className: 'msc-field', 'data-testid': 'bot-fixed' },
+        h('span', { className: 'msc-label' }, t.botLabel),
+        h('strong', null, bots[0].name),
+        h('p', { className: 'msc-note' }, t.botFixedHint));
       return h('div', { className: 'msc-field' },
         h('label', { className: 'msc-label', htmlFor: 'msc-bot' }, t.botLabel),
         h('select', { id: 'msc-bot', className: 'msc-input', style: { width: 'auto', minWidth: 200 }, value: botId, onChange: (e) => setBotId(e.target.value) },
@@ -330,6 +348,18 @@ window.__ModuleLoader__.load({
         h('input', { id: 'msc-token', className: 'msc-input', type: 'password', value: token, autoComplete: 'off', spellCheck: false, placeholder: t.tokenPlaceholder, onChange: (e) => setToken(e.target.value) }),
         h('p', { className: 'msc-note' }, t.tokenHelp(status.versions && status.versions.dsBot, status.supportedDsBot)));
     }
+
+    /** 已经接入了别的 bot：同一个人的 DS Bot，申请时「你的名字」默认用那个接入的主人名字。 */
+    const knownPerson = (status) => {
+      const b = (status.bindings || []).find((x) => x.ownerName || x.owner);
+      return b ? (b.ownerName || b.owner) : '';
+    };
+    const isInternalUrl = (u) => {
+      try {
+        const host = new URL(u).hostname;
+        return /^(localhost|\[::1\]|::1)$/.test(host) || /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /\.(local|internal|lan)$/.test(host);
+      } catch { return false; }
+    };
 
     function useBot(status) {
       const [botId, setBotId] = React.useState('');
@@ -346,12 +376,13 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', className: 'msc-btn', onClick: onBack }, t.back)));
     }
 
-    function InviteForm({ t, status, onDone, onBack }) {
+    function InviteForm({ t, status, onDone, onBack, botState }) {
       const [invite, setInvite] = React.useState('');
-      const [person, setPerson] = React.useState('');
+      const [person, setPerson] = React.useState(knownPerson(status));
       const [needName, setNeedName] = React.useState(false);
       const [token, setToken] = React.useState('');
-      const [botId, setBotId] = useBot(status);
+      const own = useBot(status);
+      const [botId, setBotId] = botState || own;
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
       const submit = async (event) => {
@@ -375,19 +406,21 @@ window.__ModuleLoader__.load({
           h('label', { className: 'msc-label', htmlFor: 'msc-person' }, t.personLabel),
           h('input', { id: 'msc-person', className: 'msc-input', type: 'text', value: person, maxLength: 30, autoComplete: 'off', autoFocus: true, onChange: (e) => setPerson(e.target.value) }),
           h('p', { className: 'msc-note' }, t.personHelp)) : null,
-        h(BotPick, { t, status, botId, setBotId }),
+        botState ? null : h(BotPick, { t, status, botId, setBotId }),
         h(TokenPart, { t, status, token, setToken }));
     }
 
-    function ApplyForm({ t, status, onDone, onBack }) {
-      const preset = status.presetUrl || '';
+    function ApplyForm({ t, status, onDone, onBack, botState }) {
+      // 已经接入了别的 bot：只能接到同一个母舰，地址就是已接入的那个（预置的内部地址可能和它不同，用了会被拒）
+      const preset = (status.bindings && status.bindings.length ? status.mothershipUrl : '') || status.presetUrl || '';
       const [mothership, setMothership] = React.useState('');
-      const [person, setPerson] = React.useState('');
+      const [person, setPerson] = React.useState(knownPerson(status));
       const [role, setRole] = React.useState('');
       const [roles, setRoles] = React.useState([]);
       const [applyOff, setApplyOff] = React.useState(false);
       const [token, setToken] = React.useState('');
-      const [botId, setBotId] = useBot(status);
+      const own = useBot(status);
+      const [botId, setBotId] = botState || own;
       const [busy, setBusy] = React.useState(false);
       const [error, setError] = React.useState('');
       const addr = mothership.trim() || preset;
@@ -425,18 +458,21 @@ window.__ModuleLoader__.load({
             h('option', { value: '' }, t.roleNone),
             roles.map((r) => h('option', { key: r.key, value: r.key }, r.label))),
           h('p', { className: 'msc-note' }, t.roleHelp)) : null,
-        h(BotPick, { t, status, botId, setBotId }),
+        botState ? null : h(BotPick, { t, status, botId, setBotId }),
         h(TokenPart, { t, status, token, setToken }),
         preset ? h('details', { className: 'msc-adv' },
           h('summary', null, t.advanced),
+          status.bindings && status.bindings.length ? h('p', { className: 'msc-note', 'data-testid': 'addr-using' }, t.usingAddr(mothership.trim() || preset)) : null, // 第一次接入时地址不显示；再接入另一个时说明用的是已接入的那个
+          isInternalUrl(mothership.trim() || preset) ? h('p', { className: 'msc-note', 'data-testid': 'internal-hint' }, t.internalHint) : null,
           h('div', { className: 'msc-field', style: { marginTop: 8 } },
             h('label', { className: 'msc-label', htmlFor: 'msc-ms' }, t.mothershipLabel),
             h('input', { id: 'msc-ms', className: 'msc-input', type: 'text', value: mothership, autoComplete: 'off', spellCheck: false, placeholder: preset, onChange: (e) => setMothership(e.target.value), onBlur: () => loadRoles(mothership.trim() || preset) }))) : null);
     }
 
-    function Home({ t, status, onDone, onCancel }) {
+    function Home({ t, status, onDone, onCancel, adding }) {
       const [view, setView] = React.useState('home');
       const [applyOn, setApplyOn] = React.useState(true);
+      const botState = useBot(status);
       // 预置了母舰地址就先问一下开不开放申请：不开放就不显示「申请加入」
       React.useEffect(() => {
         if (!status.presetUrl) return;
@@ -444,12 +480,19 @@ window.__ModuleLoader__.load({
         call('info', { mothershipUrl: status.presetUrl }, '').then((r) => { if (alive && r && r.applyEnabled === false) setApplyOn(false); });
         return () => { alive = false; };
       }, [status.presetUrl]);
-      if (view === 'invite') return h(InviteForm, { t, status, onDone, onBack: () => setView('home') });
-      if (view === 'apply') return h(ApplyForm, { t, status, onDone, onBack: () => setView('home') });
+      // 接入另一个 bot：先选 bot（只剩一个也显示它的名字），再选方式；选方式之后选 bot 那一块还留在上面
+      const picker = adding ? h(BotPick, { t, status, botId: botState[0], setBotId: botState[1], always: true }) : null;
+      const shared = adding ? { botState } : {};
+      if (view === 'invite') return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } }, picker, h(InviteForm, { t, status, onDone, onBack: () => setView('home'), ...shared }));
+      if (view === 'apply') return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } }, picker, h(ApplyForm, { t, status, onDone, onBack: () => setView('home'), ...shared }));
+      // 经代理的网址打开（status.remote）：邀请链接里是对外地址，这台机器多半连不上，推荐「申请加入」并排在前面
+      const recommendApply = !!status.remote && applyOn;
+      const inviteBtn = h('button', { key: 'invite', type: 'button', className: 'msc-bigbtn', onClick: () => setView('invite') }, h('strong', null, t.haveInvite), h('span', null, t.haveInviteHelp));
+      const applyBtn = applyOn ? h('button', { key: 'apply', type: 'button', className: 'msc-bigbtn', 'data-testid': 'apply-btn', onClick: () => setView('apply') }, h('strong', null, t.applyJoin, recommendApply ? h('span', { className: 'msc-badge', style: { marginLeft: 8 } }, t.recommended) : null), h('span', null, t.applyJoinHelp)) : null;
       return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
-        h('div', { className: 'msc-big' },
-          h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('invite') }, h('strong', null, t.haveInvite), h('span', null, t.haveInviteHelp)),
-          applyOn ? h('button', { type: 'button', className: 'msc-bigbtn', onClick: () => setView('apply') }, h('strong', null, t.applyJoin), h('span', null, t.applyJoinHelp)) : null),
+        picker,
+        status.remote && applyOn ? h('p', { className: 'msc-note', role: 'status', 'data-testid': 'remote-hint' }, t.remoteHint) : null,
+        h('div', { className: 'msc-big' }, recommendApply ? [applyBtn, inviteBtn] : [inviteBtn, applyBtn]),
         onCancel ? h('div', { className: 'msc-row' }, h('button', { type: 'button', className: 'msc-btn', onClick: onCancel }, t.cancel)) : null);
     }
 
@@ -587,7 +630,7 @@ window.__ModuleLoader__.load({
       let body;
       if (!status) body = h('p', { className: 'msc-note' }, failed ? t.loadFailed : t.loading);
       else if (status.mode === 'awaiting') body = h(Awaiting, { t, status, onAgain: again });
-      else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null });
+      else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null, adding: reconnecting && status.bindings.length > 0 });
       else body = h(React.Fragment, null,
         // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
         status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
@@ -603,7 +646,7 @@ window.__ModuleLoader__.load({
         h('div', { className: 'msc-head' },
           h('h2', { className: 'msc-title' }, t.title),
           status && status.mode !== 'pending' && !reconnecting ? h('button', { className: 'msc-btn', style: { marginLeft: 'auto' }, onClick: load }, t.refresh) : null),
-        intro ? h('p', { className: 'msc-note' }, reconnecting ? t.reconnectNote : t.intro) : null,
+        intro ? h('p', { className: 'msc-note', 'data-testid': 'intro' }, reconnecting ? t.addIntro : t.intro) : null,
         note && status && status.mode === 'pending' ? h('p', { className: 'msc-note', role: 'status' }, note) : null,
         status && status.mode === 'pending' && status.disconnecting && !note ? h('p', { className: 'msc-note', role: 'status' }, t.disconnected) : null,
         body,
