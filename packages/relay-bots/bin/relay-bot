@@ -1,0 +1,7 @@
+#!/usr/bin/env node
+import { existsSync } from 'node:fs'
+
+// 编译好的 lib/ 优先；在仓库里直接开发时用 src/（Node 22.19+ 能直接跑 .ts）。
+const built = new URL('../lib/cli.js', import.meta.url)
+const { runCli } = await import(existsSync(built) ? built.href : new URL('../src/cli.ts', import.meta.url).href)
+process.exit(await runCli(process.argv.slice(2)))

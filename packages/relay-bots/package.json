@@ -1,0 +1,35 @@
+{
+  "name": "relay-bots",
+  "version": "0.5.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "Service bots for the bot-mothership relay flow: merge, deploy and end-to-end test. 母舰接力链路的服务 bot：合并、部署、端到端测试。",
+  "bin": {
+    "relay-bot": "./bin/relay-bot"
+  },
+  "files": [
+    "lib",
+    "bin",
+    "README.md",
+    "README.en.md"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0"
+  },
+  "scripts": {
+    "build": "rm -rf lib && tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "cli": "node src/cli.ts"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.2",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.8"
+  }
+}

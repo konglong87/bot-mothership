@@ -1,0 +1,148 @@
+import { z } from 'zod'
+import { HandoffSchema } from './types.ts'
+import type { ArtifactRef, Handoff } from './types.ts'
+import { sseEvents } from './sse.ts'
+
+/** 母舰返回非 2xx。message 里不会有令牌。 */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string | undefined
+  constructor(status: number, code: string | undefined, message: string) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+  }
+}
+
+export interface ServiceClientOptions {
+  url: string
+  token: string
+  /** 单次请求超时（默认 30 秒）。 */
+  requestTimeoutMs?: number
+  fetch?: typeof fetch
+}
+
+export interface ArtifactRead {
+  ref: string
+  version: number
+  /** 内容；json 格式已解析成对象。 */
+  content: unknown
+}
+
+const HandoffList = z.union([z.array(z.unknown()), z.looseObject({ handoffs: z.array(z.unknown()) }), z.looseObject({ items: z.array(z.unknown()) })])
+
+/** 母舰服务身份的 REST 接口（方案 9.4）。令牌只放在 Authorization 头里，不进 URL、不进日志、不进错误信息。 */
+export class ServiceClient {
+  readonly url: string
+  private readonly token: string
+  private readonly timeoutMs: number
+  private readonly fetchImpl: typeof fetch
+
+  constructor(o: ServiceClientOptions) {
+    this.url = o.url.replace(/\/+$/, '')
+    this.token = o.token
+    this.timeoutMs = o.requestTimeoutMs ?? 30_000
+    this.fetchImpl = o.fetch ?? fetch
+  }
+
+  /** 把令牌从一段文字里抹掉（错误信息、失败原因要发给母舰或写日志前过一遍）。 */
+  scrub(text: string): string {
+    return this.token.length >= 4 ? text.split(this.token).join('***') : text
+  }
+
+  private async call(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<unknown> {
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const res = await this.fetchImpl(this.url + path, {
+      method,
+      headers: { authorization: `Bearer ${this.token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}), accept: 'application/json' },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+    })
+    const text = await res.text()
+    let json: unknown
+    try {
+      json = text ? JSON.parse(text) : undefined
+    } catch {
+      json = undefined
+    }
+    if (!res.ok) {
+      const j = (json && typeof json === 'object' ? json : {}) as { code?: unknown; message?: unknown; error?: unknown }
+      const code = typeof j.code === 'string' ? j.code : typeof j.error === 'string' ? j.error : undefined
+      const msg = typeof j.message === 'string' ? j.message : text.slice(0, 200)
+      throw new ApiError(res.status, code, `${method} ${path.split('?')[0]} -> ${res.status}${code ? ` ${code}` : ''}${msg ? `: ${msg}` : ''}`)
+    }
+    return json
+  }
+
+  /** 领待办：role 的 routed 交接，旧的在前。 */
+  async listHandoffs(role: string, state = 'routed'): Promise<Handoff[]> {
+    const json = await this.call('GET', `/v1/service/handoffs?role=${encodeURIComponent(role)}&state=${encodeURIComponent(state)}`)
+    const list = HandoffList.parse(json)
+    const raw: unknown[] = Array.isArray(list) ? list : 'handoffs' in list ? (list.handoffs as unknown[]) : ((list as { items: unknown[] }).items)
+    return raw.map(h => HandoffSchema.parse(h))
+  }
+
+  /** 认领。别人先领了（409）返回 undefined。 */
+  async claim(id: string): Promise<Handoff | undefined> {
+    try {
+      const json = await this.call('POST', `/v1/service/handoffs/${encodeURIComponent(id)}/claim`, {})
+      const r = HandoffSchema.safeParse((json as { handoff?: unknown } | undefined)?.handoff ?? json)
+      return r.success ? r.data : undefined
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 409 || error.status === 404)) return undefined
+      throw error
+    }
+  }
+
+  async transition(id: string, to: string, reason: string, artifactRefs: string[] = []): Promise<void> {
+    await this.call('POST', `/v1/service/handoffs/${encodeURIComponent(id)}/transition`, { to, reason: reason.slice(0, 200), artifactRefs })
+  }
+
+  /** 交产物（内联 JSON）。返回 ref，例如 `REQ-1/merge@v1`。 */
+  async putArtifact(p: { project: string; workItem: string; type: string; content: Record<string, unknown>; round?: number; ref: ArtifactRef }): Promise<string> {
+    const json = (await this.call('POST', '/v1/service/artifacts', {
+      project: p.project,
+      workItem: p.workItem,
+      type: p.type,
+      format: 'json',
+      content: JSON.stringify(p.content),
+      ...(p.round ? { round: p.round } : {}),
+      ref: p.ref
+    })) as { ref?: unknown } | undefined
+    if (!json || typeof json.ref !== 'string') throw new ApiError(502, 'BAD_RESPONSE', 'artifact put returned no ref')
+    return json.ref
+  }
+
+  async getArtifact(workItem: string, type: string, sel: { latest: true } | { version: number }, project?: string): Promise<ArtifactRead | undefined> {
+    const q = new URLSearchParams({ workItem, type })
+    if ('version' in sel) q.set('version', String(sel.version))
+    else q.set('which', 'latest')
+    if (project) q.set('project', project)
+    try {
+      const json = (await this.call('GET', `/v1/service/artifacts?${q}`)) as { ref?: string; manifest?: { version?: number }; content?: unknown }
+      let content = json.content
+      if (typeof content === 'string') {
+        try {
+          content = JSON.parse(content)
+        } catch {
+          // 非 JSON（md）原样给
+        }
+      }
+      return { ref: json.ref ?? `${workItem}/${type}@v${json.manifest?.version ?? 0}`, version: json.manifest?.version ?? 0, content }
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) return undefined
+      throw error
+    }
+  }
+
+  /** 门铃（SSE，可选）。每来一个 `message` 事件产出一次；调用方用 signal 停。 */
+  async *bell(role: string, signal: AbortSignal): AsyncGenerator<void> {
+    const res = await this.fetchImpl(`${this.url}/v1/service/push?role=${encodeURIComponent(role)}`, {
+      headers: { authorization: `Bearer ${this.token}`, accept: 'text/event-stream' },
+      signal
+    })
+    if (!res.ok || !res.body) throw new ApiError(res.status, undefined, `GET /v1/service/push -> ${res.status}`)
+    for await (const e of sseEvents(res.body)) if (e.event === 'message') yield
+  }
+}

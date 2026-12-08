@@ -1,0 +1,66 @@
+import { ServiceClient } from './client.ts'
+import { buildHandler } from './build.ts'
+import { ConfigError, loadConfig, readToken } from './config.ts'
+import { createBot } from './framework.ts'
+import { makeLog } from './log.ts'
+
+const HELP = `relay-bot — 母舰接力链路的服务 bot（合并 / 部署 / 测试）
+
+用法：
+  relay-bot run   --config <relay-bot.json>   持续运行（15 秒轮询，配置里 push=true 时加门铃）
+  relay-bot once  --config <relay-bot.json>   只处理一轮（最多 1 个交接）后退出，演练脚本用
+  relay-bot check --config <relay-bot.json>   只检查配置和令牌格式，不连母舰
+令牌：环境变量 RELAY_BOT_TOKEN（或配置里的 mothership.tokenFile），服务令牌，mss_ 开头。
+`
+
+function arg(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+export async function runCli(args: string[], io: { out: (s: string) => void; err: (s: string) => void } = { out: s => console.log(s), err: s => console.error(s) }): Promise<number> {
+  const [cmd] = args
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    io.out(HELP)
+    return cmd ? 0 : 1
+  }
+  if (cmd !== 'run' && cmd !== 'once' && cmd !== 'check') {
+    io.err(`不认识的命令：${cmd}\n${HELP}`)
+    return 1
+  }
+  const cfgPath = arg(args, '--config')
+  if (!cfgPath) {
+    io.err('要给 --config <文件>')
+    return 1
+  }
+  try {
+    const { config, dir } = loadConfig(cfgPath)
+    const token = readToken(config, dir)
+    if (cmd === 'check') {
+      io.out(`配置 OK：role=${config.role}，母舰 ${config.mothership.url}`)
+      return 0
+    }
+    const log = makeLog(line => process.stderr.write(line + '\n'), () => [token])
+    const client = new ServiceClient({ url: config.mothership.url, token })
+    const bot = createBot({ client, handler: buildHandler(config, dir), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs } })
+    if (cmd === 'once') {
+      const r = await bot.tick()
+      io.out(r)
+      return r === 'error' ? 1 : 0
+    }
+    bot.start()
+    await new Promise<void>(resolve => {
+      const stop = (): void => resolve()
+      process.once('SIGINT', stop)
+      process.once('SIGTERM', stop)
+    })
+    await bot.stop()
+    return 0
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      io.err(error.message)
+      return 2
+    }
+    throw error
+  }
+}

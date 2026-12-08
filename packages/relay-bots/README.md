@@ -1,0 +1,306 @@
+# relay-bots（中文）
+
+**English: [README.en.md](README.en.md)**
+
+母舰「接力链路」里的三个**服务 bot**：**合并 bot**、**部署 bot**、**测试 bot**。它们不是聊天 bot，也不靠模型做决定：收到母舰派来的交接后按规则执行，再把**产物**交回母舰，下一棒由母舰的规则表决定。
+
+```
+开发 → 审核 → 【人确认】→ 合并 bot → 部署 bot → 测试 bot → 通过：通知负责人，结束
+                          merge       deploy      test       不通过：母舰按规则退回开发
+```
+
+- bot 之间**不直接通知**：每个 bot 只做「领交接 → 做事 → 交产物 → 推进交接」。
+- **正式环境永远不在链路里**：合并 bot 不会合进 `main` / `master` / 发布分支，部署 bot 和测试 bot 不碰名字像正式环境的环境。
+- 一个进程只扮演一个角色（`role`），同时只做 1 个交接。
+- 第一期的适配器是「本机裸仓库 / 本机脚本 / 浏览器自动化」，可以在一台机器上演练整条链路（见[本机演练](#本机演练)）；对接云效 Codeup 和 Codeup Flow 在[路线图](#以后接-codeup--codeup-flow)里。
+
+目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [以后接 Codeup / Codeup Flow](#以后接-codeup--codeup-flow) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
+
+## 三个 bot 做什么
+
+| bot | role | 收到交接后 | 交出的产物 |
+|---|---|---|---|
+| 合并 | `merge` | 核对「当前提交的审核是 pass、源分支没动」，把源提交合进**测试分支**并推送 | `merge`：`merged` / `conflict` / `blocked` |
+| 部署 | `deploy` | 核对合并结果，取环境锁，触发流水线并等结果 | `deploy`：`ok` / `failed`（`failureKind`：`build` / `infra` / `unknown`） |
+| 测试 | `test` | 核对部署结果和环境版本，按测试规格对测试环境跑 api / 浏览器步骤 | `test`：`pass` / `fail` / `human`，每一步结果、失败截图链接 |
+
+「合并前要人确认」「部署是否自动」是母舰关卡的设置，不是 bot 的事；bot 只在**自己这一棒**再核对一次输入是不是当前的（按提交 sha）。
+
+## 快速开始
+
+要求 Node ≥ 22.19。开发时直接跑 `src/` 下的 TypeScript，不需要先构建：
+
+```bash
+pnpm install
+export RELAY_BOT_TOKEN="$(cat ./merge.token)"      # 服务令牌（mss_ 开头），不要写进配置文件
+node bin/relay-bot check --config ./relay-bot.json  # 只检查配置和令牌格式，不连母舰
+node bin/relay-bot once  --config ./relay-bot.json  # 只处理一轮（最多 1 个交接）后退出，演练脚本用
+node bin/relay-bot run   --config ./relay-bot.json  # 持续运行（Ctrl-C / SIGTERM 干净退出）
+```
+
+三个角色各起一个进程、各用各的配置和令牌。令牌来源：环境变量 `RELAY_BOT_TOKEN`，或配置里的 `mothership.tokenFile`（一行文本）。**配置文件里写 `token` 会被直接拒绝；日志、错误信息、发给母舰的失败原因里都会把令牌抹成 `***`。** 日志是一行一条 JSON，写到 stderr。
+
+## 发服务令牌
+
+服务令牌（`mss_` 开头）由母舰管理员发，**按产物类型和能领的交接角色授权**；它只能用在 `/v1/service/*`。每个 bot 一个令牌，令牌名就是配置里的 `serviceName`：
+
+```bash
+bot-mothership service token create --name relay-merge  --types merge  --roles merge  --token-file ./merge.token
+bot-mothership service token create --name relay-deploy --types deploy --roles deploy --token-file ./deploy.token
+bot-mothership service token create --name relay-test   --types test   --roles test   --token-file ./test.token
+```
+
+`--types` 是能写的产物类型，`--roles` 是能领哪类交接（不给等于 `--types`）。母舰里要接力的仓库还需要开 `relay.repos.<repo>.enabled = true`（默认关；没开的仓库完全按原有规则走），并设好测试分支、环境名、关卡、轮数——这些在母舰后台「接力设置」里，不在 bot 配置里。
+
+## 配置参考
+
+一个 JSON 文件，`role` 决定读哪一段。路径可以写相对路径（相对配置文件所在目录）。
+
+| 配置项 | 默认 | 说明 |
+|---|---|---|
+| `mothership.url` | 必填 | 母舰地址 |
+| `mothership.tokenFile` | — | 令牌文件；环境变量 `RELAY_BOT_TOKEN` 优先 |
+| `role` | 必填 | `merge` / `deploy` / `test`，并且要有对应的段 |
+| `serviceName` | `relay-merge` | 本服务在母舰里的名字（令牌名）；合并产物的 `by` 写它（只有合并 bot 用到） |
+| `pollMs` | `15000` | 没有门铃时看待办的间隔（毫秒） |
+| `push` | `false` | `true` 时再连门铃（SSE），响了立刻领；断了照样轮询 |
+| `timeoutMs` | `600000` | 单个交接的超时（毫秒） |
+| `stateDir` | `.relay-bot` | 锁文件、部署日志、测试截图放这里 |
+| `merge.repos.<repo>.path` | 必填 | 本机裸仓库路径 |
+| `merge.repos.<repo>.testBranch` | 必填 | 测试分支；**不能是正式分支**，否则配置直接被拒 |
+| `merge.protectedBranches` | `[]` | 在内置正式分支清单之外**再加**的分支（支持 `*` / `**`） |
+| `merge.committer` | `relay-bot <relay-bot@example.invalid>` | 合并提交的署名 |
+| `deploy.repos.<repo>.env` | 必填 | 该仓库部署到哪个环境（不能像正式环境） |
+| `deploy.envs.<env>.command` | 必填 | 部署命令：数组 = 直接执行（推荐），字符串 = `sh -c` |
+| `deploy.envs.<env>.cwd` / `.env` | — | 工作目录 / 额外环境变量（别在这里放密钥明文） |
+| `deploy.envs.<env>.timeoutMs` | `900000` | 脚本超时，超时按 `infra` 失败 |
+| `deploy.envs.<env>.buildExitCodes` / `.infraExitCodes` | `[10]` / `[20]` | 这些退出码直接判 `build` / `infra` |
+| `deploy.envs.<env>.buildPattern` / `.infraPattern` | 见下 | 退出码没命中时，按输出里的文字判 |
+| `deploy.envs.<env>.pipelineUrl` | — | 写进 `deploy` 产物的流水线页面链接 |
+| `deploy.lockWaitMs` | `600000` | 等环境锁的最长时间 |
+| `test.repos.<repo>.env` | 必填 | 该仓库在哪个环境测（不能像正式环境） |
+| `test.repos.<repo>.specRoot` | — | 放 `relay-tests/` 的目录（被测项目的检出） |
+| `test.envs.<env>.baseUrl` | 必填 | 测试环境访问地址 |
+| `test.envs.<env>.versionPath` | — | 如 `"/version"`；写了就先核对环境上跑的版本 |
+| `test.stepTimeoutMs` | `10000` | api 步骤的超时 |
+| `test.artifactsDir` | `<stateDir>/artifacts` | 截图存放目录 |
+| `test.publicBaseUrl` | — | 截图链接前缀；不写就是 `file://` 链接 |
+| `test.browser.headless` / `.executablePath` | `true` / — | 浏览器模式 / 指定本机 Chrome 或 Chromium |
+
+`repos` 的键要和 MR 产物里的 `repo` 一致：真实环境写 Codeup 路径（如 `group/example-app`），演练里写裸仓库名。**环境名像正式环境**（`prod`、`production`、`online`、`live`、`release`、`main`、`master` 开头，或带 `-prod-` 这样的段）在配置里直接被拒。
+
+## 合并 bot
+
+role `merge`。收到交接后：
+
+1. 读最新的 `mr`（`repo`、`sourceBranch`、`sha`）和 `review`；
+2. 核对（任何一条不满足都交 `blocked`，不动仓库）：该仓库配置了测试分支且**不是正式分支**；交接引用的 `mr` 不是旧版本；**当前 sha 的 review 是 `pass`**（review 的 sha 必须等于当前 mr 的 sha，旧结论一律拒绝）；源分支现在的头**就是**审核过的 sha（审核后有人又推了提交也拒绝）；
+3. 通过 `GitHost` 把源提交合进测试分支并推送（`--no-ff`；已经在测试分支里就不重复合；推送被拒会重新拉取再合一次）；
+4. 交 `merge` 产物（方案 9.5，沿用母舰现有格式，**没有 `verdict`**）：
+
+   `{ outcome: merged|conflict|blocked, reason, mr, by, targetBranch, sourceSha, mergedSha?, reviewRef?, code? }`
+
+   - `merged`：带 `mergedSha`（合并后的提交）；
+   - `conflict`：`reason` 列出冲突文件，测试分支保持不变；
+   - `blocked`：`reason` 写为什么不行，`code` 是机器可读的原因（`STALE_SHA`、`REVIEW_NOT_PASS`、`NO_REVIEW`、`PROTECTED_BRANCH`、`SOURCE_MOVED`、`SOURCE_BRANCH_MISSING`、`STALE_HANDOFF`、`BRANCH_MISMATCH`、`HOST_REFUSED`、`BOT_ERROR` …）；
+   - `reviewRef` 是依据的 review 产物引用；`by` 是 `serviceName`。
+
+**永远不合进正式分支**：内置清单 `main`、`master`、`trunk`、`prod`、`production`、`stable`、`release`、`release/**`、`releases/**`、`hotfix/**`、`online`、`live`；配置的 `protectedBranches` 只能往里**加**。配置里把测试分支写成这些名字，`check` / 启动时直接报错；就算绕过，角色和 `LocalGitHost` 各会再挡一次。
+
+```json
+{
+  "mothership": { "url": "http://mothership.example.com:18700", "tokenFile": "./merge.token" },
+  "role": "merge",
+  "serviceName": "relay-merge",
+  "merge": {
+    "repos": { "Team/toy-app": { "path": "/srv/git/toy-app.git", "testBranch": "dev-test" } },
+    "protectedBranches": ["staging"]
+  }
+}
+```
+
+`LocalGitHost` 每次在临时克隆里合并，做完删除，裸仓库只会被 `push`。
+
+## 部署 bot
+
+role `deploy`。收到交接后：读 `mr` 和 `merge` 产物，核对 `merge.outcome` 是 `merged` 且 `sourceSha` 是当前 mr 的 sha → 取**环境锁** → 通过 `Pipeline` 触发流水线并等结果 → 交 `deploy` 产物：
+
+- `ok`：`{ verdict, env, version(=mergedSha), workItems, pipelineUrl?, logUrl?, workItem, repo, sha }`；
+- `failed`：多一个 `failureKind` 和 `reason`：`build`（本次代码编译不过，母舰按规则退回开发）/ `infra`（环境问题，转人）/ `unknown`（转人）。
+
+**同一环境同一时刻只跑一个**：状态目录里的锁文件（含 pid；持有者进程不在了就接手），同一进程内、多个进程之间都互斥；等太久交 `infra`。母舰另有环境锁，这里是本机第二道。
+
+### `ScriptPipeline` 和退出码约定（第一期）
+
+运行配置里的**一条本机命令**，通过环境变量拿到上下文：`RELAY_ENV`、`RELAY_VERSION`（=合并后的提交）、`RELAY_WORK_ITEMS`（逗号分隔）；命令里的 `{version}`、`{env}`、`{workItems}` 也会换成这些值（数组命令按参数逐个替换）。
+
+> **流水线脚本必须部署 `RELAY_VERSION`（`{version}`）指定的提交，不能部署分支头。** 合并 bot 合完之后测试分支可能又被别人推进了，部署分支头会让「测过的版本」和「部署的版本」对不上；测试 bot 配了 `versionPath` 时会拒绝测错版本，但脚本一开始就该部署对。
+
+交给命令的只有这三个值，部署 bot 事先校验过：版本必须是 7～64 位十六进制、工作项编号只含字母数字和 `. _ -`，不合格就不运行命令。判断规则：
+
+| 结果 | 判定 |
+|---|---|
+| 退出码 `0` | 成功（`ok`） |
+| 退出码 `10`（`buildExitCodes`） | `failed` / `build` |
+| 退出码 `20`（`infraExitCodes`） | `failed` / `infra` |
+| 其他退出码，输出匹配 `buildPattern`（默认含 `error TS\d+`、`SyntaxError`、`compilation failed`、`build failed`、`BUILD FAILURE`、`Module not found`） | `failed` / `build` |
+| 其他退出码，输出匹配 `infraPattern`（默认含 `ECONNREFUSED`、`ETIMEDOUT`、`EAI_AGAIN`、`ENOSPC`、`EADDRINUSE`、`no space left`、`connection refused/reset/timed out`、`Could not resolve host`、`permission denied`） | `failed` / `infra` |
+| 其他 | `failed` / `unknown`（演练脚本用 `30`） |
+| 超时（`timeoutMs`，默认 15 分钟） | 杀掉整个进程组，`failed` / `infra` |
+
+完整输出写进日志文件（`<stateDir>/logs/`），`logUrl` 是 `file://` 链接。
+
+```json
+{
+  "mothership": { "url": "http://mothership.example.com:18700", "tokenFile": "./deploy.token" },
+  "role": "deploy",
+  "serviceName": "relay-deploy",
+  "deploy": {
+    "repos": { "Team/toy-app": { "env": "test" } },
+    "envs": { "test": { "command": ["./scripts/deploy-test.sh", "--ref", "{version}"], "cwd": "/srv/toy-app", "timeoutMs": 900000 } }
+  }
+}
+```
+
+## 测试 bot 和测试规格
+
+role `test`。收到交接后：读 `mr` 和 `deploy` 产物（`deploy` 必须是 `ok`、针对当前 mr 的 sha、环境和配置一致，否则交 `human`）→（配了 `versionPath` 时）核对环境上跑的版本 → 取测试规格 → 对测试环境跑步骤 → 交 `test` 产物：
+
+`{ verdict: pass|fail|human, env, version, sha, summary, verified[], unverified[], steps[{name, ok, detail?, screenshot?}], links[], suspectUnrelated?, workItem, repo }`
+
+- **通过** = `pass`；某步失败 = `fail`（停在失败那步，后面的步骤记入 `unverified`）；
+- 失败的**浏览器步骤**会截一张全页截图存成文件，`screenshot` 和 `links[]` 里是链接——默认 `file://`，配了 `publicBaseUrl` 就是 `https://…/<工作项>/<文件>.png`；api 步骤没有截图；
+- 失败的是 `_smoke.json` 里的步骤 → `fail` 且 `suspectUnrelated: true`（可能不是本次改动引起的，母舰仍按「测试不通过」处理）；
+- **要人看 = `human`**：测试环境连不上（拒绝连接 / 域名解析失败…）、版本不对、部署产物不对或已过期、规格文件有问题、浏览器起不来、bot 超时。
+
+### 测试规格
+
+规格放在**被测仓库根目录**的 `relay-tests/` 下：
+
+- `relay-tests/<工作项>.json`；没有就取工作项第一个「.」前的部分（`TOY-1.a.k3f9` 用 `TOY-1.json`）；
+- `relay-tests/_smoke.json`（可选）每次**先跑**；
+- 两者都没有时先问 `StepWriter` 扩展点（第一期不接模型），再没有就用内置冒烟（`GET /` 状态 < 400）。
+
+步骤有两类：`api`（对环境基础地址发一次 HTTP 请求，核对状态码和响应体文字）和 `ui`（浏览器场景：`do` 动作 `goto` / `fill` / `click` / `wait`，`expect` 用 `selector` + `text` / `containsText` / `count`，每条自动等待 `timeoutMs`，默认 2000 毫秒）。字符串里的 `{{rand}}` 每次运行换成同一个随机串。**完整格式、字段和例子见 [`examples/relay-drill/toy-app/relay-tests/FORMAT.md`](../../examples/relay-drill/toy-app/relay-tests/FORMAT.md)**（该目录下还有 `TOY-1.json`、`TOY-2.json`、`_smoke.json` 三个例子）。
+
+只有规格里有 `ui` 步骤才会启动浏览器，见下面的[安装浏览器](#安装浏览器测试-bot)。
+
+### 安装浏览器（测试 bot）
+
+本包依赖 `playwright-core`（版本在 `package.json` 里钉死），它只带驱动，**不带浏览器**。装和它版本对应的 Chromium，在本包目录里执行：
+
+```bash
+pnpm exec playwright-core install chromium    # 装的正是当前钉死的版本要的那一版（Linux 服务器缺系统库时加 --with-deps，需要 root）
+```
+
+浏览器装到 Playwright 的缓存目录（macOS `~/Library/Caches/ms-playwright`，Linux `~/.cache/ms-playwright`，可用环境变量 `PLAYWRIGHT_BROWSERS_PATH` 改）。不要用不带版本的 `npx playwright-core install`，那会装到别的版本。
+
+**已经有浏览器**（本机 Chrome / Chromium，或别处装好的）：在配置里写 `test.browser.executablePath` 指向可执行文件，就不用再装；版本和驱动差得太远可能不兼容，所以更推荐用上面的命令装对应版本。浏览器起不来时测试 bot 交 `human`（「浏览器启动失败」），不会判成测试不通过。
+
+**版本核对**：`test.envs.<env>.versionPath` 写了（如 `"/version"`）时，先 `GET` 它，返回的 `{"sha": …}` 必须等于 `deploy` 产物的 `version`；不一致（部署错版本 / 被别人覆盖）、读不到 → `human`，一步都不跑。
+
+```json
+{
+  "mothership": { "url": "http://mothership.example.com:18700", "tokenFile": "./test.token" },
+  "role": "test",
+  "serviceName": "relay-test",
+  "test": {
+    "repos": { "Team/toy-app": { "env": "test", "specRoot": "/srv/checkouts/toy-app" } },
+    "envs": { "test": { "baseUrl": "http://test.example.com", "versionPath": "/version" } },
+    "publicBaseUrl": "https://shots.example.com/relay",
+    "browser": { "headless": true }
+  }
+}
+```
+
+## 安全规则一览
+
+- 合并 bot 永远不合进正式分支（配置、角色、`LocalGitHost` 三处各挡一次，源分支是正式分支也拒绝）；
+- 部署、测试 bot 拒绝名字像正式环境的环境（配置里写了也拒绝）；
+- 输入不是当前的一律拒绝：review / merge / deploy 针对旧 sha、交接引用旧版本、源分支头被人动过；
+- 令牌只放环境变量或令牌文件，不进配置、URL、日志、错误信息；用错类型的令牌（非 `mss_`）直接拒绝启动；
+- 部署命令是配置里写死的，只会被换入校验过的版本号、环境名、工作项编号；脚本必须部署 `RELAY_VERSION` 指定的提交，不能部署分支头；
+- 业务失败（冲突、部署失败、测试不过）如实交产物，程序出错 / 超时如实交一份说明原因的产物并把交接推进到 `failed`，不吞、不编。
+
+## 本机演练
+
+[`examples/relay-drill/`](../../examples/relay-drill/README.md) 是配套的演练套件：一个故意埋了 Bug 的玩具项目、一个本机裸仓库当「Codeup」、一条假流水线（`pipeline.sh`，退出码 `0` / `10` build / `20` infra / `30` unknown，测试环境 `GET /version` 返回当前部署的提交）、演练用的开发 bot 和审核员，以及场景 A～I 的跑批脚本（顺向通过、审核打回、测试打回再顺向、连续不过转人、旧结论被拒、环境排队、合并冲突、关卡设置、bot 离线）。
+
+用本包的三个 bot 跑演练的步骤（路径用 `setup.sh` 最后打印的 `RELAY_DRILL_ROOT`）：
+
+1. 起一个跑着接力引擎的母舰，配好 `relay.repos.toy-app = { enabled: true, testBranch: "dev-test", env: "test", … }`，发好三个服务令牌（见上）；
+2. `./setup.sh --env-port 18080` 搭环境（本机裸仓库在 `<RELAY_DRILL_ROOT>/remote.git`，测试分支 `dev-test`）；
+3. 三个 bot 的配置指向演练目录，各起一个进程：
+
+   ```jsonc
+   // merge：repos 的键是裸仓库名 toy-app
+   { "role": "merge", "serviceName": "relay-merge", "mothership": { "url": "…" },
+     "merge": { "repos": { "toy-app": { "path": "<RELAY_DRILL_ROOT>/remote.git", "testBranch": "dev-test" } } } }
+   // deploy：命令就是演练的假流水线，--ref 指定要部署的提交（默认的退出码约定正好对得上）
+   { "role": "deploy", "serviceName": "relay-deploy", "mothership": { "url": "…" },
+     "deploy": { "repos": { "toy-app": { "env": "test" } },
+                 "envs": { "test": { "command": ["<仓库>/examples/relay-drill/pipeline.sh", "--root", "<RELAY_DRILL_ROOT>", "--ref", "{version}"] } } } }
+   // test：规格目录是玩具项目；versionPath 对应测试环境的 /version
+   { "role": "test", "serviceName": "relay-test", "mothership": { "url": "…" },
+     "test": { "repos": { "toy-app": { "env": "test", "specRoot": "<仓库>/examples/relay-drill/toy-app" } },
+               "envs": { "test": { "baseUrl": "http://localhost:18080", "versionPath": "/version" } } } }
+   ```
+
+4. 跑场景：`./run-scenarios --mothership … --root "$RELAY_DRILL_ROOT"`（详见演练套件的 README），看生成的 Markdown 报告。
+
+注意：测试 bot 读的是 `specRoot` 目录里**当前**的规格文件，不是从合并后的提交里取；演练里两者一致。
+
+没有母舰也能验证本包自己：`pnpm test` 用一个按方案 9.4 / 9.5 实现的**假母舰**（`tests/fake-mothership.ts`）跑通三个 bot 的顺利和失败分支、合并→部署→测试的接力、打回再顺向。
+
+## 以后接 Codeup / Codeup Flow
+
+第一期的三个适配器都在本机，接口已经留好，换适配器不用改 bot 逻辑：
+
+| 接口 | 第一期 | 计划 |
+|---|---|---|
+| `GitHost`（`branchHead`、`merge`）`src/adapters/githost.ts` | `LocalGitHost`：本机裸仓库 + git 命令 | **`CodeupGitHost`**：用云效 Codeup 的开放接口按 MR 取源分支头、调用「合并分支」把源分支合进测试分支、冲突时取冲突文件；令牌从环境变量读 |
+| `Pipeline`（`run`）`src/adapters/pipeline.ts` | `ScriptPipeline`：跑一条本机命令 | **`CodeupFlowPipeline`**：用云效 Flow 的开放接口按环境找到流水线、带上版本触发、轮询运行状态；失败时看是「构建」阶段（`build`）还是「部署 / 主机」阶段（`infra`） |
+| `StepDriver`（浏览器） | `PlaywrightDriver` | — |
+| `StepWriter`（写测试步骤） | 默认不写 | 接模型，根据工作项写步骤；仓库里没有规格文件时才问它，返回值按规格格式校验 |
+
+线上演练（Codeup 上的测试仓库、测试环境账号就绪后）用同样的场景 A～I，不碰业务仓库。目前这两个适配器只有接口和 TODO，没有实现。
+
+## 框架（所有角色共用）
+
+| 步骤 | 做法 |
+|---|---|
+| 领待办 | `GET /v1/service/handoffs?role=<role>&state=routed`，默认每 **15 秒**轮询；`push: true` 时再连 `GET /v1/service/push?role=` 门铃（SSE），响了立刻领，断了照样轮询 |
+| 认领 | `POST /v1/service/handoffs/:id/claim`；别人先领了（409）就跳过 |
+| 做事 | 调角色的 `handle`，带超时（`timeoutMs`），超时会触发 `AbortSignal` |
+| 交产物 | `POST /v1/service/artifacts`，内联 JSON；成功后拿到 `ref`（如 `REQ-1/merge@v1`） |
+| 推进交接 | `POST /v1/service/handoffs/:id/transition { to, reason, artifactRefs }` |
+
+- **业务结论走产物**：合并冲突、部署失败、测试不通过都是**正常产物**（merge 用 `outcome`，deploy / test 用 `verdict`），交接推进到 `done`，由母舰按规则表决定去向。
+- **程序出错 / 超时**：尽量如实交一份说明原因的产物（merge→`blocked`，deploy→`failed`，test→`human`），交接推进到 `failed`，`reason` 写原因；连产物都交不了（例如读不到 mr）就只推进 `failed`。
+- 交产物 / 推进交接遇到 5xx、网络抖动会重试（默认 3 次）；4xx 不重试，如实记 `failed`。
+- 同一个 bot 进程里同时只做 1 个；`once` 一次最多处理 1 个。
+
+## 对母舰接口的假设
+
+以方案 9.4 / 9.5 为准，没写死的地方我们的约定是：
+
+- 列表返回 `[handoff…]` 或 `{ "handoffs": [...] }`；交接至少有 `id`、`project`、`workItem`，可选 `round`、`artifactRefs`（`REQ-1/mr@v2` 形式）、`testBranch`、`env`。交接带了 `testBranch` / `env` 时必须和本机配置一致，否则拒绝（防配置漂移）。
+- 读输入产物用 `GET /v1/service/artifacts?workItem=&type=&which=latest`；`mr`（`{ repo, mr, url, sourceBranch, sha }`）、`review`（母舰现有格式 `{ mr, sourceSha, verdict, findings[], summary }`，`sha` 也认）、`deploy`、`test` 按 9.2，`merge` 按 9.5；`mr` 里的提交号写 `sha` 或 `sourceSha` 都认。
+- 产物里的 `repo` 写 Codeup 路径（演练里写裸仓库名）；工作项属于哪个仓库取它第一份带 `repo` 的产物（通常是 `mr`）。
+- 交产物时带 `round`（交接的轮次）和 `ref: { repo, mrId, sourceSha }`（`merge`、`deploy`、`test` 三种都带；母舰对 `deploy`、`test` 缺 ref 会直接 400，`merge` 的 `ref.sourceSha` 要和内容里的 `sourceSha` 一致）；bot 按产物**类型**读输入（最新版），不依赖交接里引用的顺序；成功后交接从 `in_progress` 推进到 `done`，出错推进到 `failed`。
+- 少量**新增的可选字段**：`deploy.reason`；`deploy`、`test` 里带 `workItem`、`repo`、`sha`（当前 mr 的 sha，供「按 SHA 作废」用）。
+
+## 开发
+
+```bash
+pnpm test         # vitest，含假母舰；真浏览器用例在本机有 Chromium 时才跑（或设 RELAY_TEST_CHROMIUM 指到可执行文件）
+pnpm typecheck    # tsc --noEmit
+pnpm build        # 编译到 lib/
+```
+
+## 已知限制
+
+- 交接被认领（`in_progress`）后 bot 进程崩溃：这条交接不会自己回到 `routed`，要靠母舰的超时改派 / 转人。
+- 产物写入没有幂等键：交产物成功但推进交接失败时，重试只会重试推进，不会重复交产物；进程在两步之间崩溃才会留下孤儿产物（最新版本为准，规则取最新）。
+- 测试 bot 读的是 `specRoot` 目录里当前的规格文件，不是被测提交里的那一份。
+- Codeup / Codeup Flow 适配器还没实现；目前只能对本机裸仓库和本机脚本工作。
