@@ -39,6 +39,19 @@
       },
       "versions": [
         {
+          "version": "0.6.5",
+          "publishTimestamp": 1796724150,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "79044518336d5c0f55d2a0df973fe4b54490744c",
+            "path": "packages/dsh-plugin-mothership"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
+        {
           "version": "0.6.4",
           "publishTimestamp": 1796721101,
           "source": {
@@ -380,6 +393,19 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.6.5",
+          "publishTimestamp": 1796724150,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/konglong87/bot-mothership",
+            "commit": "79044518336d5c0f55d2a0df973fe4b54490744c",
+            "path": "packages/dsh-plugin-mothership-admin"
+          },
+          "engines": {
+            "dsh": ">=0.2.1-rc.3"
+          }
+        },
         {
           "version": "0.6.4",
           "publishTimestamp": 1796721101,
