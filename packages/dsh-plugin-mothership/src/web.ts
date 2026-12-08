@@ -21,6 +21,10 @@ import type { HostGate } from './hostgate.ts'
  *   只收本机连接；Host 必须是回环地址（防 DNS 重绑定）；有 Origin 就必须和 Host 同源（防别的网页偷偷提交）；
  *   POST 必须是 application/json（跨站的 JSON 请求要先预检，我们不放行）；请求体 ≤ 64 KB；
  *   所有回答 no-store，令牌从不出现在回答里。
+ * 反向代理（网页版 DSH 放在 nginx 后面，--public-url / --trusted-host 指到对外域名）：回环以外的 Host 只在
+ *   「DSH 自己的准入检查存在、并且放行了这个请求」时才收（也就是这个 Host 在 DSH 的受信任主机里、浏览器也登录了）；
+ *   没有准入检查的 DSH 版本、或检查不放行（域名不受信任、没登录）一律照旧只收回环 Host。
+ *   其余各条（本机连接、有 Origin 就必须和 Host 同源、Sec-Fetch-Site、POST 只收 JSON、64 KB、no-store、回答里没有令牌）在代理下一样严。
  * 桌面版转发请求时会去掉 Origin 和 Cookie 之外的头（Host 换成真实地址），所以「没有 Origin」要放行；
  * 它不走浏览器的 cookie，别的网页也碰不到它的私有凭据。
  */
@@ -35,12 +39,23 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
 const isLoopbackAddress = (a: string | undefined): boolean => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || (a?.startsWith('127.') ?? false)
 
+const isLoopbackHostname = (hostname: string): boolean => LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.localhost')
+
+/** 这个请求是不是经过回环以外的地址（反向代理 / 对外域名）进来的：页面据此把「重开 App」换成「重启 DSH」。 */
+function isRemoteHost(req: Pick<IncomingMessage, 'headers'>): boolean {
+  try {
+    return !isLoopbackHostname(new URL(`http://${first(req.headers.host) ?? ''}`).hostname)
+  } catch {
+    return false
+  }
+}
+
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v)
 
 export type Admission = { ok: true } | { ok: false; status: number; message: string }
 
 /** 请求能不能进来（不看路径和方法）。导出是为了单独测。 */
-export function admit(req: Pick<IncomingMessage, 'headers' | 'method'> & { socket?: { remoteAddress?: string | undefined } }): Admission {
+export function admit(req: Pick<IncomingMessage, 'headers' | 'method'> & { socket?: { remoteAddress?: string | undefined } }, opts: { dshAdmitted?: boolean } = {}): Admission {
   if (!isLoopbackAddress(req.socket?.remoteAddress)) return { ok: false, status: 403, message: '这个页面只能在本机使用。' }
   const host = first(req.headers.host)
   if (!host) return { ok: false, status: 403, message: '请求不完整。' }
@@ -50,7 +65,7 @@ export function admit(req: Pick<IncomingMessage, 'headers' | 'method'> & { socke
   } catch {
     return { ok: false, status: 403, message: '请求不完整。' }
   }
-  if (!LOOPBACK_HOSTS.has(hostname) && !hostname.endsWith('.localhost')) return { ok: false, status: 403, message: '这个页面只能通过本机地址打开。' }
+  if (!isLoopbackHostname(hostname) && opts.dshAdmitted !== true) return { ok: false, status: 403, message: '这个页面只能通过本机地址打开。' }
   const origin = first(req.headers.origin)
   if (origin !== undefined) {
     let same = false
@@ -68,6 +83,12 @@ export function admit(req: Pick<IncomingMessage, 'headers' | 'method'> & { socke
     if (type !== 'application/json') return { ok: false, status: 415, message: '请求格式不对。' }
   }
   return { ok: true }
+}
+
+/** 回答里带着的 status（connect / apply / finish 等返回的）也标上 remote，页面拿它直接换状态时文案不会跳回「重开 App」。 */
+function withRemote<T>(body: T, req: Pick<IncomingMessage, 'headers'>): T {
+  const st = (body as { status?: unknown } | null)?.status
+  return st !== null && typeof st === 'object' && !Array.isArray(st) ? { ...body, status: { ...st, remote: isRemoteHost(req) } } : body
 }
 
 const send = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void => {
@@ -112,24 +133,28 @@ export function routeHandler(name: RouteName, connector: Connector, hostGate?: H
   const method = name === 'status' || name === 'prompts' ? 'GET' : 'POST'
   return (req, res) => {
     void (async () => {
-      const verdict = admit(req)
+      // 先问 DSH 自己的准入检查（Host / Origin 围栏 + 浏览器登录）：检查存在并放行，才允许回环以外的 Host（反向代理后面）；其余情况照旧只收回环
+      const gated = hostGate !== undefined && (hostGate.available?.() ?? true)
+      const rejection = gated ? hostGate(req) : undefined
+      const refuse = (code: number) => send(res, code, { ok: false, message: code === 401 ? '需要先登录 DSH：请重新打开 DSH 的网址。' : '这个请求来自不受信任的地址，已拒绝。' })
+      // 经代理的 Host 被 DSH 拒绝（没登录 401 / 域名不受信任 403）：直接用 DSH 的说法回答，比「只能本机打开」有用
+      if (gated && rejection !== undefined && isRemoteHost(req)) return refuse(rejection)
+      const verdict = admit(req, { dshAdmitted: gated && rejection === undefined })
       if (!verdict.ok) return send(res, verdict.status, { ok: false, message: verdict.message })
-      // 再问 DSH 自己的准入检查（Host / Origin 围栏 + 浏览器登录）；没有这个检查就只靠上面我们自己的
-      const rejection = hostGate ? hostGate(req) : undefined
-      if (rejection !== undefined) return send(res, rejection, { ok: false, message: rejection === 401 ? '需要先登录 DSH：请重新打开 DSH 的网址。' : '这个请求来自不受信任的地址，已拒绝。' })
+      if (rejection !== undefined) return refuse(rejection)
       if (req.method !== method && !(method === 'GET' && req.method === 'HEAD')) return send(res, 405, { ok: false, message: '不支持这种请求。' }, { allow: method })
       try {
-        if (name === 'status') return send(res, 200, connector.status())
+        if (name === 'status') return send(res, 200, { ...connector.status(), remote: isRemoteHost(req) })
         if (name === 'prompts') return send(res, 200, await connector.promptLog())
         const body = await readJson(req)
         if (!body.ok) return send(res, 400, { ok: false, message: '请求内容不对。' })
         if (name === 'info') return send(res, 200, await connector.info(body.value))
-        if (name === 'connect') return send(res, 200, await connector.connect(body.value))
-        if (name === 'apply') return send(res, 200, await connector.apply(body.value))
-        if (name === 'cancel') return send(res, 200, connector.cancel())
-        if (name === 'disconnect') return send(res, 200, connector.disconnect())
+        if (name === 'connect') return send(res, 200, withRemote(await connector.connect(body.value), req))
+        if (name === 'apply') return send(res, 200, withRemote(await connector.apply(body.value), req))
+        if (name === 'cancel') return send(res, 200, withRemote(connector.cancel(), req))
+        if (name === 'disconnect') return send(res, 200, withRemote(connector.disconnect(), req))
         if (name === 'prompt-log') return send(res, 200, connector.setPromptLog(body.value))
-        return send(res, 200, await connector.finish())
+        return send(res, 200, withRemote(await connector.finish(), req))
       } catch {
         // 内部出错：不把细节（可能带路径）给页面
         return send(res, 500, { ok: false, message: '插件出错了，请稍后再试；如果一直这样，请把日志发给管理员。' })

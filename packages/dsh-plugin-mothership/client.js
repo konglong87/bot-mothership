@@ -195,9 +195,26 @@ const TEXT = {
   },
 };
 
-const pick = () => {
+/**
+ * 网页版（经反向代理的网址打开，status.remote）没有可以「重开」的 App：凡是说「重开 / 退出并重新打开一次 App」的地方，改成「重启一次 DSH 服务」
+ * （接入后 DS Bot 只在启动时读一次令牌，所以仍然要重启一次；插件不自己重启宿主进程，免得没有守护进程时把服务带停）。
+ */
+const WEB_RESTART = {
+  zh: [[/退出并重新打开一次 App/g, '重启一次 DSH 服务（网页版没有 App 可以关，请管理员重启这台 DSH）'], [/重开一次 App/g, '重启一次 DSH 服务'], [/等你重开 App/g, '等管理员重启 DSH']],
+  en: [[/reopen the app once/g, 'restart the DSH service once (this web DSH has no app to close; ask the admin to restart it)'], [/reopen the app/g, 'restart the DSH service']],
+};
+const webText = (value, lang) => {
+  if (typeof value === 'function') return (...args) => webText(value(...args), lang);
+  if (typeof value !== 'string') return value;
+  return WEB_RESTART[lang].reduce((text, [from, to]) => text.replace(from, to), value);
+};
+const forWeb = (text, lang) => Object.fromEntries(Object.entries(text).map(([k, v]) => [k, webText(v, lang)]));
+
+const pick = (remote) => {
   const lang = (typeof navigator !== 'undefined' && navigator.language) || 'en';
-  return lang.toLowerCase().startsWith('zh') ? TEXT.zh : TEXT.en;
+  const zh = lang.toLowerCase().startsWith('zh');
+  const text = zh ? TEXT.zh : TEXT.en;
+  return remote ? forWeb(text, zh ? 'zh' : 'en') : text;
 };
 
 const url = (name) => new URL(BASE + name, document.baseURI).toString();
@@ -526,8 +543,8 @@ window.__ModuleLoader__.load({
     }
 
     function Page() {
-      const t = pick();
       const [status, setStatus] = React.useState(null);
+      const t = pick(!!(status && status.remote));
       const [failed, setFailed] = React.useState(false);
       const [reconnecting, setReconnecting] = React.useState(false);
       const [result, setResult] = React.useState(null);

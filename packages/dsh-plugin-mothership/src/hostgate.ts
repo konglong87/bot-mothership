@@ -8,7 +8,12 @@ import type { IncomingMessage } from 'node:http'
  * DSH 没有这个服务（无界面的 profile、或更老的版本）时只剩我们自己的检查；检查本身出错一律当拒绝（不放行）。
  */
 
-export type HostGate = (request: IncomingMessage) => number | undefined
+/**
+ * 检查函数：要拒绝给状态码，放行给 undefined。`available()` 说 DSH 的准入检查现在有没有（没有 connection 服务、或两种接口都没有 = 没有）——
+ * 「放行」和「没有检查」都是 undefined，只看返回值分不出来；web.ts 只有在检查**有、而且放行了**的时候，才接受回环以外的 Host（反向代理后面用）。
+ * 没有 available 的函数（测试里直接传的）当作有。
+ */
+export type HostGate = ((request: IncomingMessage) => number | undefined) & { available?: () => boolean }
 
 interface ConnectionLike {
   requestRejection?: unknown
@@ -76,6 +81,14 @@ export function connectHostGate(ctx: GateContext): { check: HostGate; dispose: (
       return gate ? gate(request) : undefined
     } catch {
       return 403
+    }
+  }
+  check.available = (): boolean => {
+    try {
+      const source = scoped ?? ctx
+      return gateFromConnection(typeof source.get === 'function' ? (source.get('connection') as ConnectionLike | undefined) : undefined) !== undefined
+    } catch {
+      return false
     }
   }
   const dispose = (): void => {

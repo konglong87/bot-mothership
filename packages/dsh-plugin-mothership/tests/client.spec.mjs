@@ -408,6 +408,23 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect($btn('再试一次')).toBeUndefined()
     })
 
+    it('网页版（经代理的网址，status.remote）：没有 App 可以重开，改成「重启 DSH 服务」；本机打开还是「重开 App」', async () => {
+      fakeRoutes({ status: () => ({ ...CONNECTED({ capability: 'pending-restart', phase: 'starting' }), remote: true }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      let t = visible()
+      expect(t).toContain('插件已连上 · 等管理员重启 DSH')
+      expect(t).toContain('重启一次 DSH 服务 后，你的 bot 才能收发母舰的消息。')
+      expect(t).not.toContain('App')
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => ({ ...CONNECTED({ capability: 'missing' }), remote: true }) })
+      await render(load().registered[1].component)
+      t = visible()
+      expect(t).toContain('点「再试一次」，然后重启一次 DSH 服务。')
+      expect(t).not.toContain('重开')
+    })
+
     it('工具没就绪（缺失 / 出错 / 无法确认）：一句人话 + 怎么办 + 「再试一次」', async () => {
       const show = async over => {
         fakeRoutes({ status: () => CONNECTED(over) })
