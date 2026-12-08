@@ -8,10 +8,11 @@ import { navGroups, views } from './views/index.js'
 const TOKEN_KEY = 'mothership-admin-token'
 
 /**
- * @param {{ root: HTMLElement, apiBase: string, storage?: Storage, fetchImpl?: typeof fetch, pollMs?: number, now?: () => number }} options
+ * @param {{ root: HTMLElement, apiBase: string, storage?: Storage, fetchImpl?: typeof fetch, pollMs?: number, livePollMs?: number, now?: () => number }} options
  *   pollMs：总览和需要盯着的页面多久自动刷新一次（毫秒）；0 = 不自动刷新。
+ *   livePollMs：接力实况的两个地方（「接力实况」页、工作项详情弹窗里的实况图）多久刷新一次（默认 3 秒；pollMs 是 0 时默认也不刷），只在页面看得见时刷；0 = 不自动刷新。
  */
-export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, now = () => Date.now() }) {
+export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, livePollMs = pollMs ? 3000 : 0, now = () => Date.now() }) {
   let token = null
   let overview = null
   let current = null // { view, controller }
@@ -334,6 +335,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, n
   const ctx = {
     api,
     now,
+    livePollMs,
     openDialog,
     infoDialog,
     toast,

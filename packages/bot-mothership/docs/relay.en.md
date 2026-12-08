@@ -48,6 +48,16 @@ Service tokens (`mss_…`) over REST: `service token create --name merge-bot --t
 
 `relay.repos.<repo> = { enabled (default false), testBranch, env, gates: { merge: human|auto, deploy: auto|human }, rounds: { review?, test } }`, plus `relay.timeoutMinutes` (default 30). The admin "Relay settings" page overrides the file (stored in the database, audited as `admin.relay.update`).
 
+## Live graph (0.6.1)
+
+The admin has a **"Relay live"** page (sidebar group "协作", in front of "Relay settings"), and the same graph sits at the top of the work-item detail (click a board card, or a row on the live page):
+
+- **Dots and lines**: dev → review → merge gate → merge → deploy gate → deploy → test → done; circles are steps, diamonds are gates. Grey = not reached, pulsing blue = in progress, green = passed, red = failed, amber = waiting for a human (gate pending, or handed to a person), purple = queued on the environment lock. Passed segments are solid green lines, the current segment is a flowing dashed line, the rest are grey dashed lines. Duration under each dot; hover for who, start / end time and artifact links.
+- **Bounces**: a red arc from the failed step back to dev, labelled "round N / M · reason" (N = which failure of that loop, M = the limit in the repository settings, the same numbering as the notifications). At the limit the dev dot turns amber ("转人", handed to a person) and the arc turns amber. A rejected gate: the gate dot turns red and the dev dot amber.
+- **Superseded runs**: a new commit on the same MR greys out the old run (folded under "earlier attempts" in the detail) and the new run continues; the bounce arcs stay, so you see how many rounds happened.
+- **Pages**: "Relay live" has one swimlane per relay work item and a top strip (who holds each test environment and who is queued, gates waiting for you, hand-overs to people, bounces today); running first, accepted ones stay 24 h; click a row to open the detail. Both places **poll every 3 s, only while the page is open and visible** (other pages stay at 12 s); `prefers-reduced-motion` stops the animations.
+- **API**: `GET /admin/v1/relay/live`, `relayGraph` in `GET /admin/v1/work-items/:id` (all rounds), `?only=graph` for just the graph. A derived read-only view: it reads manifests, handoffs, gates and the environment lock only; nothing new is stored, nothing is audited, no artifact content is read or returned; admin token only. Shapes: `admin-ui/API.md` ("接力实况图").
+
 ## Notifications and board
 
 The owner (`owners[workItem]` → the person who confirmed the requirement → `defaultPerson`) gets the "test environment accepted" notice, pending-gate notices and hand-over notices in the admin inbox. The board has 7 columns: requirement / design / dev / review / merge+deploy / test / done. A relay work item is only "done" when its test passes.

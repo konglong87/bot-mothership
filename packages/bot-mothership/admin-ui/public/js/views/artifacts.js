@@ -53,12 +53,13 @@ export default {
   id: 'artifacts',
   title: '共享空间',
   autoRefresh: false,
-  mount(ctx, host) {
+  /** arg：从「接力实况」图里点文件链接进来是工作项编号，直接按它筛。 */
+  mount(ctx, host, arg) {
     let reload = () => {}
     const resultHost = h('div', { class: 'results' })
     const filters = filterBar(
       [
-        { name: 'workItem', label: '工作项', placeholder: '例如 REQ-0008' },
+        { name: 'workItem', label: '工作项', placeholder: '例如 REQ-0008', value: arg ?? '' },
         { name: 'type', label: '类型', type: 'select', options: [['', '全部'], ...ARTIFACT_TYPES.map(t => [t, artifactTypeLabel(t)])] },
         { name: 'status', label: '状态', type: 'select', options: [['', '全部'], ...ARTIFACT_STATUSES.map(s => [s, artifactStatusLabel(s)])] },
         { name: 'author', label: '作者 bot', placeholder: 'bot id' }

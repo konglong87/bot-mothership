@@ -538,7 +538,16 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
       review, 4 * MIN, { handoff: { id: 'HO-REQ-0030-2', state: 'done' }, relay: { step: 'merge_gate', label: '合并关卡待确认', env: 'test', gate: 'GT-REQ-0030-1' }, artifacts: { ...none, mr: 'REQ-0030/mr@v1', review: 'REQ-0030/review@v1' } }),
     card('REQ-0031', '登录页扫码失败的提示', 'test',
       { kind: 'active', label: '测试服务 · 进行中', reason: '交接 HO-REQ-0031-5（第 2 轮）派给测试服务，当前进行中', since: at(7 * MIN) },
-      { kind: 'service', id: 'test-bot', role: 'test', ownerName: null, online: null }, 7 * MIN, { round: 2, handoff: { id: 'HO-REQ-0031-5', state: 'in_progress' }, relay: { step: 'test', label: '测试中', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0031/mr@v2', deploy: 'REQ-0031/deploy@v2' } })
+      { kind: 'service', id: 'test-bot', role: 'test', ownerName: null, online: null }, 7 * MIN, { round: 2, handoff: { id: 'HO-REQ-0031-5', state: 'in_progress' }, relay: { step: 'test', label: '测试中', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0031/mr@v2', deploy: 'REQ-0031/deploy@v2' } }),
+    card('REQ-0032', '设置页保存按钮文案', 'done',
+      { kind: 'done', label: '测试环境已验收', reason: '端到端测试通过，负责人已收到通知；上线由人按现有流程做', since: at(20 * MIN) },
+      { kind: 'service', id: 'test-bot', role: 'test', ownerName: null, online: null }, 20 * MIN, { handoff: { id: 'HO-REQ-0032-4', state: 'done' }, relay: { step: 'done', label: '测试环境已验收', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0032/mr@v1', test: 'REQ-0032/test@v1' }, finishedAt: at(20 * MIN) }),
+    card('REQ-0033', '消息列表加搜索', 'merge_deploy',
+      { kind: 'active', label: '部署 · 排队等 test 环境', reason: '交接 HO-REQ-0033-3 在排队：测试环境同一时间只部署测试一个工作项，轮到它会自动开始', since: at(3 * MIN) },
+      { kind: 'service', id: 'role:deploy', role: 'deploy', ownerName: null, online: null }, 3 * MIN, { handoff: { id: 'HO-REQ-0033-3', state: 'new' }, relay: { step: 'deploy', label: '部署 · 排队等 test 环境', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0033/mr@v1', merge: 'REQ-0033/merge@v1' } }),
+    card('REQ-0034', '导出 CSV 编码问题', 'test',
+      { kind: 'waiting_human', label: '等人处理：端到端测试已不通过 3 轮', reason: '接力停在「测试」：端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', since: at(9 * MIN), waitingFor: 'human' },
+      { kind: 'person', id: 'lilei', role: null, ownerName: '李雷', online: null }, 9 * MIN, { round: 3, handoff: { id: 'HO-REQ-0034-12', state: 'routed' }, relay: { step: 'human', label: '转人处理（测试）', env: 'test', gate: null }, artifacts: { ...none, mr: 'REQ-0034/mr@v3', test: 'REQ-0034/test@v3' } })
     ]
   }
 
@@ -574,4 +583,129 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
     ]
   }
   return { cards, timelines }
+}
+
+
+/**
+ * 接力实况图示例（形状同真接口的 `relay/live` 的 items 和 `work-items/:id` 的 relayGraph，见 API.md「接力实况」）：
+ * REQ-0030 顺向走到合并关卡等人确认；REQ-0031 测试打回一次、新提交后重新走到测试（打回再顺向）；REQ-0032 顺向全绿已验收；
+ * REQ-0033 部署排队等环境锁；REQ-0034 测试连续 3 轮不过转人。时间都是相对 nowMs 的，页面一打开就是「刚刚发生」。
+ */
+export function buildRelayGraphs(nowMs) {
+  const MIN = 60_000
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const IDS = ['dev', 'review', 'merge_gate', 'merge', 'deploy_gate', 'deploy', 'test', 'done']
+  const KIND = { merge_gate: 'gate', deploy_gate: 'gate', done: 'end' }
+  const WHO = {
+    dev: { kind: 'bot', id: 'li-dev', label: 'li-dev' },
+    review: { kind: 'bot', id: 'review-1', label: 'review-1' },
+    merge: { kind: 'service', id: 'merge-bot', label: 'merge-bot' },
+    deploy: { kind: 'service', id: 'deploy-bot', label: 'deploy-bot' },
+    test: { kind: 'service', id: 'test-bot', label: 'test-bot' },
+    owner: { kind: 'person', id: 'lilei', label: 'lilei' },
+    auto: { kind: 'system', id: 'auto', label: '自动' }
+  }
+  /** spec: [状态, 开始距今, 结束距今 | null, 附加]；没给的点 = 没到。 */
+  const nodes = (wi, spec) =>
+    IDS.map(id => {
+      const [state = 'not_reached', start = null, end = null, extra = {}] = spec[id] ?? []
+      const live = ['in_progress', 'waiting_human', 'queued'].includes(state)
+      const startedAt = start === null ? null : at(start)
+      const endedAt = end === null ? null : at(end)
+      const durationMs = state === 'not_reached' || start === null ? null : end !== null ? start - end : live ? start : null
+      const who = extra.who ?? (id === 'merge_gate' || id === 'deploy_gate' ? WHO.owner : WHO[id] ?? null)
+      return { id, kind: KIND[id] ?? 'step', state, assignee: state === 'not_reached' ? null : who, startedAt, endedAt, durationMs, artifacts: extra.artifacts ?? [], gate: extra.gate ?? null, note: extra.note ?? null }
+    })
+  const forward = ns =>
+    ns.slice(0, -1).map((a, i) => {
+      const b = ns[i + 1]
+      const state = b.state === 'passed' || b.state === 'failed' ? 'done' : a.state === 'passed' && ['in_progress', 'waiting_human', 'queued'].includes(b.state) ? 'active' : 'pending'
+      return { from: a.id, to: b.id, kind: 'forward', state }
+    })
+  const bounce = (from, round, maxRounds, reason, ago, extra = {}) => ({ from, to: 'dev', kind: 'bounce', state: 'done', round, maxRounds, reason, at: at(ago), loop: from, ...extra })
+  const run = (wi, sha, spec, extraEdges = [], superseded = false) => {
+    const ns = nodes(wi, spec)
+    return { sha, superseded, startedAt: ns[0].startedAt, nodes: ns, edges: [...forward(ns), ...extraEdges] }
+  }
+  const graph = (wi, title, current, p) => ({
+    ...current,
+    workItem: wi, title, repo: 'Toy/relay-toy', env: 'test', owner: 'lilei', round: p.round ?? 1, maxRounds: 3, limits: { review: 3, test: 3 },
+    state: p.state, human: p.human ?? null, lock: p.lock ?? { env: 'test', heldBy: null, step: null, since: null, queuePosition: null },
+    finishedAt: p.finishedAt ?? null, updatedAt: p.updatedAt, earlier: p.earlier ?? []
+  })
+  const mrOf = wi => [`${wi}/mr@v1`]
+  const free = { env: 'test', heldBy: null, step: null, since: null, queuePosition: null }
+
+  // 顺向，停在合并关卡等人确认
+  const r30 = run('REQ-0030', 'a1b2c3d4e5f60718', {
+    dev: ['passed', 22 * MIN, 12 * MIN, { artifacts: ['REQ-0030/mr@v1'] }],
+    review: ['passed', 12 * MIN, 4 * MIN, { artifacts: ['REQ-0030/review@v1'] }],
+    merge_gate: ['waiting_human', 4 * MIN, null, { gate: 'GT-REQ-0030-1', note: '等你确认', artifacts: ['REQ-0030/review@v1'] }]
+  })
+  const g30 = graph('REQ-0030', '血氧值保存后显示旧值', r30, { state: 'waiting_human', updatedAt: at(4 * MIN), lock: free })
+
+  // 打回再顺向：第 1 次测试没过 → 退回开发 → 新提交 → 重新走到测试（进行中）
+  const lock31 = { env: 'test', heldBy: 'REQ-0031', step: 'test', since: at(7 * MIN), queuePosition: null }
+  const first31 = run('REQ-0031', '0123456789abcdef', {
+    dev: ['passed', 90 * MIN, 62 * MIN, { artifacts: ['REQ-0031/mr@v1'] }],
+    review: ['passed', 62 * MIN, 55 * MIN, { artifacts: ['REQ-0031/review@v1'] }],
+    merge_gate: ['passed', 55 * MIN, 50 * MIN, { gate: 'GT-REQ-0031-1', note: '已确认' }],
+    merge: ['passed', 50 * MIN, 48 * MIN, { artifacts: ['REQ-0031/merge@v1'] }],
+    deploy_gate: ['passed', 48 * MIN, 48 * MIN, { gate: 'GT-REQ-0031-2', note: '按设置自动放行', who: WHO.auto }],
+    deploy: ['passed', 48 * MIN, 42 * MIN, { artifacts: ['REQ-0031/deploy@v1'] }],
+    test: ['failed', 42 * MIN, 38 * MIN, { artifacts: ['REQ-0031/test@v1'] }]
+  }, [bounce('test', 1, 3, '登录页扫码按钮点了没反应', 38 * MIN)], true)
+  const cur31 = run('REQ-0031', 'f6e5d4c3b2a10987', {
+    dev: ['passed', 38 * MIN, 30 * MIN, { artifacts: ['REQ-0031/mr@v2'] }],
+    review: ['passed', 30 * MIN, 24 * MIN, { artifacts: ['REQ-0031/review@v2'] }],
+    merge_gate: ['passed', 24 * MIN, 20 * MIN, { gate: 'GT-REQ-0031-3', note: '已确认' }],
+    merge: ['passed', 20 * MIN, 18 * MIN, { artifacts: ['REQ-0031/merge@v2'] }],
+    deploy_gate: ['passed', 18 * MIN, 18 * MIN, { gate: 'GT-REQ-0031-4', note: '按设置自动放行', who: WHO.auto }],
+    deploy: ['passed', 18 * MIN, 7 * MIN, { artifacts: ['REQ-0031/deploy@v2'] }],
+    test: ['in_progress', 7 * MIN, null, { artifacts: [] }]
+  }, [bounce('test', 1, 3, '登录页扫码按钮点了没反应', 38 * MIN)])
+  const g31 = graph('REQ-0031', '登录页扫码失败的提示', cur31, { state: 'running', round: 2, updatedAt: at(7 * MIN), lock: lock31, earlier: [first31] })
+
+  // 顺向全绿，已验收
+  const r32 = run('REQ-0032', '1111222233334444', {
+    dev: ['passed', 50 * MIN, 44 * MIN, { artifacts: ['REQ-0032/mr@v1'] }],
+    review: ['passed', 44 * MIN, 40 * MIN, { artifacts: ['REQ-0032/review@v1'] }],
+    merge_gate: ['passed', 40 * MIN, 36 * MIN, { gate: 'GT-REQ-0032-1', note: '已确认' }],
+    merge: ['passed', 36 * MIN, 35 * MIN, { artifacts: ['REQ-0032/merge@v1'] }],
+    deploy_gate: ['passed', 35 * MIN, 35 * MIN, { gate: 'GT-REQ-0032-2', note: '按设置自动放行', who: WHO.auto }],
+    deploy: ['passed', 35 * MIN, 24 * MIN, { artifacts: ['REQ-0032/deploy@v1'] }],
+    test: ['passed', 24 * MIN, 20 * MIN, { artifacts: ['REQ-0032/test@v1'] }],
+    done: ['passed', 20 * MIN, 20 * MIN]
+  })
+  const g32 = graph('REQ-0032', '设置页保存按钮文案', r32, { state: 'done', updatedAt: at(20 * MIN), finishedAt: at(20 * MIN), lock: free })
+
+  // 排队等环境锁（REQ-0031 的测试占着）
+  const r33 = run('REQ-0033', '5555666677778888', {
+    dev: ['passed', 20 * MIN, 14 * MIN, { artifacts: ['REQ-0033/mr@v1'] }],
+    review: ['passed', 14 * MIN, 8 * MIN, { artifacts: ['REQ-0033/review@v1'] }],
+    merge_gate: ['passed', 8 * MIN, 5 * MIN, { gate: 'GT-REQ-0033-1', note: '已确认' }],
+    merge: ['passed', 5 * MIN, 3 * MIN, { artifacts: ['REQ-0033/merge@v1'] }],
+    deploy_gate: ['passed', 3 * MIN, 3 * MIN, { gate: 'GT-REQ-0033-2', note: '按设置自动放行', who: WHO.auto }],
+    deploy: ['queued', 3 * MIN, null, { note: '排队等环境锁' }]
+  })
+  const g33 = graph('REQ-0033', '消息列表加搜索', r33, { state: 'queued', updatedAt: at(3 * MIN), lock: { ...lock31, queuePosition: 1 } })
+
+  // 测试连续 3 轮不过，转人
+  const failedRun = (n, sha, ago) => run('REQ-0034', sha, {
+    dev: ['passed', ago + 30 * MIN, ago + 22 * MIN, { artifacts: [`REQ-0034/mr@v${n}`] }],
+    review: ['passed', ago + 22 * MIN, ago + 17 * MIN],
+    merge_gate: ['passed', ago + 17 * MIN, ago + 15 * MIN, { gate: `GT-REQ-0034-${n * 2 - 1}`, note: '已确认' }],
+    merge: ['passed', ago + 15 * MIN, ago + 13 * MIN],
+    deploy_gate: ['passed', ago + 13 * MIN, ago + 13 * MIN, { note: '按设置自动放行', who: WHO.auto }],
+    deploy: ['passed', ago + 13 * MIN, ago + 6 * MIN],
+    test: ['failed', ago + 6 * MIN, ago, { artifacts: [`REQ-0034/test@v${n}`] }]
+  }, [bounce('test', n, 3, ['保存无效', '保存后刷新丢失', '保存报 500'][n - 1], ago)], n < 3)
+  const e1 = failedRun(1, 'aaaa000000000001', 160 * MIN)
+  const e2 = failedRun(2, 'aaaa000000000002', 90 * MIN)
+  const cur34 = failedRun(3, 'aaaa000000000003', 9 * MIN)
+  cur34.nodes[0] = { ...cur34.nodes[0], state: 'waiting_human', assignee: WHO.owner, note: '转人：端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', durationMs: 9 * MIN }
+  cur34.edges = [...cur34.edges.filter(x => x.kind === 'forward'), bounce('test', 1, 3, '保存无效', 160 * MIN), bounce('test', 2, 3, '保存后刷新丢失', 90 * MIN), bounce('test', 3, 3, '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', 9 * MIN, { human: true })]
+  const g34 = graph('REQ-0034', '导出 CSV 编码问题', cur34, { state: 'waiting_human', round: 3, updatedAt: at(9 * MIN), human: { step: 'test', reason: '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', since: at(9 * MIN) }, lock: free, earlier: [e1, e2] })
+
+  return [g30, g31, g32, g33, g34]
 }

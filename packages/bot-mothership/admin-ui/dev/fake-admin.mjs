@@ -2,9 +2,10 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *   --applications：多造几条「加入申请」和一条多人邀请，看「待批准」页和邀请列表用
+ *   --relay：多造接力仓库的工作项、待确认的关卡、接力设置和「接力实况」的示例链路（顺向、打回再顺向、排队、转人），看「接力实况」页和工作项详情里的实况图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
  */
@@ -13,7 +14,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildSampleState, buildWorkItems } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -159,6 +160,8 @@ export async function startFakeAdmin(options = {}) {
     { id: 'GT-REQ-0031-2', project: 'pilot', workItem: 'REQ-0031', kind: 'deploy', state: 'confirmed', auto: true, repo: 'Toy/relay-toy', mr: '!205', sha: 'f6e5d4c3b2a10987', mergeRef: 'REQ-0031/merge@v2', mergedSha: 'c0ffee1234567890', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 30 * 60_000), decidedAt: iso(now().getTime() - 30 * 60_000), decidedBy: 'auto', updatedAt: iso(now().getTime() - 30 * 60_000) }
   ]
   state.relayRepos = !options.relay ? {} : { 'Toy/relay-toy': { enabled: true, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 }, source: 'config' } }
+  // 接力实况图：顺向（REQ-0030、0032）、打回再顺向（REQ-0031）、排队（0033）、3 轮后转人（0034）；测试可以直接改 state.relayGraphs 看图跟着变
+  state.relayGraphs = !options.relay ? [] : buildRelayGraphs(now().getTime())
   const TYPE_NAME = { requirement: '需求', design: '设计', plan: '方案' }
   const workItemView = card => {
     const ref = card.status.action?.type === 'confirm' ? card.status.action.ref : null
@@ -1045,13 +1048,36 @@ export async function startFakeAdmin(options = {}) {
     const limit = Math.min(Math.max(Number.parseInt(query.get('limit') ?? '200', 10) || 200, 1), 500)
     return { items: list.slice(0, limit), counts, attention: { waitingHuman: all.filter(c => c.status.waitingFor === 'confirm').length, waitingMerge: all.filter(c => c.status.waitingFor === 'merge').length, waitingGate: all.filter(c => c.status.waitingFor === 'gate').length, stuck: all.filter(c => c.status.kind === 'stuck').length } }
   })
-  route('GET', '/work-items/:id', ({ params }) => {
+  route('GET', '/work-items/:id', ({ params, query }) => {
     const item = workItems().find(c => c.workItem === params.id) ?? (() => { throw notFound(`没有这个工作项：${params.id}`) })()
     const timeline = [...(workItemData.timelines[item.workItem] ?? [{ at: item.updatedAt, kind: 'handoff.transition', actor: item.assignee ? { kind: item.assignee.kind, id: item.assignee.id } : { kind: 'bot', id: '-' }, summary: item.status.label }])]
     const ref = item.status.action?.type === 'confirm' ? null : workItemData.cards.find(c => c.workItem === item.workItem)?.status.action?.ref
     const art = ref ? state.artifacts.find(a => a.ref === ref) : null
     if (art?.confirmedAt) timeline.push({ at: art.confirmedAt, kind: 'artifact.confirm', actor: { kind: 'person', id: art.confirmedBy }, summary: `确认 ${TYPE_NAME[art.type] ?? art.type} v${art.version}`, ref: art.ref })
-    return { item, timeline }
+    const graph = state.relayGraphs.find(g => g.workItem === item.workItem) ?? null
+    if (query.get('only') === 'graph') return { relayGraph: graph }
+    return { item, timeline, gate: state.gates.filter(g => g.workItem === item.workItem && g.state === 'pending').at(-1) ?? null, gates: state.gates.filter(g => g.workItem === item.workItem), relayGraph: graph }
+  })
+  route('GET', '/relay/live', () => {
+    const DAY = 24 * 3_600_000
+    const items = state.relayGraphs.filter(g => g.state !== 'done' || now().getTime() - Date.parse(g.finishedAt) <= DAY).sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || b.updatedAt.localeCompare(a.updatedAt))
+    const since = startOfToday()
+    const bounces = items.flatMap(g => [...g.edges, ...g.earlier.flatMap(r => r.edges)]).filter(e => e.kind === 'bounce')
+    const holder = items.map(g => g.lock).find(l => l.heldBy)
+    const queue = items.filter(g => g.lock.queuePosition).sort((a, b) => a.lock.queuePosition - b.lock.queuePosition).map(g => ({ workItem: g.workItem, since: g.updatedAt }))
+    const locks = Object.values(state.relayRepos).filter(r => r.enabled).map(r => r.env).filter((e, i, a) => a.indexOf(e) === i).map(env => ({ env, heldBy: holder?.env === env ? holder.heldBy : null, step: holder?.env === env ? holder.step : null, since: holder?.env === env ? holder.since : null, queue: holder?.env === env ? queue : [] }))
+    return {
+      now: iso(),
+      items,
+      locks,
+      summary: {
+        active: items.filter(g => g.state !== 'done').length,
+        done24h: items.filter(g => g.state === 'done').length,
+        waitingGates: items.filter(g => g.nodes.some(n => n.kind === 'gate' && n.state === 'waiting_human')).length,
+        waitingHuman: items.filter(g => g.human).length,
+        bouncesToday: new Set(bounces.filter(e => e.at >= since).map(e => `${e.at}|${e.from}|${e.reason}`)).size
+      }
+    }
   })
   route('GET', '/artifacts', ({ query }) => {
     let list = [...state.artifacts]
@@ -1342,6 +1368,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     admin: arg('admin'),
     seats: process.argv.includes('--seats'),
     applications: process.argv.includes('--applications'),
+    relay: process.argv.includes('--relay'),
     ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })

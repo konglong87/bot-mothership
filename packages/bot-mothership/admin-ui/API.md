@@ -359,6 +359,46 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `PATCH /admin/v1/settings/relay` `{ repo, settings, reason? }`：`settings` 里给了哪项改哪项（`gates`、`rounds` 逐项合并；`rounds.review: null` = 回到 `maxReviewRounds`）；没有这个仓库就新建（`enabled` 默认 `false`）。不合法（`env` 填了 prod / production…、枚举不对、轮数小于 1、不认识的键）→ 400。→ `{ ok, repo }`，写审计 `admin.relay.update`（带前后值）。
 - `POST /admin/v1/settings/relay/reset` `{ repo, reason? }`：删掉后台改的、回到配置文件里的值；后台没改过 → 404。→ `{ ok, repos, ... }`，写审计 `admin.relay.reset`。
 
+### 接力实况图（0.6.1）
+
+「接力实况」页和工作项详情顶部的大图用的数据：**现算的、只读的**——只读文件清单（manifest）、交接、关卡、环境锁，**不存任何新数据、不写审计、不读也不返回文件正文**（`src/collab/relay-graph.ts` 的 `deriveRelayGraph()` 是纯函数）。只有管理员令牌能看，和看板一样。启用了接力的仓库、已经有 `mr` 的工作项才有图。
+
+- `GET /admin/v1/relay/live` → `{ now, items: [<图>], locks, summary }`：正在跑的接力工作项，加最近 24 小时验收的（没验收、也没有进行中的交接 / 待确认关卡、最近 24 小时也没动静的不列）。`items` 先在跑（最近更新的在前）、再完成的。
+  - `locks`：`[{ env, heldBy, step: "deploy" | "test" | null, since, queue: [{ workItem, since }] }]`，启用了接力的仓库的每个测试环境一条（空闲 = `heldBy: null`）；
+  - `summary`：`{ active, done24h, waitingGates, waitingHuman, bouncesToday }`（在跑的个数、24 小时内验收的个数、等你确认关卡的工作项数、转人处理的工作项数、今天的打回次数，都按 `items` 算）。
+- `GET /admin/v1/work-items/:id` 另带 `relayGraph`（同样的图，**含全部轮次**；没启用接力 = `null`）。
+- `GET /admin/v1/work-items/:id?only=graph` → `{ relayGraph }`：只算图，不算卡片、不读审计和消息；详情弹窗开着时页面每 3 秒取一次这个，图背后的数据变了（`updatedAt` 不同）才取整份详情。
+
+**图**（`items[]` 里的每一项和 `relayGraph` 同形）：
+
+```json
+{
+  "workItem": "REQ-0031", "title": "登录页扫码失败的提示", "repo": "Toy/relay-toy", "env": "test", "owner": "lilei",
+  "sha": "f6e5d4c3b2a10987", "superseded": false, "startedAt": "…",
+  "round": 2, "maxRounds": 3, "limits": { "review": 3, "test": 3 },
+  "state": "running",
+  "human": null,
+  "lock": { "env": "test", "heldBy": "REQ-0031", "step": "test", "since": "…", "queuePosition": null },
+  "finishedAt": null, "updatedAt": "…",
+  "nodes": [
+    { "id": "dev", "kind": "step", "state": "passed", "assignee": { "kind": "bot", "id": "li-dev", "label": "li-dev" }, "startedAt": "…", "endedAt": "…", "durationMs": 480000, "artifacts": ["REQ-0031/mr@v2"], "gate": null, "note": null },
+    { "id": "merge_gate", "kind": "gate", "state": "passed", "assignee": { "kind": "person", "id": "lilei", "label": "lilei" }, "gate": "GT-REQ-0031-3", "note": "已确认", "…": "…" },
+    { "id": "test", "kind": "step", "state": "in_progress", "…": "…" }
+  ],
+  "edges": [
+    { "from": "dev", "to": "review", "kind": "forward", "state": "done" },
+    { "from": "test", "to": "dev", "kind": "bounce", "state": "done", "round": 1, "maxRounds": 3, "reason": "登录页扫码按钮点了没反应", "at": "…", "loop": "test" }
+  ],
+  "earlier": [ { "sha": "0123456789abcdef", "superseded": true, "startedAt": "…", "nodes": [ "…" ], "edges": [ "…" ] } ]
+}
+```
+
+- **`nodes`**（固定 8 个，从左到右）：`dev → review → merge_gate → merge → deploy_gate → deploy → test → done`；`kind`：`step` 圆点、`gate` 菱形（两个关卡）、`end`（完成）。`state`：`not_reached` 没到 · `in_progress` 进行中 · `passed` 通过 · `failed` 失败 · `waiting_human` 等人（关卡待确认、或接力转人）· `queued` 排队等环境锁。`assignee`：`{ kind: "bot" | "person" | "service" | "system", id, label }`（服务没人领取时 `label` 是「合并服务」这样的环节名；自动放行的关卡是 `{ kind: "system", id: "auto", label: "自动" }`）。`durationMs`：结束的 = 结束 − 开始，进行中 / 等人 / 排队的 = 现在 − 开始，没开始 = `null`。`artifacts` 只有引用（`REQ-0031/review@v1`），`gate` 是关卡编号，`note` 是交接 / 关卡里已有的一句话（自动放行、被驳回的理由、转人的原因）。
+- **`edges`**：`forward` 7 段直线，`state`：`done` 走过了（绿色实线）· `active` 正停在 / 流向这一点（流动的虚线）· `pending` 还没到（灰色虚线）；`bounce` 是打回，从失败的点弧线回到 `dev`，带 `round / maxRounds`（这个循环的第几次失败 / 上限，和通知里的「第 N/M 轮」同一个数法）、`reason`、`at`、`loop`（`review / merge / deploy / test`）；到上限转人的那一条多 `human: true`；关卡被驳回转人的弧线从关卡点出发、没有轮数。**所有轮次的打回弧线都在主图的 `edges` 里。**
+- **一次尝试（run）= 开发的一个提交（mr）和它走的一遍。** 顶层的 `nodes / edges` 是**最新的一次**；更早的几次在 `earlier`（从旧到新，每次自带 `nodes / edges`，`superseded: true`，页面整条画灰；它们里还在进行 / 等人 / 排队的点都当作没到）。开发被打回、新提交还没来时，最新的一次是「等新提交」（`sha: null`，开发点 `in_progress`、其余没到），上一次放进 `earlier`。转人时（到上限、关卡被驳回、合并 / 部署失败）开发点变 `waiting_human`、`note` 写「转人：原因」，失败的那一环是 `failed`；做不完就转人（超时、服务没能完成、审核认为要人看）失败的不画红，当前环节是 `waiting_human`。
+- `round`：第几次尝试；`maxRounds`：仓库设置里端到端测试循环的上限，`limits` 是两个循环各自的上限（合并冲突 / 部署编译不过只自动退回 1 次，弧线上限按 2）。`state`：`running / waiting_human / queued / done`；`human`：有人待处理时 `{ step, reason, since }`，否则 `null`。`lock`：这个工作项所在环境的锁（`heldBy` 是占着的工作项，`queuePosition` 是它在排队时排第几，从 1 起）。
+- 页面 3 秒轮询只在页面开着、看得见的时候做（见 `admin-ui/README.md`）；这两个接口不写审计，所以不会把审计刷满。
+
 ## 交接
 
 `GET /admin/v1/handoffs?workItem=&state=` → `{ "handoffs": [<协作层的 Handoff>] }`
@@ -528,7 +568,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ### 详情
 
-`GET /admin/v1/work-items/:id` → `{ "item": <卡片，同上>, "timeline": [{ "at", "kind", "actor", "summary", "ref"? }] }`；没有这个工作项 404。
+`GET /admin/v1/work-items/:id` → `{ "item": <卡片，同上>, "timeline": [{ "at", "kind", "actor", "summary", "ref"? }], "gate", "gates", "relayGraph" }`（后三项是接力的：当前待确认的关卡、全部关卡、实况图，没启用接力时 `gate` 和 `relayGraph` 是 `null`、`gates` 是空数组；`?only=graph` 只返回 `{ relayGraph }`，见「接力实况图」）；没有这个工作项 404。
 
 ```json
 { "item": { "…": "同上" }, "timeline": [

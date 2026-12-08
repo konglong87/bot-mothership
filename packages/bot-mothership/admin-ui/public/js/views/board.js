@@ -1,5 +1,6 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
 import { BOARD_KINDS, relayStepLabel, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
+import { relayGraphBlock, startLivePoll } from '../relay-graph.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
 import { openGateFromCard } from './gates.js'
@@ -19,6 +20,74 @@ function parseRef(ref) {
 
 const kindOf = it => it.status?.kind
 const byUpdated = (a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+
+/** 工作项详情（弹窗）：接力的工作项顶部是实况图，下面是原来的时间线等；弹窗开着时每 3 秒刷新一次（页面看不见时不刷）。看板和「接力实况」页共用。 */
+export async function showWorkItemDetail(ctx, it) {
+  let d
+  try {
+    d = await ctx.api.get(`work-items/${encodeURIComponent(it.workItem)}`)
+  } catch (e) {
+    ctx.toast(e.message, 'bad')
+    return
+  }
+  const body = h('div', { class: 'board-detail-live' })
+  let stamp = d.relayGraph?.updatedAt
+  const paint = data => body.replaceChildren(detailContent(ctx, data.item ?? it, data))
+  paint(d)
+  // 接力的工作项：弹窗开着时每 3 秒只取实况图（很轻）；图背后的数据变了（updatedAt 不同），再取一次完整的详情把时间线等一起刷新
+  const stop = d.relayGraph
+    ? startLivePoll(ctx, body, async () => {
+        const { relayGraph } = await ctx.api.get(`work-items/${encodeURIComponent(it.workItem)}?only=graph`)
+        if (!relayGraph) return
+        if (relayGraph.updatedAt !== stamp) {
+          const full = await ctx.api.get(`work-items/${encodeURIComponent(it.workItem)}`)
+          stamp = full.relayGraph?.updatedAt ?? relayGraph.updatedAt
+          paint(full)
+        } else body.querySelector('.rg-block')?.replaceWith(relayGraphBlock(relayGraph))
+      })
+    : () => {}
+  const title = `${(d.item ?? it).workItem} · ${(d.item ?? it).title || (d.item ?? it).workItem}`
+  await ctx.infoDialog({ title, content: body })
+  stop()
+}
+
+function assigneeText(ctx, a) {
+  if (!a) return '未指派'
+  if (a.kind !== 'bot') return actorLabel(a)
+  const name = ctx.botName(a.id)
+  return [name === a.id ? a.id : `${name}（${a.id}）`, a.role ? ` · ${roleLabel(a.role)}` : '', a.ownerName || a.owner ? ` · 主人 ${a.ownerName || a.owner}` : '', a.clientKind && a.clientKind !== 'ds-bot' ? ` · ${clientKindLabel(a.clientKind)}` : '', a.online === false ? ' · 离线' : ''].join('')
+}
+
+function detailContent(ctx, x, d) {
+  const st = x.status ?? {}
+  const timeline = [...(d.timeline ?? [])].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
+  const row = e =>
+    h('li', null, timeAbs(e.at, ctx.now()), ' ', badge(timelineKindLabel(e.kind), 'info'), ' ', actorLabel(e.actor), e.summary ? ` · ${e.summary}` : '', e.ref ? [' ', h('code', null, e.ref)] : null)
+  const arts = Object.entries(x.artifacts ?? {}).filter(([, v]) => v)
+  return h(
+    'div',
+    { class: 'board-detail' },
+    d.relayGraph ? relayGraphBlock(d.relayGraph) : null,
+    h(
+      'dl',
+      { class: 'facts' },
+      h('dt', null, '阶段'), h('dd', null, boardStageLabel(x.stage)),
+      h('dt', null, '状态'), h('dd', null, badge(boardBadgeLabel(st), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
+      st.reason ? [h('dt', null, '卡点'), h('dd', null, st.reason)] : null,
+      h('dt', null, '承办'), h('dd', null, assigneeText(ctx, x.assignee)),
+      x.participants?.length ? [h('dt', null, '参与'), h('dd', null, x.participants.map(p => `${p.id}${p.roles?.length ? `（${p.roles.map(roleLabel).join('、')}）` : ''}`).join('、'))] : null,
+      x.round ? [h('dt', null, '轮次'), h('dd', null, x.round > 1 ? `返工 · 第 ${x.round} 轮` : `第 ${x.round} 轮`)] : null,
+      arts.length ? [h('dt', null, '文件'), h('dd', null, arts.map(([type, ref]) => h('div', null, `${artifactTypeLabel(type)}：`, h('code', null, ref))))] : null,
+      x.relay ? [h('dt', null, '接力'), h('dd', null, `${relayStepLabel(x.relay.step)}${x.relay.label ? ` · ${x.relay.label}` : ''}${x.relay.env ? ` · 环境 ${x.relay.env}` : ''}`, x.relay.gate ? [' · 关卡 ', h('code', null, x.relay.gate)] : null)] : null,
+      x.handoff ? [h('dt', null, '交接'), h('dd', null, h('code', null, x.handoff.id), ` · ${handoffStateLabel(x.handoff.state)}`)] : null,
+      x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
+    ),
+    h('h3', null, `时间线（${timeline.length} 条，最新在前）`),
+    timeline.length ? h('ul', { class: 'timeline' }, timeline.slice(0, TIMELINE_LIMIT).map(row)) : h('p', { class: 'muted' }, '还没有记录'),
+    timeline.length > TIMELINE_LIMIT ? h('details', null, h('summary', null, `更早的 ${timeline.length - TIMELINE_LIMIT} 条`), h('ul', { class: 'timeline' }, timeline.slice(TIMELINE_LIMIT).map(row))) : null,
+    h('p', { class: 'muted small-text' }, '这里只有消息的元数据（谁发给谁、什么时候），没有正文；要看文件内容请去「共享空间」，消息正文去「消息」页，都要填理由并写审计。')
+  )
+}
 
 export default {
   id: 'board',
@@ -79,52 +148,7 @@ export default {
       repaint()
     }
 
-    // ---------- 详情 ----------
-    async function showDetail(it) {
-      let d
-      try {
-        d = await ctx.api.get(`work-items/${encodeURIComponent(it.workItem)}`)
-      } catch (e) {
-        ctx.toast(e.message, 'bad')
-        return
-      }
-      const x = d.item ?? it
-      const st = x.status ?? {}
-      const timeline = [...(d.timeline ?? [])].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))
-      const row = e =>
-        h('li', null, timeAbs(e.at, ctx.now()), ' ', badge(timelineKindLabel(e.kind), 'info'), ' ', actorLabel(e.actor), e.summary ? ` · ${e.summary}` : '', e.ref ? [' ', h('code', null, e.ref)] : null)
-      const arts = Object.entries(x.artifacts ?? {}).filter(([, v]) => v)
-      const content = h(
-        'div',
-        { class: 'board-detail' },
-        h(
-          'dl',
-          { class: 'facts' },
-          h('dt', null, '阶段'), h('dd', null, boardStageLabel(x.stage)),
-          h('dt', null, '状态'), h('dd', null, badge(boardBadgeLabel(st), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
-          st.reason ? [h('dt', null, '卡点'), h('dd', null, st.reason)] : null,
-          h('dt', null, '承办'), h('dd', null, assigneeText(x.assignee)),
-          x.participants?.length ? [h('dt', null, '参与'), h('dd', null, x.participants.map(p => `${p.id}${p.roles?.length ? `（${p.roles.map(roleLabel).join('、')}）` : ''}`).join('、'))] : null,
-          x.round ? [h('dt', null, '轮次'), h('dd', null, x.round > 1 ? `返工 · 第 ${x.round} 轮` : `第 ${x.round} 轮`)] : null,
-          arts.length ? [h('dt', null, '文件'), h('dd', null, arts.map(([type, ref]) => h('div', null, `${artifactTypeLabel(type)}：`, h('code', null, ref))))] : null,
-          x.relay ? [h('dt', null, '接力'), h('dd', null, `${relayStepLabel(x.relay.step)}${x.relay.label ? ` · ${x.relay.label}` : ''}${x.relay.env ? ` · 环境 ${x.relay.env}` : ''}`, x.relay.gate ? [' · 关卡 ', h('code', null, x.relay.gate)] : null)] : null,
-          x.handoff ? [h('dt', null, '交接'), h('dd', null, h('code', null, x.handoff.id), ` · ${handoffStateLabel(x.handoff.state)}`)] : null,
-          x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
-        ),
-        h('h3', null, `时间线（${timeline.length} 条，最新在前）`),
-        timeline.length ? h('ul', { class: 'timeline' }, timeline.slice(0, TIMELINE_LIMIT).map(row)) : h('p', { class: 'muted' }, '还没有记录'),
-        timeline.length > TIMELINE_LIMIT ? h('details', null, h('summary', null, `更早的 ${timeline.length - TIMELINE_LIMIT} 条`), h('ul', { class: 'timeline' }, timeline.slice(TIMELINE_LIMIT).map(row))) : null,
-        h('p', { class: 'muted small-text' }, '这里只有消息的元数据（谁发给谁、什么时候），没有正文；要看文件内容请去「共享空间」，消息正文去「消息」页，都要填理由并写审计。')
-      )
-      await ctx.infoDialog({ title: `${x.workItem} · ${x.title || x.workItem}`, content })
-    }
-
-    function assigneeText(a) {
-      if (!a) return '未指派'
-      if (a.kind !== 'bot') return actorLabel(a)
-      const name = ctx.botName(a.id)
-      return [name === a.id ? a.id : `${name}（${a.id}）`, a.role ? ` · ${roleLabel(a.role)}` : '', a.ownerName || a.owner ? ` · 主人 ${a.ownerName || a.owner}` : '', a.clientKind && a.clientKind !== 'ds-bot' ? ` · ${clientKindLabel(a.clientKind)}` : '', a.online === false ? ' · 离线' : ''].join('')
-    }
+    const showDetail = it => showWorkItemDetail(ctx, it)
     async function confirm(ref) {
       const done = await confirmArtifactDialog(ctx, ref)
       if (done) reload({ silent: true })
@@ -156,7 +180,7 @@ export default {
         h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.round > 1 ? h('span', { class: 'bc-rework', title: '审核要求修改，退回开发后的第几轮' }, `返工 · 第 ${it.round} 轮`) : null),
         h('h3', { class: 'bc-title' }, h('button', { type: 'button', class: 'bc-title-btn', title: it.title || it.workItem }, it.title || it.workItem)),
         h('div', { class: 'bc-status' }, badge(boardBadgeLabel(st), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, it.relay ? null : badge(boardStageLabel(it.stage), 'muted'), it.relay ? badge(it.relay.label || relayStepLabel(it.relay.step), it.relay.step === 'human' ? 'warn' : 'info', `接力：${relayStepLabel(it.relay.step)}${it.relay.env ? ` · 环境 ${it.relay.env}` : ''}`) : null),
-        h('div', { class: 'bc-who', title: assigneeText(a) }, who, owner, a?.kind === 'bot' && a.online === false ? h('span', { class: 'bc-offline' }, ' · 离线') : null),
+        h('div', { class: 'bc-who', title: assigneeText(ctx, a) }, who, owner, a?.kind === 'bot' && a.online === false ? h('span', { class: 'bc-offline' }, ' · 离线') : null),
         h('div', { class: 'bc-reason', title: reasonText }, reasonText),
         hint ? h('div', { class: 'bc-hint', title: hint[1] }, hint[0]) : null,
         h('div', { class: 'bc-foot' }, h('span', { class: 'bc-time muted' }, stage === 'done' ? '完成于 ' : '开始于 ', timeEl(when, ctx.now())), confirmRef ? button('确认…', { tone: 'primary', title: `确认 ${confirmRef.ref}`, onclick: () => confirm(confirmRef) }) : gateId ? button('确认关卡…', { tone: 'primary', title: `确认 ${gateId}`, onclick: () => openGateFromCard(ctx, gateId, () => reload({ silent: true })) }) : null)

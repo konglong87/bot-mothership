@@ -30,6 +30,15 @@
   --seat-pending-fg: #1b1500;
   --seat-live: #16b455;
   --code-bg: #eef0f5;
+  /* 接力实况图：灰 蓝 绿 红 黄 紫 */
+  --rg-grey: #98a2b3;
+  --rg-blue: #2563eb;
+  --rg-green: #1f9d55;
+  --rg-red: #d92d20;
+  --rg-amber: #f0a500;
+  --rg-purple: #7c3aed;
+  --rg-on: #ffffff;
+  --rg-on-amber: #2b1700;
   --shadow: 0 8px 30px rgba(15, 23, 42, 0.22);
   --radius: 10px;
   /* 侧栏（宽屏）：比内容区略深一档，条目、分组标题、悬停、选中各有自己的颜色，对比度都 ≥ 4.5 */
@@ -74,6 +83,13 @@
     --seat-pending-fg: #1b1500;
     --seat-live: #3ddc84;
     --code-bg: #262d3b;
+    --rg-grey: #6b7385;
+    --rg-blue: #6c9cff;
+    --rg-green: #3ddc84;
+    --rg-red: #ff6b60;
+    --rg-amber: #ffc23d;
+    --rg-purple: #b18cff;
+    --rg-on: #0b0e14;
     --shadow: 0 8px 30px rgba(0, 0, 0, 0.6);
     --side-bg: #0d1118;
     --side-fg: #c9d0de;
@@ -2236,4 +2252,388 @@ h1.brand-title {
 .relay-save .relay-field {
   flex: 1 1 260px;
   max-width: 420px;
+}
+
+/* ---------- 接力实况图（工作项详情顶部、「接力实况」页） ---------- */
+/* 详情弹窗里有实况图时放宽，图才不会缩得太小 */
+.dialog.wide:has(.rg-block) {
+  max-width: 1000px;
+}
+.rg-block {
+  margin: 0 0 14px;
+  padding: 10px 12px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.rg-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 6px;
+  font-size: 13px;
+}
+.rg-round {
+  font-size: 15px;
+}
+.rg-state {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: var(--info-bg);
+  color: var(--info);
+}
+.rg-state.st-waiting_human,
+.rg-state.st-queued {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.rg-state.st-done {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.rg-human {
+  color: var(--warn);
+}
+.rg-wrap {
+  position: relative;
+}
+.rg-scroll {
+  overflow-x: auto;
+}
+.rg-svg {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+}
+.rg-wrap.compact .rg-svg {
+  min-width: 380px;
+  max-width: 520px;
+}
+.rg-shape {
+  fill: var(--surface);
+  stroke: var(--rg-grey);
+  stroke-width: 2.5;
+}
+.rg-node:focus,
+.rg-bounce:focus {
+  outline: none;
+}
+.rg-node:focus-visible .rg-shape {
+  stroke-width: 4;
+  stroke: var(--primary);
+}
+.rg-node.st-passed .rg-shape {
+  fill: var(--rg-green);
+  stroke: var(--rg-green);
+}
+.rg-node.st-in_progress .rg-shape {
+  fill: var(--rg-blue);
+  stroke: var(--rg-blue);
+}
+.rg-node.st-failed .rg-shape {
+  fill: var(--rg-red);
+  stroke: var(--rg-red);
+}
+.rg-node.st-waiting_human .rg-shape {
+  fill: var(--rg-amber);
+  stroke: var(--rg-amber);
+}
+.rg-node.st-queued .rg-shape {
+  fill: var(--rg-purple);
+  stroke: var(--rg-purple);
+}
+.rg-ring {
+  fill: none;
+  stroke: var(--rg-on);
+  stroke-width: 1.5;
+  opacity: 0.75;
+}
+.rg-node.st-not_reached .rg-ring {
+  stroke: var(--rg-grey);
+}
+.rg-glyph {
+  fill: var(--rg-on);
+  font-weight: 700;
+  pointer-events: none;
+}
+.rg-node.st-waiting_human .rg-glyph {
+  fill: var(--rg-on-amber);
+}
+.rg-label {
+  fill: var(--text);
+  pointer-events: none;
+}
+.rg-node.st-not_reached .rg-label {
+  fill: var(--muted);
+}
+.rg-sub {
+  fill: var(--muted);
+  pointer-events: none;
+}
+.rg-halo {
+  fill: var(--rg-blue);
+  opacity: 0.3;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: rg-pulse 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+.rg-node.st-waiting_human .rg-halo {
+  fill: var(--rg-amber);
+}
+.rg-node.st-queued .rg-halo {
+  fill: var(--rg-purple);
+}
+@keyframes rg-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scale(1.55);
+    opacity: 0.05;
+  }
+}
+.rg-edge {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.rg-edge.done {
+  stroke: var(--rg-green);
+}
+.rg-edge.active {
+  stroke: var(--rg-blue);
+  stroke-dasharray: 6 6;
+  animation: rg-flow 0.8s linear infinite;
+}
+.rg-edge.pending {
+  stroke: var(--rg-grey);
+  stroke-dasharray: 3 6;
+  opacity: 0.7;
+}
+@keyframes rg-flow {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+.rg-bounce {
+  cursor: default;
+}
+.rg-bounce-line {
+  fill: none;
+  stroke: var(--rg-red);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.rg-bounce.warn .rg-bounce-line {
+  stroke: var(--rg-amber);
+}
+.rg-bounce:hover .rg-bounce-line,
+.rg-bounce:focus-visible .rg-bounce-line {
+  stroke-width: 3.6;
+}
+.rg-bounce-label {
+  fill: var(--rg-red);
+  font-size: 12px;
+  font-weight: 600;
+}
+.rg-bounce.warn .rg-bounce-label {
+  fill: var(--warn);
+}
+.rg-svg.compact .rg-bounce-label {
+  font-size: 9.5px;
+}
+.rg-arrowhead.bad {
+  fill: var(--rg-red);
+}
+.rg-arrowhead.warn {
+  fill: var(--rg-amber);
+}
+/* 被新提交取代的一次：整条灰掉 */
+.rg-old {
+  opacity: 0.5;
+  filter: grayscale(1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rg-halo,
+  .rg-edge.active {
+    animation: none;
+  }
+  .rg-halo {
+    opacity: 0.3;
+  }
+}
+.rg-tip {
+  position: absolute;
+  z-index: 6;
+  transform: translateX(-50%);
+  min-width: 200px;
+  max-width: 340px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.rg-tip[hidden] {
+  display: none;
+}
+.rg-tip-body > div {
+  overflow-wrap: anywhere;
+}
+.rg-tip-note {
+  color: var(--muted);
+}
+.rg-tip-refs a {
+  margin-right: 6px;
+}
+.rg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rg-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: -1px;
+  background: var(--rg-grey);
+}
+.rg-legend .st-passed .rg-dot {
+  background: var(--rg-green);
+}
+.rg-legend .st-in_progress .rg-dot {
+  background: var(--rg-blue);
+}
+.rg-legend .st-failed .rg-dot {
+  background: var(--rg-red);
+}
+.rg-legend .st-waiting_human .rg-dot {
+  background: var(--rg-amber);
+}
+.rg-legend .st-queued .rg-dot {
+  background: var(--rg-purple);
+}
+.rg-earlier {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.rg-earlier-run {
+  margin: 4px 0;
+}
+/* 「接力实况」页 */
+.rl-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.rl-envs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rl-env {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+}
+.rl-env-held {
+  color: var(--info);
+}
+.rl-env-queue {
+  color: var(--warn);
+}
+.rl-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 13px;
+}
+.rl-count b {
+  margin-right: 4px;
+  font-size: 18px;
+}
+.rl-count.warn b {
+  color: var(--warn);
+}
+.rl-count.bad b {
+  color: var(--bad);
+}
+.rl-group-title {
+  margin: 14px 0 8px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.rl-row {
+  display: grid;
+  grid-template-columns: minmax(190px, 270px) 1fr;
+  gap: 4px 14px;
+  align-items: center;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--rg-blue);
+  border-radius: var(--radius);
+  background: var(--surface);
+  cursor: pointer;
+}
+.rl-row.st-waiting_human,
+.rl-row.st-queued {
+  border-left-color: var(--rg-amber);
+}
+.rl-row.st-done {
+  border-left-color: var(--rg-green);
+}
+.rl-row:hover,
+.rl-row:focus-visible {
+  background: var(--code-bg);
+  outline: none;
+}
+.rl-id {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.rl-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.rl-sub {
+  font-size: 12px;
+}
+.rl-lane {
+  min-width: 0;
+}
+@media (max-width: 760px) {
+  .rl-row {
+    grid-template-columns: 1fr;
+  }
 }
