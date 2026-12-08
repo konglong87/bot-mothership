@@ -22,6 +22,14 @@ function writeAtomic(path, content) {
     chmodSync(temp, 0o600);
     renameSync(temp, path);
 }
+function rm(path) {
+    try {
+        unlinkSync(path);
+    }
+    catch {
+        /* 本来就没有 */
+    }
+}
 function readJson(path) {
     try {
         return JSON.parse(readFileSync(path, 'utf8'));
@@ -50,7 +58,7 @@ export class PluginStore {
     constructor(dir, now = () => new Date()) {
         this.dir = dir;
         this.now = now;
-        for (const sub of ['bindings', 'state'])
+        for (const sub of ['bindings', 'state', 'connections', 'pending-capabilities', 'pending-disconnects'])
             mkdirSync(join(dir, sub), { recursive: true, mode: 0o700 });
         try {
             chmodSync(dir, 0o700);
@@ -122,40 +130,75 @@ export class PluginStore {
             this.saveCredentials({ ...c, instance, instancePid: process.pid });
         return instance;
     }
-    // ---- 「接入母舰」页面写的接入结果 ----
-    connectionPath = () => join(this.dir, 'connection.json');
-    pendingPath = () => join(this.dir, 'pending-capability.json');
-    loadConnection() {
-        try {
-            const c = readJson(this.connectionPath());
-            return c && typeof c.mothershipUrl === 'string' && typeof c.localBotId === 'string' && typeof c.motherBotId === 'string' && typeof c.capability === 'string' && typeof c.tokenSecret === 'string' ? c : undefined;
-        }
-        catch {
-            return undefined;
-        }
+    // ---- 接入结果：每个 bot 一个文件 connections/<bot>.json（页面和命令行 login 都写这里；旧版的单个 connection.json 读得到、第一次写时并进来）----
+    connectionPath = () => join(this.dir, 'connection.json'); // 旧版：只能有一个
+    connectionFile = (localBotId) => join(this.dir, 'connections', `${keyOf(localBotId)}.json`);
+    pendingPath = () => join(this.dir, 'pending-capability.json'); // 旧版：只能有一个
+    pendingFile = (botId) => join(this.dir, 'pending-capabilities', `${keyOf(botId)}.json`);
+    /** 目录里所有合法的记录，加上旧版单文件里的那一条（同一个 bot 以目录里的为准）。 */
+    records(dir, legacy, valid, idOf, order) {
+        const out = new Map();
+        const read = (path) => {
+            try {
+                const v = readJson(path);
+                if (v && valid(v))
+                    out.set(idOf(v), out.get(idOf(v)) ?? v);
+            }
+            catch {
+                /* 坏文件当没有 */
+            }
+        };
+        const d = join(this.dir, dir);
+        for (const f of existsSync(d) ? readdirSync(d).filter(n => n.endsWith('.json')).sort() : [])
+            read(join(d, f));
+        read(legacy);
+        return [...out.values()].sort((x, y) => order(x).localeCompare(order(y)) || idOf(x).localeCompare(idOf(y)));
+    }
+    listConnections() {
+        return this.records('connections', this.connectionPath(), c => typeof c.mothershipUrl === 'string' && typeof c.localBotId === 'string' && typeof c.motherBotId === 'string' && typeof c.capability === 'string' && typeof c.tokenSecret === 'string', c => c.localBotId, c => c.connectedAt ?? '');
+    }
+    /** 没给 bot = 第一个（旧版只有一个时的用法）。 */
+    loadConnection(localBotId) {
+        const all = this.listConnections();
+        return localBotId === undefined ? all[0] : all.find(c => c.localBotId === localBotId);
     }
     saveConnection(c) {
-        writeAtomic(this.connectionPath(), `${JSON.stringify(c, null, 2)}\n`);
+        this.migrateLegacy('connection.json', 'connections', () => this.listConnections(), x => this.connectionFile(x.localBotId), c.localBotId, 'localBotId');
+        writeAtomic(this.connectionFile(c.localBotId), `${JSON.stringify(c, null, 2)}\n`);
     }
-    loadPending() {
-        try {
-            const p = readJson(this.pendingPath());
-            return p && typeof p.botId === 'string' && typeof p.name === 'string' && typeof p.url === 'string' && typeof p.secretName === 'string' ? p : undefined;
-        }
-        catch {
-            return undefined;
-        }
+    /** 没给 bot = 全部清掉（旧版只有一个时的用法）。 */
+    clearConnection(localBotId) {
+        this.migrateLegacy('connection.json', 'connections', () => this.listConnections(), x => this.connectionFile(x.localBotId), undefined, 'localBotId');
+        for (const c of localBotId === undefined ? this.listConnections() : [{ localBotId }])
+            rm(this.connectionFile(c.localBotId));
+    }
+    /** 旧版单文件里还有记录：先搬进目录（除了马上要被覆盖 / 删掉的那个），再删旧文件。 */
+    migrateLegacy(legacyName, _dir, list, file, except, key) {
+        const legacy = join(this.dir, legacyName);
+        if (!existsSync(legacy))
+            return;
+        for (const x of list())
+            if (!existsSync(file(x)) && x[key] !== except)
+                writeAtomic(file(x), `${JSON.stringify(x, null, 2)}\n`);
+        rm(legacy);
+    }
+    listPendings() {
+        return this.records('pending-capabilities', this.pendingPath(), p => typeof p.botId === 'string' && typeof p.name === 'string' && typeof p.url === 'string' && typeof p.secretName === 'string', p => p.botId, p => p.at ?? '');
+    }
+    /** 没给 bot = 第一个。 */
+    loadPending(botId) {
+        const all = this.listPendings();
+        return botId === undefined ? all[0] : all.find(p => p.botId === botId);
     }
     savePending(p) {
-        writeAtomic(this.pendingPath(), `${JSON.stringify(p, null, 2)}\n`);
+        this.migrateLegacy('pending-capability.json', 'pending-capabilities', () => this.listPendings(), x => this.pendingFile(x.botId), p.botId, 'botId');
+        writeAtomic(this.pendingFile(p.botId), `${JSON.stringify(p, null, 2)}\n`);
     }
-    clearPending() {
-        try {
-            unlinkSync(this.pendingPath());
-        }
-        catch {
-            /* 本来就没有 */
-        }
+    /** 没给 bot = 全部清掉。 */
+    clearPending(botId) {
+        this.migrateLegacy('pending-capability.json', 'pending-capabilities', () => this.listPendings(), x => this.pendingFile(x.botId), undefined, 'botId');
+        for (const p of botId === undefined ? this.listPendings() : [{ botId }])
+            rm(this.pendingFile(p.botId));
     }
     // ---- 等管理员审核的接入 ----
     approvalPath = () => join(this.dir, 'pending-approval.json');
@@ -181,26 +224,25 @@ export class PluginStore {
             /* 本来就没有 */
         }
     }
-    // ---- 断开 ----
-    loadDisconnect() {
-        try {
-            const d = readJson(this.disconnectPath());
-            return d && typeof d.botId === 'string' && typeof d.capability === 'string' && typeof d.tokenSecret === 'string' ? d : undefined;
-        }
-        catch {
-            return undefined;
-        }
+    // ---- 断开：每个 bot 一个文件 pending-disconnects/<bot>.json（旧版的单个 pending-disconnect.json 读得到）----
+    disconnectFile = (botId) => join(this.dir, 'pending-disconnects', `${keyOf(botId)}.json`);
+    listDisconnects() {
+        return this.records('pending-disconnects', this.disconnectPath(), d => typeof d.botId === 'string' && typeof d.capability === 'string' && typeof d.tokenSecret === 'string', d => d.botId, d => d.at ?? '');
+    }
+    /** 没给 bot = 第一个。 */
+    loadDisconnect(botId) {
+        const all = this.listDisconnects();
+        return botId === undefined ? all[0] : all.find(d => d.botId === botId);
     }
     saveDisconnect(d) {
-        writeAtomic(this.disconnectPath(), `${JSON.stringify(d, null, 2)}\n`);
+        this.migrateLegacy('pending-disconnect.json', 'pending-disconnects', () => this.listDisconnects(), x => this.disconnectFile(x.botId), d.botId, 'botId');
+        writeAtomic(this.disconnectFile(d.botId), `${JSON.stringify(d, null, 2)}\n`);
     }
-    clearDisconnect() {
-        try {
-            unlinkSync(this.disconnectPath());
-        }
-        catch {
-            /* 本来就没有 */
-        }
+    /** 没给 bot = 全部清掉。 */
+    clearDisconnect(botId) {
+        this.migrateLegacy('pending-disconnect.json', 'pending-disconnects', () => this.listDisconnects(), x => this.disconnectFile(x.botId), undefined, 'botId');
+        for (const d of botId === undefined ? this.listDisconnects() : [{ botId }])
+            rm(this.disconnectFile(d.botId));
     }
     loadProvisioned() {
         try {
@@ -220,17 +262,6 @@ export class PluginStore {
         }
         catch {
             /* 本来就没有 */
-        }
-    }
-    /** 断开：删掉本机的接入结果和凭据（令牌在母舰那边仍然有效，要作废请管理员吊销）。 */
-    clearConnection() {
-        for (const f of [this.connectionPath()]) {
-            try {
-                unlinkSync(f);
-            }
-            catch {
-                /* 本来就没有 */
-            }
         }
     }
     // ---- 同步状态 ----

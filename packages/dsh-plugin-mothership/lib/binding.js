@@ -339,7 +339,7 @@ export function startBinding(deps) {
             const auto = () => (detected ??= detectVersions({ dsHome: deps.dsHome }));
             // bot 的母舰工具好不好用：母舰后台据此告诉管理员「bot 工具未就绪：等主人重开 App」之类（拿不到 bot id / 读不了 state.json 就不报）
             const botId = await resolveLocal().catch(() => undefined);
-            const cap = botId ? capabilityHealth({ home: deps.dsHome, botId, name: binding.capability, url: `${deps.mothershipUrl}/mcp`, secretName: binding.tokenSecret, token: cred?.token, pending: store.loadPending()?.botId === botId }) : undefined;
+            const cap = botId ? capabilityHealth({ home: deps.dsHome, botId, name: binding.capability, url: `${deps.mothershipUrl}/mcp`, secretName: binding.tokenSecret, token: cred?.token, pending: store.loadPending(botId) !== undefined }) : undefined;
             const report = {
                 plugin: PLUGIN_VERSION,
                 dsh: process.env.DSH_VERSION || auto().dsh || settings.health.dsh || null,

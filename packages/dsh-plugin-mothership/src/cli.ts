@@ -5,6 +5,7 @@ import { parseArgs } from 'node:util'
 import { defaultDirs, tokenReader } from './config.ts'
 import { DsBotClient } from './dsbot.ts'
 import { addMcpCapability, defaultSecretName, dsHostRunning, findBotInState, hasCapability, listBotsInState, readSecretValue, writeSecret } from './dsfiles.ts'
+import { uniqueCapability } from './connect.ts'
 import { LoginError, deviceLogin } from './login.ts'
 import { MothershipClient } from './mothership.ts'
 import { avatarHash, loginProfile, readLocalProfile } from './profile.ts'
@@ -17,7 +18,7 @@ import type { Credentials } from './types.ts'
 export const USAGE = `用法：mothership-plugin <命令> [参数]
 
 命令：
-  login   --bot <本机 bot> [--as <母舰 bot id>] [--name <名字>] [--role <角色>] [--description <说明>]   设备码登录：打印登录码，等管理员在母舰上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示。
+  login   --bot <本机 bot> [--as <母舰 bot id>] [--name <名字>] [--role <角色>] [--description <说明>]   设备码登录：打印登录码，等管理员在母舰上批准；令牌直接存进插件凭据文件和 DS Bot Secrets，不显示；接入结果记进 <状态目录>/connections/（和「接入母舰」页面同一个存储，运行时靠它连，不用再写配置里的 bindings）。
           名字、头像、说明默认取 DS Bot 里这个 bot 的（头像是上传过的图且 ≤64 KB 才带），--name / --description 可覆盖；--role 必须是母舰角色清单里的（填错会列出可选项）
   settings get [--bot <本机 bot>]                                       看收发设置（谁能在名录里看到、在线状态、谁能给你的 bot 发消息、联系请求），每项说明对方会看到什么
   settings set [--bot <本机 bot>] 项=值 …                                改收发设置，例：settings set accept=dnd dndUntil=18:00 ；项：directory presence accept allowlist contactRequests dndUntil（值见 README）
@@ -38,7 +39,7 @@ export const USAGE = `用法：mothership-plugin <命令> [参数]
   --role <角色>                 login 时想要的角色 key（管理员批准时可以改）
   --reason <理由>               role-request 的理由
   --description <说明>          login 时带给母舰名录的「说明」（默认取 DS Bot 里这个 bot 的角色说明）
-  --capability <名字>           能力名 = 模型看到的工具前缀 mcp__<名字>__*（默认 mothership）
+  --capability <名字>           能力名 = 模型看到的工具前缀 mcp__<名字>__*（默认：第一个接入的 bot 叫 mothership，之后的叫 ms-<母舰 bot id>，一个 DS Bot 里能力名不能重复）
 `
 
 export interface CliIo {
@@ -116,7 +117,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
   /** 把令牌放进 DS Bot Secrets、给 bot 挂母舰能力。能做多少做多少，没做的写明原因和下一步。 */
   async function applyToDsBot(c: Credentials, store: PluginStore): Promise<boolean> {
     const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId)
-    const capability = str('capability') ?? 'mothership'
+    const capability = str('capability') ?? store.loadConnection(c.localBotId)?.capability ?? 'mothership' // 没指定就用 login 时记下的（一个 DS Bot 里每个 bot 的能力名不同）
     const saved = store.loadLocalId(c.localBotId)
     let bot = (saved ? findBotInState(dirs.dsHome, saved) : undefined) ?? findBotInState(dirs.dsHome, c.localBotId)
     if (!bot) {
@@ -183,6 +184,10 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
           // 记下此刻 DS Bot 里的资料：之后只有 DS Bot 里的名字 / 头像 / 说明变了，插件才会同步（--name 覆盖过的名字不会被改回去）
           store.saveProfile(bot, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) })
         }
+        // 把这次接入记进 <状态目录>/connections/<bot>.json（和「接入母舰」页面同一个存储）：运行时、页面都靠它认得这个 bot，不用再往 cordis.patch.yml 里写 bindings
+        const taken = store.listConnections().filter(x => x.localBotId !== bot).map(x => x.capability)
+        const capability = str('capability') ?? store.loadConnection(bot)?.capability ?? uniqueCapability(c.motherBotId, taken)
+        store.saveConnection({ version: 1, mothershipUrl: c.mothershipUrl, localBotId: bot, localBotName: local?.name ?? bot, motherBotId: c.motherBotId, capability, tokenSecret: str('token-secret') ?? defaultSecretName(c.motherBotId), connectedAt: new Date(rest.now?.() ?? Date.now()).toISOString() })
         const done = await applyToDsBot(c, store)
         out(done ? '全部就绪：启动（或重启）DSH 后，插件会自动连上母舰。' : '登录已完成，但上面有一步没做完，按提示处理后再启动 DSH。')
         return done ? 0 : 1
@@ -247,7 +252,7 @@ export async function runCli(argv: string[], io: Partial<CliIo> = {}): Promise<n
       const dsBots = listBotsInState(dirs.dsHome)
       for (const c of list) {
         const secretName = str('token-secret') ?? defaultSecretName(c.motherBotId)
-        const capability = str('capability') ?? 'mothership'
+        const capability = str('capability') ?? store.loadConnection(c.localBotId)?.capability ?? 'mothership'
         const secret = readSecretValue(dirs.dsHome, secretName)
         // 本机 bot：先按记下的 id 找，再按名字找（成员在 DS Bot 里改了名字，配置里的名字就找不到了，id 不变）
         const saved = store.loadLocalId(c.localBotId)

@@ -55,6 +55,8 @@
 
 **页面接口的安全**：Host 一半在 `/plugins-config/mothership-connect/{status,info,connect,apply,cancel,disconnect,finish}` 注册了几条小路由。DSH 0.2.3 的 webServer 默认要求已登录（桌面版靠私有 cookie，网页版靠启动令牌）；0.2.1-rc.3 的 webServer 没有这一层（实测：不带 cookie 也能访问路由），所以插件自己再把关一遍：只收本机连接、Host 必须是回环地址（防 DNS 重绑定）、有 Origin 必须同源（防别的网页偷偷提交）、POST 必须是 `application/json`、请求体 ≤ 64 KB、回答不带令牌。桌面版转发请求时会去掉 Origin，所以「没有 Origin」放行。
 
+**一个 DS Bot 里接入多个 bot（0.6.3 起）**：页面里每个已接入的 bot 一张卡，下面有「接入另一个 bot」——选一个还没接入的 bot（已接入的不会出现）→ 邀请链接或申请加入 → 管理员批准 → 追加一条记录，已接入的 bot 不受影响。同一个母舰（运行时只连一个）；一次只处理一个申请（有申请在等审核时先别接入下一个）；每张卡可以单独「再试一次」「断开」。每个 bot 的**能力名**在一个 DS Bot 里全局唯一：第一个叫 `mothership`，之后叫 `ms-<母舰 bot id>`（只留 `[A-Za-z0-9_-]`，最多 32 个字符，撞了加 `-2`、`-3`），令牌的 Secret 名按母舰 bot id 起（`MOTHERSHIP_TOKEN_<母舰 bot id 大写、横线换成下划线>`，如 `MOTHERSHIP_TOKEN_REVIEW_ALICE`），各用各的。**存储只有一个**：`<状态目录>/connections/<bot>.json`（`StoredConnection`：`mothershipUrl、localBotId、localBotName、motherBotId、capability、tokenSecret、connectedAt`；待办在 `pending-capabilities/`、断开单在 `pending-disconnects/`，也是每个 bot 一个文件）。**页面和命令行共用它**：`mothership-plugin login --bot <本机 bot> [--as <母舰 bot id>]` 成功后也会记一条（`--capability` 可以指定能力名，不给就按上面的规则自动取不重复的），运行时靠它连、`setup` 按它挂能力，**不用再往 `cordis.patch.yml` 里写 `bindings`**。配置文件里写的 `bindings` 照旧支持，和 `connections/` 合并：同一个本机 bot 两边都有以配置为准，页面不能断开配置里的；页面里再接入的能力名会避开配置里已有的。旧版的单个 `connection.json`、`pending-capability.json`、`pending-disconnect.json` 读得到，第一次写新记录时自动搬进目录。接入后 DS Bot 只在启动时读一次 Secrets 和能力配置，而且它的本机 API 没有改能力的接口，所以页面做不到「不重启就挂上」：令牌写进 Secrets、能力记成待办，**下次启动时每个 bot 的能力一起补上**；桌面版就是退出再打开一次 App，网页版（`remote`）页面会写「重启一次 DSH 服务」（插件不自己重启宿主进程）。
+
 **配置文件（cordis.patch.yml）不再必须**：没有写 `mothershipUrl` 和 `bindings` 时插件待命，接入结果存在 `~/.dsh/mothership/connection.json`；写了就以配置文件为准（页面只显示状态，不让改）。命令行 `login` / `setup` 照常可用，见下面。
 
 ## 命令行装法（技术人员，一个成员的步骤）

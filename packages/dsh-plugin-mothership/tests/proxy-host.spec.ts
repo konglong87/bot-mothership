@@ -214,3 +214,46 @@ describe('整条接入流程：全部经代理的网址', () => {
     expect((await get()).bindings[0]).toMatchObject({ capability: 'ready' })
   })
 })
+
+describe('经代理再接入另一个 bot', () => {
+  it('同样要 DSH 放行：放行了第二个 bot 能接入（两个各自的能力名），没登录 / 域名不受信任 / 没有准入检查都接入不了', async () => {
+    env = await makeEnv({ login: false, extraBots: [{ id: 'bot-main', name: '主助手', role: '我的主 bot', isMain: true }] })
+    env.ms.addInvite('msi_abcdef123456', { botId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三' })
+    env.ms.addInvite('msi_second0000001', { botId: 'li-si-bot', owner: 'li', ownerName: '李四' })
+    mkdirSync(join(env.dsHome, '..', 'profiles', 'desktop', 'node_modules', 'ds-bot'), { recursive: true })
+    writeFileSync(join(env.dsHome, '..', 'profiles', 'desktop', 'node_modules', 'ds-bot', 'package.json'), JSON.stringify({ name: 'ds-bot', version: '0.4.3' }))
+    host = fakeHost(dshAdmit([PROXIED]))
+    apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, memory: { team: false } })
+    const port = await host.listen()
+    const via = { host: PROXIED, headers: { ...LOGGED_IN, origin: `https://${PROXIED}`, 'sec-fetch-site': 'same-origin' } }
+    const post = (name: string, body: unknown, o: Parameters<typeof send>[3] = via) => send(port, 'POST', `${ROUTE_PREFIX}/${name}`, { host: o.host ?? via.host, headers: { ...(o.headers ?? via.headers), ...JSON_POST }, body: JSON.stringify(body) })
+    const get = async () => JSON.parse((await status(port, via)).text)
+    expect(JSON.parse((await post('connect', { invite: `${env.ms.url}/join/msi_abcdef123456`, botId: 'bot-main' })).text)).toMatchObject({ ok: true })
+
+    // 没登录 / 域名不受信任：读不到、接入不了，第二个 bot 没动
+    expect((await post('connect', { invite: `${env.ms.url}/join/msi_second0000001`, botId: 'bot-1' }, { host: PROXIED, headers: { origin: `https://${PROXIED}` } })).status).toBe(401)
+    expect((await post('connect', { invite: `${env.ms.url}/join/msi_second0000001`, botId: 'bot-1' }, { host: 'evil.example.com', headers: { ...LOGGED_IN, origin: 'https://evil.example.com' } })).status).toBe(403)
+    expect(env.ms.redeemed).toHaveLength(1)
+    expect(env.store.listConnections().map(c => c.localBotId)).toEqual(['bot-main'])
+    expect((await get()).canAdd).toBe(true)
+
+    // 放行了：接入第二个 bot
+    const second = JSON.parse((await post('connect', { invite: `${env.ms.url}/join/msi_second0000001`, botId: 'bot-1' })).text)
+    expect(second).toMatchObject({ ok: true, status: { remote: true, bindings: [{ localBotId: 'bot-main' }, { localBotId: 'bot-1' }] } })
+    expect(env.store.listConnections().map(c => [c.localBotId, c.capability]).sort()).toEqual([['bot-1', 'ms-li-si-bot'], ['bot-main', 'mothership']])
+    expect(JSON.stringify(second)).not.toMatch(/mst_fake_/)
+    // 断开第二个：只动它；要指明是哪个
+    expect(JSON.parse((await post('disconnect', {})).text)).toMatchObject({ ok: false })
+    expect(JSON.parse((await post('disconnect', { botId: 'bot-1' })).text)).toMatchObject({ ok: true, status: { bindings: [{ localBotId: 'bot-main' }] } })
+  })
+
+  it('DSH 没有准入检查（老版本）：经代理的 Host 一律拒绝，接入不了', async () => {
+    env = await makeEnv({ login: false })
+    host = fakeHost(undefined)
+    apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false })
+    const port = await host.listen()
+    const r = await send(port, 'POST', `${ROUTE_PREFIX}/connect`, { host: PROXIED, headers: { ...JSON_POST, ...LOGGED_IN, origin: `https://${PROXIED}` }, body: JSON.stringify({ invite: `${env.ms.url}/join/msi_abcdef123456` }) })
+    expect(r.status).toBe(403)
+    expect(env.ms.redeemed).toEqual([])
+  })
+})

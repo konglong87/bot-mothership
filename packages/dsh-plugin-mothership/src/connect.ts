@@ -36,6 +36,22 @@ import { detectVersions } from './versions.ts'
  */
 
 export const CAPABILITY_NAME = 'mothership'
+
+/**
+ * 一个 DS Bot 里能力名是全局唯一的，多个 bot 各接一个母舰 bot 时要各自不同：第一个叫 `mothership`，之后叫 `ms-<母舰 bot id>`
+ * （只留 [A-Za-z0-9_-]，最多 32 个字符；还撞了就在末尾加 -2、-3……）。taken = 已经被占用的能力名（配置里的 + 已接入的）。
+ */
+export function uniqueCapability(motherBotId: string, taken: Iterable<string>): string {
+  const used = new Set(taken)
+  if (!used.has(CAPABILITY_NAME)) return CAPABILITY_NAME
+  const base = `ms-${motherBotId.replace(/[^A-Za-z0-9_-]/g, '-')}`.slice(0, 32)
+  if (!used.has(base)) return base
+  for (let n = 2; ; n++) {
+    const suffix = `-${n}`
+    const name = `${base.slice(0, 32 - suffix.length)}${suffix}`
+    if (!used.has(name)) return name
+  }
+}
 const MAX_FIELD = 400
 const CLIENT = { name: 'bot-team-dsh-mothership', version: PLUGIN_VERSION }
 
@@ -135,13 +151,17 @@ export interface BotChoice {
   id: string
   name: string
   isMain: boolean
+  /** 这个 bot 已经接入了母舰（配置里写的或页面 / 命令行接入的）：再接入另一个时不能选它。 */
+  bound?: boolean
 }
 
 export interface ConnectStatus {
-  /** managed = 配置文件里写了（页面只看状态）；pending = 还没接入；awaiting = 已提交，等管理员审核；connected = 页面接入过。 */
+  /** managed = 只有配置文件里写的（页面不能断开它们，但可以再接入别的 bot）；pending = 还没接入；awaiting = 还没有任何接入、已提交等管理员审核；connected = 有页面 / 命令行接入的。 */
   mode: 'managed' | 'pending' | 'awaiting' | 'connected'
-  /** 接入的 bot 列表（页面接入只有一个；配置文件管理的可能有多个）。 */
+  /** 接入的 bot 列表：配置文件里写的和页面 / 命令行接入的（connections/）合在一起。 */
   bindings: Array<{
+    /** config = 配置文件里写的（页面不能断开）；page = 页面或命令行 login 接入的（存在 connections/）。 */
+    source: 'config' | 'page'
     localBotId: string
     localBotName: string
     motherBotId: string
@@ -156,7 +176,9 @@ export interface ConnectStatus {
     capabilityNote?: string
   }>
   mothershipUrl: string
-  /** 等审核时：状态和结果（拒绝的理由）。 */
+  /** 还能再接入另一个 bot：已经接入了母舰、DS Bot 里还有没接入的 bot、没有在等审核的申请。 */
+  canAdd: boolean
+  /** 等审核时：状态和结果（拒绝的理由）。已经有接入的 bot 时，再接入另一个也走这里（一次只处理一个）。 */
   approval?: { kind: 'apply' | 'invite'; state: 'waiting' | 'denied' | 'expired' | 'delivered'; reason?: string; personName?: string; submittedAt: string; mothershipUrl: string }
   /** 版本：页面的信息表和各状态页底部的小字用。 */
   versions: { plugin: string; dsh: string | null; dsBot: string | null }
@@ -226,8 +248,10 @@ export interface Connector {
   connect: (input: { invite?: unknown; botId?: unknown; personName?: unknown; apiToken?: unknown }) => Promise<ConnectResult>
   apply: (input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown }) => Promise<ConnectResult>
   cancel: () => ConnectResult
-  finish: () => Promise<ConnectResult>
-  disconnect: () => ConnectResult
+  /** 接入时 Secrets 没写成的再试一次：botId = 哪个 bot（只有一个页面接入的就不用给）。 */
+  finish: (input?: { botId?: unknown }) => Promise<ConnectResult>
+  /** 断开一个页面 / 命令行接入的 bot（只有一个时不用给 botId）；配置文件里写的不能在页面断开。 */
+  disconnect: (input?: { botId?: unknown }) => ConnectResult
   /** 页面那一行的团队总开关：问母舰。 */
   promptLog: () => Promise<PromptLogView>
   /** 成员在页面里开 / 关「上传我对 bot 说的话」：马上生效（运行时每次上传前都读）。 */
@@ -291,11 +315,26 @@ export function createConnector(deps: ConnectorDeps): Connector {
   /** 要不要让成员自己填令牌：能自动建（DS Bot 版本验证过）就不要；没有可用令牌又不能自动建才要。 */
   const needsApiToken = (): boolean => !cfg.dsBot.apiTokenGiven && !haveUsableToken() && !isVerifiedDsBot(dsBotVersion())
 
-  const connection = (): StoredConnection | undefined => (cfg.configured ? undefined : store.loadConnection())
+  /**
+   * 现在所有的绑定 = 配置文件里写的（source config，页面不能断开）+ 页面 / 命令行 login 接入的（connections/，source page）。
+   * 运行时只连一个母舰：以配置的地址为准，没配置就用第一个接入的；地址不同的页面记录不算（不连）。
+   */
+  type Bound = { source: 'config' | 'page'; localBotId: string; motherBotId: string; capability: string; tokenSecret: string; localBotName?: string }
+  const stored = (): StoredConnection[] => store.listConnections()
+  const baseUrl = (): string => (cfg.configured ? cfg.mothershipUrl : (stored()[0]?.mothershipUrl ?? ''))
+  const bound = (): Bound[] => {
+    const url = baseUrl()
+    const fromConfig: Bound[] = cfg.bindings.map(b => ({ source: 'config', ...b }))
+    const fromPage: Bound[] = stored().filter(c => c.mothershipUrl === url && !fromConfig.some(b => b.localBotId === c.localBotId)).map(c => ({ source: 'page', localBotId: c.localBotId, motherBotId: c.motherBotId, capability: c.capability, tokenSecret: c.tokenSecret, localBotName: c.localBotName }))
+    return [...fromConfig, ...fromPage]
+  }
+  /** DS Bot 里的 bot 已经接入了吗（配置里可能写的是名字，按记下的 id 和名字都对一下）。 */
+  const isBound = (b: { id: string; name: string }): boolean => bound().some(x => x.localBotId === b.id || x.localBotId === b.name || store.loadLocalId(x.localBotId) === b.id)
+  const takenCapabilities = (): string[] => bound().map(b => b.capability)
 
   function capabilityStatus(conn: { localBotId: string; capability: string; mothershipUrl: string; tokenSecret: string }, token: string | undefined): { capability: CapabilityStatus; capabilityNote?: string } {
     const botId = store.loadLocalId(conn.localBotId) ?? conn.localBotId // 配置里写的可能是名字，state.json 里按 DS Bot 的 bot id 找
-    const h = capabilityHealth({ home: cfg.dsHome, botId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, token, pending: store.loadPending()?.botId === botId })
+    const h = capabilityHealth({ home: cfg.dsHome, botId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret, token, pending: store.loadPending(botId) !== undefined })
     return h ? { capability: h.state, ...(h.note ? { capabilityNote: h.note } : {}) } : { capability: 'unknown' }
   }
 
@@ -305,23 +344,28 @@ export function createConnector(deps: ConnectorDeps): Connector {
   }
 
   function status(): ConnectStatus {
-    const stored = connection()
     const runtime = deps.runtimeStatus()
-    const bots = listLocalBots(cfg.dsHome) ?? []
-    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.loadDisconnect() !== undefined, apiUrl: apiUrl(), ready: true, promptLog: promptLogState() }
+    const localBots = listLocalBots(cfg.dsHome) ?? []
+    const bots = localBots.map(b => ({ ...b, bound: isBound(b) }))
+    const unbound = bots.filter(b => !b.bound)
+    const approval = store.loadApproval()
+    const all = bound()
+    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (unbound.find(b => b.isMain) ?? unbound[0] ?? bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.listDisconnects().length > 0, apiUrl: apiUrl(), ready: true, promptLog: promptLogState(), canAdd: all.length > 0 && unbound.length > 0 && approval?.status !== 'waiting' }
     const out = <T extends object>(o: T): T & typeof base => {
       const r = { ...base, ...o }
       if (presetUrl) r.presetUrl = presetUrl
       else delete r.presetUrl
       return r as T & typeof base
     }
-    const one = (b: { localBotId: string; motherBotId: string; capability: string; tokenSecret: string; localBotName?: string }, mothershipUrl: string) => {
+    const approvalView = approval ? { kind: approval.kind, state: approval.status, ...(approval.reason ? { reason: approval.reason } : {}), ...(approval.personName ? { personName: approval.personName } : {}), submittedAt: approval.submittedAt, mothershipUrl: approval.mothershipUrl } : undefined
+    const one = (b: Bound, mothershipUrl: string) => {
       const c = store.loadCredentials(b.localBotId)
       // 显示 DS Bot 里现在的名字（成员改过名，接入时记下的就旧了）：按记下的 bot id 找；找不到再用记下的名字
       const botId = store.loadLocalId(b.localBotId) ?? b.localBotId
-      const current = bots.find(x => x.id === botId || x.id === b.localBotId || x.name === b.localBotId)?.name
+      const current = localBots.find(x => x.id === botId || x.id === b.localBotId || x.name === b.localBotId)?.name
       const left = c?.expiresAt ? Math.max(0, Math.ceil((Date.parse(c.expiresAt) - now()) / 86_400_000)) : null
       return {
+        source: b.source,
         localBotId: b.localBotId,
         localBotName: current ?? b.localBotName ?? b.localBotId,
         motherBotId: b.motherBotId,
@@ -333,10 +377,11 @@ export function createConnector(deps: ConnectorDeps): Connector {
         ...capabilityStatus({ localBotId: b.localBotId, capability: b.capability, mothershipUrl, tokenSecret: b.tokenSecret }, c?.token)
       }
     }
-    if (cfg.configured) return out({ mode: 'managed' as const, bindings: cfg.bindings.map(b => one(b, cfg.mothershipUrl)), mothershipUrl: cfg.mothershipUrl })
-    if (stored) return out({ mode: 'connected' as const, bindings: [one(stored, stored.mothershipUrl)], mothershipUrl: stored.mothershipUrl })
-    const a = store.loadApproval()
-    if (a) return out({ mode: 'awaiting' as const, bindings: [], mothershipUrl: a.mothershipUrl, approval: { kind: a.kind, state: a.status, ...(a.reason ? { reason: a.reason } : {}), ...(a.personName ? { personName: a.personName } : {}), submittedAt: a.submittedAt, mothershipUrl: a.mothershipUrl } })
+    if (all.length > 0) {
+      const url = baseUrl()
+      return out({ mode: all.some(b => b.source === 'page') ? ('connected' as const) : ('managed' as const), bindings: all.map(b => one(b, url)), mothershipUrl: url, ...(approvalView ? { approval: approvalView } : {}) })
+    }
+    if (approvalView) return out({ mode: 'awaiting' as const, bindings: [], mothershipUrl: approval!.mothershipUrl, approval: approvalView })
     return out({ mode: 'pending' as const, bindings: [], mothershipUrl: '' })
   }
 
@@ -371,14 +416,16 @@ export function createConnector(deps: ConnectorDeps): Connector {
   function complete(r: IssuedToken, c: { mothershipUrl: string; bot: { id: string; name: string }; apiToken?: string | undefined }): ConnectResult {
     const issuedAt = new Date(now()).toISOString()
     const local = readLocalProfile(cfg.dsHome, c.bot.id)
-    store.clearDisconnect() // 断开后马上又接入：别让下次启动的清理把新接入删了
+    store.clearDisconnect(c.bot.id) // 断开后马上又接入：别让下次启动的清理把新接入删了
     store.clearApproval()
     const cred: Credentials = { version: 1, localBotId: c.bot.id, motherBotId: r.botId, owner: r.owner, ...(r.ownerName ? { ownerName: r.ownerName } : {}), role: r.role, trust: r.trust, mothershipUrl: c.mothershipUrl, token: r.token, issuedAt, expiresAt: r.expiresAt, instance: newInstance(), instancePid: 0 }
     store.saveCredentials(cred) // 令牌只返回这一次：马上落盘
     store.saveLocalId(c.bot.id, c.bot.id)
     if (local) store.saveProfile(c.bot.id, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) })
     if (c.apiToken && !cfg.dsBot.apiTokenGiven) writeAtomic(tokenPath, `${c.apiToken}\n`)
-    const conn: StoredConnection = { version: 1, mothershipUrl: c.mothershipUrl, localBotId: c.bot.id, localBotName: c.bot.name, motherBotId: r.botId, capability: CAPABILITY_NAME, tokenSecret: defaultSecretName(r.botId), connectedAt: issuedAt }
+    // 再接入另一个 bot：能力名在一个 DS Bot 里全局唯一，令牌的 Secret 名按母舰 bot id 起（两个 bot 不会撞）；这个 bot 以前接入过（重新接入）就沿用它原来的能力名
+    const capability = store.loadConnection(c.bot.id)?.capability ?? uniqueCapability(r.botId, takenCapabilities())
+    const conn: StoredConnection = { version: 1, mothershipUrl: c.mothershipUrl, localBotId: c.bot.id, localBotName: c.bot.name, motherBotId: r.botId, capability, tokenSecret: defaultSecretName(r.botId), connectedAt: issuedAt }
     store.saveConnection(conn)
     log({ ev: 'connect.completed', mothership: c.mothershipUrl, bot: r.botId, owner: r.owner })
     const done = settle(conn)
@@ -388,12 +435,24 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { ...done, status: status() }
   }
 
-  /** 选 bot：没传就是唯一的那个 / 主 bot。 */
+  /** 选 bot：没传就是还没接入的那个（有多个就选主 bot）；已经接入的不能再选。 */
   function chooseBot(botId: unknown): { id: string; name: string } | { error: string } {
     const bots = listLocalBots(cfg.dsHome)
     if (!bots || bots.length === 0) return { error: '在 DS Bot 里没找到任何 bot。请先在 DS Bot 里建一个，再回来。' }
-    const hit = typeof botId === 'string' && botId ? bots.find(b => b.id === botId) : (bots.find(b => b.isMain) ?? bots[0])
-    return hit ? { id: hit.id, name: hit.name } : { error: '在 DS Bot 里找不到你选的 bot。请刷新页面后重选。' }
+    const free = bots.filter(b => !isBound(b))
+    if (free.length === 0) return { error: '在 DS Bot 里的 bot 都已经接入了母舰。要接入新的，请先在 DS Bot 里建一个。' }
+    const hit = typeof botId === 'string' && botId ? bots.find(b => b.id === botId) : (free.find(b => b.isMain) ?? free[0])
+    if (!hit) return { error: '在 DS Bot 里找不到你选的 bot。请刷新页面后重选。' }
+    if (!free.includes(hit)) return { error: `bot「${hit.name}」已经接入了母舰。请选另一个。` }
+    return { id: hit.id, name: hit.name }
+  }
+
+  /** 再接入另一个 bot 的前提：同一个母舰（运行时只连一个）、没有别的申请在等。返回一句人话的原因，没问题 = undefined。 */
+  function addBlocked(url: string): string | undefined {
+    const base = baseUrl()
+    if (base && url.replace(/\/+$/, '') !== base.replace(/\/+$/, '')) return `这台电脑已经接入了 ${base}，同一个 DS Bot 里的 bot 只能接入同一个母舰。`
+    if (store.loadApproval()?.status === 'waiting') return '还有一个申请在等管理员审核，请等它有了结果再接入下一个（或先放弃它）。'
+    return undefined
   }
 
   /** 手动令牌（只在不能自动建时）：填了就验一下；返回令牌，或一句人话的错。 */
@@ -413,9 +472,10 @@ export function createConnector(deps: ConnectorDeps): Connector {
   }
 
   async function connect(input: { invite?: unknown; botId?: unknown; personName?: unknown; apiToken?: unknown }): Promise<ConnectResult> {
-    if (cfg.configured) return { ok: false, message: '这台电脑的接入由配置文件管理，不能在这里改。' }
     const invite = parseInvite(input.invite)
     if (!invite.ok) return { ok: false, message: invite.message }
+    const blocked = addBlocked(invite.mothershipUrl)
+    if (blocked) return { ok: false, message: blocked }
     const bot = chooseBot(input.botId)
     if ('error' in bot) return { ok: false, message: bot.error }
     const legacy = await legacyToken(input.apiToken)
@@ -444,9 +504,10 @@ export function createConnector(deps: ConnectorDeps): Connector {
   }
 
   async function apply(input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown }): Promise<ConnectResult> {
-    if (cfg.configured) return { ok: false, message: '这台电脑的接入由配置文件管理，不能在这里改。' }
-    const url = cleanMothershipUrl(input.mothershipUrl) ?? presetUrl
+    const url = cleanMothershipUrl(input.mothershipUrl) ?? (baseUrl() || presetUrl)
     if (!url) return { ok: false, message: '母舰地址不对。请填形如 https://… 的地址（向管理员要）。' }
+    const blocked = addBlocked(url)
+    if (blocked) return { ok: false, message: blocked }
     const personName = cleanPersonName(input.personName)
     if (!personName) return { ok: false, message: '请填你的名字（管理员看到的就是它）。' }
     const role = typeof input.role === 'string' && /^[A-Za-z0-9_.-]{1,60}$/.test(input.role) ? input.role : undefined
@@ -476,22 +537,36 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { ok: true, message: '', status: status() }
   }
 
-  async function finish(): Promise<ConnectResult> {
-    const conn = connection()
-    if (!conn) return { ok: false, message: '还没有接入，请先填邀请链接。' }
-    return { ...settle(conn), status: status() }
+  /** 页面 / 命令行接入的哪一个：给了 botId 就是它；没给时只有一个就是它，多个要说明白。 */
+  function pickStored(botId: unknown): { conn: StoredConnection } | { error: string } {
+    const all = stored()
+    if (typeof botId === 'string' && botId) {
+      const hit = all.find(c => c.localBotId === botId)
+      if (hit) return { conn: hit }
+      return { error: bound().some(b => b.localBotId === botId) ? '这个 bot 的接入由配置文件管理，不能在这里改。' : '这个 bot 现在没有接入。' }
+    }
+    if (all.length === 1) return { conn: all[0]! }
+    if (all.length === 0) return { error: cfg.bindings.length > 0 ? '这台电脑的接入由配置文件管理，不能在这里改。' : '现在没有接入。' }
+    return { error: '有多个接入的 bot，请指定是哪一个。' }
   }
 
-  /** 断开：马上停掉连接（运行时不再起），记下清理单；真正清理在下次启动（DS Bot 读配置之前）。母舰那边的令牌不会作废，要作废请管理员吊销。 */
-  function disconnect(): ConnectResult {
-    const conn = connection()
-    if (!conn) return { ok: false, message: '现在没有接入。' }
+  async function finish(input: { botId?: unknown } = {}): Promise<ConnectResult> {
+    const picked = pickStored(input.botId)
+    if ('error' in picked) return { ok: false, message: picked.error === '现在没有接入。' ? '还没有接入，请先填邀请链接。' : picked.error }
+    return { ...settle(picked.conn), status: status() }
+  }
+
+  /** 断开一个 bot：马上停掉它的连接（运行时重启后不再连它），记下清理单；真正清理在下次启动（DS Bot 读配置之前）。别的 bot 不受影响。母舰那边的令牌不会作废，要作废请管理员吊销。 */
+  function disconnect(input: { botId?: unknown } = {}): ConnectResult {
+    const picked = pickStored(input.botId)
+    if ('error' in picked) return { ok: false, message: picked.error }
+    const conn = picked.conn
     store.saveDisconnect({ version: 1, botId: conn.localBotId, capability: conn.capability, tokenSecret: conn.tokenSecret, at: new Date(now()).toISOString() })
-    store.clearConnection()
-    store.clearPending()
-    store.clearApproval()
-    deps.reload() // 没有接入结果了：停掉旧的、不再起新的
-    log({ ev: 'connect.disconnect-requested' })
+    store.clearConnection(conn.localBotId)
+    store.clearPending(conn.localBotId)
+    if (store.loadApproval()?.localBotId === conn.localBotId) store.clearApproval()
+    deps.reload() // 按剩下的接入重新起运行时
+    log({ ev: 'connect.disconnect-requested', bot: conn.localBotId })
     return { ok: true, message: '已断开。重开一次 App 后，插件会清掉在 DS Bot 里加的东西。', status: status() }
   }
 
@@ -499,12 +574,14 @@ export function createConnector(deps: ConnectorDeps): Connector {
     complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName } })
   }
 
-  /** 页面连母舰用的第一个绑定（页面接入只有一个）：地址 + 令牌（令牌不出这个函数）。 */
+  /** 页面连母舰用的第一个有令牌的绑定：地址 + 令牌（令牌不出这个函数）。 */
   function firstBinding(): { url: string; token: string } | undefined {
-    const b = cfg.configured ? cfg.bindings[0] : connection()
-    const url = cfg.configured ? cfg.mothershipUrl : connection()?.mothershipUrl
-    const token = b ? store.loadCredentials(b.localBotId)?.token : undefined
-    return url && token ? { url, token } : undefined
+    const url = baseUrl()
+    for (const b of bound()) {
+      const token = store.loadCredentials(b.localBotId)?.token
+      if (url && token) return { url, token }
+    }
+    return undefined
   }
 
   async function promptLog(): Promise<PromptLogView> {
@@ -532,65 +609,80 @@ export function createConnector(deps: ConnectorDeps): Connector {
 
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）
 
-/** 插件启动时（DS Bot 读 state.json 之前）补上待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */
+/** 插件启动时（DS Bot 读 state.json 之前）补上每个 bot 待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */
 export function applyPendingCapability(o: { store: PluginStore; dsHome: string; log: Log; now?: () => number }): 'none' | 'done' | 'running' | 'failed' {
-  const p = o.store.loadPending()
-  if (!p) return 'none'
+  const all = o.store.listPendings()
+  if (all.length === 0) return 'none'
   if (dsHostRunning(o.dsHome, o.now)) {
-    o.log({ ev: 'connect.pending-deferred', why: 'DS Bot 已在运行，等下次启动' })
+    o.log({ ev: 'connect.pending-deferred', why: 'DS Bot 已在运行，等下次启动', bots: all.length })
     return 'running'
   }
-  const r = addMcpCapability(o.dsHome, { name: p.name, url: p.url, secretName: p.secretName, bot: p.botId }, o.now)
-  if (!r.ok) {
-    o.log({ ev: 'connect.pending-failed', reason: r.reason })
-    return 'failed'
+  let failed = false
+  for (const p of all) {
+    const r = addMcpCapability(o.dsHome, { name: p.name, url: p.url, secretName: p.secretName, bot: p.botId }, o.now)
+    if (!r.ok) {
+      failed = true
+      o.log({ ev: 'connect.pending-failed', bot: p.botId, reason: r.reason })
+      continue
+    }
+    o.store.clearPending(p.botId)
+    o.log({ ev: 'connect.pending-done', bot: r.botName, changed: r.changed })
   }
-  o.store.clearPending()
-  o.log({ ev: 'connect.pending-done', bot: r.botName, changed: r.changed })
-  return 'done'
+  return failed ? 'failed' : 'done'
 }
 
-/** 断开的清理：能力、Secret、我们建的本机 API 令牌、本地凭据。DS Bot 在跑就等下次。 */
+/**
+ * 断开的清理：每个断开的 bot 的能力、Secret；全都断开了（配置里也没有绑定）才清我们建的本机 API 令牌和它的文件——它是所有 bot 共用的。
+ * DS Bot 在跑就等下次。
+ */
 export function cleanupDisconnect(o: { cfg: ResolvedConfig; store: PluginStore; log: Log; now?: () => number }): 'none' | 'done' | 'running' {
-  const d = o.store.loadDisconnect()
-  if (!d) return 'none'
+  const all = o.store.listDisconnects()
+  if (all.length === 0) return 'none'
   if (dsHostRunning(o.cfg.dsHome, o.now)) {
-    o.log({ ev: 'disconnect.deferred', why: 'DS Bot 已在运行，等下次启动' })
+    o.log({ ev: 'disconnect.deferred', why: 'DS Bot 已在运行，等下次启动', bots: all.length })
     return 'running'
   }
-  const cap = removeMcpCapability(o.cfg.dsHome, { name: d.capability, secretName: d.tokenSecret }, o.now)
-  const secret = deleteSecret(o.cfg.dsHome, d.tokenSecret)
-  const token = removeProvisionedToken({ dsHome: o.cfg.dsHome, store: o.store, log: o.log })
-  if (token || existsSync(join(o.cfg.stateDir, 'ds-bot-api.token'))) {
-    try {
-      unlinkSync(join(o.cfg.stateDir, 'ds-bot-api.token'))
-    } catch {
-      /* 本来就没有 */
-    }
+  for (const d of all) {
+    const cap = removeMcpCapability(o.cfg.dsHome, { name: d.capability, secretName: d.tokenSecret }, o.now)
+    const secret = deleteSecret(o.cfg.dsHome, d.tokenSecret)
+    o.store.deleteCredentials(d.botId)
+    o.store.clearConnection(d.botId)
+    o.store.clearPending(d.botId)
+    if (o.store.loadApproval()?.localBotId === d.botId) o.store.clearApproval()
+    o.store.clearDisconnect(d.botId)
+    o.log({ ev: 'disconnect.done', bot: d.botId, capability: cap.ok ? cap.changed : 'skipped', secret })
   }
-  o.store.deleteCredentials(d.botId)
-  o.store.clearConnection()
-  o.store.clearPending()
-  o.store.clearApproval()
-  o.store.clearDisconnect()
-  o.log({ ev: 'disconnect.done', capability: cap.ok ? cap.changed : 'skipped', secret, apiToken: token })
+  if (o.store.listConnections().length === 0 && o.cfg.bindings.length === 0) {
+    const token = removeProvisionedToken({ dsHome: o.cfg.dsHome, store: o.store, log: o.log })
+    if (token || existsSync(join(o.cfg.stateDir, 'ds-bot-api.token'))) {
+      try {
+        unlinkSync(join(o.cfg.stateDir, 'ds-bot-api.token'))
+      } catch {
+        /* 本来就没有 */
+      }
+    }
+    o.log({ ev: 'disconnect.api-token', removed: token })
+  }
   return 'done'
 }
 
 /**
- * 每次启动（DS Bot 还没读文件）：先做断开的清理；已经接入的，自愈——Secret、能力、本机 API 令牌缺了就补
- * （卸载插件再装、DS Bot 被重置之后，stateDir 里的凭据还有效就自动恢复，不用重新接入）。
+ * 每次启动（DS Bot 还没读文件）：先做断开的清理；已经接入的（页面 / 命令行接入的每一个），自愈——Secret、能力、本机 API 令牌缺了就补
+ * （卸载插件再装、DS Bot 被重置之后，stateDir 里的凭据还有效就自动恢复，不用重新接入）。配置文件里写的绑定由配置的主人自己管，这里不动。
  */
 export function reconcileAtStart(o: { cfg: ResolvedConfig; store: PluginStore; log: Log; now?: () => number; dsBotVersion?: string | null }): void {
-  if (cleanupDisconnect(o) !== 'none') return
-  const conn = o.cfg.configured ? undefined : o.store.loadConnection()
-  if (!conn) return
-  const cred = o.store.loadCredentials(conn.localBotId)
-  if (!cred?.token || cred.revokedAt) return
-  writeSecret(o.cfg.dsHome, { name: conn.tokenSecret, value: cred.token, botId: conn.localBotId, purpose: `母舰 bot ${conn.motherBotId} 的访问令牌（由母舰插件管理，请勿手动改）` }, o.now)
-  const want = { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret }
-  if (!o.store.loadPending() && capabilityState(o.cfg.dsHome, want) !== 'ok') {
-    o.store.savePending({ version: 1, ...want, at: new Date((o.now ?? Date.now)()).toISOString() })
+  cleanupDisconnect(o)
+  const conns = o.store.listConnections().filter(c => !o.cfg.bindings.some(b => b.localBotId === c.localBotId))
+  let any = false
+  for (const conn of conns) {
+    const cred = o.store.loadCredentials(conn.localBotId)
+    if (!cred?.token || cred.revokedAt) continue
+    any = true
+    writeSecret(o.cfg.dsHome, { name: conn.tokenSecret, value: cred.token, botId: conn.localBotId, purpose: `母舰 bot ${conn.motherBotId} 的访问令牌（由母舰插件管理，请勿手动改）` }, o.now)
+    const want = { botId: conn.localBotId, name: conn.capability, url: `${conn.mothershipUrl}/mcp`, secretName: conn.tokenSecret }
+    if (!o.store.loadPending(conn.localBotId) && capabilityState(o.cfg.dsHome, want) !== 'ok') {
+      o.store.savePending({ version: 1, ...want, at: new Date((o.now ?? Date.now)()).toISOString() })
+    }
   }
-  if (!o.cfg.dsBot.apiTokenGiven) provisionApiToken({ dsHome: o.cfg.dsHome, stateDir: o.cfg.stateDir, dsBotVersion: o.dsBotVersion !== undefined ? o.dsBotVersion : detectVersions({ dsHome: o.cfg.dsHome }).dsBot, store: o.store, log: o.log, ...(o.now ? { now: o.now } : {}) })
+  if (any && !o.cfg.dsBot.apiTokenGiven) provisionApiToken({ dsHome: o.cfg.dsHome, stateDir: o.cfg.stateDir, dsBotVersion: o.dsBotVersion !== undefined ? o.dsBotVersion : detectVersions({ dsHome: o.cfg.dsHome }).dsBot, store: o.store, log: o.log, ...(o.now ? { now: o.now } : {}) })
 }

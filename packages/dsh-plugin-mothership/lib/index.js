@@ -56,14 +56,20 @@ export function makeLog(ctx, logFile = null) {
         }
     };
 }
-/** 实际要用的配置：配置文件（cordis.patch.yml）里写了就以它为准；没写就用「接入母舰」页面存下的接入结果；都没有 = undefined（待接入）。 */
+/**
+ * 实际要用的配置：配置文件（cordis.patch.yml）里写的绑定，加上「接入母舰」页面 / 命令行 login 存下的接入结果（<stateDir>/connections/，每个 bot 一个）。
+ * 同一个本机 bot 两边都有，以配置文件为准；运行时只连一个母舰：配置里写了地址就用它，没写就用第一个接入的（地址不同的记录不连）。都没有 = undefined（待接入）。
+ */
 export function effectiveConfig(cfg, store) {
-    if (cfg.configured)
-        return cfg;
-    const c = store.loadConnection();
-    if (!c)
+    const stored = store.listConnections();
+    const url = cfg.configured ? cfg.mothershipUrl : stored[0]?.mothershipUrl;
+    if (!url)
         return undefined;
-    return { ...cfg, mothershipUrl: c.mothershipUrl, bindings: [{ localBotId: c.localBotId, motherBotId: c.motherBotId, tokenSecret: c.tokenSecret, capability: c.capability }], teamBinding: c.localBotId };
+    const extra = stored.filter(c => c.mothershipUrl === url && !cfg.bindings.some(b => b.localBotId === c.localBotId)).map(c => ({ localBotId: c.localBotId, motherBotId: c.motherBotId, tokenSecret: c.tokenSecret, capability: c.capability }));
+    const bindings = [...cfg.bindings, ...extra];
+    if (bindings.length === 0)
+        return undefined;
+    return { ...cfg, mothershipUrl: url, bindings, teamBinding: cfg.configured ? cfg.teamBinding : bindings[0].localBotId };
 }
 export function apply(ctx, rawConfig) {
     const cfg = parseConfig(rawConfig ?? {}, process.env); // 配置有误直接抛错：插件激活失败，DSH 会显示原因

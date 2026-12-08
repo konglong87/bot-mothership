@@ -7,11 +7,11 @@ import type { HostGate } from './hostgate.ts'
  *
  *   GET  /plugins-config/mothership-connect/status    页面状态（不含任何令牌）
  *   POST /plugins-config/mothership-connect/info      {mothershipUrl?}             母舰公开信息里的角色清单（申请加入页用）
- *   POST /plugins-config/mothership-connect/connect   {invite, botId?, personName?, apiToken?}   用邀请链接接入
+ *   POST /plugins-config/mothership-connect/connect   {invite, botId?, personName?, apiToken?}   用邀请链接接入（已经接入过 bot 时 = 再接入另一个 bot，botId 选还没接入的）
  *   POST /plugins-config/mothership-connect/apply     {mothershipUrl?, personName, role?, botId?, apiToken?}   申请加入（等管理员审核）
  *   POST /plugins-config/mothership-connect/cancel    {}                           放弃等待 / 重新申请
- *   POST /plugins-config/mothership-connect/disconnect {}                          断开母舰（下次启动时清理）
- *   POST /plugins-config/mothership-connect/finish    {}                           接入时没写成的，再试一次
+ *   POST /plugins-config/mothership-connect/disconnect {botId?}                    断开一个 bot（下次启动时清理；只有一个页面接入的 bot 时不用给 botId）
+ *   POST /plugins-config/mothership-connect/finish    {botId?}                     接入时没写成的，再试一次
  *   GET  /plugins-config/mothership-connect/prompts   母舰的提示词记录团队总开关（页面不显示上传过的内容）
  *   POST /plugins-config/mothership-connect/prompt-log {enabled}                   开 / 关「上传我对 bot 说的话」
  *
@@ -152,9 +152,9 @@ export function routeHandler(name: RouteName, connector: Connector, hostGate?: H
         if (name === 'connect') return send(res, 200, withRemote(await connector.connect(body.value), req))
         if (name === 'apply') return send(res, 200, withRemote(await connector.apply(body.value), req))
         if (name === 'cancel') return send(res, 200, withRemote(connector.cancel(), req))
-        if (name === 'disconnect') return send(res, 200, withRemote(connector.disconnect(), req))
+        if (name === 'disconnect') return send(res, 200, withRemote(connector.disconnect(body.value), req))
         if (name === 'prompt-log') return send(res, 200, connector.setPromptLog(body.value))
-        return send(res, 200, withRemote(await connector.finish(), req))
+        return send(res, 200, withRemote(await connector.finish(body.value), req))
       } catch {
         // 内部出错：不把细节（可能带路径）给页面
         return send(res, 500, { ok: false, message: '插件出错了，请稍后再试；如果一直这样，请把日志发给管理员。' })

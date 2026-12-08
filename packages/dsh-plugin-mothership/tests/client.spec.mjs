@@ -11,9 +11,9 @@ const require_ = createRequire(import.meta.url)
 const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 const BOTS = [{ id: 'bot-main', name: '主助手', isMain: true }, { id: 'bot-1', name: '审核员', isMain: false }]
-const PENDING = { mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: ['0.4.3', '0.4.5', '0.4.6', '0.4.7'], disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
-const binding = (over = {}) => ({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
-const CONNECTED = (over = {}) => ({ ...PENDING, mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com' })
+const PENDING = { canAdd: false, mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: ['0.4.3', '0.4.5', '0.4.6', '0.4.7'], disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
+const binding = (over = {}) => ({ source: 'page', localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
+const CONNECTED = (over = {}) => ({ ...PENDING, canAdd: true, mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com' })
 const AWAITING = (approval = {}) => ({ ...PENDING, mode: 'awaiting', mothershipUrl: 'https://ms.example.com', approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com', ...approval } })
 
 /** 假的 Host 一半：按路由名回答，记下收到的请求。 */
@@ -111,7 +111,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       const c = load()
       await render(c.registered[1].component)
       expect(container.querySelector('.msc-footer')).toBeNull() // 已接入有信息表，不重复
-      await click($btn('重新接入'))
+      await click($btn('接入另一个 bot'))
       expect(visible()).toContain('插件版本 0.4.1')
     })
 
@@ -360,7 +360,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
   })
 
   describe('已接入的状态', () => {
-    it('工具就绪：标签「已接入 · 在线」，母舰地址、bot、主人、令牌还剩几天；有「重新接入」「断开母舰」；没有多余的说明', async () => {
+    it('工具就绪：标签「已接入 · 在线」，母舰地址、bot、主人、令牌还剩几天；有「接入另一个 bot」「断开母舰」；没有多余的说明', async () => {
       fakeRoutes({ status: () => CONNECTED() })
       const { registered } = load()
       await render(registered[1].component)
@@ -368,7 +368,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       for (const want of ['已接入母舰', '已接入 · 在线', 'https://ms.example.com', '主助手', 'zhang-san-bot', '张三', '还剩 29 天']) expect(t).toContain(want)
       expect(container.querySelector('[role=status]')).toBeNull()
       expect(t).not.toContain('重开')
-      expect($btn('重新接入')).toBeTruthy()
+      expect($btn('接入另一个 bot')).toBeTruthy()
       expect($btn('断开母舰')).toBeTruthy()
     })
 
@@ -447,7 +447,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(await show({ phase: 'connecting' })).toContain('已接入 · 正在连接')
     })
 
-    it('「再试一次」调 finish；「重新接入」回到首页，可取消', async () => {
+    it('「再试一次」调 finish；「接入另一个 bot」回到首页，可取消', async () => {
       let state = CONNECTED({ capability: 'missing' })
       const calls = fakeRoutes({ status: () => state, finish: () => ((state = CONNECTED({ capability: 'pending-restart' })), { ok: true, message: '接入基本完成。', status: state }) })
       const { registered } = load()
@@ -456,7 +456,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       await settle()
       expect(calls.some(c => c.name === 'finish' && c.method === 'POST')).toBe(true)
       expect(visible()).toContain('插件已连上 · 等你重开 App')
-      await click($btn('重新接入'))
+      await click($btn('接入另一个 bot'))
       expect(visible()).toContain('我有邀请链接')
       expect(visible()).toContain('新的邀请链接')
       await click($btn('取消'))
@@ -483,12 +483,66 @@ describe('接入母舰页面（浏览器那一半）', () => {
     })
 
     it('配置文件管理的：只显示状态，没有「重新接入」「断开母舰」', async () => {
-      fakeRoutes({ status: () => ({ ...CONNECTED(), mode: 'managed' }) })
+      fakeRoutes({ status: () => ({ ...CONNECTED({ source: 'config' }), mode: 'managed' }) })
       const { registered } = load()
       await render(registered[1].component)
       expect(container.textContent).toContain('由配置文件管理')
-      expect($btn('重新接入')).toBeUndefined()
       expect($btn('断开母舰')).toBeUndefined()
+      expect($btn('断开母舰')).toBeUndefined()
+    })
+  })
+
+  describe('一个 DS Bot 里接入多个 bot', () => {
+    const TWO = (over = {}) => ({ ...CONNECTED(), bots: [{ id: 'bot-main', name: '主助手', isMain: true, bound: true }, { id: 'bot-1', name: '审核员', isMain: false, bound: true }, { id: 'bot-dev', name: '开发助手', isMain: false, bound: false }], defaultBotId: 'bot-dev', bindings: [binding({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'main-alice' }), binding({ localBotId: 'bot-1', localBotName: '审核员', motherBotId: 'review-alice', capability: 'pending-restart' })], ...over })
+    const cards = () => [...container.querySelectorAll('[data-testid="binding-card"]')]
+
+    it('每个 bot 一张卡（各自的状态、标题带 bot 名），下面有「接入另一个 bot」；点开只能选还没接入的 bot', async () => {
+      fakeRoutes({ status: () => TWO() })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect(cards().map(c => c.dataset.bot)).toEqual(['bot-main', 'bot-1'])
+      expect(cards()[0].textContent).toContain('主助手 · 已接入')
+      expect(cards()[1].textContent).toContain('审核员')
+      expect(cards()[1].textContent).toContain('插件已连上 · 等你重开 App')
+      expect(cards()[0].textContent).not.toContain('等你重开 App')
+      await click($btn('接入另一个 bot'))
+      await click($btn('我有邀请链接'))
+      // 只剩一个没接入的 bot：不用选，也不会出现已接入的
+      expect(container.querySelector('#msc-bot')).toBeNull()
+      expect(visible()).not.toContain('主助手')
+    })
+
+    it('不能再加（bot 都接完了 / 有申请在等）：没有「接入另一个 bot」；等审核的申请显示在卡片上面', async () => {
+      fakeRoutes({ status: () => TWO({ canAdd: false, approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com' } }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect($btn('接入另一个 bot')).toBeUndefined()
+      expect(visible()).toContain('王小明')
+      expect(cards()).toHaveLength(2)
+    })
+
+    it('断开 / 再试一次：请求里带这个 bot 的 id，别的 bot 不受影响', async () => {
+      let state = TWO({ bindings: [binding({ localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'main-alice', capability: 'missing' }), binding({ localBotId: 'bot-1', localBotName: '审核员', motherBotId: 'review-alice' })] })
+      const calls = fakeRoutes({ status: () => state, finish: () => ({ ok: true, message: '', status: state }), disconnect: () => ((state = { ...state, bindings: state.bindings.filter(b => b.localBotId !== 'bot-1') }), { ok: true, message: '已断开。', status: state }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      await click([...cards()[0].querySelectorAll('button')].find(b => b.textContent === '再试一次'))
+      await settle()
+      expect(calls.find(c => c.name === 'finish')?.body).toEqual({ botId: 'bot-main' })
+      await click([...cards()[1].querySelectorAll('button')].find(b => b.textContent === '断开母舰'))
+      await click($btn('确定断开'))
+      await settle()
+      expect(calls.find(c => c.name === 'disconnect')?.body).toEqual({ botId: 'bot-1' })
+      expect(cards().map(c => c.dataset.bot)).toEqual(['bot-main'])
+    })
+
+    it('配置文件里写的那个只看状态，页面接入的可以断开；两种并存', async () => {
+      fakeRoutes({ status: () => TWO({ bindings: [binding({ source: 'config', localBotId: 'bot-1', localBotName: '审核员' }), binding({ localBotId: 'bot-dev', localBotName: '开发助手', motherBotId: 'dev-alice' })] }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      expect(cards()[0].textContent).toContain('由配置文件管理')
+      expect([...cards()[0].querySelectorAll('button')].some(b => b.textContent === '断开母舰')).toBe(false)
+      expect([...cards()[1].querySelectorAll('button')].some(b => b.textContent === '断开母舰')).toBe(true)
     })
   })
 

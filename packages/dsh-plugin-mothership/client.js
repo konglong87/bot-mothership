@@ -54,6 +54,9 @@ const TEXT = {
     cancel: '取消',
     retry: '再试一次',
     reconnect: '重新接入',
+    addAnother: '接入另一个 bot',
+    addNote: '给 DS Bot 里的另一个 bot 也接上母舰：同一个母舰，需要一个新的邀请链接（或申请加入）；已经接入的 bot 不受影响。',
+    configSource: '配置文件里写的',
     disconnect: '断开母舰',
     disconnectAsk: '确定要断开吗？断开后这个 bot 就不再和母舰联系了。重开一次 App 后，插件会清掉它在 DS Bot 里加的东西。',
     disconnectYes: '确定断开',
@@ -141,6 +144,9 @@ const TEXT = {
     cancel: 'Cancel',
     retry: 'Try again',
     reconnect: 'Connect again',
+    addAnother: 'Connect another bot',
+    addNote: 'Connect another bot of this DS Bot to the same mothership: it needs a new invite link (or an application); bots already connected are not affected.',
+    configSource: 'From the configuration file',
     disconnect: 'Disconnect',
     disconnectAsk: 'Disconnect? This bot will stop talking to the mothership. After you reopen the app once, the plugin removes what it added in DS Bot.',
     disconnectYes: 'Yes, disconnect',
@@ -308,7 +314,7 @@ window.__ModuleLoader__.load({
 
     /** 选 bot（只有一个时不显示）。 */
     function BotPick({ t, status, botId, setBotId }) {
-      const bots = status.bots || [];
+      const bots = (status.bots || []).filter((b) => !b.bound); // 已经接入的不能再选
       if (bots.length <= 1) return null;
       return h('div', { className: 'msc-field' },
         h('label', { className: 'msc-label', htmlFor: 'msc-bot' }, t.botLabel),
@@ -465,19 +471,20 @@ window.__ModuleLoader__.load({
           h('button', { className: state === 'waiting' ? 'msc-btn' : 'msc-btn msc-primary', onClick: onAgain }, state === 'waiting' ? t.cancelApply : t.applyAgain)));
     }
 
-    function StatusCard({ t, status, result, busy, onRetry, onReconnect, onDisconnect }) {
-      const b = status.bindings[0];
-      const managed = status.mode === 'managed';
+    /** 一个 bot 一张卡：配置文件里写的只能看（不能断开）；页面 / 命令行接入的可以「再试一次」「断开」。 */
+    function StatusCard({ t, status, b, result, busy, onRetry, onDisconnect }) {
+      const managed = b.source === 'config';
       const v = stateView(t, b);
       const [confirming, setConfirming] = React.useState(false);
-      return h('div', { className: 'msc-card' },
+      const several = status.bindings.length > 1;
+      return h('div', { className: 'msc-card', 'data-testid': 'binding-card', 'data-bot': b.localBotId },
         h('div', { className: 'msc-head' },
-          h('h3', { className: 'msc-title' }, managed ? t.managedTitle : v.title),
+          h('h3', { className: 'msc-title' }, several ? `${b.localBotName} · ${managed ? t.managedTitle : v.title}` : (managed ? t.managedTitle : v.title)),
           h('span', { className: v.cls }, v.badge)),
         v.note ? h('p', { className: v.retry ? 'msc-warn' : 'msc-note', role: 'status' }, v.note) : null,
-        // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示
-        result && !result.ok && result.message ? h('p', { className: 'msc-error', role: 'alert' }, result.message) : null,
-        b ? h('dl', { className: 'msc-kv' },
+        // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示（多个 bot 时只显示在对应的卡上）
+        result && !result.ok && result.message && (!result.botId || result.botId === b.localBotId) ? h('p', { className: 'msc-error', role: 'alert' }, result.message) : null,
+        h('dl', { className: 'msc-kv' },
           h('dt', null, t.mothership), h('dd', null, status.mothershipUrl),
           h('dt', null, t.bot), h('dd', null, b.localBotName),
           h('dt', null, t.botIdLabel), h('dd', null, b.motherBotId),
@@ -486,16 +493,15 @@ window.__ModuleLoader__.load({
           h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft)),
           h('dt', null, t.pluginVersion), h('dd', null, (status.versions && status.versions.plugin) || t.unknown),
           h('dt', null, t.runtimeVersions), h('dd', null, `${(status.versions && status.versions.dsh) || t.unknown} / ${(status.versions && status.versions.dsBot) || t.unknown}`),
-          h(PromptRow, { t, status })) : null,
+          several ? null : h(PromptRow, { t, status })),
         managed ? h('p', { className: 'msc-note' }, t.managedNote)
           : confirming ? h('div', { className: 'msc-warn', role: 'alertdialog' },
             h('p', { style: { margin: '0 0 8px' } }, t.disconnectAsk),
             h('div', { className: 'msc-row' },
-              h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => { setConfirming(false); onDisconnect(); } }, t.disconnectYes),
+              h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => { setConfirming(false); onDisconnect(b); } }, t.disconnectYes),
               h('button', { className: 'msc-btn', onClick: () => setConfirming(false) }, t.cancel)))
           : h('div', { className: 'msc-row' },
-            v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: onRetry }, t.retry) : null,
-            h('button', { className: 'msc-btn', onClick: onReconnect }, t.reconnect),
+            v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => onRetry(b) }, t.retry) : null,
             h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
     }
 
@@ -562,27 +568,34 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer);
       }, [load]);
 
-      const act = async (name, after) => {
+      const act = async (name, after, payload) => {
         setBusy(true);
-        const r = await call(name, {}, t.loadFailed);
+        const r = await call(name, payload || {}, t.loadFailed);
         setBusy(false);
         if (after) after(r);
         if (r.status) setStatus(r.status);
         else load();
         return r;
       };
-      const retry = async () => setResult(await act('finish'));
-      const disconnect = () => act('disconnect', (r) => { setResult(r); setNote(r.ok ? t.disconnected : ''); });
+      // 有多个 bot 时按 botId 指明是哪一个（接口只有一个页面接入的 bot 时可以不给）
+      const retry = async (b) => { const r = await act('finish', undefined, { botId: b.localBotId }); setResult({ ...r, botId: b.localBotId }); };
+      const disconnect = (b) => act('disconnect', (r) => { setResult({ ...r, botId: b.localBotId }); setNote(r.ok ? t.disconnected : ''); }, { botId: b.localBotId });
       const again = () => act('cancel', () => setResult(null));
       const done = (r) => { setReconnecting(false); setResult(r); setNote(''); if (r.status) setStatus(r.status); load(); };
 
+      const several = !!status && status.bindings.length > 1;
       let body;
       if (!status) body = h('p', { className: 'msc-note' }, failed ? t.loadFailed : t.loading);
       else if (status.mode === 'awaiting') body = h(Awaiting, { t, status, onAgain: again });
       else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null });
       else body = h(React.Fragment, null,
-        h(StatusCard, { t, status, result, busy, onRetry: retry, onDisconnect: disconnect, onReconnect: () => { setResult(null); setReconnecting(true); } }),
-        null);
+        // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
+        status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
+        status.bindings.map((b) => h(StatusCard, { key: b.localBotId, t, status, b, result, busy, onRetry: retry, onDisconnect: disconnect })),
+        several && status.versions ? h('div', { className: 'msc-card' }, h('dl', { className: 'msc-kv' }, h(PromptRow, { t, status }))) : null,
+        status.canAdd ? h('div', { className: 'msc-row' },
+          h('button', { className: 'msc-btn msc-primary', 'data-testid': 'add-another', onClick: () => { setResult(null); setReconnecting(true); } }, t.addAnother),
+          h('p', { className: 'msc-note', style: { margin: 0 } }, t.addNote)) : null);
 
       const intro = !status || status.mode === 'pending' || reconnecting;
       return h('div', { className: 'msc-root', 'data-testid': 'mothership-connect-panel' },

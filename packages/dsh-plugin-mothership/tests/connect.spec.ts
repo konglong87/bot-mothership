@@ -111,7 +111,7 @@ describe('页面状态：bot 来自 state.json，不用问 DS Bot 本机 API', (
   it('列出 bot、默认主 bot；预置地址只在有时出现；能自动建令牌（0.4.3）就不要成员填', async () => {
     const { connector } = await setup()
     const st = connector.status()
-    expect(st).toMatchObject({ mode: 'pending', bots: expect.arrayContaining([{ id: 'bot-main', name: '主助手', isMain: true }, { id: BOT.localId, name: BOT.local, isMain: false }]), defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false })
+    expect(st).toMatchObject({ mode: 'pending', bots: expect.arrayContaining([{ id: 'bot-main', name: '主助手', isMain: true, bound: false }, { id: BOT.localId, name: BOT.local, isMain: false, bound: false }]), defaultBotId: 'bot-main', needsApiToken: false, disconnecting: false, canAdd: false })
     expect(st).not.toHaveProperty('presetUrl')
     const withPreset = (await setup({ preset: 'https://ms.example.com/' })).connector.status()
     expect(withPreset.presetUrl).toBe('https://ms.example.com')
@@ -263,9 +263,11 @@ describe('用邀请链接接入', () => {
     expect((await go('msi_taken0000001')).message).toMatch(/同名|占用/)
     expect((await go('msi_busy00000001')).message).toMatch(/频繁/)
     expect((await go('msi_abcdef123456')).ok).toBe(true)
+    expect((await go('msi_abcdef123456')).message).toContain('已经接入') // 这个 bot 已经接入了：不能再选它
+    expect(connector.disconnect().ok).toBe(true) // 断开后它又空出来了：同一个邀请码再用，母舰说名额用完了
     expect((await go('msi_abcdef123456')).message).toContain('名额')
     expect((await go('msi_whatever0001', 'http://127.0.0.1:9')).message).toContain('http://127.0.0.1:9')
-    expect(reload).toHaveBeenCalledTimes(1)
+    expect(reload).toHaveBeenCalledTimes(2) // 接入一次、断开一次
   })
 
   it('邀请链接看不懂：不去碰母舰；配置文件里写了接入信息：页面只看状态，不让改', async () => {
@@ -274,8 +276,11 @@ describe('用邀请链接接入', () => {
     expect(e.ms.redeemed).toEqual([])
     const m = await setup({ config: { mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] } })
     expect(m.connector.status()).toMatchObject({ mode: 'managed', mothershipUrl: 'http://127.0.0.1:1', bindings: [{ localBotId: BOT.local, motherBotId: 'review-alice' }] })
-    expect((await m.connector.connect({ invite: LINK(m.e.ms.url), botId: 'bot-main' })).message).toContain('配置文件')
-    expect((await m.connector.apply({ personName: '张三' })).message).toContain('配置文件')
+    // 配置里写的绑定页面不能断开；再接入另一个 bot 只能接同一个母舰、选还没接入的 bot
+    expect((await m.connector.connect({ invite: LINK(m.e.ms.url), botId: 'bot-main' })).message).toContain('只能接入同一个母舰')
+    expect((await m.connector.apply({ personName: '张三' })).message).toContain('连不上母舰') // 配置里只绑了一个 bot，还有别的 bot 可以接：走到去连配置里的母舰（这里是个连不上的假地址）
+    expect((await m.connector.apply({ personName: '张三', botId: BOT.localId })).message).toContain('已经接入') // 配置里绑了的那个不能再选
+    expect(m.connector.disconnect({ botId: BOT.local }).message).toContain('配置文件')
   })
 
   it('Secrets 开了加密：说清楚，邀请码已经用掉，可以「再试一次」', async () => {
@@ -305,6 +310,7 @@ describe('手动令牌（DS Bot 版本不在验证过的名单里、不能自动
     expect(statSync(join(e.stateDir, 'ds-bot-api.token')).mode & 0o777).toBe(0o600)
     expect(reload).toHaveBeenCalledTimes(1) // 有令牌，运行时马上起
     await e.ds.close()
+    expect(connector.disconnect().ok).toBe(true) // 同一个 bot 要先断开才能再接入
     e.ms.addInvite('msi_again000000001', { botId: 'zhang-san-bot' })
     const off = await connector.connect({ invite: LINK(e.ms.url, 'msi_again000000001'), botId: 'bot-main', apiToken: 'other-token' })
     expect(off.message).toBe('连不上 DS Bot：请到 DS Bot 设置 → Connect → API，打开 API 后再试。')
