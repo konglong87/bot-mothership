@@ -1,11 +1,14 @@
 /** 管理后台的外壳：登录、侧栏（品牌、分组导航、管理员信息）、页面切换、定时刷新、提示。每个页面在 views/ 里。 */
 import { createApi } from './api.js'
 import { append, clear, fmtClock, h } from './dom.js'
+import { navIcon } from './icons.js'
 import { personLabel, setOwnerNames, setRoleCatalog } from './labels.js'
 import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
 import { navGroups, views } from './views/index.js'
 
 const TOKEN_KEY = 'mothership-admin-token'
+/** 侧栏里折叠起来的分组（组名数组）：只是每个人自己的浏览习惯，记在本机浏览器里，读写失败就当没有。 */
+const NAV_FOLDED_KEY = 'mothership-admin-nav-folded'
 
 /**
  * @param {{ root: HTMLElement, apiBase: string, storage?: Storage, fetchImpl?: typeof fetch, pollMs?: number, livePollMs?: number, now?: () => number }} options
@@ -177,6 +180,22 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, l
   const pendingTotal = o => (o.pending?.devices ?? 0) + (o.pending?.proposals ?? 0) + (o.pending?.roleRequests ?? 0)
   const hasKill = k => Boolean(k && (k.global || k.owners?.length || k.bots?.length))
 
+  function readFolded() {
+    try {
+      const v = JSON.parse(window.localStorage.getItem(NAV_FOLDED_KEY) ?? '[]')
+      return Array.isArray(v) ? v.filter(x => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  function writeFolded(list) {
+    try {
+      window.localStorage.setItem(NAV_FOLDED_KEY, JSON.stringify(list))
+    } catch {
+      /* 存不了就只在这个页面里有效 */
+    }
+  }
+
   function showShell() {
     clear(root)
     const adminLabel = h('span', { class: 'admin-name' })
@@ -190,7 +209,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, l
     const header = h(
       'header',
       { class: 'topbar' },
-      h('div', { class: 'brand' }, logoEl(), h('strong', null, brandName()), h('span', { class: 'muted local-note' }, '只在本机')),
+      h('div', { class: 'brand' }, logoEl() ?? h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, [...brandName()][0]), h('strong', null, brandName()), h('span', { class: 'muted local-note' }, '只在本机')),
       h('div', { class: 'who' }, updated, adminLabel, button('退出', { onclick: () => logout() }))
     )
     const layout = h('div', { class: 'layout' }, h('div', { class: 'sidebar' }, header, nav), h('div', { class: 'content' }, status, main))
@@ -204,10 +223,22 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, l
         const active = nav.querySelector('a.active')
         if (active) revealInNav(active)
       }).observe(nav)
+    const folded = new Set(readFolded())
     for (const group of navGroups()) {
-      const box = h('div', { class: 'nav-group', role: 'group', 'aria-label': group.title }, h('div', { class: 'nav-group-title', 'aria-hidden': 'true' }, group.title))
+      const box = h('div', { class: `nav-group${folded.has(group.title) ? ' folded' : ''}`, role: 'group', 'aria-label': group.title })
+      // 分组小标题（宽屏）：点一下折叠 / 展开这一组；当前页所在的条目折叠了也照样露着（CSS 里 .folded 不藏 .active）
+      const title = h('button', { type: 'button', class: 'nav-group-title', 'aria-expanded': String(!folded.has(group.title)) }, group.title)
+      title.addEventListener('click', () => {
+        const now = box.classList.toggle('folded')
+        title.setAttribute('aria-expanded', String(!now))
+        if (now) folded.add(group.title)
+        else folded.delete(group.title)
+        writeFolded([...folded])
+      })
+      box.append(title)
       for (const view of group.views) {
-        const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }))
+        // 文字在前、徽标在后、图标最后：DOM 里条目的第一个子节点还是名字；图标靠 CSS 排到最左（order: -1）
+        const a = h('a', { href: `#/${view.id}`, 'data-view': view.id }, view.title, h('span', { class: 'nav-badge', hidden: true }), navIcon(view.id))
         shell.links.set(view.id, a)
         box.append(a)
       }

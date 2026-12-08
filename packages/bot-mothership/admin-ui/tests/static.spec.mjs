@@ -84,6 +84,13 @@ describe('静态页面', () => {
         expect([...src.matchAll(/(?:readPref|savePref)\((\w+)/g)].map(m => m[1]).filter(k => k !== 'key' && !/^(VIEW_KEY|LAYOUT_KEY)$/.test(k))).toEqual([])
         expect(src).toContain("const VIEW_KEY = 'mothership-admin-bots-view'")
         expect(src).toContain("const LAYOUT_KEY = 'mothership-admin-bots-layout'")
+      } else if (rel === 'js/app.js') {
+        // 外壳的 localStorage 只记侧栏折叠了哪几组（只读写 NAV_FOLDED_KEY）；令牌仍然只在 sessionStorage
+        const uses = [...src.matchAll(/localStorage\.(\w+)\(([^)]*)\)/g)]
+        expect(uses.map(m => m[1]).sort()).toEqual(['getItem', 'setItem'])
+        for (const [, , args] of uses) expect(args, rel).toMatch(/^NAV_FOLDED_KEY\b/)
+        expect(src).toContain("const NAV_FOLDED_KEY = 'mothership-admin-nav-folded'")
+        expect(src).not.toMatch(/localStorage[^\n]*TOKEN_KEY/)
       } else expect(src, rel).not.toMatch(/localStorage/)
     }
   })

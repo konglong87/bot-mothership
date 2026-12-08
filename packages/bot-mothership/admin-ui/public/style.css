@@ -42,13 +42,16 @@
   --shadow: 0 8px 30px rgba(15, 23, 42, 0.22);
   --radius: 10px;
   /* 侧栏（宽屏）：比内容区略深一档，条目、分组标题、悬停、选中各有自己的颜色，对比度都 ≥ 4.5 */
-  --side-bg: #eceff4;
-  --side-fg: #323b4d;
-  --side-title: #586377;
-  --side-hover: #e0e5ee;
-  --side-active-bg: #dbe5fb;
-  --side-active-fg: #1a43b8;
-  --side-border: #dfe3ea;
+  --side-bg: #fafbfd;
+  --side-fg: #2a3244;
+  --side-title: #667085;
+  --side-hover: #eef1f6;
+  --side-active-bg: #e6edfc;
+  --side-active-fg: #1d4ed8;
+  --side-border: #e7eaf0;
+  --side-badge-bg: #b45309;
+  --side-badge-fg: #ffffff;
+  --side-badge-bad: #c62d22;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -98,6 +101,9 @@
     --side-active-bg: #1d2b4f;
     --side-active-fg: #aac2ff;
     --side-border: #212836;
+    --side-badge-bg: #f3c365;
+    --side-badge-fg: #1a1300;
+    --side-badge-bad: #e5473b;
   }
 }
 
@@ -207,6 +213,13 @@ code {
   border-bottom-color: var(--primary);
   font-weight: 600;
 }
+.brand-mark {
+  display: none;
+}
+.nav-icon {
+  flex: none;
+  order: -1;
+}
 .nav-badge {
   min-width: 18px;
   padding: 0 6px;
@@ -278,22 +291,48 @@ code {
   .topbar {
     display: contents;
   }
+  /* 品牌：左边 34px 的标识（logo，没有就是主色圆角方块加首字），右边名字，名字下面一个「只在本机」小徽章 */
   .sidebar .brand {
     grid-row: 1;
-    flex-wrap: wrap;
-    gap: 2px 8px;
-    padding: 18px 16px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 10px;
+    row-gap: 3px;
+    padding: 18px 16px 12px;
     white-space: normal;
+  }
+  .sidebar .brand-mark,
+  .sidebar .brand-logo {
+    grid-row: 1 / span 2;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    object-fit: cover;
+  }
+  .sidebar .brand-mark {
+    display: grid;
+    place-items: center;
+    background: var(--brand, var(--primary));
+    color: var(--brand-on, var(--on-primary));
+    font-size: 16px;
+    font-weight: 700;
   }
   .sidebar .brand strong {
     min-width: 0;
-    font-size: 18px;
-    line-height: 1.3;
+    font-size: 16px;
+    line-height: 1.25;
     overflow-wrap: anywhere;
   }
   .sidebar .local-note {
-    flex-basis: 100%;
-    font-size: 12px;
+    grid-column: 2;
+    justify-self: start;
+    padding: 0 8px;
+    border-radius: 999px;
+    background: var(--side-hover);
+    color: var(--side-title);
+    font-size: 11px;
+    line-height: 18px;
   }
   /* 导航自己滚动：上下各一小段渐隐，提示还能滚；上下 padding 盖住渐隐区，滚到头时第一项、最后一项不被吃掉 */
   .sidebar .nav {
@@ -312,41 +351,88 @@ code {
     display: block;
     margin-bottom: 2px;
   }
+  .nav-group + .nav-group {
+    margin-top: 6px;
+    border-top: 1px solid var(--side-border);
+  }
+  /* 分组小标题是一个按钮：点一下折叠 / 展开这一组（当前页的条目折叠了也露着）；右边一个小箭头 */
   .nav-group-title {
-    display: block;
-    padding: 14px 10px 4px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    margin: 0;
+    padding: 14px 10px 4px 12px;
+    border: 0;
+    background: none;
+    font: inherit;
     font-size: 12px;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
+    text-align: left;
     color: var(--side-title);
+    cursor: pointer;
+  }
+  .nav-group-title::after {
+    content: '';
+    width: 6px;
+    height: 6px;
+    margin-right: 4px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .nav-group.folded .nav-group-title::after {
+    transform: translateX(-2px) rotate(-45deg);
+  }
+  .nav-group.folded a:not(.active) {
+    display: none;
+  }
+  .nav-group-title:hover {
+    color: var(--side-fg);
+  }
+  .nav-group-title:focus-visible {
+    outline: 2px solid var(--side-active-fg);
+    outline-offset: -2px;
+    border-radius: 8px;
   }
   .sidebar .nav a {
     position: relative;
     display: flex;
-    justify-content: space-between;
-    gap: 8px;
+    align-items: center;
+    gap: 10px;
     margin: 1px 0;
-    padding: 8px 10px 8px 16px;
+    padding: 8px 10px 8px 12px;
     border-bottom: 0;
-    border-radius: 8px;
+    border-radius: 10px;
     color: var(--side-fg);
     font-size: 14px;
     font-weight: 500;
     line-height: 20px;
   }
+  .sidebar .nav a .nav-icon {
+    opacity: 0.7;
+  }
   .sidebar .nav a:hover {
     background: var(--side-hover);
     color: var(--side-fg);
   }
+  .sidebar .nav a:hover .nav-icon {
+    opacity: 1;
+  }
+  /* 选中态只有一个：淡主色底 + 主色文字和图标 + 左边一根 3px 的短竖线 */
   .sidebar .nav a.active {
     background: var(--side-active-bg);
     color: var(--side-active-fg);
     font-weight: 600;
   }
+  .sidebar .nav a.active .nav-icon {
+    opacity: 1;
+  }
   .sidebar .nav a.active::before {
     content: '';
     position: absolute;
-    left: 6px;
+    left: 3px;
     top: 50%;
     width: 3px;
     height: 16px;
@@ -355,41 +441,59 @@ code {
     background: var(--side-active-fg);
   }
   .sidebar .nav a:focus-visible {
+    outline: 2px solid color-mix(in srgb, var(--side-active-fg) 55%, transparent);
     outline-offset: -2px;
   }
+  /* 徽标：实心小胶囊，橙色是「有事要你处理」，红色是紧急停止 / 死信 */
   .sidebar .nav-badge {
+    min-width: 20px;
     margin-left: auto;
+    padding: 0 7px;
+    background: var(--side-badge-bg);
+    color: var(--side-badge-fg);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 20px;
   }
-  /* 管理员信息：名字和「退出」一行，「已更新于」一行（原来三行，约 120px，现在约 64px） */
+  .sidebar .nav-badge.bad {
+    background: var(--side-badge-bad);
+    color: var(--side-badge-fg);
+  }
+  /* 管理员信息：名字独占一行（宽度够，不再被「退出」按钮挤掉，太长才省略、悬停看全名）；下面一行左边「已更新于」、右边「退出」 */
   .sidebar .who {
     grid-row: 3;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     gap: 4px 8px;
-    padding: 10px 12px 10px 16px;
+    padding: 12px 14px;
     border-top: 1px solid var(--side-border);
   }
   .sidebar .admin-name {
     order: 1;
+    grid-column: 1 / -1;
     font-size: 13px;
+    font-weight: 600;
+    color: var(--side-fg);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .sidebar .who .btn {
-    order: 2;
-    border-radius: 8px;
-  }
   .sidebar .updated {
-    order: 3;
-    grid-column: 1 / -1;
+    order: 2;
     font-size: 12px;
+  }
+  .sidebar .who .btn {
+    order: 3;
+    border-radius: 8px;
   }
 }
 @media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
   .sidebar .nav a {
     transition: background-color 120ms ease, color 120ms ease;
+  }
+  .sidebar .nav a .nav-icon {
+    transition: opacity 120ms ease;
   }
 }
 

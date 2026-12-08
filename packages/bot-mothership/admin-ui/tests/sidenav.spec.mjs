@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { NAV_ICONS } from '../public/js/icons.js'
 import { NAV_GROUPS, navGroups, views } from '../public/js/views/index.js'
 import { $, $$, startEnv, waitFor } from './helpers.mjs'
 
@@ -25,15 +26,64 @@ describe('侧栏导航：分组', () => {
     expect(boxes.map(b => $$('a', b).map(a => a.dataset.view))).toEqual(NAV_GROUPS.map(g => g.ids))
   })
 
-  it('分组小标题是文字，不是链接；窄屏的 CSS 里把它藏起来', () => {
+  it('分组小标题是按钮（点一下折叠这一组），不是链接；窄屏的 CSS 里把它藏起来', () => {
     const titles = $$('nav.nav .nav-group-title')
     expect(titles.map(t => t.textContent)).toEqual(GROUP_TITLES)
     for (const t of titles) {
-      expect(t.tagName).not.toBe('A')
+      expect(t.tagName).toBe('BUTTON')
       expect(t.closest('a')).toBeNull()
-      expect(t.getAttribute('aria-hidden')).toBe('true') // 分组盒子自己带 aria-label，读屏不重复读
+      expect(t.getAttribute('aria-expanded')).toBe('true')
     }
     expect($$('nav.nav a')).toHaveLength(views.filter(v => !v.hidden).length) // 小标题没有混进链接里
+  })
+
+  it('每个条目：名字是第一个子节点（图标和徽标排在它后面，靠 CSS 挪到左边）；图标是对读屏隐藏的 SVG；每个页面都登记了图标', () => {
+    for (const a of $$('nav.nav a')) {
+      expect(a.firstChild.nodeType).toBe(3)
+      const icon = $('svg.nav-icon', a)
+      expect(icon, a.dataset.view).not.toBeNull()
+      expect(icon.getAttribute('aria-hidden')).toBe('true')
+      expect(icon.querySelectorAll('path, rect, circle').length).toBeGreaterThan(0)
+      expect(icon.textContent).toBe('')
+      expect(NAV_ICONS[a.dataset.view], `${a.dataset.view} 没有登记图标`).toBeTruthy()
+    }
+  })
+
+  it('折叠分组：点小标题藏起这一组，再点展开；折叠的记在本机浏览器里，重新进来还是折叠的；存坏了不影响', async () => {
+    const group = title => $$('nav.nav .nav-group').find(g => $('.nav-group-title', g).textContent === title)
+    const title = $('.nav-group-title', group('运营'))
+    title.click()
+    expect(group('运营').classList.contains('folded')).toBe(true)
+    expect(title.getAttribute('aria-expanded')).toBe('false')
+    expect(JSON.parse(window.localStorage.getItem('mothership-admin-nav-folded'))).toEqual(['运营'])
+    expect(group('协作').classList.contains('folded')).toBe(false) // 别的组不动
+    title.click()
+    expect(group('运营').classList.contains('folded')).toBe(false)
+    expect(JSON.parse(window.localStorage.getItem('mothership-admin-nav-folded'))).toEqual([])
+    // 重新进来：折叠的还是折叠的（记录里混进的不是字符串的会被忽略）
+    await env.close()
+    env = await startEnv({ fake: {} }) // startEnv 会清本机存储，所以存储要在它之后、登录之前写
+    window.localStorage.setItem('mothership-admin-nav-folded', JSON.stringify(['成员', 42]))
+    await env.login()
+    expect(group('成员').classList.contains('folded')).toBe(true)
+    expect($('.nav-group-title', group('成员')).getAttribute('aria-expanded')).toBe('false')
+    expect(group('总览').classList.contains('folded')).toBe(false)
+    await env.close()
+    env = await startEnv({ fake: {} })
+    window.localStorage.setItem('mothership-admin-nav-folded', '{坏的')
+    await env.login()
+    expect($$('nav.nav .nav-group.folded')).toHaveLength(0)
+  })
+
+  it('品牌：没有 logo 时是首字方块（不叫 brand-logo），有 logo 时用 logo', async () => {
+    expect($('.brand img.brand-logo')).not.toBeNull()
+    expect($('.brand .brand-mark')).toBeNull()
+    await env.close()
+    env = await startEnv({ fake: {} })
+    await env.login()
+    expect($('.brand .brand-mark').textContent).toBe('母')
+    expect($('.brand .brand-mark').getAttribute('aria-hidden')).toBe('true')
+    expect($('.brand-logo')).toBeNull()
   })
 
   it('分组表里的 id 都对得上真实页面（没写错、没重复），没登记的可见页面落到最后的「其他」组', () => {

@@ -89,11 +89,14 @@ describe('侧栏：选中态、文字、圆角', () => {
     expect(bar).toMatch(/border-radius:\s*2px/)
   })
 
-  it('条目：14px、四角都是 8px 圆角、左右留外边距，不贴边；悬停用令牌色、有过渡且尊重「减少动态效果」', () => {
+  it('条目：14px、四角都是 10px 圆角、图标和文字横排（间距 10px）、左右留外边距，不贴边；悬停用令牌色、有过渡且尊重「减少动态效果」', () => {
     const item = rule(wide, '.sidebar .nav a')
     expect(item).toMatch(/font-size:\s*14px/)
-    expect(item).toMatch(/border-radius:\s*8px(;|\s*$)/)
-    expect(item).not.toMatch(/border-radius:\s*0 8px 8px 0/)
+    expect(item).toMatch(/border-radius:\s*10px(;|\s*$)/)
+    expect(item).not.toMatch(/border-radius:\s*0 10px 10px 0/)
+    expect(item).toMatch(/display:\s*flex/)
+    expect(item).toMatch(/gap:\s*10px/)
+    expect(css).toMatch(/\.nav-icon \{[^}]*order:\s*-1/) // 图标在 DOM 里排最后（名字要是第一个子节点），靠 order 挪到最左
     expect(item).toContain('var(--side-fg)')
     expect(rule(wide, '.sidebar .nav a:hover')).toContain('var(--side-hover)')
     expect(rule(wide, '.sidebar .nav')).toMatch(/padding:\s*12px 8px/)
@@ -130,12 +133,13 @@ describe('侧栏：底部遮挡', () => {
     expect(heights).toEqual(['100vh', '100dvh'])
   })
 
-  it('管理员信息区：名字和「退出」同一行（两列网格），「已更新于」独占一行；名字单行省略', () => {
+  it('管理员信息区：名字独占一行（不再被「退出」按钮挤掉），下面一行左边「已更新于」、右边「退出」（两列网格）；名字单行省略', () => {
     const who = rule(wide, '.sidebar .who')
     expect(who).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\) auto/)
     expect(who).toMatch(/align-items:\s*center/)
-    expect(rule(wide, '.sidebar .updated')).toMatch(/grid-column:\s*1 \/ -1/)
     const name = rule(wide, '.sidebar .admin-name')
+    expect(name).toMatch(/grid-column:\s*1 \/ -1/)
+    expect(rule(wide, '.sidebar .updated')).not.toMatch(/grid-column/)
     expect(name).toContain('text-overflow: ellipsis')
     expect(name).toContain('white-space: nowrap')
   })
