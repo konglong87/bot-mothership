@@ -30,8 +30,8 @@ export interface ScriptPipelineOptions {
   pipelineUrl?: string
 }
 
-const DEFAULT_BUILD = 'error TS\\d+|SyntaxError|compilation (failed|error)|build failed|BUILD FAILURE|Module not found'
-const DEFAULT_INFRA = 'ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOSPC|EADDRINUSE|no space left|connection (refused|reset|timed out)|Could not resolve host|permission denied'
+export const DEFAULT_BUILD = 'error TS\\d+|SyntaxError|compilation (failed|error)|build failed|BUILD FAILURE|Module not found'
+export const DEFAULT_INFRA = 'ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOSPC|EADDRINUSE|no space left|connection (refused|reset|timed out)|Could not resolve host|permission denied'
 const TAIL = 64 * 1024
 
 /**

@@ -12,9 +12,9 @@ dev → review → [human confirms] → merge bot → deploy bot → test bot �
 - Bots never notify each other. Each one only does: take a hand-off → work → put an artifact → advance the hand-off.
 - **Production is never part of the flow.** The merge bot never merges into `main` / `master` / a release branch; the deploy and test bots refuse environment names that look like production.
 - One process plays one role (`role`) and handles one hand-off at a time.
-- Phase one uses "local bare repository / local script / browser automation" adapters, so the whole chain can be rehearsed on one machine (see [Local rehearsal](#local-rehearsal)). Support for a hosted git service and its pipeline product is on the [roadmap](#later-codeup--codeup-flow).
+- Phase one uses "local bare repository / local script / browser automation" adapters, so the whole chain can be rehearsed on one machine (see [Local rehearsal](#local-rehearsal)). It can also talk to Alibaba Cloud Yunxiao: Codeup (merge) and Flow (deploy), see [Connecting Codeup](#connecting-codeup--codeup-flow).
 
-Contents: [What the three bots do](#what-the-three-bots-do) · [Quick start](#quick-start) · [Issuing service tokens](#issuing-service-tokens) · [Configuration reference](#configuration-reference) · [Merge bot](#merge-bot) · [Deploy bot](#deploy-bot) · [Test bot and test spec](#test-bot-and-test-spec) · [Safety rules](#safety-rules-at-a-glance) · [Local rehearsal](#local-rehearsal) · [Later: Codeup / Codeup Flow](#later-codeup--codeup-flow) · [Framework](#framework-all-roles) · [Assumptions about the mothership API](#assumptions-about-the-mothership-api) · [Development](#development) · [Known limits](#known-limits)
+Contents: [What the three bots do](#what-the-three-bots-do) · [Quick start](#quick-start) · [Issuing service tokens](#issuing-service-tokens) · [Configuration reference](#configuration-reference) · [Merge bot](#merge-bot) · [Deploy bot](#deploy-bot) · [Test bot and test spec](#test-bot-and-test-spec) · [Safety rules](#safety-rules-at-a-glance) · [Local rehearsal](#local-rehearsal) · [Connecting Codeup / Flow](#connecting-codeup--codeup-flow) · [Framework](#framework-all-roles) · [Assumptions about the mothership API](#assumptions-about-the-mothership-api) · [Development](#development) · [Known limits](#known-limits)
 
 ## What the three bots do
 
@@ -66,12 +66,15 @@ One JSON file; `role` decides which section is read. Paths may be relative (to t
 | `push` | `false` | `true` also opens the doorbell (SSE) and fetches immediately when it rings; polling continues if the stream drops |
 | `timeoutMs` | `600000` | timeout per hand-off (ms) |
 | `stateDir` | `.relay-bot` | lock files, deploy logs, test screenshots |
-| `merge.repos.<repo>.path` | required | local bare repository path |
+| `merge.repos.<repo>.path` | required for local rehearsal | local bare repository path (not needed once `merge.codeup` is set) |
 | `merge.repos.<repo>.testBranch` | required | test branch; **must not be a protected branch**, otherwise the config is rejected |
+| `merge.repos.<repo>.repositoryId` / `.projectId` | — | only when connecting Codeup, see [Connecting Codeup](#connecting-codeup--codeup-flow) |
+| `merge.codeup` | — | when present, merge through Codeup instead of a local bare repository |
 | `merge.protectedBranches` | `[]` | protected branches **added** to the built-in list (`*` / `**` globs) |
 | `merge.committer` | `relay-bot <relay-bot@example.invalid>` | identity of the merge commit |
 | `deploy.repos.<repo>.env` | required | environment this repository deploys to (must not look like production) |
-| `deploy.envs.<env>.command` | required | deploy command: array = executed directly (recommended), string = `sh -c` |
+| `deploy.envs.<env>.command` | one of `command` / `flow` | deploy command: array = executed directly (recommended), string = `sh -c` |
+| `deploy.envs.<env>.flow` / `deploy.codeup` | one of `command` / `flow` | deploy through a Flow pipeline, see [Connecting Codeup](#connecting-codeup--codeup-flow) |
 | `deploy.envs.<env>.cwd` / `.env` | — | working directory / extra environment variables (no plain-text secrets here) |
 | `deploy.envs.<env>.timeoutMs` | `900000` | script timeout; a timeout counts as `infra` |
 | `deploy.envs.<env>.buildExitCodes` / `.infraExitCodes` | `[10]` / `[20]` | exit codes decided directly as `build` / `infra` |
@@ -288,18 +291,78 @@ Note: the test bot reads the **current** spec files in the `specRoot` directory,
 
 Without a mothership you can still verify this package on its own: `pnpm test` uses a **fake mothership** implemented from plan §9.4 / §9.5 (`tests/fake-mothership.ts`) to run the happy and failing paths of all three bots, the merge → deploy → test relay, and the send-back-then-straight-through round.
 
-## Later: Codeup / Codeup Flow
+## Connecting Codeup / Codeup Flow
 
-All three phase-one adapters are local; the interfaces are in place, so a new adapter does not change the bot logic:
+Both adapters are implemented; a new adapter does not change the bot logic (`src/adapters/`):
 
-| Interface | Phase one | Plan |
+| Interface | Local rehearsal | Yunxiao |
 |---|---|---|
-| `GitHost` (`branchHead`, `merge`) `src/adapters/githost.ts` | `LocalGitHost`: local bare repository + git commands | **`CodeupGitHost`**: use the hosted git service's open API to get the source branch head by MR, call its "merge branch" API to merge the source branch into the test branch, fetch the conflicting files on conflict; token read from an environment variable |
-| `Pipeline` (`run`) `src/adapters/pipeline.ts` | `ScriptPipeline`: runs one local command | **`CodeupFlowPipeline`**: use the pipeline product's open API to find the pipeline for an environment, trigger it with the version, poll the run status; on failure tell the "build" stage (`build`) from the "deploy / host" stage (`infra`) |
+| `GitHost` (`branchHead`, `merge`) | `LocalGitHost`: local bare repository + git commands | **`CodeupGitHost`**: opens a "source branch → test branch" merge request and merges it, so Codeup keeps a record |
+| `Pipeline` (`run`) | `ScriptPipeline`: runs one local command | **`CodeupFlowPipeline`**: triggers a Flow pipeline with run variables (`RELAY_VERSION` = the merged commit), polls its status, classifies a failure as `build` / `infra` / `unknown` |
 | `StepDriver` (browser) | `PlaywrightDriver` | — |
 | `StepWriter` (write test steps) | writes nothing by default | plug in a model that writes steps from the work item; asked only when the repository has no spec file, its output is validated against the spec format |
 
-The online rehearsal (once a test repository on the hosted service and test-environment accounts are ready) runs the same scenarios A–I and never touches business repositories. For now these two adapters exist only as interfaces and TODOs.
+### Tokens (both adapters)
+
+A Yunxiao **personal access token**, sent in the `x-yunxiao-token` header. It is read **only from an environment variable or a file with mode 0600** (the variable wins; default name `CODEUP_TOKEN`, change it with `tokenEnv`; the file is `tokenFile`, and the bot refuses to start if group or others can read it). It **must not be written into the config file**, and never appears in logs, artifacts or error messages (if it does, it is masked as `***`). The file is re-read on every request, so rotating a token needs no restart.
+
+The merge bot and the deploy bot are separate processes with separate tokens. Create **two tokens**, each with only what it needs:
+
+| Used by | Permission scopes | Notes |
+|---|---|---|
+| merge bot | Code management: merge requests read-write, branches read-only, repositories read-only | the token's account must also be an allowed **merger** of the test branch (in its protection rules) |
+| deploy bot | Flow: pipeline runs read-write (trigger, query, stop), pipeline run jobs read-only (failure log) | it only triggers and queries the configured pipeline |
+
+The endpoint defaults to the central edition `https://openapi-rdc.aliyuncs.com` (`codeup.baseUrl`; for a region edition use the instance domain). It **must be https** except for loopback addresses, and redirects are not followed (the token is never sent elsewhere). A single request times out after 30 s (`codeup.timeoutMs`).
+
+### Merge bot on Codeup (`merge.codeup`)
+
+```json
+{
+  "mothership": { "url": "https://mothership.example.com", "tokenFile": "./merge.token" },
+  "role": "merge",
+  "merge": {
+    "codeup": { "organizationId": "<organization id>", "tokenFile": "./codeup-merge.token" },
+    "repos": { "Server/review_test": { "testBranch": "dev-test" } }
+  }
+}
+```
+
+- The `repos` key is the `repo` of the MR artifact (the Codeup path). The repository is addressed as the URL-encoded "organization id/repository path" by default; you may set `repositoryId` (numeric id or encoded path) and `projectId` (numeric id, needed to create a merge request; if omitted it is looked up once with "get repository").
+- Flow: ① read the source branch head (`GetBranch`); it must equal the reviewed sha and the test branch must exist → ② look for an open merge request for the same branch pair, **create** one if none (`CreateChangeRequest`) → ③ wait for Yunxiao's conflict check (`GetChangeRequest.conflictCheckStatus`, up to 60 s): on a conflict hand over `conflict` and **do not merge** → ④ **merge** (`MergeChangeRequest`, `no-fast-forward`, source branch kept) → `mergedRevision` becomes `mergedSha`.
+- On a conflict the merge request stays open: after the developer pushes again Yunxiao re-checks it, and the next round **reuses the same merge request**, so they do not pile up.
+- The conflicting file list is not available from the API; the `conflict` artifact's `reason` links to the merge request instead.
+- Not enough permission (401 / 403), test-branch protection rules, failed gates → `blocked` (`reason` carries Yunxiao's message); network errors / 5xx → the bot first checks whether the merge request was in fact merged (then it succeeds, **no double merge**), otherwise it reports a program failure honestly.
+- **Never merges into a protected branch**: blocked in the config, in the role and in `CodeupGitHost` (both target and source branch are checked).
+
+### Deploy bot on Codeup Flow (`deploy.envs.<env>.flow`)
+
+```json
+{
+  "mothership": { "url": "https://mothership.example.com", "tokenFile": "./deploy.token" },
+  "role": "deploy",
+  "deploy": {
+    "codeup": { "organizationId": "<organization id>", "tokenFile": "./codeup-flow.token" },
+    "repos": { "Server/review_test": { "env": "test" } },
+    "envs": { "test": { "flow": { "pipelineId": "123456" } } }
+  }
+}
+```
+
+Optional `flow` keys: `versionVar` (run variable name, default `RELAY_VERSION`), `extraEnvs` (fixed run variables sent every time, no secrets), `runUrlTemplate` (the run page for humans, `{pipelineId}` / `{runId}`; default `https://flow.aliyun.com/pipelines/{pipelineId}/builds/{runId}` — **this default has not been checked against a real tenant**, change it if wrong), `pollMs` (default 10000), `timeoutMs` (default 900000), `buildNamePattern` / `infraNamePattern` / `buildPattern` / `infraPattern` (classification rules, below). Leave `organizationId` out for a region edition.
+
+- **Trigger**: `POST /oapi/v1/flow/organizations/{org}/pipelines/{id}/runs`, where `params` is the JSON string `{"envs":{"RELAY_VERSION":"<merged commit>","RELAY_ENV":"test","RELAY_WORK_ITEMS":"WI-1"}}`. The trigger is **never retried** (a retry could start two runs).
+- **The pipeline's duty (same as for `ScriptPipeline`)**: declare the run variable `RELAY_VERSION` in the pipeline and **deploy exactly that commit, never the branch head** (for example a first step `git checkout $RELAY_VERSION`). **Use a dedicated test-environment pipeline**: the bot only blocks production by environment *name*; it cannot stop you from filling in a production pipeline's id.
+- **Waiting**: `GET .../runs/{runId}` every 10 s; `SUCCESS` succeeds, `FAIL`, `CANCELED` etc. fail; occasional query errors (network, 5xx) are tolerated, 5 in a row give up; on timeout (default 15 min) it **stops the run** (`PUT .../runs/{runId}`) and returns an `infra` failure.
+- **Classification**: take the first failed job and look at the job / stage **name** first (default: contains build, compile, package, test → `build`; deploy, release, host, upload → `infra`, in Chinese or English; if both or neither match, look at the log); then the tail of that job's log (`GetPipelineJobRunLog`, best effort — a missing log does not change the result) with the same default patterns as `ScriptPipeline`; still unclear → `unknown` (the mothership escalates to a human).
+- **Links**: `pipelineUrl` and `logUrl` are both the run page (a Flow step-log download link needs a step index that is not derivable here, so it is not fetched).
+- A rejected or unreachable trigger / query (401 / 403 / 404, no connection) is returned as an `infra` failure (the mothership escalates to a human) instead of hanging until the timeout.
+
+### Not verified
+
+Both adapters were tested **only against a fake Yunxiao server** (`tests/fake-yunxiao.ts`, shaped after the official docs); they have **never called a real Codeup / Flow**. In the online rehearsal check in particular: whether run variables in `envs` must be declared in the pipeline beforehand, whether `GetChangeRequest` returns `conflictCheckStatus`, the shape of the merge-request list response, the default run-page URL, and whether the token's account may merge under the test branch's protection rules.
+
+The online rehearsal runs the same scenarios A–I against a test repository on Codeup only, never a business repository.
 
 ## Framework (all roles)
 
@@ -339,4 +402,4 @@ pnpm build        # compile to lib/
 - If the bot process dies after claiming (`in_progress`), the hand-off does not return to `routed` by itself; that needs the mothership's timeout re-assignment / escalation to a human.
 - Artifact writes have no idempotency key: when the artifact was put but advancing failed, only the advance is retried; an orphan artifact can remain only if the process dies between the two steps (the newest version wins, rules read the newest).
 - The test bot reads the current spec files in the `specRoot` directory, not the copy in the commit under test.
-- The Codeup / Codeup Flow adapters are not implemented yet; for now the bots work only with a local bare repository and a local script.
+- The Codeup / Codeup Flow adapters have only been tested against a fake Yunxiao server, not a real one (see [Connecting Codeup](#connecting-codeup--codeup-flow)).

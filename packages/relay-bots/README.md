@@ -12,9 +12,9 @@
 - bot 之间**不直接通知**：每个 bot 只做「领交接 → 做事 → 交产物 → 推进交接」。
 - **正式环境永远不在链路里**：合并 bot 不会合进 `main` / `master` / 发布分支，部署 bot 和测试 bot 不碰名字像正式环境的环境。
 - 一个进程只扮演一个角色（`role`），同时只做 1 个交接。
-- 第一期的适配器是「本机裸仓库 / 本机脚本 / 浏览器自动化」，可以在一台机器上演练整条链路（见[本机演练](#本机演练)）；对接云效 Codeup 和 Codeup Flow 在[路线图](#以后接-codeup--codeup-flow)里。
+- 第一期的适配器是「本机裸仓库 / 本机脚本 / 浏览器自动化」，可以在一台机器上演练整条链路（见[本机演练](#本机演练)）；也可以接云效 Codeup（合并）和 Codeup Flow（部署），见[接 Codeup](#接-codeup--codeup-flow)。
 
-目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [以后接 Codeup / Codeup Flow](#以后接-codeup--codeup-flow) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
+目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [接 Codeup / Codeup Flow](#接-codeup--codeup-flow) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
 
 ## 三个 bot 做什么
 
@@ -66,12 +66,15 @@ bot-mothership service token create --name relay-test   --types test   --roles t
 | `push` | `false` | `true` 时再连门铃（SSE），响了立刻领；断了照样轮询 |
 | `timeoutMs` | `600000` | 单个交接的超时（毫秒） |
 | `stateDir` | `.relay-bot` | 锁文件、部署日志、测试截图放这里 |
-| `merge.repos.<repo>.path` | 必填 | 本机裸仓库路径 |
+| `merge.repos.<repo>.path` | 本机演练必填 | 本机裸仓库路径（配了 `merge.codeup` 就不用） |
 | `merge.repos.<repo>.testBranch` | 必填 | 测试分支；**不能是正式分支**，否则配置直接被拒 |
+| `merge.repos.<repo>.repositoryId` / `.projectId` | — | 只在接 Codeup 时用，见[接 Codeup](#接-codeup--codeup-flow) |
+| `merge.codeup` | — | 有这一段就用云效 Codeup 合并（取代本机裸仓库） |
 | `merge.protectedBranches` | `[]` | 在内置正式分支清单之外**再加**的分支（支持 `*` / `**`） |
 | `merge.committer` | `relay-bot <relay-bot@example.invalid>` | 合并提交的署名 |
 | `deploy.repos.<repo>.env` | 必填 | 该仓库部署到哪个环境（不能像正式环境） |
-| `deploy.envs.<env>.command` | 必填 | 部署命令：数组 = 直接执行（推荐），字符串 = `sh -c` |
+| `deploy.envs.<env>.command` | 与 `flow` 二选一 | 部署命令：数组 = 直接执行（推荐），字符串 = `sh -c` |
+| `deploy.envs.<env>.flow` / `deploy.codeup` | 与 `command` 二选一 | 用云效 Flow 流水线部署，见[接 Codeup](#接-codeup--codeup-flow) |
 | `deploy.envs.<env>.cwd` / `.env` | — | 工作目录 / 额外环境变量（别在这里放密钥明文） |
 | `deploy.envs.<env>.timeoutMs` | `900000` | 脚本超时，超时按 `infra` 失败 |
 | `deploy.envs.<env>.buildExitCodes` / `.infraExitCodes` | `[10]` / `[20]` | 这些退出码直接判 `build` / `infra` |
@@ -288,18 +291,78 @@ relay-bot gate run   --config gate.json     # 持续运行
 
 没有母舰也能验证本包自己：`pnpm test` 用一个按方案 9.4 / 9.5 实现的**假母舰**（`tests/fake-mothership.ts`）跑通三个 bot 的顺利和失败分支、合并→部署→测试的接力、打回再顺向。
 
-## 以后接 Codeup / Codeup Flow
+## 接 Codeup / Codeup Flow
 
-第一期的三个适配器都在本机，接口已经留好，换适配器不用改 bot 逻辑：
+两个适配器都实现了，换适配器不用改 bot 逻辑（`src/adapters/`）：
 
-| 接口 | 第一期 | 计划 |
+| 接口 | 本机演练 | 云效 |
 |---|---|---|
-| `GitHost`（`branchHead`、`merge`）`src/adapters/githost.ts` | `LocalGitHost`：本机裸仓库 + git 命令 | **`CodeupGitHost`**：用云效 Codeup 的开放接口按 MR 取源分支头、调用「合并分支」把源分支合进测试分支、冲突时取冲突文件；令牌从环境变量读 |
-| `Pipeline`（`run`）`src/adapters/pipeline.ts` | `ScriptPipeline`：跑一条本机命令 | **`CodeupFlowPipeline`**：用云效 Flow 的开放接口按环境找到流水线、带上版本触发、轮询运行状态；失败时看是「构建」阶段（`build`）还是「部署 / 主机」阶段（`infra`） |
+| `GitHost`（`branchHead`、`merge`） | `LocalGitHost`：本机裸仓库 + git 命令 | **`CodeupGitHost`**：另开一个「源分支 → 测试分支」的合并请求并合并，Codeup 上留有记录 |
+| `Pipeline`（`run`） | `ScriptPipeline`：跑一条本机命令 | **`CodeupFlowPipeline`**：带运行变量（`RELAY_VERSION` = 合并后的提交号）触发 Flow 流水线、轮询状态、失败时归类 `build` / `infra` / `unknown` |
 | `StepDriver`（浏览器） | `PlaywrightDriver` | — |
 | `StepWriter`（写测试步骤） | 默认不写 | 接模型，根据工作项写步骤；仓库里没有规格文件时才问它，返回值按规格格式校验 |
 
-线上演练（Codeup 上的测试仓库、测试环境账号就绪后）用同样的场景 A～I，不碰业务仓库。目前这两个适配器只有接口和 TODO，没有实现。
+### 令牌（两个适配器通用）
+
+用云效的**个人访问令牌**，通过请求头 `x-yunxiao-token` 发送。令牌**只从环境变量或 0600 权限的文件读**（环境变量优先；默认变量名 `CODEUP_TOKEN`，可用 `tokenEnv` 改；文件用 `tokenFile`，组和其他人可读就拒绝启动）；**不能写进配置文件**，也不会出现在日志、产物或错误信息里（出现了会被抹成 `***`）。文件每次请求现读，换令牌不用重启。
+
+合并 bot 和部署 bot 是两个进程、各配各的令牌，建议**分开建两个令牌**，各只给需要的权限：
+
+| 用途 | 需要的权限范围 | 说明 |
+|---|---|---|
+| 合并 bot | 代码管理：合并请求「读写」、分支「只读」、代码仓库「只读」 | 令牌所属账号还要是测试分支允许的**合并人**（测试分支的保护规则里） |
+| 部署 bot | 流水线：流水线运行实例「读写」（触发、查询、终止）、流水线运行任务「只读」（失败日志） | 只触发和查询指定的流水线 |
+
+接入点默认中心版 `https://openapi-rdc.aliyuncs.com`（`codeup.baseUrl` 可改，Region 版写实例域名）；除本机地址外**必须是 https**，请求不跟随重定向（令牌不会被带到别处）。单次请求超时 30 秒（`codeup.timeoutMs`）。
+
+### 合并 bot 接 Codeup（`merge.codeup`）
+
+```json
+{
+  "mothership": { "url": "https://mothership.example.com", "tokenFile": "./merge.token" },
+  "role": "merge",
+  "merge": {
+    "codeup": { "organizationId": "<云效组织 ID>", "tokenFile": "./codeup-merge.token" },
+    "repos": { "Server/review_test": { "testBranch": "dev-test" } }
+  }
+}
+```
+
+- `repos` 的键是 MR 产物里的 `repo`（Codeup 路径）。仓库在云效里的标识默认用「组织 ID/仓库路径」整体 URL 编码；也可以写 `repositoryId`（数字 ID 或编码路径）、`projectId`（数字 ID，创建合并请求要用；不写就调一次「查询代码库」取）。
+- 流程：① 读源分支头（`GetBranch`），必须等于审核过的 sha，测试分支必须存在 → ② 找同一对分支已打开的合并请求，没有就**创建**（`CreateChangeRequest`，标题是合并说明）→ ③ 等云效的冲突检测（`GetChangeRequest.conflictCheckStatus`，最多 60 秒）：有冲突交 `conflict`，**不合并** → ④ **合并**（`MergeChangeRequest`，`no-fast-forward`，不删源分支）→ 取 `mergedRevision` 当 `mergedSha`。
+- 冲突时合并请求保持打开：开发推新提交后云效会重新检测，下一轮直接**复用同一个合并请求**，不会越开越多。
+- 拿不到冲突文件列表（接口没有直接给），`conflict` 产物的 `reason` 里是合并请求链接，请到页面上看。
+- 权限不足（401 / 403）、测试分支保护规则不允许、有未通过的卡点 → `blocked`（`reason` 写云效的原话）；网络错误 / 5xx → 先回头查合并请求是不是已经合上（合上了就算成功，**不会重复提交**），否则按程序出错如实交失败。
+- **永远不合进正式分支**：配置、角色、`CodeupGitHost` 三处各挡一次（目标和源分支都查）。
+
+### 部署 bot 接 Codeup Flow（`deploy.envs.<env>.flow`）
+
+```json
+{
+  "mothership": { "url": "https://mothership.example.com", "tokenFile": "./deploy.token" },
+  "role": "deploy",
+  "deploy": {
+    "codeup": { "organizationId": "<云效组织 ID>", "tokenFile": "./codeup-flow.token" },
+    "repos": { "Server/review_test": { "env": "test" } },
+    "envs": { "test": { "flow": { "pipelineId": "123456" } } }
+  }
+}
+```
+
+`flow` 的可选项：`versionVar`（运行变量名，默认 `RELAY_VERSION`）、`extraEnvs`（每次都带的固定运行变量，别放密钥）、`runUrlTemplate`（给人看的运行页地址，`{pipelineId}` / `{runId}`；默认 `https://flow.aliyun.com/pipelines/{pipelineId}/builds/{runId}`，**这个默认值没有对着真实环境核对过**，不对就改）、`pollMs`（默认 10000）、`timeoutMs`（默认 900000）、`buildNamePattern` / `infraNamePattern` / `buildPattern` / `infraPattern`（归类规则，见下）。Region 版不写 `organizationId`。
+
+- **触发**：`POST /oapi/v1/flow/organizations/{org}/pipelines/{id}/runs`，`params` 是 JSON 字符串 `{"envs":{"RELAY_VERSION":"<合并后的提交>","RELAY_ENV":"test","RELAY_WORK_ITEMS":"WI-1"}}`。触发**不重试**（重试可能触发两次）。
+- **流水线的义务（和 `ScriptPipeline` 一样）**：流水线里要先声明运行变量 `RELAY_VERSION`，并且**部署这个提交，不能部署分支头**（例如第一步 `git checkout $RELAY_VERSION`）。**用一条专门的测试环境流水线**：bot 只按环境名挡正式环境，挡不住你把正式流水线的编号填进去。
+- **等待**：每 10 秒 `GET .../runs/{runId}`，`SUCCESS` 成功；`FAIL`、`CANCELED` 等失败；偶尔查询失败（网络、5xx）容忍，连续 5 次才放弃；超时（默认 15 分钟）会 `PUT .../runs/{runId}` **终止这次运行**再按 `infra` 失败返回。
+- **归类**：取第一个失败的任务，先看任务 / 阶段**名字**（默认：含「构建、编译、打包、测试、build、compile、test」→ `build`；含「部署、发布、主机、上传、deploy、release、host」→ `infra`；两边都含或都不含再看日志）；再看该任务日志末尾（`GetPipelineJobRunLog`，尽力而为，取不到不影响结果），用和 `ScriptPipeline` 相同的默认文字规则；都看不出 → `unknown`（母舰转人）。
+- **链接**：`pipelineUrl` 和 `logUrl` 都是运行页地址（Flow 的步骤日志下载链接要先知道步骤序号，这里不取）。
+- 触发或查询被拒（401 / 403 / 404）、云效连不上：按 `infra` 失败返回（母舰转人），不会卡到超时。
+
+### 没有验证过的
+
+两个适配器**只对着假的云效服务测过**（`tests/fake-yunxiao.ts`，形状照官方文档），**没有调用过真实的 Codeup / Flow**。上线演练时要特别确认：运行变量 `envs` 是否要求流水线里预先声明、`GetChangeRequest` 是否返回 `conflictCheckStatus`、合并请求列表的返回形状、默认的运行页地址、测试分支保护规则下令牌账号能否合并。
+
+线上演练用同样的场景 A～I，只对 Codeup 上的测试仓库，不碰业务仓库。
 
 ## 框架（所有角色共用）
 
@@ -339,4 +402,4 @@ pnpm build        # 编译到 lib/
 - 交接被认领（`in_progress`）后 bot 进程崩溃：这条交接不会自己回到 `routed`，要靠母舰的超时改派 / 转人。
 - 产物写入没有幂等键：交产物成功但推进交接失败时，重试只会重试推进，不会重复交产物；进程在两步之间崩溃才会留下孤儿产物（最新版本为准，规则取最新）。
 - 测试 bot 读的是 `specRoot` 目录里当前的规格文件，不是被测提交里的那一份。
-- Codeup / Codeup Flow 适配器还没实现；目前只能对本机裸仓库和本机脚本工作。
+- Codeup / Codeup Flow 适配器只对着假的云效服务测过，没有对真实云效验证过（见[接 Codeup](#接-codeup--codeup-flow)）。

@@ -1,6 +1,6 @@
 import { ServiceClient } from './client.ts'
 import { buildHandler } from './build.ts'
-import { ConfigError, loadConfig, readToken } from './config.ts'
+import { ConfigError, codeupOf, loadConfig, readCodeupToken, readToken } from './config.ts'
 import { createBot } from './framework.ts'
 import { makeLog } from './log.ts'
 import { GATE_HELP, runGateCli } from './review-gate/cli.ts'
@@ -39,11 +39,13 @@ export async function runCli(args: string[], io: { out: (s: string) => void; err
   try {
     const { config, dir } = loadConfig(cfgPath)
     const token = readToken(config, dir)
+    const codeup = codeupOf(config)
+    const codeupSecret = codeup ? readCodeupToken(codeup, dir) : undefined
     if (cmd === 'check') {
       io.out(`配置 OK：role=${config.role}，母舰 ${config.mothership.url}`)
       return 0
     }
-    const log = makeLog(line => process.stderr.write(line + '\n'), () => [token])
+    const log = makeLog(line => process.stderr.write(line + '\n'), () => (codeupSecret ? [token, codeupSecret] : [token]))
     const client = new ServiceClient({ url: config.mothership.url, token })
     const bot = createBot({ client, handler: buildHandler(config, dir), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs } })
     if (cmd === 'once') {

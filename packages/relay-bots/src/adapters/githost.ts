@@ -1,4 +1,4 @@
-/** 合并 bot 的适配器：本机裸仓库（LocalGitHost）；云效 Codeup（CodeupGitHost）以后再做。 */
+/** 合并 bot 的适配器：本机裸仓库（LocalGitHost）和云效 Codeup（CodeupGitHost）。 */
 export interface MergeRequest {
   repo: string
   sourceBranch: string
@@ -21,8 +21,7 @@ export interface GitHost {
   merge(req: MergeRequest): Promise<MergeOutcome>
 }
 
-// TODO(CodeupGitHost): 用云效 Codeup 的开放接口实现 GitHost：按 MR 编号取源分支头、调用「合并分支」接口把源分支合进测试分支、
-// 冲突时取冲突文件列表；令牌从环境变量读，不进配置文件。第一期只留接口。
+// 云效 Codeup 的实现见 codeup-git-host.ts（CodeupGitHost）。
 
 /** 永远不允许当合并目标的分支（精确名或 glob，`*` 匹配除 `/` 外的任意字符，`**` 匹配任意字符）。 */
 export const DEFAULT_PROTECTED_BRANCHES = ['main', 'master', 'trunk', 'prod', 'production', 'stable', 'release', 'release/**', 'releases/**', 'hotfix/**', 'online', 'live']

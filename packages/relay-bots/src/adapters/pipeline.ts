@@ -1,4 +1,4 @@
-/** 部署 bot 的适配器：本机脚本（ScriptPipeline）；云效 Flow（CodeupFlowPipeline）以后再做。 */
+/** 部署 bot 的适配器：本机脚本（ScriptPipeline）和云效 Flow（CodeupFlowPipeline）。 */
 export interface PipelineRequest {
   env: string
   /** 要部署的版本（合并后的提交）。 */
@@ -19,5 +19,3 @@ export interface Pipeline {
   run(req: PipelineRequest): Promise<PipelineResult>
 }
 
-// TODO(CodeupFlowPipeline): 用云效 Flow 的开放接口实现 Pipeline：按环境找到流水线、带上版本触发、轮询运行状态；
-// 失败时看失败的是「构建」阶段（build）还是「部署 / 主机」阶段（infra）。令牌从环境变量读。第一期只留接口。

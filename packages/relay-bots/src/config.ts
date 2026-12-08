@@ -2,20 +2,55 @@ import { readFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
 import { isSafeBranchName, protectedMatcher } from './adapters/githost.ts'
+import { YunxiaoTokenError, readYunxiaoToken } from './adapters/yunxiao-http.ts'
 import { looksLikeProd } from './roles/deploy.ts'
 
 const envName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, '环境名只能用字母、数字、. _ -')
 
+/** 云效接入（Codeup 代码管理 / Flow 流水线共用）。令牌只从环境变量或 0600 文件来，不能写在配置里。 */
+const CodeupCfg = z.object({
+  /** 服务接入点。默认中心版 https://openapi-rdc.aliyuncs.com；Region 版写实例域名。 */
+  baseUrl: z.url().optional(),
+  /** 组织 ID。合并 bot 必填；部署 bot 中心版必填，Region 版不写。 */
+  organizationId: z.string().min(1).optional(),
+  /** 令牌文件（一行，权限 0600）。 */
+  tokenFile: z.string().optional(),
+  /** 令牌环境变量名，默认 CODEUP_TOKEN（优先于文件）。 */
+  tokenEnv: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
+  timeoutMs: z.number().int().min(1000).optional()
+})
+export type CodeupConfig = z.infer<typeof CodeupCfg>
+
 const MergeCfg = z.object({
-  /** 仓库名（MR 产物里的 repo）→ 本机裸仓库路径 + 测试分支。 */
-  repos: z.record(z.string(), z.object({ path: z.string().min(1), testBranch: z.string().min(1) })),
+  /**
+   * 仓库名（MR 产物里的 repo）→ 测试分支，以及：
+   * 本机演练：`path` = 本机裸仓库路径；接 Codeup（配了 `codeup` 段）：不用 path，可选写 `repositoryId` / `projectId`（不写就按路径查）。
+   */
+  repos: z.record(z.string(), z.object({ path: z.string().min(1).optional(), testBranch: z.string().min(1), repositoryId: z.string().min(1).optional(), projectId: z.number().int().positive().optional() })),
+  /** 有这一段就用云效 Codeup 合并（另开 源分支 → 测试分支 的合并请求并合并）；没有就用本机裸仓库。 */
+  codeup: CodeupCfg.optional(),
   /** 在内置正式分支清单之外再加的（只能加，不能删内置的）。 */
   protectedBranches: z.array(z.string()).default([]),
   committer: z.object({ name: z.string(), email: z.string() }).optional()
 })
 
+const FlowCfg = z.object({
+  pipelineId: z.string().regex(/^\d+$/, '流水线 ID 是数字'),
+  versionVar: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
+  extraEnvs: z.record(z.string(), z.string()).optional(),
+  runUrlTemplate: z.string().optional(),
+  pollMs: z.number().int().min(100).optional(),
+  timeoutMs: z.number().int().min(1000).optional(),
+  buildNamePattern: z.string().optional(),
+  infraNamePattern: z.string().optional(),
+  buildPattern: z.string().optional(),
+  infraPattern: z.string().optional()
+})
+
 const DeployEnvCfg = z.object({
-  command: z.union([z.string().min(1), z.array(z.string()).min(1)]),
+  /** 本机脚本（`command`）或云效 Flow 流水线（`flow`），二选一。 */
+  command: z.union([z.string().min(1), z.array(z.string()).min(1)]).optional(),
+  flow: FlowCfg.optional(),
   cwd: z.string().optional(),
   env: z.record(z.string(), z.string()).optional(),
   timeoutMs: z.number().int().min(1000).optional(),
@@ -28,6 +63,8 @@ const DeployEnvCfg = z.object({
 const DeployCfg = z.object({
   repos: z.record(z.string(), z.object({ env: envName })),
   envs: z.record(envName, DeployEnvCfg),
+  /** 有环境用 `flow` 时必填（令牌、接入点、组织 ID）。 */
+  codeup: CodeupCfg.optional(),
   lockWaitMs: z.number().int().min(0).optional()
 })
 
@@ -81,10 +118,18 @@ export function loadConfig(path: string): { config: RelayConfig; dir: string } {
   if (!section) throw new ConfigError(`role 是 ${config.role}，但配置里没有 ${config.role} 段`)
 
   if (config.merge) {
+    if (config.merge.codeup && !config.merge.codeup.organizationId) throw new ConfigError('merge.codeup 要写 organizationId（云效组织 ID）')
+    if (!config.merge.codeup) for (const [repo, r] of Object.entries(config.merge.repos)) if (!r.path) throw new ConfigError(`仓库 ${repo} 没有 path：本机演练要写裸仓库路径；接 Codeup 要配 merge.codeup 段`)
     const isProtected = protectedMatcher(config.merge.protectedBranches)
     for (const [repo, r] of Object.entries(config.merge.repos)) {
       if (!isSafeBranchName(r.testBranch)) throw new ConfigError(`仓库 ${repo} 的测试分支名不合法：${r.testBranch}`)
       if (isProtected(r.testBranch)) throw new ConfigError(`仓库 ${repo} 的测试分支 ${r.testBranch} 是正式分支（main / master / 发布分支…），合并 bot 永远不合进去`)
+    }
+  }
+  if (config.deploy) {
+    for (const [env, e] of Object.entries(config.deploy.envs)) {
+      if (!!e.command === !!e.flow) throw new ConfigError(`deploy.envs.${env}：command（本机脚本）和 flow（云效流水线）要写且只写一个`)
+      if (e.flow && !config.deploy.codeup) throw new ConfigError(`deploy.envs.${env} 用了 flow，要配 deploy.codeup 段（令牌、接入点）`)
     }
   }
   for (const [where, envs] of [['deploy', config.deploy && Object.values(config.deploy.repos).map(r => r.env)], ['test', config.test && Object.values(config.test.repos).map(r => r.env)]] as const) {
@@ -109,3 +154,16 @@ export function readToken(config: RelayConfig, dir: string, env: NodeJS.ProcessE
   if (!t.startsWith('mss_')) throw new ConfigError('令牌不是服务令牌（应以 mss_ 开头；用 `bot-mothership service token create` 发）')
   return t
 }
+
+/** 云效令牌（只从环境变量或 0600 文件读，每次现读）；缺失 / 权限太宽 → ConfigError。 */
+export function readCodeupToken(cfg: CodeupConfig, dir: string, env: NodeJS.ProcessEnv = process.env): string {
+  try {
+    return readYunxiaoToken({ tokenFile: cfg.tokenFile, tokenEnv: cfg.tokenEnv }, p => resolveIn(dir, p), env)
+  } catch (error) {
+    if (error instanceof YunxiaoTokenError) throw new ConfigError(error.message)
+    throw error
+  }
+}
+
+/** 这份配置用到的云效接入（没有就空）。 */
+export const codeupOf = (config: RelayConfig): CodeupConfig | undefined => (config.role === 'merge' ? config.merge?.codeup : config.role === 'deploy' ? config.deploy?.codeup : undefined)
