@@ -24,9 +24,10 @@ export type CodeupConfig = z.infer<typeof CodeupCfg>
 const MergeCfg = z.object({
   /**
    * 仓库名（MR 产物里的 repo）→ 测试分支，以及：
-   * 本机演练：`path` = 本机裸仓库路径；接 Codeup（配了 `codeup` 段）：不用 path，可选写 `repositoryId` / `projectId`（不写就按路径查）。
+   * 本机演练：`path` = 本机裸仓库路径；纯 git 接远端（Codeup 等）：`url` = 远端 git 地址（不要带用户名密码，凭据交给 git 的凭据助手 / ssh；只推测试分支，不用云效令牌）；
+   * 接 Codeup 接口（配了 `codeup` 段）：不用 path / url，可选写 `repositoryId` / `projectId`（不写就按路径查）。
    */
-  repos: z.record(z.string(), z.object({ path: z.string().min(1).optional(), testBranch: z.string().min(1), repositoryId: z.string().min(1).optional(), projectId: z.number().int().positive().optional() })),
+  repos: z.record(z.string(), z.object({ path: z.string().min(1).optional(), url: z.string().min(1).optional(), testBranch: z.string().min(1), repositoryId: z.string().min(1).optional(), projectId: z.number().int().positive().optional() })),
   /** 有这一段就用云效 Codeup 合并（另开 源分支 → 测试分支 的合并请求并合并）；没有就用本机裸仓库。 */
   codeup: CodeupCfg.optional(),
   /** 在内置正式分支清单之外再加的（只能加，不能删内置的）。 */
@@ -119,7 +120,13 @@ export function loadConfig(path: string): { config: RelayConfig; dir: string } {
 
   if (config.merge) {
     if (config.merge.codeup && !config.merge.codeup.organizationId) throw new ConfigError('merge.codeup 要写 organizationId（云效组织 ID）')
-    if (!config.merge.codeup) for (const [repo, r] of Object.entries(config.merge.repos)) if (!r.path) throw new ConfigError(`仓库 ${repo} 没有 path：本机演练要写裸仓库路径；接 Codeup 要配 merge.codeup 段`)
+    if (!config.merge.codeup) {
+      for (const [repo, r] of Object.entries(config.merge.repos)) {
+        if (!r.path === !r.url) throw new ConfigError(`仓库 ${repo}：path（本机裸仓库）和 url（远端 git 地址）要写且只写一个；接 Codeup 接口要配 merge.codeup 段`)
+        if (r.url && /^[a-z][a-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/i.test(r.url)) throw new ConfigError(`仓库 ${repo} 的 url 里不能带用户名密码：凭据交给 git 的凭据助手或 ssh`)
+        if (r.url && /^[-]/.test(r.url)) throw new ConfigError(`仓库 ${repo} 的 url 不合法`)
+      }
+    }
     const isProtected = protectedMatcher(config.merge.protectedBranches)
     for (const [repo, r] of Object.entries(config.merge.repos)) {
       if (!isSafeBranchName(r.testBranch)) throw new ConfigError(`仓库 ${repo} 的测试分支名不合法：${r.testBranch}`)

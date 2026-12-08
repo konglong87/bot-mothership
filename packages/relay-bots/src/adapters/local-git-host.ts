@@ -7,8 +7,11 @@ import type { GitHost, MergeOutcome, MergeRequest } from './githost.ts'
 import { oneLine } from '../types.ts'
 
 export interface LocalGitHostOptions {
-  /** 仓库名（MR 产物里的 repo）→ 本机裸仓库路径。 */
-  repos: Record<string, { path: string }>
+  /**
+   * 仓库名（MR 产物里的 repo）→ 本机裸仓库路径（`path`），或远端 git 地址（`url`，如 Codeup 的 https / ssh 地址，二选一）。
+   * 用 `url` 时每次合并都从远端克隆到临时目录，合并后**只把测试分支**推回远端；凭据由 git 自己的凭据助手 / ssh 提供，本程序不读、不打印。
+   */
+  repos: Record<string, { path?: string; url?: string }>
   /** 在内置清单之外再加的正式分支。 */
   protectedBranches?: string[]
   /** 合并提交的署名。 */
@@ -56,6 +59,13 @@ export class LocalGitHost implements GitHost {
   async branchHead(repo: string, branch: string): Promise<string | undefined> {
     const cfg = this.o.repos[repo]
     if (!cfg || !isSafeBranchName(branch)) return undefined
+    if (cfg.url) {
+      const l = await git(['ls-remote', '--heads', cfg.url, `refs/heads/${branch}`])
+      if (l.code !== 0) throw new Error(`读不了远端仓库 ${repo}：${oneLine(l.stderr, 160)}`)
+      const sha = l.stdout.split('\n').map(x => x.trim().split(/\s+/)).find(c => c[1] === `refs/heads/${branch}`)?.[0]
+      return sha && /^[0-9a-f]{7,64}$/i.test(sha) ? sha : undefined
+    }
+    if (!cfg.path) return undefined
     const r = await git(['--git-dir', cfg.path, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])
     return r.code === 0 ? r.stdout.trim() : undefined
   }
@@ -68,10 +78,12 @@ export class LocalGitHost implements GitHost {
     if (!isSafeBranchName(req.targetBranch)) return { kind: 'blocked', reason: `分支名不合法：${oneLine(req.targetBranch, 60)}` }
     if (!/^[0-9a-f]{7,64}$/i.test(req.sourceSha)) return { kind: 'blocked', reason: 'sha 格式不对' }
 
+    const origin = cfg.url ?? cfg.path
+    if (!origin) return { kind: 'blocked', reason: `仓库 ${req.repo} 没有配置 path 或 url` }
     const work = await mkdtemp(join(tmpdir(), 'relay-merge-'))
     try {
       for (let attempt = 1; attempt <= 2; attempt++) {
-        const r = await this.attempt(cfg.path, work, req)
+        const r = await this.attempt(origin, work, req)
         if (!(r.kind === 'blocked' && r.reason.startsWith(RETRY))) return r
       }
       return { kind: 'blocked', reason: '推送被拒绝（测试分支同时被别人更新，重试一次仍然冲突）' }

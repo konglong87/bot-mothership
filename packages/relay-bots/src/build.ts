@@ -26,7 +26,7 @@ export function buildHandler(config: RelayConfig, dir: string): RoleHandler {
       const m = config.merge!
       const host = m.codeup
         ? new CodeupGitHost({ client: yunxiaoClient(m.codeup, dir), organizationId: m.codeup.organizationId!, repos: Object.fromEntries(Object.entries(m.repos).map(([k, v]) => [k, { repositoryId: v.repositoryId, projectId: v.projectId }])), protectedBranches: m.protectedBranches })
-        : new LocalGitHost({ repos: Object.fromEntries(Object.entries(m.repos).map(([k, v]) => [k, { path: resolveIn(dir, v.path!) }])), protectedBranches: m.protectedBranches, ...(m.committer ? { committer: m.committer } : {}) })
+        : new LocalGitHost({ repos: Object.fromEntries(Object.entries(m.repos).map(([k, v]) => [k, v.url ? { url: v.url } : { path: resolveIn(dir, v.path!) }])), protectedBranches: m.protectedBranches, ...(m.committer ? { committer: m.committer } : {}) })
       return mergeRole({ serviceName: config.serviceName ?? 'relay-merge', host, repos: Object.fromEntries(Object.entries(m.repos).map(([k, v]) => [k, { testBranch: v.testBranch }])), protectedBranches: m.protectedBranches })
     }
     case 'deploy': {

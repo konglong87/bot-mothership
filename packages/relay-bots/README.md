@@ -66,7 +66,7 @@ bot-mothership service token create --name relay-test   --types test   --roles t
 | `push` | `false` | `true` 时再连门铃（SSE），响了立刻领；断了照样轮询 |
 | `timeoutMs` | `600000` | 单个交接的超时（毫秒） |
 | `stateDir` | `.relay-bot` | 锁文件、部署日志、测试截图放这里 |
-| `merge.repos.<repo>.path` | 本机演练必填 | 本机裸仓库路径（配了 `merge.codeup` 就不用） |
+| `merge.repos.<repo>.path` / `.url` | 二选一（配了 `merge.codeup` 就都不用） | 本机裸仓库路径 / 远端 git 地址（纯 git 合并，见[不用云效令牌](#不用云效令牌纯-git-合并mergereposrepourl)） |
 | `merge.repos.<repo>.testBranch` | 必填 | 测试分支；**不能是正式分支**，否则配置直接被拒 |
 | `merge.repos.<repo>.repositoryId` / `.projectId` | — | 只在接 Codeup 时用，见[接 Codeup](#接-codeup--codeup-flow) |
 | `merge.codeup` | — | 有这一段就用云效 Codeup 合并（取代本机裸仓库） |
@@ -301,6 +301,16 @@ relay-bot gate run   --config gate.json     # 持续运行
 | `Pipeline`（`run`） | `ScriptPipeline`：跑一条本机命令 | **`CodeupFlowPipeline`**：带运行变量（`RELAY_VERSION` = 合并后的提交号）触发 Flow 流水线、轮询状态、失败时归类 `build` / `infra` / `unknown` |
 | `StepDriver`（浏览器） | `PlaywrightDriver` | — |
 | `StepWriter`（写测试步骤） | 默认不写 | 接模型，根据工作项写步骤；仓库里没有规格文件时才问它，返回值按规格格式校验 |
+
+### 不用云效令牌：纯 git 合并（`merge.repos.<repo>.url`）
+
+合并 bot 也可以不走云效接口：把仓库配成远端 git 地址（`url`，Codeup 的 https 或 ssh 地址），用 `LocalGitHost` 直接合并——每次从远端克隆到临时目录，合并，**只把测试分支推回去**（冲突时不推）。凭据由 **git 自己的凭据助手 / ssh 提供**，本程序不读、不打印；`url` 里**不能带用户名密码**（配置会拒绝）。取舍：Codeup 上不会多出「合并请求」记录（只有测试分支上的合并提交）；不需要云效令牌。
+
+```json
+"merge": { "repos": { "Server/review_test": { "url": "https://codeup.aliyun.com/<组织>/Server/review_test.git", "testBranch": "relay-test" } } }
+```
+
+`url` 和 `path` 只写一个；`url` 与 `merge.codeup`（走接口）也是二选一。
 
 ### 令牌（两个适配器通用）
 

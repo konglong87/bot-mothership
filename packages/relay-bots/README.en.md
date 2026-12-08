@@ -66,7 +66,7 @@ One JSON file; `role` decides which section is read. Paths may be relative (to t
 | `push` | `false` | `true` also opens the doorbell (SSE) and fetches immediately when it rings; polling continues if the stream drops |
 | `timeoutMs` | `600000` | timeout per hand-off (ms) |
 | `stateDir` | `.relay-bot` | lock files, deploy logs, test screenshots |
-| `merge.repos.<repo>.path` | required for local rehearsal | local bare repository path (not needed once `merge.codeup` is set) |
+| `merge.repos.<repo>.path` / `.url` | one of them (neither once `merge.codeup` is set) | local bare repository path / remote git address (plain-git merge) |
 | `merge.repos.<repo>.testBranch` | required | test branch; **must not be a protected branch**, otherwise the config is rejected |
 | `merge.repos.<repo>.repositoryId` / `.projectId` | — | only when connecting Codeup, see [Connecting Codeup](#connecting-codeup--codeup-flow) |
 | `merge.codeup` | — | when present, merge through Codeup instead of a local bare repository |
@@ -301,6 +301,16 @@ Both adapters are implemented; a new adapter does not change the bot logic (`src
 | `Pipeline` (`run`) | `ScriptPipeline`: runs one local command | **`CodeupFlowPipeline`**: triggers a Flow pipeline with run variables (`RELAY_VERSION` = the merged commit), polls its status, classifies a failure as `build` / `infra` / `unknown` |
 | `StepDriver` (browser) | `PlaywrightDriver` | — |
 | `StepWriter` (write test steps) | writes nothing by default | plug in a model that writes steps from the work item; asked only when the repository has no spec file, its output is validated against the spec format |
+
+### Without a Yunxiao token: plain-git merge (`merge.repos.<repo>.url`)
+
+The merge bot can also skip the Yunxiao API: configure the repository as a remote git address (`url`, Codeup's https or ssh address) and `LocalGitHost` merges directly — it clones the remote into a temporary directory, merges, and **pushes only the test branch back** (nothing is pushed on a conflict). Credentials are supplied by **git itself (credential helper / ssh)**; this program never reads or prints them, and the `url` **must not contain a user name or password** (the config is rejected). Trade-off: no merge request record is created on Codeup (only the merge commit on the test branch); no Yunxiao token needed.
+
+```json
+"merge": { "repos": { "Server/review_test": { "url": "https://codeup.aliyun.com/<organization>/Server/review_test.git", "testBranch": "relay-test" } } }
+```
+
+Write `url` or `path`, not both; `url` and `merge.codeup` (API route) are alternatives.
 
 ### Tokens (both adapters)
 
