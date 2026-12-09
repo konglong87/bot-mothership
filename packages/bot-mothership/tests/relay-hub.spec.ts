@@ -30,7 +30,7 @@ const mr = (c: Ctx, sha: string) => c.b['dev-bot']!.call('artifact_put', { proje
 const review = (c: Ctx, sha: string, verdict = 'pass', findings: unknown[] = verdict === 'changes' ? [{ level: 'must', text: '要改' }] : []) => c.b['rev-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'review', ref: ref(sha), content: JSON.stringify({ mr: '!204', sourceSha: sha, verdict, findings, summary: verdict === 'pass' ? '没问题' : '要改' }) })
 const merged = (c: Ctx, sha: string) => putSvc(c.rig, c.svc.merge, 'merge', sha, { outcome: 'merged', reason: '已合并', mr: '!204', by: 'merge-bot', targetBranch: 'dev-test', sourceSha: sha, mergedSha: MERGED })
 const deployed = (c: Ctx, sha: string, over: Record<string, unknown> = {}) => putSvc(c.rig, c.svc.deploy, 'deploy', sha, { verdict: 'ok', env: 'test', version: MERGED, workItems: [WI], ...over })
-const tested = (c: Ctx, sha: string, verdict: 'pass' | 'fail', over: Record<string, unknown> = {}) => putSvc(c.rig, c.svc.test, 'test', sha, { verdict, env: 'test', version: MERGED, sha, summary: verdict === 'pass' ? '都通过' : '保存没反应', verified: [], unverified: [], steps: [{ name: '点保存', ok: verdict === 'pass', detail: verdict === 'pass' ? undefined : '保存没反应', screenshot: 'att:att_1' }], links: [], ...over })
+const tested = (c: Ctx, sha: string, verdict: 'pass' | 'fail', over: Record<string, unknown> = {}) => putSvc(c.rig, c.svc.test, 'test', sha, { verdict, env: 'test', version: MERGED, sha, summary: verdict === 'pass' ? '都通过' : '保存没反应', verified: [], unverified: [], steps: [{ name: '点保存', ok: verdict === 'pass', detail: verdict === 'pass' ? undefined : '保存没反应', screenshot: 'shot-1.png' }], links: [], ...over })
 const events = async (c: Ctx, query = 'after=0') => (await api(c.rig, 'GET', `/v1/service/relay-events?${query}`, { token: c.bridge })).body as { events: Array<Record<string, any>>; next: string; hasMore: boolean }
 const act = (c: Ctx, body: Record<string, unknown>, person = 'lilei') => api(c.rig, 'POST', '/v1/service/relay-actions', { token: c.bridge, body: { onBehalfOf: { channel: 'dingtalk', actor: 'dt-001', person }, idempotencyKey: `k-${Math.random()}`, ...body } })
 const card = async (c: Ctx) => ((await api(c.rig, 'GET', '/admin/v1/work-items', { token: c.admin })).body.items as Array<Record<string, any>>).find(i => i.workItem === WI)!
@@ -211,13 +211,13 @@ describe('打回的证据、重复失败（7.5）', () => {
   it('第 3 轮测试失败 → rounds.exceeded（带每轮原因，紧急）', async () => {
     const c = await setup({ rounds: { test: 2 } })
     await toTesting(c)
-    await tested(c, SHA1, 'fail', { steps: [{ name: '点保存 A', ok: false, detail: '一', screenshot: 'att:att_1' }], summary: '一' })
+    await tested(c, SHA1, 'fail', { steps: [{ name: '点保存 A', ok: false, detail: '一', screenshot: 'shot-1.png' }], summary: '一' })
     await mr(c, SHA2)
     await review(c, SHA2)
     await act(c, { action: 'confirm', target: { gate: await gateId(c) } })
     await merged(c, SHA2)
     await deployed(c, SHA2)
-    await tested(c, SHA2, 'fail', { steps: [{ name: '点保存 B', ok: false, detail: '二', screenshot: 'att:att_1' }], summary: '二' })
+    await tested(c, SHA2, 'fail', { steps: [{ name: '点保存 B', ok: false, detail: '二', screenshot: 'shot-1.png' }], summary: '二' })
     const ex = (await events(c)).events.find(e => e.type === 'rounds.exceeded')!
     expect(ex).toMatchObject({ urgency: 'urgent', detail: { loop: 'test', limit: 2 } })
     expect(ex.detail.rounds.length).toBeGreaterThanOrEqual(1)
