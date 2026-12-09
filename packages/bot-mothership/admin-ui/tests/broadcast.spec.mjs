@@ -179,48 +179,52 @@ describe('周知：列表和详情', () => {
 })
 
 describe('管理员收件箱', () => {
-  it('列出发给人的消息，按人筛选、只看未读；标记已读后未读数下降（导航、状态条同步）', async () => {
+  const rowsOf = () => $$('.ib-item')
+  const item = id => $(`.ib-item[data-id="${id}"]`)
+
+  it('列出发给人的消息（一行一条），按人筛选、按类别筛选；点开一条自动标已读，未读数下降（导航、状态条同步）', async () => {
     expect($('a[data-view="inbox"] .nav-badge').textContent).toBe('2')
     await env.view('inbox')
-    const cards = () => $$('article.item')
-    expect(cards()).toHaveLength(3)
+    expect(rowsOf()).toHaveLength(3)
     expect(pageText()).toContain('熔断：bot:li-dev')
-    expect(cards().filter(c => c.classList.contains('unread'))).toHaveLength(2)
+    expect(rowsOf().filter(r => r.dataset.read === 'false')).toHaveLength(2)
+    expect($('.board-chip[data-category="unread"] .board-chip-count').textContent).toBe('2')
 
     const person = $('select[name="person"]')
     person.value = 'zhangsan'
     person.dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => cards().length === 1)
+    await waitFor(() => rowsOf().length === 1)
     expect(env.fake.requests.at(-1).path).toContain('person=zhangsan')
-    expect(cards()[0].textContent).toContain('已读')
+    expect(rowsOf()[0].dataset.read).toBe('true')
 
     $('select[name="person"]').value = ''
     $('select[name="person"]').dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => cards().length === 3)
-    const only = $('input[name="unread"]')
-    only.checked = true
-    only.dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => cards().length === 2)
+    await waitFor(() => rowsOf().length === 3)
+    $('.board-chip[data-category="unread"]').click()
+    expect(rowsOf()).toHaveLength(2)
 
-    byText('button', '标记已读', cards()[0]).click()
-    await waitFor(() => cards().length === 1)
+    item('P-0001').click() // 点开 = 右边显示正文 + 自动标已读
     await waitFor(() => $('a[data-view="inbox"] .nav-badge').textContent === '1')
+    expect($('.ib-detail').textContent).toContain('熔断：bot:li-dev')
     expect(lastAudit(env.fake, 'admin.inbox.read')).toMatchObject({ admin: 'demo-admin', marked: 1 })
     expect($('.status-bar').textContent).toContain('1 条收件箱未读')
   })
 
-  it('选中某个人后能「全部标为已读」（要确认）', async () => {
+  it('搜索正文；选中某个人后能「全部标为已读」（要确认）', async () => {
     await env.view('inbox')
+    type($('#ib-q'), '联调环境')
+    expect(rowsOf().map(r => r.dataset.id)).toEqual(['P-0002'])
+    type($('#ib-q'), '')
     const person = $('select[name="person"]')
     person.value = 'lilei'
     person.dispatchEvent(new Event('change', { bubbles: true }))
-    await waitFor(() => $$('article.item').length === 2)
+    await waitFor(() => rowsOf().length === 2)
     byText('button', '把 lilei 的未读全部标为已读…').click()
     await waitFor(dialog)
     expect(dialog().textContent).toContain('2 条未读')
     dialogOk().click()
     await waitFor(() => !dialog())
-    await waitFor(() => $$('article.item.unread').length === 0)
+    await waitFor(() => rowsOf().length === 2 && rowsOf().every(r => r.dataset.read === 'true'))
     await waitFor(() => $('a[data-view="inbox"] .nav-badge').hidden)
   })
 

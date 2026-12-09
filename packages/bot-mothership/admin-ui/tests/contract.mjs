@@ -682,7 +682,7 @@ export function describeAdminContract(vt, name, factory) {
       it('conversations：按工作项 / 按两个 bot；对话详情有序、没有正文', async () => {
         for (const group of ['workItem', 'pair']) {
           const { conversations } = await ok('GET', `conversations?group=${group}`)
-          for (const c of conversations) expect(c).toMatchObject({ id: expect.stringMatching(group === 'pair' ? /^p~/ : /^w~/), group, bots: expect.any(Array), messageCount: expect.any(Number), firstAt: expect.any(String), lastAt: expect.any(String) })
+          for (const c of conversations) expect(c).toMatchObject({ id: expect.stringMatching(group === 'pair' ? /^p~/ : /^w~/), group, bots: expect.any(Array), messageCount: expect.any(Number), firstAt: expect.any(String), lastAt: expect.any(String), lastMessageId: expect.any(String), lastSender: expect.any(String), lastKind: expect.any(String), lastBodyChars: expect.any(Number) })
           if (conversations.length === 0) continue
           const t = await ok('GET', `conversations/${encodeURIComponent(conversations[0].id)}`)
           expect(t.conversation.id).toBe(conversations[0].id)

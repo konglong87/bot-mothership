@@ -160,7 +160,7 @@ describe('各处统一显示「显示名（编号）」；相同只显示一个'
     const opts = [...$('select[name="person"]').options].map(o => o.textContent)
     expect(opts.some(t => t.startsWith('李雷（lilei）'))).toBe(true)
     expect(opts.some(t => t.startsWith('wangwu'))).toBe(false) // 没有 wangwu 的信
-    expect($$('.item-head .badge').some(b => b.textContent.includes('给 李雷（lilei）'))).toBe(true)
+    expect($$('.ib-meta .badge, .ib-tags span').some(b => b.textContent.includes('给 李雷（lilei）'))).toBe(true)
   })
 })
 

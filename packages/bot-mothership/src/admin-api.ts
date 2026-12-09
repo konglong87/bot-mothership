@@ -418,7 +418,7 @@ export function createAdminHandler(d: AdminDeps) {
   }
 
   // ---------- 对话 ----------
-  type Conv = { id: string; group: 'workItem' | 'pair'; workItem: string | null; bots: string[]; workItems: string[]; messageCount: number; firstAt: string; lastAt: string; deadCount: number; pendingCount: number }
+  type Conv = { id: string; group: 'workItem' | 'pair'; workItem: string | null; bots: string[]; workItems: string[]; messageCount: number; firstAt: string; lastAt: string; deadCount: number; pendingCount: number; lastMessageId?: string; lastSender?: string; lastKind?: string; lastBodyChars?: number }
   const isBot = (a: string) => a.startsWith('bot:')
   async function botMessages(): Promise<MessageRecord[]> {
     return (await d.store.messages.search({ limit: 20000, order: 'asc' })).filter(m => isBot(m.sender) && isBot(m.recipient))
@@ -446,7 +446,11 @@ export function createAdminHandler(d: AdminDeps) {
     for (const c of map.values()) c.bots.sort()
     return [...map.values()]
   }
-  const convMeta = ({ messages: _m, ...c }: Conv & { messages: MessageRecord[] }): Conv => c
+  /** 对话的元数据：多带最后一条消息的编号、发件人、种类、字数（没有正文；页面要预览就用编号去看正文）。 */
+  const convMeta = ({ messages, ...c }: Conv & { messages: MessageRecord[] }): Conv => {
+    const last = messages.at(-1)
+    return last ? { ...c, lastMessageId: last.id, lastSender: last.sender.replace(/^bot:/, ''), lastKind: last.kind, lastBodyChars: [...last.body].length } : c
+  }
 
   // ---------- 任务看板 ----------
   /** 看板一次最多算最近更新的这么多个工作项（按文件的最近变化排序后截断）。 */

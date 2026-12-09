@@ -633,7 +633,9 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 `GET /admin/v1/conversations?group=workItem|pair&bot=&workItem=`（`group` 默认 `workItem`）
 
 ```json
-{ "conversations": [{ "id": "w~REQ-0008", "group": "workItem", "workItem": "REQ-0008", "bots": ["li-dev", "zhang-design"], "workItems": ["REQ-0008"], "messageCount": 7, "firstAt": "…", "lastAt": "…", "deadCount": 0, "pendingCount": 1 }] }
+{ "conversations": [{ "id": "w~REQ-0008", "group": "workItem", "workItem": "REQ-0008", "bots": ["li-dev", "zhang-design"], "workItems": ["REQ-0008"], "messageCount": 7, "firstAt": "…", "lastAt": "…", "deadCount": 0, "pendingCount": 1, "lastMessageId": "M-0007", "lastSender": "li-dev", "lastKind": "handoff", "lastBodyChars": 52 }] }
+
+`lastMessageId` / `lastSender` / `lastKind` / `lastBodyChars` = 这个对话里最后一条消息的编号、发件人、种类、字数（**没有正文**；页面要显示「最后一句」预览，免理由（测试期）时用 `POST /messages/:id/body` 取，要理由时只显示字数）。详情接口的 `conversation` 同样带这几项；没有消息的对话没有这几项。
 ```
 
 `id`：按工作项是 `w~<工作项>`（没有工作项的是 `w~-`），按两个 bot 是 `p~<bot>~<bot>`（字母序）。按 `lastAt` 从新到旧，最多 200 个。

@@ -62,8 +62,8 @@ describe('共享空间（产物页）', () => {
 describe('对话视图', () => {
   it('按工作项 / 按两个 bot 切换；点进去按时间排开；看正文要理由', async () => {
     await env.view('conversations')
-    const titles = () => $$('article.item .item-head strong').map(e => e.textContent)
-    expect(titles()).toEqual(expect.arrayContaining(['REQ-0008', 'BUG-3454', 'REQ-0009', 'REQ-0010']))
+    const titles = () => $$('a.cv-row .cv-title-text').map(e => e.textContent)
+    for (const wi of ['REQ-0008', 'BUG-3454', 'REQ-0009', 'REQ-0010']) expect(titles().some(t => t.includes(wi))).toBe(true)
     const g = $('select[name="group"]')
     g.value = 'pair'
     g.dispatchEvent(new Event('change'))
@@ -73,9 +73,8 @@ describe('对话视图', () => {
 
     g.value = 'workItem'
     $('.filter-bar button[type="submit"]').click()
-    await waitFor(() => titles().includes('REQ-0008'))
-    const card = $$('article.item').find(a => a.textContent.includes('REQ-0008'))
-    $('a', card).click()
+    await waitFor(() => titles().some(t => t.includes('REQ-0008')))
+    $$('a.cv-row').find(a => a.textContent.includes('REQ-0008')).click()
     await waitFor(() => $('.view-body[data-view="conversation"] .thread'))
     expect($$('.bubble').length).toBeGreaterThan(3)
     expect($('h1.view-title').textContent).toContain('w~REQ-0008')

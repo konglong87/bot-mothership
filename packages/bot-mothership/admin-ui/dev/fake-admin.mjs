@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildSampleState, buildWorkItems } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildRelayInbox, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -164,6 +164,7 @@ export async function startFakeAdmin(options = {}) {
   // 接力实况图：顺向（REQ-0030、0032）、打回再顺向（REQ-0031）、排队（0033）、3 轮后转人（0034）；测试可以直接改 state.relayGraphs 看图跟着变
   state.relayGraphs = !options.relay ? [] : buildRelayGraphs(now().getTime())
   if (options.relay) state.handoffs.push(...buildRelayHandoffs(now().getTime()))
+  if (options.relay) state.inbox.push(...buildRelayInbox(now().getTime()))
   const TYPE_NAME = { requirement: '需求', design: '设计', plan: '方案' }
   const workItemView = card => {
     const ref = card.status.action?.type === 'confirm' ? card.status.action.ref : null
@@ -1252,7 +1253,10 @@ export async function startFakeAdmin(options = {}) {
     for (const c of map.values()) c.bots.sort()
     return [...map.values()]
   }
-  const convMeta = ({ messages: _m, ...c }) => c
+  const convMeta = ({ messages, ...c }) => {
+    const last = messages.at(-1)
+    return last ? { ...c, lastMessageId: last.id, lastSender: last.sender, lastKind: last.kind, lastBodyChars: [...last.body].length } : c
+  }
   const metaOf = ({ body, refs, ...meta }) => ({ ...meta, bodyChars: [...body].length })
   route('GET', '/conversations', ({ query }) => {
     let list = convsOf(query.get('group') === 'pair' ? 'pair' : 'workItem')

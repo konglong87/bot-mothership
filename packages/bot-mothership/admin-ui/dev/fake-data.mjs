@@ -772,3 +772,17 @@ export function buildRelayHandoffs(nowMs) {
     make(12, 'REQ-0034', 'test', 'routed', 3, s34c, 10 * MIN, 9 * MIN, '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', { assignee: { kind: 'person', id: 'lilei' }, humanFor: '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工' })
   ]
 }
+
+/** 接力示例（--relay）时多给收件箱几条：加入申请、接力验收、转人，看收件箱的分类和两栏用。 */
+export function buildRelayInbox(nowMs) {
+  const MIN = 60_000
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const mk = (n, person, from, workItem, body, ago, read = false) => ({ id: `P-d${n}`, person, from, kind: 'notify', workItem, body, createdAt: at(ago), read, readAt: read ? at(ago - MIN) : null })
+  return [
+    mk(1, 'lilei', 'system', null, '新的加入申请：wangwu（电脑：MacBook-Pro-Wang），想当「assistant」。请到后台「待批准」页批准或拒绝。', 3 * MIN),
+    mk(2, 'lilei', 'system', null, '新的加入申请：wangwu（电脑：MacBook-Pro-Wang），想当「qa」。请到后台「待批准」页批准或拒绝。', 5 * MIN),
+    mk(3, 'lilei', 'test-bot', 'REQ-0032', '测试环境已验收：REQ-0032（MR !203，提交 1111222）在 test 环境通过端到端测试。\n2 步全部通过（规格：relay-tests/_smoke.json）\n上线由人按现有流程做。', 20 * MIN),
+    mk(4, 'lilei', 'system', 'REQ-0034', '接力停在「测试」：端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工。请看测试截图，判断是缺陷还是用例要改。', 9 * MIN),
+    mk(5, 'lilei', 'system', null, '熔断：bot:li-dev 和 bot:zhang-design 在 REQ-0009 上互发超过 20 条消息，已暂停往来，等人处理。', 83 * MIN, true)
+  ]
+}

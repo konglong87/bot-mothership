@@ -46,8 +46,8 @@ describe('测试期免填理由：消息', () => {
     await open('conversations')
     $('select[name="group"]').value = 'workItem'
     $('.filter-bar button[type="submit"]').click()
-    await waitFor(() => $$('article.item').some(a => a.textContent.includes('REQ-0008')))
-    $('a', $$('article.item').find(a => a.textContent.includes('REQ-0008'))).click()
+    await waitFor(() => $$('a.cv-row').some(a => a.textContent.includes('REQ-0008')))
+    $$('a.cv-row').find(a => a.textContent.includes('REQ-0008')).click()
     await waitFor(() => $('.view-body[data-view="conversation"] .thread'))
     const bubble = $$('.bubble').find(b => b.textContent.includes('li-dev → zhang-design'))
     byText('button', '展开正文', bubble).click()
