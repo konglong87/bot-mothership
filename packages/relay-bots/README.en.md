@@ -213,6 +213,42 @@ The browser goes to Playwright's cache directory (macOS `~/Library/Caches/ms-pla
 }
 ```
 
+## Review gate (`relay-bot gate`)
+
+The mothership lets only a trusted **service** write "is this MR approved" (see `review-service.en.md` of `bot-mothership`). The reviewer bot cannot write `review` itself; it writes its opinion as a `doc`, and the gate checks it and writes `review` with a service token. The gate is deterministic code, asks no model, and **posts no MR comment and sends no notice** (shadow mode).
+
+```
+reviewer bot ── artifact_put(type=doc, format=json) ──►  mothership  ◄── gate (looks at the watched work items every 15 s)
+                                                                       └─ checks pass → POST /v1/service/artifacts type=review → relay opens the merge gate
+```
+
+**The reviewer's opinion** (doc, JSON, inline):
+
+```json
+{ "kind": "review-opinion", "mr": "!135", "sourceSha": "<current head of the MR>", "verdict": "pass|changes|human",
+  "findings": [ { "level": "must|suggest", "file": "src/a.go", "line": 12, "text": "…" } ], "summary": "…" }
+```
+
+**For each work item and round the gate**: reads the latest `mr` (must carry a ref) → the latest `doc` → its author must be a bot in `reviewers` (the author the mothership recorded, never the opinion's own claim) → format (verdict, at most 50 findings, text at most 2000 characters, extra fields dropped) → `sourceSha` must be the current mr's commit (an opinion on an older commit is not written) and the `mr` number must match → "pass" with a "must" finding is written as "human" → writes only when the current commit has no review yet. A malformed opinion from the reviewer is written as a "human" review so the relay hands the item to a person instead of waiting for a timeout. A mothership that is down does not count as handled (tried again next round); a 400 / 409 refusal of the same opinion is not retried.
+
+```bash
+bot-mothership service token create --name review-gate --types review --token-file ./review-gate.token   # token file mode 0600
+# in the mothership config: { "serviceWriters": { "review": ["review-gate"] } } (restart the mothership after changing it)
+relay-bot gate check --config gate.json     # config and token shape only
+relay-bot gate once  --config gate.json     # one round, prints each work item's result
+relay-bot gate run   --config gate.json     # keep running
+```
+
+```json
+{ "mothership": { "url": "https://mothership.example", "tokenFile": "review-gate.token" }, "project": "demo",
+  "reviewers": ["bb01-reviewer-hosted"], "workItems": [], "workItemsFile": "watch.txt", "pollMs": 15000 }
+```
+
+- `workItemsFile`: one work item per line (`#` starts a comment), **re-read every round**, so adding one needs no restart. The mothership has no service endpoint yet that lists work items with an opinion waiting, so for the pilot the config names what to watch.
+- Token: env `RELAY_BOT_TOKEN` or `tokenFile` (mode must be 0600); a `token` key in the config is refused; the log wipes the token.
+- One review per work item and commit; to review again the developer submits a new mr (new commit).
+- It needs only the right to write `review`: the token cannot write any other type.
+
 ## Safety rules at a glance
 
 - The merge bot never merges into a protected branch (config, role and `LocalGitHost` each refuse once; a protected source branch is refused too);

@@ -15,3 +15,6 @@ export type { StepDriver, BrowserSession, StepOutcome } from './adapters/driver.
 export type { StepWriter } from './adapters/step-writer.ts'
 export { loadConfig, readToken, ConfigError } from './config.ts'
 export { makeLog } from './log.ts'
+export { createReviewGate, checkOpinion, sameSha } from './review-gate/gate.ts'
+export type { CheckResult, GateResult, ReviewContent } from './review-gate/gate.ts'
+export { loadGateConfig, readGateToken, GateConfigError } from './review-gate/config.ts'

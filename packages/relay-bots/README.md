@@ -213,6 +213,42 @@ pnpm exec playwright-core install chromium    # 装的正是当前钉死的版�
 }
 ```
 
+## 审核闸门（`relay-bot gate`）
+
+母舰规定「审核通过了吗」只能由受信的**服务**写（见 `bot-mothership` 的 `review-service.zh.md`）。审核员 bot 自己写不了 `review`，它把意见写成一份 `doc`；闸门核对后用服务令牌写 `review`。闸门是确定性代码，不问模型，**不发 MR 评论、不发通知**（影子模式）。
+
+```
+审核员 bot ── artifact_put(type=doc, format=json) ──►  母舰  ◄── 闸门（每 15 秒看盯着的工作项）
+                                                               └─ 核对通过 → POST /v1/service/artifacts type=review → 接力开合并关卡
+```
+
+**审核员的意见**（doc，JSON，内联）：
+
+```json
+{ "kind": "review-opinion", "mr": "!135", "sourceSha": "<MR 当前头提交>", "verdict": "pass|changes|human",
+  "findings": [ { "level": "must|suggest", "file": "src/a.go", "line": 12, "text": "…" } ], "summary": "…" }
+```
+
+**闸门每轮对每个工作项做**：读最新 `mr`（要有 ref）→ 读最新 `doc` → 作者必须是 `reviewers` 里的 bot（以母舰记的作者为准，不信意见里的自称）→ 格式（结论、findings ≤ 50 条、文字 ≤ 2000 字，多余字段丢掉）→ `sourceSha` 必须是当前 mr 的提交（旧提交的意见不写）、`mr` 编号一致 → 「通过」却带「必须改」按「需人工」写 → 当前提交还没有 review 才写。格式不合格的审核员意见写一份「需人工」，让接力转人，不干等超时。母舰暂时不可用不算处理过，下一轮再写；母舰 400 / 409 拒绝的同一份意见不重试。
+
+```bash
+bot-mothership service token create --name review-gate --types review --token-file ./review-gate.token   # 令牌权限 0600
+# 母舰配置里：{ "serviceWriters": { "review": ["review-gate"] } }（改了要重启母舰）
+relay-bot gate check --config gate.json     # 只查配置和令牌格式
+relay-bot gate once  --config gate.json     # 一轮，打印每个工作项的结果
+relay-bot gate run   --config gate.json     # 持续运行
+```
+
+```json
+{ "mothership": { "url": "https://mothership.example", "tokenFile": "review-gate.token" }, "project": "demo",
+  "reviewers": ["bb01-reviewer-hosted"], "workItems": [], "workItemsFile": "watch.txt", "pollMs": 15000 }
+```
+
+- `workItemsFile`：每行一个工作项（`#` 后面是注释），**每轮重读**，加工作项不用重启。母舰目前没有「列出有待审核意见的工作项」的服务接口，所以试点阶段要盯哪些工作项由配置给。
+- 令牌：环境变量 `RELAY_BOT_TOKEN` 或 `tokenFile`（权限必须是 0600），配置里写 `token` 会被拒绝；日志里令牌整个抹掉。
+- 一个工作项同一个提交只写一份 review；要重新审核，开发提交新的 mr（新提交）。
+- 只需要「写 review」这一个权限：令牌不能写别的类型。
+
 ## 安全规则一览
 
 - 合并 bot 永远不合进正式分支（配置、角色、`LocalGitHost` 三处各挡一次，源分支是正式分支也拒绝）；
