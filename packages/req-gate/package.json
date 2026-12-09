@@ -12,6 +12,7 @@
   "files": [
     "src",
     "scripts",
+    "bot-base",
     "README.md"
   ],
   "engines": {
