@@ -4,36 +4,39 @@
 set -uo pipefail
 ROLES=${RELAY_ROLES:-"merge deploy test gate"}
 GATE=${RELAY_GATE_CHECK:-/opt/relay-bots/current/deploy/relay-gate-check.sh}
-FLAG=/run/relay-bots/guard-stopped
 HOLD=${RELAY_HOLD_FILE:-/etc/relay-bots/hold}
 RESUME_SEC=${RELAY_GUARD_RESUME_SEC:-120}
 mkdir -p /run/relay-bots
 log() { echo "[$(date +%F\ %T)] $*"; logger -t relay-guard -- "$*" 2>/dev/null || true; }
-units=(); for r in $ROLES; do units+=("relay-$r.service"); done
-any_active() { for u in "${units[@]}"; do systemctl is-active --quiet "$u" && return 0; done; return 1; }
-ok_since=0
+unit() { echo "relay-$1.service"; }
+any_active() { local r; for r in $ROLES; do systemctl is-active --quiet "$(unit "$r")" && return 0; done; return 1; }
+# 每个角色单独过闸门（条件不同：test 在自动修复忙时也要让路，merge / deploy / gate 不用）。
+# FLAG 目录里每个被守卫停掉的角色一个文件；条件恢复并连续通过 RESUME_SEC 秒后只把这个角色再起起来。
+FLAGDIR=/run/relay-bots/guard-stopped.d
+mkdir -p "$FLAGDIR"
+declare -A ok_since
 while true; do
-  if why=$("$GATE" 2>&1); then rc=0; else rc=$?; fi
-  if [ "$rc" != 0 ]; then
-    ok_since=0
-    if any_active; then
-      log "闸门不通过，停掉交付服务：${why//$'\n'/ }"
-      systemctl stop "${units[@]}" || true
-      date +%s > "$FLAG"
-    fi
-  else
-    if [ -e "$FLAG" ] && [ ! -e "$HOLD" ]; then
-      [ "$ok_since" = 0 ] && ok_since=$(date +%s)
-      if [ $(( $(date +%s) - ok_since )) -ge "$RESUME_SEC" ]; then
-        log "闸门已连续通过 ${RESUME_SEC} 秒，重新启动交付服务"
-        if "$GATE" start >/dev/null 2>&1; then
-          systemctl start "${units[@]}" || true
-          if any_active; then rm -f "$FLAG"; else log "启动没成功，下一轮再试"; ok_since=0; fi
-        else ok_since=0; fi
+  for r in $ROLES; do
+    if why=$("$GATE" "$r" 2>&1); then rc=0; else rc=$?; fi
+    if [ "$rc" != 0 ]; then
+      ok_since[$r]=0
+      if systemctl is-active --quiet "$(unit "$r")"; then
+        log "闸门不通过，停掉 $r：${why//$'\n'/ }"
+        systemctl stop --no-block "$(unit "$r")" || true
+        date +%s > "$FLAGDIR/$r"
+      fi
+    elif [ -e "$FLAGDIR/$r" ] && [ ! -e "$HOLD" ]; then
+      [ "${ok_since[$r]:-0}" = 0 ] && ok_since[$r]=$(date +%s)
+      if [ $(( $(date +%s) - ok_since[$r] )) -ge "$RESUME_SEC" ]; then
+        log "闸门已连续通过 ${RESUME_SEC} 秒，重新启动 $r"
+        if "$GATE" start "$r" >/dev/null 2>&1; then
+          systemctl reset-failed "$(unit "$r")" 2>/dev/null; systemctl start "$(unit "$r")" || true
+          if systemctl is-active --quiet "$(unit "$r")"; then rm -f "$FLAGDIR/$r"; else log "$r 启动没成功，下一轮再试"; ok_since[$r]=0; fi
+        else ok_since[$r]=0; fi
       fi
     else
-      ok_since=0
+      ok_since[$r]=0
     fi
-  fi
+  done
   sleep 3
 done

@@ -112,11 +112,11 @@ switch_to() {  # $1 = 版本号
   ln -sfn "$APP/releases/$1" "$APP/current.new" && mv -T "$APP/current.new" "$APP/current"
 }
 
-gate_ok() {  # $1 = 版本目录（还没有 current 时用它的闸门脚本）
+gate_ok() {  # $1 = 版本目录（还没有 current 时用它的闸门脚本）  $2 = 按哪个角色的条件过（默认 merge：轻的；下载浏览器用 test）
   [ "$SKIP_GATE" = 1 ] && return 0
   local g="$APP/current/deploy/relay-gate-check.sh"
   [ -x "$g" ] || g="$1/deploy/relay-gate-check.sh"
-  "$g" 2>&1
+  "$g" "${2:-merge}" 2>&1
 }
 
 run_check() {  # $1 = 版本目录；对每个启用的角色，用它自己的用户跑 relay-bot check
@@ -135,7 +135,7 @@ restart_roles() {  # 逐个重启启用的角色，等几秒确认没崩；返�
   local r bad=0 st
   for r in $(enabled_roles); do
     systemctl enable "$(unit "$r")" >/dev/null 2>&1 || true
-    systemctl restart "$(unit "$r")" 2>/dev/null || true
+    systemctl reset-failed "$(unit "$r")" 2>/dev/null || true; systemctl restart "$(unit "$r")" 2>/dev/null || true
     sleep 4
     st=$(systemctl is-active "$(unit "$r")" 2>/dev/null || true)
     if [ "$st" = active ]; then say "  $r：active"
@@ -255,7 +255,7 @@ do_browser() {
   local d="$APP/current"; [ -d "$d" ] || die "还没装"
   local node gb exe missing; node=$(find_node)
   gb=$(df -BG --output=avail "$APP" | tail -1 | tr -dc 0-9); [ "${gb:-0}" -ge 2 ] || die "磁盘可用不到 2G"
-  gate_ok "$d" >/dev/null || die "闸门不通过（同机忙 / 内存紧 / 有 hold），先不下载浏览器"
+  gate_ok "$d" test >/dev/null || die "闸门不通过（同机忙 / 内存紧 / 有 hold），先不下载浏览器"
   mkdir -p "$APP/browsers"
   say "下载 Chromium 到 $APP/browsers（镜像 $PW_HOST）"
   PLAYWRIGHT_BROWSERS_PATH="$APP/browsers" PLAYWRIGHT_DOWNLOAD_HOST="$PW_HOST" nice -n 10 "$node" "$d/node_modules/playwright-core/cli.js" install chromium-headless-shell 2>&1 | tail -5 || die "下载失败"
@@ -273,7 +273,7 @@ service_ctl() {  # $1 = start|stop|restart，其余是角色
   for r in "${rs[@]}"; do [[ " ${ROLES[*]} " == *" $r "* ]] || die "不认识的角色 $r"; us+=("$(unit "$r")"); done
   case $op in
     stop) if [ ${#rs[@]} -eq ${#ROLES[@]} ]; then touch "$ETC/hold"; fi; systemctl stop "${us[@]}" ;;
-    start) rm -f "$ETC/hold" /run/relay-bots/guard-stopped; systemctl start "${us[@]}" || say "有服务没起来（可能被闸门挡住）：看 journalctl -u relay-<角色>" ;;
+    start) rm -f "$ETC/hold"; rm -f /run/relay-bots/guard-stopped.d/*; systemctl reset-failed "${us[@]}" 2>/dev/null || true; systemctl start "${us[@]}" || say "有服务没起来（可能被闸门挡住）：看 journalctl -u relay-<角色>" ;;
     restart) systemctl restart "${us[@]}" || true ;;
   esac
   summary

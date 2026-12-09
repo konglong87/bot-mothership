@@ -473,8 +473,8 @@ bash relay-upgrade.sh browser     # 下载无头 Chromium 到 /opt/relay-bots/br
 
 同机有别的服务（比如有发版内存余量检查的）时，这几个服务只要在跑就可能让余量不够。所以：
 
-- 每个服务启动前过 `relay-gate-check.sh`（fail closed）：有 `/etc/relay-bots/hold` 文件、`gate.env` 里配的状态接口读不到或「忙」、必须在跑的单元没在跑、有匹配的进程（发版 / 升级脚本）、可用内存不够，都**不启动**（退出码 75，systemd 不会反复重启它）。条件写在 `/etc/relay-bots/gate.env`（样例在 `deploy/config/gate.env.example`；都不配 = 只看 hold 文件和内存）。
-- `relay-guard.service`（root，常驻）每 3 秒过一次同一个闸门：不通过就**停掉全部交付服务**；条件恢复并连续通过 120 秒后**自动再启动**（人手动 `stop` 过的不会被拉起）。
+- 每个服务的入口 `relay-run.sh` 先过 `relay-gate-check.sh`（fail closed），不通过就以退出码 75 退出（systemd 不会反复重启它）。**条件按角色区分**：合并 / 部署 / 审核闸门只在 ① 有 `/etc/relay-bots/hold` 文件 ② `gate.env` 里要求在跑的单元没在跑 ③ 有匹配的进程（发版 / 升级脚本）④ 同机服务暂停接单（发版会暂停）⑤ 可用内存不够 时不跑——**同机服务在干活（running≥1）时它们照常跑**，否则返工那一圈（合并、部署正好要跑）会卡住；测试 bot（Chromium 吃内存）另外在同机服务正在干活或状态读不到时也让路。条件写在 `/etc/relay-bots/gate.env`（样例在 `deploy/config/gate.env.example`；都不配 = 只看 hold 文件和内存）。
+- `relay-guard.service`（root，常驻）每 3 秒对**每个角色**各过一次它自己的闸门：不通过就只停那个角色（`--no-block`，并行停）；条件恢复并连续通过 120 秒后只把它**自动再启动**（人手动 `stop` 过的不会被拉起）。
 - **发版 / 维护窗口**：`bash relay-upgrade.sh hold on`（放 hold 并停掉全部）→ 做事 → `bash relay-upgrade.sh hold off`（守卫条件通过后自动再起，也可以 `start`）。就算忘了，守卫在条件出现后 ≤ 3 秒也会停。
 - 正在跑的交接被停掉时：母舰的交接超时会改派 / 转人，不会丢；部署中的流水线运行在云效那边会继续跑完，再次交接时会重新触发。
 

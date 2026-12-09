@@ -11,10 +11,9 @@ StartLimitBurst=5
 Type=simple
 User=relay-deploy
 Group=relay-deploy
-# 启动前过闸门；闸门不通过退出 75，不会被 systemd 反复重启（守卫条件恢复后会再起）
-ExecStartPre=@APP@/deploy/relay-gate-check.sh start
-ExecStart=@NODE@ @APP@/bin/relay-bot run --config /etc/relay-bots/deploy.json
-Environment=NODE_ENV=production NODE_NO_WARNINGS=1 NODE_OPTIONS=--max-old-space-size=96
+# 入口脚本先过启动闸门；不通过退出 75（RestartPreventExitStatus=75，不会被反复重启；条件恢复后守卫再起）
+ExecStart=@APP@/deploy/relay-run.sh deploy
+Environment=RELAY_NODE_BIN=@NODE@ RELAY_APP=@APP@ NODE_ENV=production NODE_NO_WARNINGS=1 NODE_OPTIONS=--max-old-space-size=96
 Restart=on-failure
 RestartSec=10
 RestartPreventExitStatus=75 2
