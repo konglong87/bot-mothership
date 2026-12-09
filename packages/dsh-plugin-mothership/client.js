@@ -55,6 +55,15 @@ const TEXT = {
     retry: '再试一次',
     reconnect: '重新接入',
     addAnother: '接入另一个 bot',
+    viewList: '列表',
+    viewCards: '卡片',
+    viewLabel: '显示方式',
+    moreActions: '更多操作',
+    showDetails: '详情',
+    hideDetails: '收起',
+    configTag: '配置文件',
+    runtimeShort: 'DSH / DS Bot',
+    botsLabel: '已接入的 bot',
     addIntro: '接入另一个 bot：先选要接入的 bot，再选用邀请链接还是申请加入。',
     botFixedHint: '只剩这一个 bot 还没接入。',
     recommended: '推荐',
@@ -151,6 +160,15 @@ const TEXT = {
     retry: 'Try again',
     reconnect: 'Connect again',
     addAnother: 'Connect another bot',
+    viewList: 'List',
+    viewCards: 'Cards',
+    viewLabel: 'View',
+    moreActions: 'More actions',
+    showDetails: 'Details',
+    hideDetails: 'Hide',
+    configTag: 'Config file',
+    runtimeShort: 'DSH / DS Bot',
+    botsLabel: 'Connected bots',
     addIntro: 'Connect another bot: first pick the bot to connect, then choose an invite link or an application.',
     botFixedHint: 'Only this bot is not connected yet.',
     recommended: 'Recommended',
@@ -252,9 +270,10 @@ async function call(name, body, fallback) {
 }
 
 const css = `
-.msc-root { box-sizing: border-box; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; color: var(--dsw-alias-color-text, inherit); font: inherit; max-width: 720px; }
+.msc-root { --msc-border: var(--dsw-alias-color-border, rgba(127,127,127,.32)); --msc-hover: var(--dsw-alias-color-hover, rgba(127,127,127,.1)); --msc-accent: var(--dsw-alias-color-accent, #247bbf); box-sizing: border-box; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 24px; color: var(--dsw-alias-color-text, inherit); font: inherit; max-width: 880px; }
 .msc-root * { box-sizing: border-box; }
-.msc-title { margin: 0; font-size: 18px; font-weight: 600; }
+.msc-title { margin: 0; font-size: 16px; font-weight: 600; }
+.msc-root > .msc-head .msc-title { font-size: 18px; }
 .msc-note { margin: 0; font-size: 13px; opacity: .75; line-height: 1.55; }
 .msc-field { display: flex; flex-direction: column; gap: 6px; }
 .msc-label { font-size: 14px; font-weight: 600; }
@@ -268,7 +287,50 @@ const css = `
 .msc-error { color: #d14343; font-size: 13px; margin: 0; line-height: 1.5; }
 .msc-ok { color: #2e9d5b; font-size: 13px; margin: 0; line-height: 1.5; }
 .msc-warn { font-size: 13px; margin: 0; padding: 8px 12px; border-radius: 8px; background: rgba(224,160,40,.16); line-height: 1.5; }
-.msc-card { border: 1px solid var(--dsw-alias-color-border, rgba(127,127,127,.4)); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.msc-card { border: 1px solid var(--msc-border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.msc-pagehead { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.msc-meta { margin: 0; font-size: 12px; opacity: .7; line-height: 1.5; min-width: 0; overflow-wrap: anywhere; }
+.msc-seg { display: inline-flex; border: 1px solid var(--msc-border); border-radius: 8px; overflow: hidden; }
+.msc-seg-btn { font: inherit; font-size: 13px; padding: 6px 12px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.msc-seg-btn + .msc-seg-btn { border-left: 1px solid var(--msc-border); }
+.msc-seg-btn:hover { background: var(--msc-hover); }
+.msc-seg-btn.on { background: var(--msc-accent); color: #fff; }
+.msc-panel { border: 1px solid var(--msc-border); border-radius: 12px; overflow: hidden; }
+.msc-settings { padding: 8px 16px; }
+.msc-settings .msc-kv { grid-template-columns: 9em 1fr; align-items: center; }
+.msc-item { min-width: 0; }
+.msc-lrow { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.msc-lrow + .msc-lrow { border-top: 1px solid var(--msc-border); }
+.msc-lrow-main { display: grid; grid-template-columns: 32px minmax(0, 1.3fr) auto minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.msc-lrow-actions, .msc-actions { display: inline-flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.msc-avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--msc-accent) 16%, transparent); color: var(--msc-accent); font-size: 14px; font-weight: 600; flex: none; }
+.msc-name { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.msc-name-main { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-sub-line { font-size: 12px; opacity: .65; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-who { margin: 0; font-size: 13px; opacity: .8; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msc-state { justify-self: start; white-space: nowrap; }
+.msc-tag { font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--msc-border); opacity: .8; white-space: nowrap; }
+.msc-link { font: inherit; font-size: 12px; padding: 4px 6px; border: 0; background: transparent; color: var(--msc-accent); cursor: pointer; border-radius: 6px; }
+.msc-link:hover { background: var(--msc-hover); }
+.msc-icon-btn { padding: 4px 10px; font-size: 16px; line-height: 1; }
+.msc-menu-wrap { position: relative; display: inline-block; }
+.msc-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; min-width: 140px; padding: 4px; border: 1px solid var(--msc-border); border-radius: 10px; background: var(--dsw-alias-color-bg, Canvas); box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+.msc-menu-item { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+.msc-menu-item:hover { background: var(--msc-hover); }
+.msc-danger { color: #d14343; }
+.msc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.msc-bcard { border: 1px solid var(--msc-border); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+.msc-bcard-head { display: flex; align-items: center; gap: 10px; }
+.msc-bcard-head .msc-name { flex: 1; }
+.msc-bcard-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.msc-bcard-meta .msc-who { flex-basis: 100%; }
+.msc-bcard-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+.msc-kv-sm { grid-template-columns: 6.5em 1fr; font-size: 13px; padding: 8px 0 0; }
+@media (max-width: 640px) {
+  .msc-lrow-main { grid-template-columns: 32px minmax(0, 1fr) auto; }
+  .msc-lrow-main .msc-who { grid-column: 2 / 3; }
+  .msc-lrow-main .msc-lrow-actions { grid-column: 3; grid-row: 2; }
+}
 .msc-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .msc-badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: rgba(127,127,127,.18); }
 .msc-badge-ok { background: rgba(46,157,91,.2); color: #2e9d5b; }
@@ -277,7 +339,7 @@ const css = `
 .msc-kv dt { opacity: .7; margin: 0; }
 .msc-kv dd { margin: 0; word-break: break-all; }
 .msc-big { display: flex; gap: 12px; flex-wrap: wrap; }
-.msc-bigbtn { flex: 1 1 220px; text-align: left; font: inherit; padding: 18px 20px; border-radius: 12px; border: 1px solid var(--dsw-alias-color-border, rgba(127,127,127,.4)); background: transparent; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
+.msc-bigbtn { flex: 1 1 220px; text-align: left; font: inherit; padding: 16px; border-radius: 12px; border: 1px solid var(--msc-border); background: transparent; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 6px; }
 .msc-bigbtn:hover { background: var(--dsw-alias-color-hover, rgba(127,127,127,.12)); }
 .msc-bigbtn strong { font-size: 16px; }
 .msc-bigbtn span { font-size: 13px; opacity: .75; line-height: 1.5; }
@@ -514,38 +576,78 @@ window.__ModuleLoader__.load({
           h('button', { className: state === 'waiting' ? 'msc-btn' : 'msc-btn msc-primary', onClick: onAgain }, state === 'waiting' ? t.cancelApply : t.applyAgain)));
     }
 
-    /** 一个 bot 一张卡：配置文件里写的只能看（不能断开）；页面 / 命令行接入的可以「再试一次」「断开」。 */
-    function StatusCard({ t, status, b, result, busy, onRetry, onDisconnect }) {
+    /** 偏好：列表还是卡片（只是显示方式，记在这个浏览器里；读写失败就当默认的列表）。 */
+    const VIEW_KEY = 'mothership-connect-view';
+    const readView = () => { try { return window.localStorage.getItem(VIEW_KEY) === 'cards' ? 'cards' : 'list'; } catch { return 'list'; } };
+    const saveView = (v) => { try { window.localStorage.setItem(VIEW_KEY, v); } catch { /* 存不了就只在这个页面里有效 */ } };
+
+    /** 小头像：bot 名字的首字。 */
+    const avatar = (name) => h('span', { className: 'msc-avatar', 'aria-hidden': 'true' }, [...(name || '?')][0]);
+
+    /** 「…」菜单：目前只有「断开」；点别处或按 Esc 收起。 */
+    function MoreMenu({ t, disabled, onDisconnect }) {
+      const [open, setOpen] = React.useState(false);
+      const wrap = React.useRef(null);
+      React.useEffect(() => {
+        if (!open) return undefined;
+        const away = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
+        const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+        document.addEventListener('mousedown', away);
+        document.addEventListener('keydown', esc);
+        return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc); };
+      }, [open]);
+      return h('span', { className: 'msc-menu-wrap', ref: wrap },
+        h('button', { type: 'button', className: 'msc-btn msc-icon-btn', 'aria-label': t.moreActions, 'aria-haspopup': 'menu', 'aria-expanded': String(open), disabled, onClick: () => setOpen(!open) }, '⋯'),
+        open ? h('div', { className: 'msc-menu', role: 'menu' },
+          h('button', { type: 'button', role: 'menuitem', className: 'msc-menu-item msc-danger', onClick: () => { setOpen(false); onDisconnect(); } }, t.disconnect)) : null);
+    }
+
+    /**
+     * 一个 bot（列表里的一行，或卡片）。共用的信息（母舰地址、插件和 DSH 版本）只在页头写一次，这里只写这个 bot 自己的：
+     * 名字、状态、在母舰里的名字、主人和角色；令牌、能力等不常看的放在「详情」里。配置文件里写的只看状态（标「配置文件」），页面接入的才有「⋯ → 断开」。
+     */
+    function BindingItem({ t, status, b, mode, result, busy, onRetry, onDisconnect }) {
       const managed = b.source === 'config';
       const v = stateView(t, b);
       const [confirming, setConfirming] = React.useState(false);
-      const several = status.bindings.length > 1;
-      return h('div', { className: 'msc-card', 'data-testid': 'binding-card', 'data-bot': b.localBotId },
-        h('div', { className: 'msc-head' },
-          h('h3', { className: 'msc-title' }, several ? `${b.localBotName} · ${managed ? t.managedTitle : v.title}` : (managed ? t.managedTitle : v.title)),
-          h('span', { className: v.cls }, v.badge)),
+      const [expanded, setExpanded] = React.useState(false);
+      const who = [b.ownerName || b.owner, b.role].filter(Boolean).join(' · ');
+      const actions = h('span', { className: 'msc-actions' },
+        v.retry ? h('button', { type: 'button', className: 'msc-btn msc-primary', disabled: busy, onClick: () => onRetry(b) }, t.retry) : null,
+        managed ? h('span', { className: 'msc-tag', title: t.managedTitle }, t.configTag) : h(MoreMenu, { t, disabled: busy, onDisconnect: () => setConfirming(true) }));
+      const nameCell = h('span', { className: 'msc-name' }, h('strong', { className: 'msc-name-main' }, b.localBotName), h('small', { className: 'msc-sub-line' }, `→ ${b.motherBotId}`));
+      const extras = h(React.Fragment, null,
         v.note ? h('p', { className: v.retry ? 'msc-warn' : 'msc-note', role: 'status' }, v.note) : null,
-        // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示（多个 bot 时只显示在对应的卡上）
+        // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示（多个 bot 时只显示在对应的那个上）
         result && !result.ok && result.message && (!result.botId || result.botId === b.localBotId) ? h('p', { className: 'msc-error', role: 'alert' }, result.message) : null,
-        h('dl', { className: 'msc-kv' },
-          h('dt', null, t.mothership), h('dd', null, status.mothershipUrl),
+        confirming ? h('div', { className: 'msc-warn', role: 'alertdialog' },
+          h('p', { style: { margin: '0 0 8px' } }, t.disconnectAsk),
+          h('div', { className: 'msc-row' },
+            h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => { setConfirming(false); onDisconnect(b); } }, t.disconnectYes),
+            h('button', { className: 'msc-btn', onClick: () => setConfirming(false) }, t.cancel))) : null,
+        managed ? h('p', { className: 'msc-note' }, t.managedNote) : null,
+        expanded ? h('dl', { className: 'msc-kv msc-kv-sm' },
           h('dt', null, t.bot), h('dd', null, b.localBotName),
           h('dt', null, t.botIdLabel), h('dd', null, b.motherBotId),
           h('dt', null, t.owner), h('dd', null, b.ownerName || b.owner),
           h('dt', null, t.role), h('dd', null, b.role),
-          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft)),
-          h('dt', null, t.pluginVersion), h('dd', null, (status.versions && status.versions.plugin) || t.unknown),
-          h('dt', null, t.runtimeVersions), h('dd', null, `${(status.versions && status.versions.dsh) || t.unknown} / ${(status.versions && status.versions.dsBot) || t.unknown}`),
-          several ? null : h(PromptRow, { t, status })),
-        managed ? h('p', { className: 'msc-note' }, t.managedNote)
-          : confirming ? h('div', { className: 'msc-warn', role: 'alertdialog' },
-            h('p', { style: { margin: '0 0 8px' } }, t.disconnectAsk),
-            h('div', { className: 'msc-row' },
-              h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => { setConfirming(false); onDisconnect(b); } }, t.disconnectYes),
-              h('button', { className: 'msc-btn', onClick: () => setConfirming(false) }, t.cancel)))
-          : h('div', { className: 'msc-row' },
-            v.retry ? h('button', { className: 'msc-btn msc-primary', disabled: busy, onClick: () => onRetry(b) }, t.retry) : null,
-            h('button', { className: 'msc-btn', onClick: () => setConfirming(true) }, t.disconnect)));
+          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft))) : null);
+      const toggle = h('button', { type: 'button', className: 'msc-link', 'aria-expanded': String(expanded), onClick: () => setExpanded(!expanded) }, expanded ? t.hideDetails : t.showDetails);
+      if (mode === 'cards') {
+        return h('div', { className: 'msc-item msc-bcard', 'data-testid': 'binding-card', 'data-bot': b.localBotId },
+          h('div', { className: 'msc-bcard-head' }, avatar(b.localBotName), nameCell),
+          // 状态和主人 / 角色放在名字下面一行（放在名字旁边会把名字挤成「需…」）
+          h('div', { className: 'msc-bcard-meta' }, h('span', { className: v.cls }, v.badge), who ? h('span', { className: 'msc-who' }, who) : null),
+          extras,
+          h('div', { className: 'msc-bcard-foot' }, toggle, actions));
+      }
+      return h('div', { className: 'msc-item msc-lrow', 'data-testid': 'binding-card', 'data-bot': b.localBotId },
+        h('div', { className: 'msc-lrow-main' },
+          avatar(b.localBotName), nameCell,
+          h('span', { className: `${v.cls} msc-state` }, v.badge),
+          h('span', { className: 'msc-who' }, who),
+          h('span', { className: 'msc-lrow-actions' }, toggle, actions)),
+        extras);
     }
 
     /** 信息表里的一行「同步会话日志」+ 开关（默认开）；正常时只有这一行，不加说明；有异常（版本没验证过、配置关了、团队关了）才在下面写一行小字。不显示上传过的内容（私密）。 */
@@ -599,6 +701,7 @@ window.__ModuleLoader__.load({
       const [result, setResult] = React.useState(null);
       const [busy, setBusy] = React.useState(false);
       const [note, setNote] = React.useState('');
+      const [viewMode, setViewMode] = React.useState(readView);
 
       const load = React.useCallback(async () => {
         const s = await call('status', undefined, t.loadFailed);
@@ -631,14 +734,24 @@ window.__ModuleLoader__.load({
       if (!status) body = h('p', { className: 'msc-note' }, failed ? t.loadFailed : t.loading);
       else if (status.mode === 'awaiting') body = h(Awaiting, { t, status, onAgain: again });
       else if (status.mode === 'pending' || reconnecting) body = h(Home, { t, status, onDone: done, onCancel: reconnecting ? () => setReconnecting(false) : null, adding: reconnecting && status.bindings.length > 0 });
-      else body = h(React.Fragment, null,
-        // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
-        status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
-        status.bindings.map((b) => h(StatusCard, { key: b.localBotId, t, status, b, result, busy, onRetry: retry, onDisconnect: disconnect })),
-        several && status.versions ? h('div', { className: 'msc-card' }, h('dl', { className: 'msc-kv' }, h(PromptRow, { t, status }))) : null,
-        status.canAdd ? h('div', { className: 'msc-row' },
-          h('button', { className: 'msc-btn msc-primary', 'data-testid': 'add-another', onClick: () => { setResult(null); setReconnecting(true); } }, t.addAnother),
-          h('p', { className: 'msc-note', style: { margin: 0 } }, t.addNote)) : null);
+      else {
+        const versions = status.versions || {};
+        const meta = [status.mothershipUrl, `${t.pluginVersion} ${versions.plugin || t.unknown}`, `${t.runtimeShort} ${versions.dsh || t.unknown} / ${versions.dsBot || t.unknown}`].filter(Boolean).join(' · ');
+        const setMode = (m) => { setViewMode(m); saveView(m); };
+        const seg = (m, label) => h('button', { type: 'button', className: `msc-seg-btn${viewMode === m ? ' on' : ''}`, 'aria-pressed': String(viewMode === m), 'data-view': m, onClick: () => setMode(m) }, label);
+        const items = status.bindings.map((b) => h(BindingItem, { key: b.localBotId, t, status, b, mode: viewMode, result, busy, onRetry: retry, onDisconnect: disconnect }));
+        body = h(React.Fragment, null,
+          // 页头：左边母舰地址和版本（共用的信息只写这一次），右边显示方式、接入另一个 bot
+          h('div', { className: 'msc-pagehead' },
+            h('p', { className: 'msc-meta', 'data-testid': 'meta' }, meta),
+            h('div', { className: 'msc-row' },
+              h('span', { className: 'msc-seg', role: 'group', 'aria-label': t.viewLabel }, seg('list', t.viewList), seg('cards', t.viewCards)),
+              status.canAdd ? h('button', { className: 'msc-btn msc-primary', 'data-testid': 'add-another', onClick: () => { setResult(null); setReconnecting(true); } }, t.addAnother) : null)),
+          // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
+          status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
+          viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items),
+          status.promptLog ? h('div', { className: 'msc-panel msc-settings' }, h('dl', { className: 'msc-kv' }, h(PromptRow, { t, status }))) : null);
+      }
 
       const intro = !status || status.mode === 'pending' || reconnecting;
       return h('div', { className: 'msc-root', 'data-testid': 'mothership-connect-panel' },

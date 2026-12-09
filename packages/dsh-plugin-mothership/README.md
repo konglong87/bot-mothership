@@ -51,6 +51,8 @@
 
 **打包时预置母舰地址**：`node release/build-installer.mjs --mothership-url https://你们的母舰地址`，把地址写进成员插件包里的 `preset.json`，成员装完页面默认用它。开源仓库里不写死任何地址；没有 `preset.json` 就没有预置。
 
+**页面怎么看**：页头一行写母舰地址、插件和 DSH / DS Bot 版本（共用的信息只写一次）和「列表 / 卡片」切换（默认列表，选择记在这个浏览器里）；每个 bot 一行（或一张卡）：名字、状态、在母舰里的名字、主人和角色，令牌等不常看的在「详情」里，断开在「⋯」菜单里（配置文件里写的 bot 标「配置文件」，不能在页面断开）。
+
 **为什么要重启一次 App**（实测，DSH 0.2.3-alpha.2 + ds-bot 0.4.3）：ds-bot 启动时读一次 Secrets 和能力配置，运行中不再重读，所以刚写进去的令牌它看不见。插件的做法是：接入时把令牌写进 Secrets、把「给 bot 挂母舰能力」记成待办；**下次启动时、ds-bot 读配置之前**，插件把能力补上（`state.lock` 还不存在，改它是安全的），之后一切自动。让 bot 自己用 `save_capability` / `attach_capability` 挂能力也试过：能挂上，但令牌同样看不见，MCP 连不上，照样要重启，所以没有采用。
 
 **页面接口的安全**：Host 一半在 `/plugins-config/mothership-connect/{status,info,connect,apply,cancel,disconnect,finish}` 注册了几条小路由。DSH 0.2.3 的 webServer 默认要求已登录（桌面版靠私有 cookie，网页版靠启动令牌）；0.2.1-rc.3 的 webServer 没有这一层（实测：不带 cookie 也能访问路由），所以插件自己再把关一遍：只收本机连接、Host 必须是回环地址（防 DNS 重绑定）、有 Origin 必须同源（防别的网页偷偷提交）、POST 必须是 `application/json`、请求体 ≤ 64 KB、回答不带令牌。桌面版转发请求时会去掉 Origin，所以「没有 Origin」放行。

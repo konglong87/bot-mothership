@@ -42,9 +42,16 @@ function load(lang = 'zh-CN') {
   return { definition, registered }
 }
 
+/** 新版 Node 自带一个坏的实验性 localStorage（没给文件路径），会盖住 jsdom 的：换一个内存版，页面的「列表 / 卡片」偏好才读写得了。 */
+function memoryStorage() {
+  const data = new Map()
+  return { getItem: k => (data.has(String(k)) ? data.get(String(k)) : null), setItem: (k, v) => void data.set(String(k), String(v)), removeItem: k => void data.delete(String(k)), clear: () => data.clear() }
+}
+
 let root
 let container
 beforeEach(() => {
+  Object.defineProperty(window, 'localStorage', { value: memoryStorage(), configurable: true })
   container = document.createElement('div')
   document.body.appendChild(container)
 })
@@ -73,6 +80,10 @@ const buttons = () => [...container.querySelectorAll('button')]
 const byText = text => buttons().find(b => b.textContent === text)
 /** 按按钮上的字找（大按钮里有标题和说明两段字，取标题）。 */
 const $btn = text => buttons().find(b => b.textContent === text || b.querySelector('strong')?.textContent === text)
+/** 「⋯」菜单里的「断开母舰」：先点这一行（或这张卡）的「更多操作」。 */
+const openMenu = async (scope = container) => click(scope.querySelector('[aria-label="更多操作"]'))
+/** 点「详情」展开不常看的字段（令牌到期等）。 */
+const openDetails = async (scope = container) => click([...scope.querySelectorAll('button')].find(b => b.textContent === '详情'))
 const type = async (el, value) => act(async () => {
   Object.getOwnPropertyDescriptor(el.constructor.prototype, 'value').set.call(el, value)
   el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
@@ -183,7 +194,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       await submit()
       await settle()
       expect(calls.filter(c => c.name === 'connect').map(c => c.body.personName)).toEqual([undefined, '张三'])
-      expect(visible()).toContain('已接入母舰')
+      expect(visible()).toContain('已接入 · 在线')
     })
 
     it('错误：一句人话放在 role=alert 里，表单还在，可以改了重试', async () => {
@@ -364,11 +375,15 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => CONNECTED() })
       const { registered } = load()
       await render(registered[1].component)
-      const t = visible()
-      for (const want of ['已接入母舰', '已接入 · 在线', 'https://ms.example.com', '主助手', 'zhang-san-bot', '张三', '还剩 29 天']) expect(t).toContain(want)
+      for (const want of ['已接入 · 在线', 'https://ms.example.com', '主助手', 'zhang-san-bot', '张三']) expect(visible()).toContain(want)
+      expect(visible()).not.toContain('还剩 29 天') // 令牌到期在「详情」里，默认收起
+      await openDetails()
+      expect(visible()).toContain('还剩 29 天')
       expect(container.querySelector('[role=status]')).toBeNull()
-      expect(t).not.toContain('重开')
+      expect(visible()).not.toContain('重开')
       expect($btn('接入另一个 bot')).toBeTruthy()
+      expect($btn('断开母舰')).toBeUndefined() // 在「⋯」菜单里，点开才有
+      await openMenu()
       expect($btn('断开母舰')).toBeTruthy()
     })
 
@@ -442,7 +457,9 @@ describe('接入母舰页面（浏览器那一半）', () => {
       const unknown = await show({ capability: 'unknown' })
       expect(unknown).toContain('暂时无法确认')
       expect(unknown).not.toContain('已接入 · 在线')
-      expect(await show({ tokenDaysLeft: null })).toContain('不会过期')
+      await show({ tokenDaysLeft: null })
+      await openDetails()
+      expect(visible()).toContain('不会过期')
       expect(await show({ phase: 'revoked' })).toContain('已被停用，请重新接入')
       expect(await show({ phase: 'connecting' })).toContain('已接入 · 正在连接')
     })
@@ -461,7 +478,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(visible()).toContain('接入另一个 bot：先选要接入的 bot')
       expect(visible()).not.toContain('重新接入需要') // 不再是「重新接入」的说法
       await click($btn('取消'))
-      expect(visible()).toContain('接入基本完成')
+      expect(visible()).toContain('插件已连上 · 等你重开 App')
     })
 
     it('断开母舰：要确认；确认后调 disconnect，回到首页并说明重开 App 后清理', async () => {
@@ -469,12 +486,14 @@ describe('接入母舰页面（浏览器那一半）', () => {
       const calls = fakeRoutes({ status: () => state, disconnect: () => ((state = { ...PENDING, disconnecting: true }), { ok: true, message: '已断开。', status: state }) })
       const { registered } = load()
       await render(registered[1].component)
+      await openMenu()
       await click($btn('断开母舰'))
       expect(visible()).toContain('确定要断开吗')
       expect(calls.some(c => c.name === 'disconnect')).toBe(false) // 还没确认
       await click($btn('取消'))
       expect(calls.some(c => c.name === 'disconnect')).toBe(false)
-      expect(visible()).toContain('已接入母舰')
+      expect(visible()).toContain('已接入 · 在线')
+      await openMenu()
       await click($btn('断开母舰'))
       await click($btn('确定断开'))
       await settle()
@@ -487,8 +506,9 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => ({ ...CONNECTED({ source: 'config' }), mode: 'managed' }) })
       const { registered } = load()
       await render(registered[1].component)
-      expect(container.textContent).toContain('由配置文件管理')
-      expect($btn('断开母舰')).toBeUndefined()
+      expect(container.textContent).toContain('写在配置文件里') // 说明
+      expect(container.querySelector('.msc-tag').textContent).toBe('配置文件') // 标签
+      expect(container.querySelector('[aria-label="更多操作"]')).toBeNull() // 没有「⋯」菜单，不能断开
       expect($btn('断开母舰')).toBeUndefined()
     })
   })
@@ -502,7 +522,8 @@ describe('接入母舰页面（浏览器那一半）', () => {
       const { registered } = load()
       await render(registered[1].component)
       expect(cards().map(c => c.dataset.bot)).toEqual(['bot-main', 'bot-1'])
-      expect(cards()[0].textContent).toContain('主助手 · 已接入')
+      expect(cards()[0].textContent).toContain('主助手')
+      expect(cards()[0].textContent).toContain('已接入 · 在线')
       expect(cards()[1].textContent).toContain('审核员')
       expect(cards()[1].textContent).toContain('插件已连上 · 等你重开 App')
       expect(cards()[0].textContent).not.toContain('等你重开 App')
@@ -616,6 +637,91 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(visible()).not.toContain('192.168.1.8')
     })
 
+    it('页头只写一次共用信息（母舰地址、插件版本、DSH / DS Bot 版本）；每个 bot 那一行里没有这些，只有自己的名字、状态、母舰里的名字、主人和角色', async () => {
+      fakeRoutes({ status: () => TWO({ promptLog: { configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.3' } }) })
+      const { registered } = load()
+      await render(registered[1].component)
+      const meta = container.querySelector('[data-testid="meta"]').textContent
+      expect(meta).toBe('https://ms.example.com · 插件版本 0.4.1 · DSH / DS Bot 0.2.3-alpha.2 / 0.4.3')
+      expect(visible().match(/https:\/\/ms\.example\.com/g)).toHaveLength(1)
+      expect(visible().match(/0\.2\.3-alpha\.2/g)).toHaveLength(1)
+      for (const c of cards()) {
+        expect(c.textContent).not.toContain('ms.example.com')
+        expect(c.textContent).not.toContain('0.4.1')
+      }
+      expect(cards()[0].textContent).toContain('主助手')
+      expect(cards()[0].textContent).toContain('main-alice')
+      expect(cards()[0].textContent).toContain('张三')
+      expect(container.querySelectorAll('[data-testid="prompt-log-row"]')).toHaveLength(1) // 「同步会话日志」只有一行，不跟着每个 bot 重复
+    })
+
+    it('显示方式「列表 / 卡片」可以切换：默认列表（一个圆角面板里一行一个 bot），切到卡片是网格；选择记在浏览器里，下次进来沿用；存坏了回到列表', async () => {
+      fakeRoutes({ status: () => TWO() })
+      window.localStorage.removeItem('mothership-connect-view')
+      let { registered } = load()
+      await render(registered[1].component)
+      expect(container.querySelector('[data-testid="bots"]').className).toBe('msc-panel')
+      expect(cards().every(c => c.classList.contains('msc-lrow'))).toBe(true)
+      const seg = [...container.querySelectorAll('.msc-seg-btn')]
+      expect(seg.map(b => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([['列表', 'true'], ['卡片', 'false']])
+      await click(seg[1])
+      expect(container.querySelector('[data-testid="bots"]').className).toBe('msc-cards')
+      expect(cards().every(c => c.classList.contains('msc-bcard'))).toBe(true)
+      expect(cards().map(c => c.dataset.bot)).toEqual(['bot-main', 'bot-1']) // 两种显示的内容一样
+      expect(cards()[1].textContent).toContain('插件已连上 · 等你重开 App')
+      expect(window.localStorage.getItem('mothership-connect-view')).toBe('cards')
+      // 重新进来：沿用卡片
+      await act(async () => root.unmount())
+      root = undefined
+      fakeRoutes({ status: () => TWO() })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="bots"]').className).toBe('msc-cards')
+      await click([...container.querySelectorAll('.msc-seg-btn')][0])
+      expect(window.localStorage.getItem('mothership-connect-view')).toBe('list')
+      // 存坏了（不是 list / cards）：当列表
+      await act(async () => root.unmount())
+      root = undefined
+      window.localStorage.setItem('mothership-connect-view', '乱写的')
+      fakeRoutes({ status: () => TWO() })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="bots"]').className).toBe('msc-panel')
+    })
+
+    it('「⋯」菜单：点开出「断开母舰」，Esc 或点别处收起；卡片里一样；「详情」点开 / 收起', async () => {
+      fakeRoutes({ status: () => TWO() })
+      window.localStorage.setItem('mothership-connect-view', 'cards')
+      const { registered } = load()
+      await render(registered[1].component)
+      const more = cards()[0].querySelector('[aria-label="更多操作"]')
+      expect(more.getAttribute('aria-expanded')).toBe('false')
+      await click(more)
+      expect(more.getAttribute('aria-expanded')).toBe('true')
+      expect(cards()[0].querySelector('[role="menuitem"]').textContent).toBe('断开母舰')
+      await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
+      expect(cards()[0].querySelector('[role="menu"]')).toBeNull()
+      await click(more)
+      await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+      expect(cards()[0].querySelector('[role="menu"]')).toBeNull()
+      const detail = [...cards()[0].querySelectorAll('button')].find(b => b.textContent === '详情')
+      expect(cards()[0].textContent).not.toContain('还剩 29 天')
+      await click(detail)
+      expect(cards()[0].textContent).toContain('还剩 29 天')
+      expect([...cards()[0].querySelectorAll('button')].some(b => b.textContent === '收起')).toBe(true)
+      await click([...cards()[0].querySelectorAll('button')].find(b => b.textContent === '收起'))
+      expect(cards()[0].textContent).not.toContain('还剩 29 天')
+      window.localStorage.removeItem('mothership-connect-view')
+    })
+
+    it('样式：一套圆角（面板 / 卡片 12px、按钮 8px）、窄宽度时一行折成两行、颜色来自宿主主题变量', () => {
+      expect(source).toMatch(/\.msc-panel \{[^}]*border-radius: 12px/)
+      expect(source).toMatch(/\.msc-bcard \{[^}]*border-radius: 12px/)
+      expect(source).toMatch(/\.msc-card \{[^}]*border-radius: 12px/)
+      expect(source).toMatch(/\.msc-btn \{[^}]*border-radius: 8px/)
+      expect(source).toMatch(/@media \(max-width: 640px\) \{[^}]*\.msc-lrow-main \{ grid-template-columns: 32px minmax\(0, 1fr\) auto/)
+      expect(source).toContain('--msc-border: var(--dsw-alias-color-border')
+      expect(source).not.toMatch(/\.msc-(panel|bcard|lrow)[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/) // 面板和卡片的颜色不写死
+    })
+
     it('不能再加（bot 都接完了 / 有申请在等）：没有「接入另一个 bot」；等审核的申请显示在卡片上面', async () => {
       fakeRoutes({ status: () => TWO({ canAdd: false, approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com' } }) })
       const { registered } = load()
@@ -633,6 +739,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       await click([...cards()[0].querySelectorAll('button')].find(b => b.textContent === '再试一次'))
       await settle()
       expect(calls.find(c => c.name === 'finish')?.body).toEqual({ botId: 'bot-main' })
+      await openMenu(cards()[1])
       await click([...cards()[1].querySelectorAll('button')].find(b => b.textContent === '断开母舰'))
       await click($btn('确定断开'))
       await settle()
@@ -644,8 +751,10 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => TWO({ bindings: [binding({ source: 'config', localBotId: 'bot-1', localBotName: '审核员' }), binding({ localBotId: 'bot-dev', localBotName: '开发助手', motherBotId: 'dev-alice' })] }) })
       const { registered } = load()
       await render(registered[1].component)
-      expect(cards()[0].textContent).toContain('由配置文件管理')
-      expect([...cards()[0].querySelectorAll('button')].some(b => b.textContent === '断开母舰')).toBe(false)
+      expect(cards()[0].textContent).toContain('写在配置文件里')
+      expect(cards()[0].querySelector('[aria-label="更多操作"]')).toBeNull()
+      expect(cards()[1].querySelector('[aria-label="更多操作"]')).not.toBeNull()
+      await openMenu(cards()[1])
       expect([...cards()[1].querySelectorAll('button')].some(b => b.textContent === '断开母舰')).toBe(true)
     })
   })
