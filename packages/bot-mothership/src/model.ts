@@ -362,8 +362,46 @@ export interface ServiceRow {
   types: string[]
   /** 能领哪类交接（接力：merge / deploy / test，自动修复的返工是 dev）；创建时没给 --roles 就等于 types。 */
   roles: string[]
+  /** 令牌能力（0.7.0）：report = 上报工作项 / 节点 / 附件 / 心跳；bridge = 读「需要人」的事件流 + 回写动作。老令牌是空的。 */
+  caps: string[]
   createdAt: string
   revokedAt: string | null
+}
+
+/** 上报方（来源系统）报上来的工作项元数据（0.7.0）。只存元数据，不存正文。 */
+export interface ReportItemRow {
+  workItem: string
+  title: string
+  kind: 'bug' | 'requirement'
+  source: 'auto-fix' | 'wish' | 'team'
+  project: string | null
+  repo: string | null
+  owner: string | null
+  externalId: string | null
+  externalUrl: string | null
+  adminUrl: string | null
+  links: Array<{ title: string; url: string }>
+  /** 首次上报的服务名；只有它能再改。 */
+  reportedBy: string
+  createdAt: string
+  updatedAt: string
+  /** 人标「已上线」的时间和人。 */
+  liveAt: string | null
+  liveBy: string | null
+}
+
+/** 上报的一个节点；(workItem, stage, state, round) 唯一。 */
+export interface ReportNodeRow {
+  seq: number
+  workItem: string
+  stage: string
+  state: string
+  round: number
+  note: string | null
+  /** 节点发生的时间；receivedAt = 母舰收到的时间。 */
+  at: string
+  receivedAt: string
+  by: string
 }
 
 /** 紧急停止：global 全部 bot 之间的消息、owner 某个人名下全部 bot、bot 某一个。target 在 global 时是空串。 */

@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -506,6 +506,44 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
     sql: `
       ALTER TABLE services ADD COLUMN roles_json TEXT;
     `
+  },
+  {
+    // 0.7.0：服务令牌能力（report / bridge）；来源系统上报的工作项和节点。
+    version: 18,
+    sql: `
+      ALTER TABLE services ADD COLUMN caps_json TEXT;
+      CREATE TABLE report_items (
+        work_item TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        source TEXT NOT NULL,
+        project TEXT,
+        repo TEXT,
+        owner TEXT,
+        external_id TEXT,
+        external_url TEXT,
+        admin_url TEXT,
+        links_json TEXT NOT NULL,
+        reported_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        live_at TEXT,
+        live_by TEXT
+      );
+      CREATE TABLE report_nodes (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        work_item TEXT NOT NULL,
+        stage TEXT NOT NULL,
+        state TEXT NOT NULL,
+        round INTEGER NOT NULL,
+        note TEXT,
+        at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        by_service TEXT NOT NULL,
+        UNIQUE (work_item, stage, state, round)
+      );
+      CREATE INDEX idx_report_nodes_item ON report_nodes (work_item, at, seq);
+    `
   }
 ]
 
@@ -515,12 +553,13 @@ interface RawService {
   name: string
   types_json: string
   roles_json: string | null
+  caps_json: string | null
   created_at: string
   revoked_at: string | null
 }
 const serviceOf = (r: RawService): ServiceRow => {
   const types = JSON.parse(r.types_json) as string[]
-  return { name: r.name, types, roles: r.roles_json ? (JSON.parse(r.roles_json) as string[]) : types, createdAt: r.created_at, revokedAt: r.revoked_at }
+  return { name: r.name, types, roles: r.roles_json ? (JSON.parse(r.roles_json) as string[]) : types, caps: r.caps_json ? (JSON.parse(r.caps_json) as string[]) : [], createdAt: r.created_at, revokedAt: r.revoked_at }
 }
 
 interface RawBot {
@@ -1250,10 +1289,10 @@ class SqliteAdmin implements AdminRepo {
   revokeAdmin(name: string, at: string): Promise<boolean> {
     return this.wrap(() => Number(this.db.prepare('UPDATE admins SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)
   }
-  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[]): Promise<void> {
+  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[], caps?: string[]): Promise<void> {
     return this.wrap(() => {
       try {
-        this.db.prepare('INSERT INTO services (name, token_hash, types_json, created_at, roles_json) VALUES (?, ?, ?, ?, ?)').run(name, tokenHash, JSON.stringify(types), at, roles ? JSON.stringify(roles) : null)
+        this.db.prepare('INSERT INTO services (name, token_hash, types_json, created_at, roles_json, caps_json) VALUES (?, ?, ?, ?, ?, ?)').run(name, tokenHash, JSON.stringify(types), at, roles ? JSON.stringify(roles) : null, caps && caps.length ? JSON.stringify(caps) : null)
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('services')
         throw error
@@ -1262,12 +1301,15 @@ class SqliteAdmin implements AdminRepo {
   }
   getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined> {
     return this.wrap(() => {
-      const r = this.db.prepare('SELECT name, types_json, roles_json, created_at, revoked_at FROM services WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as RawService | undefined
+      const r = this.db.prepare('SELECT name, types_json, roles_json, caps_json, created_at, revoked_at FROM services WHERE token_hash = ? AND revoked_at IS NULL').get(tokenHash) as RawService | undefined
       return r ? serviceOf(r) : undefined
     })
   }
   listServices(): Promise<ServiceRow[]> {
-    return this.wrap(() => (this.db.prepare('SELECT name, types_json, roles_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
+    return this.wrap(() => (this.db.prepare('SELECT name, types_json, roles_json, caps_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
+  }
+  setServiceCaps(name: string, caps: string[]): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE services SET caps_json = ? WHERE name = ? AND revoked_at IS NULL').run(caps.length ? JSON.stringify(caps) : null, name).changes) > 0)
   }
   revokeService(name: string, at: string): Promise<boolean> {
     return this.wrap(() => Number(this.db.prepare('UPDATE services SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL').run(at, name).changes) > 0)
@@ -1413,6 +1455,87 @@ class SqliteSettings implements SettingsRepo {
   }
   all(): Promise<Array<{ botId: string; settings: Partial<BotSettings> }>> {
     return this.wrap(() => (this.db.prepare('SELECT bot_id, settings_json FROM bot_settings').all() as unknown as Array<{ bot_id: string; settings_json: string }>).map(r => ({ botId: r.bot_id, settings: JSON.parse(r.settings_json) as Partial<BotSettings> })))
+  }
+}
+
+interface RawReportItem {
+  work_item: string
+  title: string
+  kind: string
+  source: string
+  project: string | null
+  repo: string | null
+  owner: string | null
+  external_id: string | null
+  external_url: string | null
+  admin_url: string | null
+  links_json: string
+  reported_by: string
+  created_at: string
+  updated_at: string
+  live_at: string | null
+  live_by: string | null
+}
+const reportItemOf = (r: RawReportItem): ReportItemRow => ({
+  workItem: r.work_item,
+  title: r.title,
+  kind: r.kind as ReportItemRow['kind'],
+  source: r.source as ReportItemRow['source'],
+  project: r.project,
+  repo: r.repo,
+  owner: r.owner,
+  externalId: r.external_id,
+  externalUrl: r.external_url,
+  adminUrl: r.admin_url,
+  links: JSON.parse(r.links_json) as ReportItemRow['links'],
+  reportedBy: r.reported_by,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  liveAt: r.live_at,
+  liveBy: r.live_by
+})
+
+class SqliteReports implements ReportRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  getItem(workItem: string): Promise<ReportItemRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM report_items WHERE work_item = ?').get(workItem) as RawReportItem | undefined
+      return r ? reportItemOf(r) : undefined
+    })
+  }
+  putItem(row: ReportItemRow): Promise<void> {
+    return this.wrap(
+      () =>
+        void this.db
+          .prepare(
+            'INSERT INTO report_items (work_item, title, kind, source, project, repo, owner, external_id, external_url, admin_url, links_json, reported_by, created_at, updated_at, live_at, live_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(work_item) DO UPDATE SET title = excluded.title, project = excluded.project, repo = excluded.repo, owner = excluded.owner, external_id = excluded.external_id, external_url = excluded.external_url, admin_url = excluded.admin_url, links_json = excluded.links_json, reported_by = excluded.reported_by, updated_at = excluded.updated_at, live_at = excluded.live_at, live_by = excluded.live_by'
+          )
+          .run(row.workItem, row.title, row.kind, row.source, row.project, row.repo, row.owner, row.externalId, row.externalUrl, row.adminUrl, JSON.stringify(row.links), row.reportedBy, row.createdAt, row.updatedAt, row.liveAt, row.liveBy)
+    )
+  }
+  listItems(): Promise<ReportItemRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM report_items ORDER BY created_at, work_item').all() as unknown as RawReportItem[]).map(reportItemOf))
+  }
+  addNode(row: Omit<ReportNodeRow, 'seq'>): Promise<{ recorded: boolean; seq: number }> {
+    return this.wrap(() => {
+      const r = this.db.prepare('INSERT INTO report_nodes (work_item, stage, state, round, note, at, received_at, by_service) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(work_item, stage, state, round) DO NOTHING').run(row.workItem, row.stage, row.state, row.round, row.note, row.at, row.receivedAt, row.by)
+      if (Number(r.changes) > 0) return { recorded: true, seq: Number(r.lastInsertRowid) }
+      const cur = this.db.prepare('SELECT seq FROM report_nodes WHERE work_item = ? AND stage = ? AND state = ? AND round = ?').get(row.workItem, row.stage, row.state, row.round) as { seq: number }
+      return { recorded: false, seq: Number(cur.seq) }
+    })
+  }
+  listNodes(workItem: string): Promise<ReportNodeRow[]> {
+    return this.wrap(() =>
+      (this.db.prepare('SELECT seq, work_item, stage, state, round, note, at, received_at, by_service FROM report_nodes WHERE work_item = ? ORDER BY at, seq').all(workItem) as Array<{ seq: number; work_item: string; stage: string; state: string; round: number; note: string | null; at: string; received_at: string; by_service: string }>).map(r => ({ seq: Number(r.seq), workItem: r.work_item, stage: r.stage, state: r.state, round: Number(r.round), note: r.note, at: r.at, receivedAt: r.received_at, by: r.by_service }))
+    )
+  }
+  countNodes(workItem: string): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COUNT(*) AS n FROM report_nodes WHERE work_item = ?').get(workItem) as { n: number }).n))
   }
 }
 
@@ -1736,6 +1859,7 @@ export class SqliteStore implements MothershipStore {
   readonly roleRequests: RoleRequestRepo
   readonly settings: SettingsRepo
   readonly systemSettings: SystemSettingsRepo
+  readonly reports: ReportRepo
   readonly people: PeopleRepo
   readonly invites: InviteRepo
   private readonly txRepos: Tx
@@ -1768,6 +1892,7 @@ export class SqliteStore implements MothershipStore {
     this.roleRequests = new SqliteRoleRequests(this.db, queued)
     this.settings = new SqliteSettings(this.db, queued)
     this.systemSettings = new SqliteSystemSettings(this.db, queued)
+    this.reports = new SqliteReports(this.db, queued)
     this.people = new SqlitePeople(this.db, queued)
     this.invites = new SqliteInvites(this.db, queued)
     this.txRepos = {
@@ -1786,6 +1911,7 @@ export class SqliteStore implements MothershipStore {
       roleRequests: new SqliteRoleRequests(this.db, direct),
       settings: new SqliteSettings(this.db, direct),
       systemSettings: new SqliteSystemSettings(this.db, direct),
+      reports: new SqliteReports(this.db, direct),
       people: new SqlitePeople(this.db, direct),
       invites: new SqliteInvites(this.db, direct)
     }

@@ -50,8 +50,8 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
                                                         批准 / 拒绝 bot 写的团队记忆提议（--by 要是配置里 mothership.memoryApprovers 的人）；决定后通知提议 bot 的主人
   admin token create --name <人> [--token-file <文件>] | admin token revoke <人> | admin token list
                                                         管理后台的管理员令牌（只存哈希，和 bot 令牌分开；明文只显示一次）
-  service token create --name <服务名> --types review[,mr,...] [--roles merge[,...]] [--token-file <文件>] | service token revoke <服务名> | service token list
-                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型；--roles 是它能领哪类接力交接（merge / deploy / test / dev，不给 = 等于 --types）。配置里 serviceWriters 列了名单的类型，还必须在名单里
+  service token create --name <服务名> --types review[,mr,...] [--roles merge[,...]] [--report] [--bridge] [--token-file <文件>] | service token caps --name <服务名> [--add report[,bridge]] [--remove …] | service token revoke <服务名> | service token list
+                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型；--roles 是它能领哪类接力交接（merge / deploy / test / dev，不给 = 等于 --types）。配置里 serviceWriters 列了名单的类型，还必须在名单里。--report = 能上报工作项 / 节点 / 附件 / 心跳，--bridge = 能读「需要人」的事件流并回写动作（给了这两个之一可以不写 --types）；caps 子命令给已有令牌加 / 去能力，不换令牌
   lease release <bot id>                                强制释放这个 bot 的租约（例如旧实例死了又不想等到期）
   inbox <人> [--ack]                                    看发给某个人的消息（熔断、问询到期都会发到主人这里）
   breaker list | breaker reset <配对> <工作项>             看熔断 / 人处理完以后重置
@@ -93,6 +93,10 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
       host: { type: 'string' },
       types: { type: 'string' },
       roles: { type: 'string' },
+      report: { type: 'boolean' },
+      bridge: { type: 'boolean' },
+      add: { type: 'string' },
+      remove: { type: 'string' },
       'token-file': { type: 'string' },
       'display-name': { type: 'string' },
       description: { type: 'string' },
@@ -302,11 +306,13 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         const action = rest[0]
         if (action === 'create') {
           const name = need(values.name, '--name')
-          const types = need(values.types, '--types').split(',').map(t => t.trim()).filter(Boolean)
+          const caps = [...(values.report ? ['report'] : []), ...(values.bridge ? ['bridge'] : [])]
+          const types = (caps.length > 0 && !values.types ? '' : need(values.types, '--types')).split(',').map(t => t.trim()).filter(Boolean)
           const roles = values.roles ? values.roles.split(',').map(t => t.trim()).filter(Boolean) : undefined
-          const { service, token } = await services.create(name, types, roles)
-          await audit.append('service.token.create', ctx, { service: service.name, types: service.types, roles: service.roles })
-          out(`已创建服务身份 ${service.name}（可写：${service.types.join('、')}；能领交接：${service.roles.join('、')}）`)
+          const { service, token } = await services.create(name, types, roles, caps)
+          await audit.append('service.token.create', ctx, { service: service.name, types: service.types, roles: service.roles, caps: service.caps })
+          out(`已创建服务身份 ${service.name}（可写：${service.types.join('、') || '无'}；能领交接：${service.roles.join('、') || '无'}${service.caps.length ? `；能力：${service.caps.join('、')}` : ''}）`)
+          if (service.caps.includes('bridge') && (service.caps.length > 1 || service.types.length > 0)) out('提示：bridge 令牌建议只做桥这一件事（最小权限），不要同时给它别的能力或文件类型。')
           for (const t of service.types) {
             const listed = (config.serviceWriters as Record<string, string[] | undefined>)[t]
             if (!listed) out(`提示：配置里没有把 ${t} 列为「只能由服务写」，所以 bot 和人仍然能写它。要让 ${service.name} 成为唯一写入方，在配置里加 "serviceWriters": { "${t}": ["${service.name}"] }。`)
@@ -322,6 +328,14 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           }
           return 0
         }
+        if (action === 'caps') {
+          const name = need(values.name ?? rest[1], '--name')
+          const split = (v: string | undefined) => (v ? v.split(',').map(t => t.trim()).filter(Boolean) : [])
+          const next = await services.changeCaps(name, split(values.add), split(values.remove))
+          await audit.append('service.token.caps', ctx, { service: name, caps: next, added: split(values.add), removed: split(values.remove) })
+          out(`服务 ${name} 现在的能力：${next.join('、') || '（无）'}（令牌没有变）`)
+          return 0
+        }
         if (action === 'revoke') {
           const name = need(rest[1], '<服务名>')
           await services.revoke(name)
@@ -331,7 +345,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         }
         if (action === 'list') {
           const list = await services.list()
-          for (const x of list) out(`${x.name}  可写：${x.types.join('、')}  能领交接：${x.roles.join('、')}  创建于 ${x.createdAt}  ${x.revokedAt ? `已吊销 ${x.revokedAt}` : '有效'}`)
+          for (const x of list) out(`${x.name}  可写：${x.types.join('、')}  能领交接：${x.roles.join('、')}  能力：${x.caps.join('、') || '无'}  创建于 ${x.createdAt}  ${x.revokedAt ? `已吊销 ${x.revokedAt}` : '有效'}`)
           if (list.length === 0) out('（还没有服务身份）')
           return 0
         }

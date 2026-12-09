@@ -5,6 +5,19 @@ import type { ServiceRow } from './model.ts'
 import { StoreConflictError } from './store/types.ts'
 import type { MothershipStore } from './store/types.ts'
 
+/** 服务令牌的能力（0.7.0）：report = 上报工作项 / 节点 / 附件 / 心跳；bridge = 读「需要人」的事件流 + 回写动作（钉钉桥用）。 */
+export const SERVICE_CAPS = ['report', 'bridge'] as const
+export type ServiceCap = (typeof SERVICE_CAPS)[number]
+
+export function parseCaps(raw: readonly string[]): ServiceCap[] {
+  const out: ServiceCap[] = []
+  for (const c of raw) {
+    if (!(SERVICE_CAPS as readonly string[]).includes(c)) throw new CollabError('BAD_CAP', `能力应为 ${SERVICE_CAPS.join(' | ')}，收到：${c}`)
+    if (!out.includes(c as ServiceCap)) out.push(c as ServiceCap)
+  }
+  return out
+}
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** 服务令牌的前缀和 bot 令牌（mst_）、管理员令牌（msa_）都不同；三种令牌存在不同的表里，互相不认。 */
@@ -24,23 +37,36 @@ export class ServiceTokens {
   }
 
   /** roles = 能领哪类交接（merge / deploy / test / dev / review 等）；不给 = 等于 types（合并 bot `--types merge`，就能领 merge 交接）。 */
-  async create(name: string, types: string[], roles?: string[]): Promise<{ service: ServiceRow; token: string }> {
+  async create(name: string, types: string[], roles?: string[], capsRaw: readonly string[] = []): Promise<{ service: ServiceRow; token: string }> {
     if (!SAFE_ID.test(name)) throw new CollabError('BAD_ID', `服务名不合法：${name}（字母、数字、点、下划线、短横线）`)
+    const caps = parseCaps(capsRaw)
     const unique = [...new Set(types)]
-    if (unique.length === 0) throw new CollabError('USAGE', '要用 --types 写明这个服务可以写哪些文件类型')
+    if (unique.length === 0 && caps.length === 0) throw new CollabError('USAGE', '要用 --types 写明这个服务可以写哪些文件类型（或者给 --report / --bridge 能力）')
     for (const t of unique) if (!(ARTIFACT_TYPES as readonly string[]).includes(t)) throw new CollabError('BAD_TYPE', `文件类型应为 ${ARTIFACT_TYPES.join(' | ')}，收到：${t}`)
     const uniqueRoles = roles === undefined ? unique : [...new Set(roles)]
-    if (uniqueRoles.length === 0) throw new CollabError('USAGE', '--roles 不能是空的（不想让它领交接就不要给 --roles 以外的参数，不给时等于 --types）')
+    if (uniqueRoles.length === 0 && caps.length === 0) throw new CollabError('USAGE', '--roles 不能是空的（不想让它领交接就不要给 --roles 以外的参数，不给时等于 --types）')
     for (const r of uniqueRoles) if (!HandoffRoleSchema.safeParse(r).success) throw new CollabError('BAD_ROLE', `角色应为 ${HandoffRoleSchema.options.join(' | ')}，收到：${r}`)
     const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
     const at = this.now().toISOString()
     try {
-      await this.store.admin.insertService(name, unique, sha256(token), at, roles === undefined ? undefined : uniqueRoles)
+      await this.store.admin.insertService(name, unique, sha256(token), at, roles === undefined ? undefined : uniqueRoles, caps)
     } catch (error) {
       if (error instanceof StoreConflictError) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（要换令牌：先 revoke，再用新名字创建）`)
       throw error
     }
-    return { service: { name, types: unique, roles: uniqueRoles, createdAt: at, revokedAt: null }, token }
+    return { service: { name, types: unique, roles: uniqueRoles, caps, createdAt: at, revokedAt: null }, token }
+  }
+
+  /** 加 / 去能力（不换令牌）。返回改完的清单。 */
+  async changeCaps(name: string, add: readonly string[], remove: readonly string[]): Promise<ServiceCap[]> {
+    const cur = (await this.store.admin.listServices()).find(s => s.name === name && !s.revokedAt)
+    if (!cur) throw new CollabError('UNKNOWN_SERVICE', `没有这个服务（或已经吊销）：${name}`)
+    const adding = parseCaps(add)
+    const removing = parseCaps(remove)
+    const next = parseCaps([...cur.caps.filter(c => !removing.includes(c as ServiceCap)), ...adding])
+    if (next.length === 0 && cur.types.length === 0) throw new CollabError('USAGE', `${name} 没有可写的文件类型，去掉最后一个能力后它就什么都不能做了；要停用请 revoke`)
+    await this.store.admin.setServiceCaps(name, next)
+    return next
   }
 
   async revoke(name: string): Promise<void> {
@@ -55,6 +81,10 @@ export class ServiceTokens {
   authenticate(token: string | undefined): Promise<ServiceRow | undefined> {
     if (!token || !token.startsWith(SERVICE_TOKEN_PREFIX)) return Promise.resolve(undefined)
     return this.store.admin.getServiceByTokenHash(sha256(token))
+  }
+
+  static hasCap(service: ServiceRow, cap: ServiceCap): boolean {
+    return service.caps.includes(cap)
   }
 
   /** 这个服务的令牌允许写这个类型吗（只看令牌自己的清单；配置里的 serviceWriters 由文件层另外把关）。 */

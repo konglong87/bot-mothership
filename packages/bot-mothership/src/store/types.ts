@@ -1,4 +1,4 @@
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -216,7 +216,9 @@ export interface AdminRepo {
   revokeAdmin(name: string, at: string): Promise<boolean>
 
   /** 服务身份令牌（只存哈希）。名字重复 → StoreConflictError。 */
-  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[]): Promise<void>
+  insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[], caps?: string[]): Promise<void>
+  /** 改能力清单（不换令牌）；服务不存在或已吊销返回 false。 */
+  setServiceCaps(name: string, caps: string[]): Promise<boolean>
   /** 没吊销的才返回。 */
   getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined>
   listServices(): Promise<ServiceRow[]>
@@ -352,8 +354,22 @@ export interface InviteRepo {
   revoke(id: string, by: string, at: string): Promise<boolean>
 }
 
+/** 上报（0.7.0）：来源系统报上来的工作项和节点。 */
+export interface ReportRepo {
+  getItem(workItem: string): Promise<ReportItemRow | undefined>
+  /** 新建或整行覆盖（服务层先合并补丁）。 */
+  putItem(row: ReportItemRow): Promise<void>
+  listItems(): Promise<ReportItemRow[]>
+  /** 记一个节点；(workItem, stage, state, round) 已有 = 不记，返回 recorded=false。 */
+  addNode(row: Omit<ReportNodeRow, 'seq'>): Promise<{ recorded: boolean; seq: number }>
+  /** 按 at、seq 从早到晚。 */
+  listNodes(workItem: string): Promise<ReportNodeRow[]>
+  countNodes(workItem: string): Promise<number>
+}
+
 export interface Tx {
   admin: AdminRepo,
+  reports: ReportRepo
   bots: BotRepo
   leases: LeaseRepo
   messages: MessageRepo

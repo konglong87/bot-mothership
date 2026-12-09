@@ -48,6 +48,8 @@ import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS } from './registry.ts'
 import { RelaySettings } from './relay-settings.ts'
 import { ServiceTokens } from './service-auth.ts'
+import type { ServiceCap } from './service-auth.ts'
+import { WorkItemReports } from './reports.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
 import { TeamMemory } from './team-memory.ts'
@@ -279,6 +281,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const relaySettings = new RelaySettings(store, collab, audit, now)
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
   const serviceTokens = new ServiceTokens(store, now)
+  const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
   const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
@@ -794,7 +797,14 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     ILLEGAL_TRANSITION: { status: 409, error: 'conflict' },
     STATE_CHANGED: { status: 409, error: 'conflict' },
     BAD_STATE: { status: 400, error: 'bad_request' },
-    BAD_REASON: { status: 400, error: 'bad_request' }
+    BAD_REASON: { status: 400, error: 'bad_request' },
+    BAD_CAP: { status: 400, error: 'bad_request' },
+    CAP_REQUIRED: { status: 403, error: 'forbidden' },
+    NOT_OWNER: { status: 403, error: 'forbidden' },
+    KIND_LOCKED: { status: 409, error: 'conflict' },
+    SOURCE_LOCKED: { status: 409, error: 'conflict' },
+    TOO_MANY_NODES: { status: 409, error: 'conflict' },
+    RATE_LIMITED: { status: 429, error: 'rate_limited' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -803,7 +813,25 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership-service"' })
     }
     const who: Ctx = { actor: { kind: 'service', id: service.name } }
+    const needCap = (cap: ServiceCap) => {
+      if (!ServiceTokens.hasCap(service, cap)) throw new CollabError('CAP_REQUIRED', `服务 ${service.name} 的令牌没有 ${cap} 能力（用 service token caps --name ${service.name} --add ${cap} 加上）`)
+    }
     try {
+      if (url.pathname === '/v1/service/info') {
+        if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report'] })
+      }
+      const reportPath = /^\/v1\/service\/work-items\/([^/]+)(\/status)?$/.exec(url.pathname)
+      if (reportPath) {
+        needCap('report')
+        const id = decodeURIComponent(reportPath[1]!)
+        if (req.method === 'PUT' && !reportPath[2]) {
+          const r = await workReports.putItem(service.name, id, await readJson(req), who)
+          return json(res, 200, { workItem: r.workItem, created: r.created, reportedBy: r.reportedBy })
+        }
+        if (req.method === 'POST' && reportPath[2]) return json(res, 200, await workReports.addStatus(service.name, id, await readJson(req), who))
+        return json(res, 405, { error: 'method_not_allowed' }, { allow: reportPath[2] ? 'POST' : 'PUT' })
+      }
       const handoffPath = /^\/v1\/service\/handoffs(?:\/([^/]+)(?:\/(claim|transition))?)?$/.exec(url.pathname)
       if (handoffPath) return await handleServiceHandoffs(req, res, url, service, who, handoffPath[1] ? decodeURIComponent(handoffPath[1]) : undefined, handoffPath[2])
       if (url.pathname !== '/v1/service/artifacts') return json(res, 404, { error: 'not found' })
@@ -834,7 +862,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     } catch (error) {
       if (!(error instanceof CollabError)) throw error
       const api = SERVICE_ERRORS[error.code] ?? { status: 400, error: 'bad_request' }
-      json(res, api.status, { error: api.error, code: error.code, message: error.message })
+      json(res, api.status, { error: api.error, code: error.code, message: error.message }, error.code === 'RATE_LIMITED' ? { 'retry-after': '60' } : {})
     }
   }
 

@@ -610,7 +610,7 @@ describe('迁移 v14', () => {
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(17)
+      expect(MIGRATIONS.at(-1)!.version).toBe(18)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
