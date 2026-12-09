@@ -5,7 +5,7 @@
 #   bash relay-upgrade.sh rollback           回到上一个版本
 #   bash relay-upgrade.sh status             看状态（只读）
 #   bash relay-upgrade.sh check [--online]   检查每个角色的配置 + 令牌文件权限（只检查，不打印令牌）；--online 另外对真实云效做只读检查（读分支 / 合并请求 / 流水线运行）
-#   bash relay-upgrade.sh tokens [--rotate]  在母舰上给四个服务各发一个服务令牌，直接写进 0600 文件（不打印）
+#   bash relay-upgrade.sh tokens [--suffix v2]  在母舰上给四个服务各发一个服务令牌，直接写进 0600 文件（不打印）；令牌名用过就不能重建（哪怕吊销了），要换名字才用 --suffix
 #   bash relay-upgrade.sh codeup-token       提示粘贴云效令牌（不回显），写进 0600 文件并分给合并 / 部署（不打印）
 #   bash relay-upgrade.sh browser            下载无头 Chromium 并检查缺的系统库（测试 bot 用）
 #   bash relay-upgrade.sh start|stop|restart [角色…]   启停（stop 全部会放 hold 文件：守卫不会再把它们拉起来；start 去掉 hold）
@@ -209,28 +209,58 @@ mothership_cli() { docker exec -w /app "$BM_NAME" node bin/bot-mothership.js "$@
 
 do_tokens() {
   command -v docker >/dev/null || die "没有 docker（母舰是容器）"
-  docker inspect "$BM_NAME" >/dev/null 2>&1 || die "找不到母舰容器 $BM_NAME"
-  local rotate=0; [ "${1:-}" = --rotate ] && rotate=1
+  local suffix=""
+  if [ "${1:-}" = --suffix ]; then suffix="-${2:?--suffix 后面要给一个后缀，如 v2}"; fi
+  # 预检（任何一条不满足就什么都不发：令牌名一旦用过——哪怕吊销了——就不能再建同名的）
+  [ "$(docker inspect -f '{{.State.Running}}' "$BM_NAME" 2>/dev/null || true)" = true ] || die "母舰容器 $BM_NAME 没在跑，什么都没发"
+  local existing
+  existing=$(mothership_cli service token list 2>&1) || die "母舰命令行跑不起来（docker exec $BM_NAME … service token list 失败）：${existing:0:300}"
   ensure_users_dirs
-  local spec r name types roles staged
-  local stage_dir="$BM_DATA/relay-tokens"
-  mkdir -p "$stage_dir"; chmod 777 "$stage_dir"   # 容器里的 node 用户要能写；令牌写完立刻搬走并删除
   # 角色:令牌名:能写的产物类型:能领的交接角色
-  for spec in merge:relay-merge:merge:merge deploy:relay-deploy:deploy:deploy test:relay-test:test:test gate:review-gate:review:; do
-    IFS=: read -r r name types roles <<<"$spec"
-    staged="$stage_dir/$r.token"
-    if [ -s "$ETC/secrets/$r/mothership.token" ] && [ "$rotate" = 0 ]; then say "$r：令牌文件已在，跳过（要换用 --rotate）"; continue; fi
-    if [ "$rotate" = 1 ]; then mothership_cli service token revoke "$name" >/dev/null 2>&1 || true; fi
-    rm -f -- "$staged"
-    local extra=(); [ -n "$roles" ] && extra=(--roles "$roles")
-    if ! mothership_cli service token create --name "$name" --types "$types" ${extra[@]+"${extra[@]}"} --token-file "/data/relay-tokens/$r.token" >/dev/null 2>&1; then
-      say "$r：发令牌失败（名字 $name 可能已经存在：确认后用 --rotate 换新的）"; continue
+  local specs=(merge:relay-merge:merge:merge deploy:relay-deploy:deploy:deploy test:relay-test:test:test gate:review-gate:review:)
+  local spec r base types roles name
+  for spec in "${specs[@]}"; do
+    IFS=: read -r r base types roles <<<"$spec"
+    name="$base$suffix"
+    [ -s "$ETC/secrets/$r/mothership.token" ] && continue
+    if printf '%s\n' "$existing" | grep -Eq "(^|[[:space:]\"])$name([[:space:]\",]|$)"; then
+      die "令牌名 $name 在母舰里已经有了（用过的名字——哪怕吊销了——不能重建），什么都没发。换名字用 --suffix v2（名字会变成 $name 的后缀版；merge 的配置里 serviceName 也要改成同名），或问总监工 / W1"
     fi
-    install -m 0600 -o "relay-$r" -g "relay-$r" "$staged" "$ETC/secrets/$r/mothership.token"
-    rm -f -- "$staged"
+  done
+  # 令牌只在容器里的 700 临时目录和主机上 root 的 700 临时目录里短暂存在，用完就删
+  local cdir="/tmp/relay-tokens.$$.$RANDOM" stage
+  stage=$(mktemp -d /var/tmp/relay-tok.XXXXXX); chmod 700 "$stage"
+  docker exec "$BM_NAME" sh -c "umask 077 && mkdir -m 700 '$cdir'" || { rm -rf "$stage"; die "容器里建不了临时目录 $cdir（用户 $(docker exec "$BM_NAME" id -un 2>/dev/null || echo '?')），什么都没发"; }
+  cleanup_tokens() {
+    docker exec "$BM_NAME" rm -rf "$cdir" >/dev/null 2>&1 || true
+    if command -v shred >/dev/null; then find "$stage" -type f -exec shred -u {} + 2>/dev/null || true; fi
+    rm -rf "$stage"
+  }
+  local done_list=()
+  for spec in "${specs[@]}"; do
+    IFS=: read -r r base types roles <<<"$spec"
+    name="$base$suffix"
+    if [ -s "$ETC/secrets/$r/mothership.token" ]; then say "$r：令牌文件已在，跳过"; continue; fi
+    local extra=(); [ -n "$roles" ] && extra=(--roles "$roles")
+    if ! mothership_cli service token create --name "$name" --types "$types" ${extra[@]+"${extra[@]}"} --token-file "$cdir/$r.token" >"$stage/out" 2>"$stage/err"; then
+      say "❌ $r：发令牌失败（名字 $name）。母舰命令行的输出："
+      sed 's/^/    /' "$stage/err" "$stage/out" | head -20
+      say "已发完的：${done_list[*]:-无}。⚠️ $name 这条令牌记录**可能已经建立但没有令牌文件**：这个名字不能再建，要换名字（--suffix）或问总监工 / W1；已经发好的角色不会被动。"
+      cleanup_tokens
+      die "停在 $r，没有继续发后面的"
+    fi
+    if ! docker cp "$BM_NAME:$cdir/$r.token" "$stage/$r.token" >/dev/null 2>"$stage/err" || [ ! -s "$stage/$r.token" ]; then
+      say "❌ $r：令牌记录已建立（$name），但取不到令牌文件：$(head -c 200 "$stage/err")"
+      cleanup_tokens
+      die "停在 $r：这个名字已被占用，要换名字（--suffix）或问总监工 / W1"
+    fi
+    install -m 0600 -o "relay-$r" -g "relay-$r" "$stage/$r.token" "$ETC/secrets/$r/mothership.token"
+    if command -v shred >/dev/null; then shred -u "$stage/$r.token"; else rm -f "$stage/$r.token"; fi
+    docker exec "$BM_NAME" rm -f "$cdir/$r.token" >/dev/null 2>&1 || true
+    done_list+=("$r")
     say "$r：已发令牌 $name（类型 $types${roles:+，交接角色 $roles}），写进 $ETC/secrets/$r/mothership.token（0600，未打印）"
   done
-  rmdir "$stage_dir" 2>/dev/null || true
+  cleanup_tokens
   say "注意：review-gate 要写 review 产物，母舰配置里要有 serviceWriters.review 含 review-gate（改了要重启母舰——别在发版窗口里重启）"
 }
 
@@ -285,7 +315,7 @@ case "$cmd" in
   check) if [ "${2:-}" = --online ]; then RELAY_ONLINE=1; fi; d="$APP/current"; [ -d "$d" ] || die "还没装"; if run_check "$(readlink -f "$d")"; then say "✅ 全部通过"; else die "有角色的配置不对"; fi ;;
   install|upgrade) [ -n "${2:-}" ] || die "要给版本，如 v0.7.0"; do_install_or_upgrade "$cmd" "$2" ;;
   rollback) do_rollback ;;
-  tokens) do_tokens "${2:-}" ;;
+  tokens) shift; do_tokens "$@" ;;
   codeup-token) do_codeup_token ;;
   browser) do_browser ;;
   start|stop|restart) shift; service_ctl "$cmd" "$@" ;;

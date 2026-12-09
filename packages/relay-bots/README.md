@@ -434,7 +434,7 @@ bash relay-upgrade.sh check --online      # 另外对真实云效做只读检查
 2. **母舰服务令牌**（每个角色一个，在母舰所在主机上生成，**直接写进 0600 文件，不打印**）：
 
    ```bash
-   bash relay-upgrade.sh tokens          # 默认母舰容器名 bot-mothership；已有令牌文件的角色跳过，--rotate 才会换新
+   bash relay-upgrade.sh tokens          # 默认母舰容器名 bot-mothership；已有令牌文件的角色跳过；令牌名用过就不能重建（哪怕吊销了），要换名字才加 `--suffix v2`
    ```
 
    它给四个服务各发一个令牌：`relay-merge`（写 `merge`、领 `merge`）、`relay-deploy`、`relay-test`（写 `test` 产物、**上传截图**）、`review-gate`（写 `review`；母舰配置里还要有 `serviceWriters.review: ["review-gate"]`）。
