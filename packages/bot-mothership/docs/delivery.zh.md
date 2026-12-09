@@ -86,6 +86,10 @@ bot-mothership service token caps --name auto-fix --add report      # 给已有�
 
 **无人值守自动放行合并关卡**（只在测试分支）：主人开了无人值守且全部满足才放行——审核是另一个 bot / 服务给的 `pass`（不是 MR 作者、不是主人）、没有合并冲突、审核和测试轮数没到上限、没有「同一失败两次」、没有申诉、目标不是正式分支。放行后发 `gate.auto_released` 事后通知；有任何一条不满足就按上面的规则找备份人（`detail.conditionsFailed` 写明哪条没过）。
 
+## 审核闸门发现待审工作项
+
+`GET /v1/service/review-pending`（令牌的 `types` 里要有 `review`）→ `{ items: [{ workItem, project, repo, mrRef, sourceSha, handoffId, opinionRef }] }`：当前提交上有审核交接、还没有 `review` 结论的工作项（最多 100 条，不含正文）。`opinionRef` 是最新 `doc`（审核员意见）的引用，可能是 `null`。审核闸门用它发现工作项，仍按自己的规则核对后才写 `review`；旧母舰 404 时回退到手写清单。
+
 ## 服务心跳
 
 `POST /v1/service/heartbeat`：`{ instance, role, version, state: ok|degraded|draining, startedAt, repos?, note?, stats? }`，建议每 30 秒；返回 `{ nextInSec: 30, staleAfterSec: 90 }`。母舰只存每个（服务, 实例）最新一条（内存里；重启后下一次心跳补上）。**重启后还没收到心跳的实例不会被当成离线**，只有收到过心跳、之后又断了的才算。后台「服务」页（`GET /admin/v1/services/health`）一行一个实例，离线的红色排最前；离线超过 5 分钟发紧急的 `service.offline`。心跳里不能带令牌或凭据。

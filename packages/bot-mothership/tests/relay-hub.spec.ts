@@ -445,3 +445,35 @@ describe('bot 问人也走事件流（7.14-7 ask.pending / answer）', () => {
     expect((await events(c)).events.length).toBe(n)
   })
 })
+
+describe('审核闸门发现待审工作项（7.14-8 review-pending）', () => {
+  it('当前提交有审核交接、还没有 review 结论的才列出；写了 review 就消失；新提交换成新 sha；opinionRef 是最新的 doc', async () => {
+    const c = await setup()
+    const gate = (await c.rig.m.serviceTokens.create('review-gate', ['review'])).token
+    const list = async () => (await api(c.rig, 'GET', '/v1/service/review-pending', { token: gate })).body.items as Array<Record<string, any>>
+    expect(await list()).toEqual([])
+    await mr(c, SHA1)
+    const first = await list()
+    expect(first).toEqual([{ workItem: WI, project: 'demo', repo: REPO, mrRef: `${WI}/mr@v1`, sourceSha: SHA1, handoffId: expect.stringMatching(/^HO-/), opinionRef: null }])
+    await c.b['rev-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'doc', content: '审核员意见：没问题' })
+    expect((await list())[0]!.opinionRef).toBe(`${WI}/doc@v1`)
+    await review(c, SHA1)
+    expect(await list()).toEqual([])
+    await mr(c, SHA2)
+    const second = await list()
+    expect(second).toHaveLength(1)
+    expect(second[0]).toMatchObject({ sourceSha: SHA2, mrRef: `${WI}/mr@v2` })
+  })
+
+  it('只给能写 review 的令牌；没有 review 权限 403；没启用接力的工作项不出现；不含正文', async () => {
+    const c = await setup()
+    await mr(c, SHA1)
+    expect((await api(c.rig, 'GET', '/v1/service/review-pending', { token: c.svc.merge })).status).toBe(403)
+    expect((await api(c.rig, 'GET', '/v1/service/review-pending', { token: c.bridge })).status).toBe(403)
+    expect((await api(c.rig, 'GET', '/v1/service/review-pending')).status).toBe(401)
+    const gate = (await c.rig.m.serviceTokens.create('review-gate', ['review'])).token
+    const r = await api(c.rig, 'GET', '/v1/service/review-pending', { token: gate })
+    expect(JSON.stringify(r.body)).not.toContain('MR a1b2')
+    expect((await api(c.rig, 'GET', '/v1/service/info', { token: gate })).body.features).toContain('review-pending')
+  })
+})

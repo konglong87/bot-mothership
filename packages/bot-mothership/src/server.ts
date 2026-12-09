@@ -53,6 +53,7 @@ import { WorkItemReports } from './reports.ts'
 import { RelayHub } from './relay-hub.ts'
 import { Attachments, attachmentRefs } from './attachments.ts'
 import { Heartbeats } from './heartbeats.ts'
+import { reviewPending } from './review-pending.ts'
 import type { ActionInput } from './relay-hub.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -841,6 +842,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     TOO_LARGE: { status: 413, error: 'too_large' },
     TOO_MANY: { status: 409, error: 'conflict' },
     QUOTA: { status: 507, error: 'quota' },
+    TYPE_NOT_ALLOWED: { status: 403, error: 'forbidden' },
     NOT_YOUR_ASK: { status: 409, error: 'conflict' },
     ALREADY_ANSWERED: { status: 409, error: 'conflict' },
     ASK_EXPIRED: { status: 409, error: 'conflict' }
@@ -858,7 +860,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     try {
       if (url.pathname === '/v1/service/info') {
         if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments'] })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments', 'review-pending'] })
       }
       if (url.pathname === '/v1/service/heartbeat') {
         if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
@@ -883,6 +885,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           return void res.end(got.bytes)
         }
         return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
+      }
+      if (url.pathname === '/v1/service/review-pending') {
+        if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+        if (!ServiceTokens.mayWrite(service, 'review')) throw new CollabError('TYPE_NOT_ALLOWED', `服务 ${service.name} 的令牌不能写 review，不能看待审核清单`)
+        return json(res, 200, { items: await reviewPending(collab) })
       }
       if (url.pathname === '/v1/service/relay-events') {
         needCap('bridge')

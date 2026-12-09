@@ -86,6 +86,10 @@ Quiet hours (default 22:00 → 08:00 Asia/Shanghai, the `quiet` key of `PATCH /a
 
 **Unattended auto-release of the merge gate** (test branch only): when the owner is unattended it is released only if every condition holds: the review `pass` came from another bot / service (not the MR author, not the owner), no merge conflict, review and test rounds below their limits, no "same failure twice", no appeal pending, and the target is not a protected branch. A `gate.auto_released` event is sent afterwards. If any condition fails the backup is contacted instead (`detail.conditionsFailed` names what failed).
 
+## Review gate discovery
+
+`GET /v1/service/review-pending` (the token's `types` must include `review`) returns `{ items: [{ workItem, project, repo, mrRef, sourceSha, handoffId, opinionRef }] }`: work items whose current commit has a review hand-off but no `review` verdict yet (at most 100, no bodies). `opinionRef` is the latest `doc` (the reviewer's opinion), possibly `null`. The review gate uses it to discover work items and still checks them by its own rules before writing a `review`; an old mothership answers 404 and the gate falls back to a hand-written list.
+
 ## Service heartbeat
 
 `POST /v1/service/heartbeat` with `{ instance, role, version, state: ok|degraded|draining, startedAt, repos?, note?, stats? }`, every 30 s; the answer is `{ nextInSec: 30, staleAfterSec: 90 }`. The mothership keeps only the latest beat per (service, instance), in memory (the next beat fills it in after a restart). After a restart an instance that has not beaten yet is **not** treated as offline; only one that beat and then stopped is. The admin "Services" page (`GET /admin/v1/services/health`) lists one row per instance, offline in red on top; an instance offline for more than 5 minutes raises an urgent `service.offline`. Heartbeats must not carry tokens or credentials.
