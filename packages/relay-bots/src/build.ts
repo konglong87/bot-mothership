@@ -4,6 +4,7 @@ import type { ServiceClient } from './client.ts'
 import { CodeupFlowPipeline } from './adapters/codeup-flow-pipeline.ts'
 import { CodeupGitHost } from './adapters/codeup-git-host.ts'
 import { LocalGitHost } from './adapters/local-git-host.ts'
+import { mothershipStepWriter } from './adapters/mothership-step-writer.ts'
 import { PlaywrightDriver } from './adapters/playwright-driver.ts'
 import { ScriptPipeline } from './adapters/script-pipeline.ts'
 import { YunxiaoClient } from './adapters/yunxiao-http.ts'
@@ -57,6 +58,7 @@ export function buildHandler(config: RelayConfig, dir: string, deps: { client?: 
         envs: t.envs,
         artifactsDir: t.artifactsDir ? resolveIn(dir, t.artifactsDir) : join(state, 'artifacts'),
         ...(t.publicBaseUrl ? { publicBaseUrl: t.publicBaseUrl } : {}),
+        ...(deps.client && t.specFromMothership ? { stepWriter: mothershipStepWriter({ client: deps.client, authors: t.specFromMothership.authors }) } : {}),
         ...(deps.client && t.uploadScreenshots ? { uploader: screenshotUploader(deps.client) } : {}),
         ...(t.stepTimeoutMs ? { stepTimeoutMs: t.stepTimeoutMs } : {})
       })

@@ -444,6 +444,14 @@ It downloads `relay-bots-<version>.tgz` from the GitHub Release and **installs o
 - **Heartbeat**: every 30 s each service `POST`s `/v1/service/heartbeat` (instance defaults to `<role>-1`, config `instance` to change, `"heartbeat": false` to turn off); it appears on the mothership's Services page; no heartbeat for 90 s = offline. An old mothership without the endpoint is handled silently. 3 failed hand-offs in a row → `degraded`; a normal stop → `draining`. **No token or credential is in a heartbeat.**
 - **Screenshots**: the test bot stores screenshots in the mothership (`POST /v1/service/attachments`, ≤ 2 MiB, png / jpeg) and writes `att:<attachment id>` into the test artifact: one per failing ui step, one per passing step marked `"screenshot": true` in the spec, and one final page after a fully passing run (acceptance evidence). A failed upload never changes the verdict; it is noted in `unverified`. `test.uploadScreenshots: false` keeps files local with `file://` links (local drills).
 
+### Where the steps come from (test-case assistant)
+
+Spec sources in order: `relay-tests/<work item>.json` in the repo (+ `_smoke.json`, always first) → if `test.specFromMothership` is set, the steps the test-case assistant wrote and **the owner confirmed** → the built-in smoke. The assistant stores them as a mothership `doc`: `{ "kind": "test-spec", "workItem": "…", "confirmed": true, "confirmedBy": "<owner>", "spec": { "steps": [ … ] } }`. The test bot uses it only if the **author recorded by the mothership** is in `authors` (a claim inside the content is not trusted), `workItem` matches, `confirmed` is `true` with a `confirmedBy`, and every step only touches the same origin as the environment under test. Not confirmed → ignored (built-in smoke); present but invalid → `human` with the reason.
+
+```json
+"test": { "specFromMothership": { "authors": ["<test-case assistant bot id>"] } }
+```
+
 ### Sharing the host: start gate and guard
 
 When other services on the host have a memory-headroom check for releases, these services can make it fail just by running. So:

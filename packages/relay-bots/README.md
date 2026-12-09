@@ -460,6 +460,14 @@ bash relay-upgrade.sh browser     # 下载无头 Chromium 到 /opt/relay-bots/br
 - **心跳**：每个服务每 30 秒 `POST /v1/service/heartbeat`（实例名默认 `<角色>-1`，可用配置 `instance` 改；`"heartbeat": false` 关掉），母舰后台「服务」页看得到；90 秒没心跳 = 离线。母舰是旧版（没有这个接口）时自动静默。连续 3 次交接失败 → 状态 `degraded`；正常停服务 → `draining`。**心跳里没有令牌或任何凭据。**
 - **截图**：测试 bot 把截图交给母舰存（`POST /v1/service/attachments`，≤ 2 MiB，png / jpeg），测试产物里写 `att:<附件 id>`。每个 ui 步骤失败时一张；规格里步骤写了 `"screenshot": true` 的通过后一张；整套通过后再留一张最终页面（验收证据）。上传失败不影响测试结论，只在 `unverified` 里写明。`test.uploadScreenshots: false` = 只存本机、写 `file://` 链接（本机演练）。
 
+### 测试步骤从哪来（测试用例助手）
+
+规格的来源按顺序：仓库里的 `relay-tests/<工作项>.json`（+ 每次先跑的 `_smoke.json`）→ 配了 `test.specFromMothership` 时，「测试用例助手」写好、**负责人确认过**的步骤 → 内置通用冒烟。助手把步骤存成母舰里的一份 `doc`：`{ "kind": "test-spec", "workItem": "…", "confirmed": true, "confirmedBy": "<负责人>", "spec": { "steps": [ … ] } }`；测试 bot 只在这些都满足时用它：**母舰记的作者**在 `authors` 名单里（不信内容里的自称）、`workItem` 对得上、`confirmed` 是 `true` 且写了 `confirmedBy`、规格里每一步访问的地址都和被测环境同一个来源（不能让测试 bot 去访问别处）。没有确认 → 不用（回内置冒烟）；有但不合格 → 交 `human` 并写明原因。
+
+```json
+"test": { "specFromMothership": { "authors": ["<测试用例助手的 bot id>"] } }
+```
+
 ### 和同机别的服务抢内存：启动闸门和守卫
 
 同机有别的服务（比如有发版内存余量检查的）时，这几个服务只要在跑就可能让余量不够。所以：

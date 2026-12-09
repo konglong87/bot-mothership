@@ -29,3 +29,4 @@ export type { HeartbeatBody, HeartbeatStats, HeartbeatOptions } from './heartbea
 export { versionFromBody, probeVersion } from './adapters/version-probe.ts'
 export { packageVersion } from './version.ts'
 export { screenshotUploader, sniffImage } from './build.ts'
+export { mothershipStepWriter, SpecFromMothershipError } from './adapters/mothership-step-writer.ts'
