@@ -34,6 +34,10 @@ export const GateSchema = z.object({
   createdAt: z.string(),
   decidedAt: z.string().optional(),
   decidedBy: z.string().optional(),
+  /** 0.7.0：经哪个服务、哪个渠道、哪个外部用户代为确认（例如钉钉桥）。 */
+  decidedVia: z.object({ service: z.string(), channel: z.string(), actor: z.string() }).optional(),
+  /** 0.7.0：自动放行的规则（例如 unattended = 主人无人值守）。 */
+  autoRule: z.string().optional(),
   /** 驳回理由 / 作废原因。 */
   reason: z.string().optional(),
   updatedAt: z.string()
@@ -109,7 +113,7 @@ export class GateStore {
   }
 
   /** pending → confirmed / rejected / superseded；不是 pending 就报 GATE_NOT_PENDING（两个人同时点，只有一个成功）。 */
-  async decide(id: string, patch: { state: Exclude<GateState, 'pending'>; decidedBy: string; reason?: string }): Promise<Gate> {
+  async decide(id: string, patch: { state: Exclude<GateState, 'pending'>; decidedBy: string; decidedVia?: Gate['decidedVia']; autoRule?: string; reason?: string }): Promise<Gate> {
     const { workItem } = parseGateId(id)
     const project = await this.store.requireProject(workItem)
     const dir = this.dir(project, workItem)
@@ -117,7 +121,7 @@ export class GateStore {
       const cur = await this.get(id)
       if (cur.state !== 'pending') throw new CollabError('GATE_NOT_PENDING', `${id} 当前是 ${cur.state}，只有待确认（pending）的关卡能确认或驳回`)
       const at = this.now().toISOString()
-      const next: Gate = { ...cur, state: patch.state, decidedBy: patch.decidedBy, decidedAt: at, updatedAt: at, ...(patch.reason ? { reason: patch.reason } : {}) }
+      const next: Gate = { ...cur, state: patch.state, decidedBy: patch.decidedBy, decidedAt: at, updatedAt: at, ...(patch.decidedVia ? { decidedVia: patch.decidedVia } : {}), ...(patch.autoRule ? { autoRule: patch.autoRule, auto: true } : {}), ...(patch.reason ? { reason: patch.reason } : {}) }
       await writeFileAtomic(join(dir, `${id}.json`), `${JSON.stringify(next, null, 2)}\n`)
       return next
     })

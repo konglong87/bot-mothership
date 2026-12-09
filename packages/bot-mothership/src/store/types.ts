@@ -1,4 +1,4 @@
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -367,9 +367,23 @@ export interface ReportRepo {
   countNodes(workItem: string): Promise<number>
 }
 
+/** 「需要人」的事件日志（0.7.0）。 */
+export interface RelayEventRepo {
+  /** 追加，分配 seq 和 id（EV-<seq>）；body 里的 id / seq 由这里补。 */
+  append(row: Omit<RelayEventRow, 'seq' | 'id'>): Promise<RelayEventRow>
+  /** seq 大于 after 的，从早到晚；types 给了就只要这些类型。 */
+  list(afterSeq: number, limit: number, types?: readonly string[]): Promise<RelayEventRow[]>
+  maxSeq(): Promise<number>
+  /** 保留期内最早的 seq（没有事件 = 0）。 */
+  minSeq(): Promise<number>
+  /** 删掉这个时间之前的（保留期清理）。 */
+  purgeBefore(iso: string): Promise<number>
+}
+
 export interface Tx {
   admin: AdminRepo,
   reports: ReportRepo
+  relayEvents: RelayEventRepo
   bots: BotRepo
   leases: LeaseRepo
   messages: MessageRepo

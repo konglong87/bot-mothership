@@ -466,3 +466,15 @@ export interface PresenceRow {
   /** 断开的原因：closed（对方关了）、revoked（令牌吊销 / 停用）、mothership-restart（母舰重启时补记）等。 */
   reason: string | null
 }
+
+/** 「需要人」的事件（0.7.0，契约 7.3）。body 是完整事件的 JSON（id、type、recipients……）；seq 单调递增，游标就是它。 */
+export interface RelayEventRow {
+  seq: number
+  id: string
+  at: string
+  type: string
+  urgency: 'urgent' | 'normal'
+  repo: string | null
+  workItem: string | null
+  body: Record<string, unknown>
+}

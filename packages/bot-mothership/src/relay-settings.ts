@@ -77,12 +77,13 @@ export class RelaySettings {
     if (typeof repo !== 'string' || !REPO_RE.test(repo) || repo.includes('..')) throw bad('repo 要写仓库名（Codeup 路径，例如 group/example-app），只含字母、数字、点、下划线、斜杠、连字符')
     if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw bad('settings 要是对象：{ "enabled": true, "testBranch": "dev-test", "env": "test", "gates": { "merge": "human", "deploy": "auto" }, "rounds": { "review": 3, "test": 3 } }')
     const p = patch as Record<string, unknown>
-    const known = new Set(['enabled', 'testBranch', 'env', 'gates', 'rounds', 'routedTimeoutSec'])
+    const known = new Set(['enabled', 'testBranch', 'env', 'gates', 'rounds', 'routedTimeoutSec', 'people', 'reminders', 'unattended'])
     for (const k of Object.keys(p)) if (!known.has(k)) throw bad(`不认识的设置项：${k}`)
     const current: Record<string, unknown> = { ...((await relayRepos(this.collab))[repo] ?? {}) }
     const merged: Record<string, unknown> = { ...current }
     for (const [k, v] of Object.entries(p)) {
-      if ((k === 'gates' || k === 'rounds') && v && typeof v === 'object' && !Array.isArray(v)) merged[k] = { ...(current[k] as object | undefined), ...(v as object) }
+      if ((k === 'gates' || k === 'rounds' || k === 'people' || k === 'reminders' || k === 'unattended') && v && typeof v === 'object' && !Array.isArray(v)) merged[k] = { ...(current[k] as object | undefined), ...(v as object) }
+      else if (v === null && (k === 'people' || k === 'reminders' || k === 'unattended')) delete merged[k]
       else merged[k] = v
     }
     if (p.rounds && typeof p.rounds === 'object' && (p.rounds as { review?: unknown }).review === null) delete (merged.rounds as Record<string, unknown>).review // review: null = 回到 maxReviewRounds

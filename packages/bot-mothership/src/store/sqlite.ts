@@ -1,10 +1,10 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -543,6 +543,23 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         UNIQUE (work_item, stage, state, round)
       );
       CREATE INDEX idx_report_nodes_item ON report_nodes (work_item, at, seq);
+    `
+  },
+  {
+    // 0.7.0：「需要人」的事件日志（给钉钉桥拉，游标 = seq）。
+    version: 19,
+    sql: `
+      CREATE TABLE relay_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        at TEXT NOT NULL,
+        type TEXT NOT NULL,
+        urgency TEXT NOT NULL,
+        repo TEXT,
+        work_item TEXT,
+        body_json TEXT NOT NULL
+      );
+      CREATE INDEX idx_relay_events_at ON relay_events (at);
+      CREATE INDEX idx_relay_events_item ON relay_events (work_item, seq);
     `
   }
 ]
@@ -1539,6 +1556,43 @@ class SqliteReports implements ReportRepo {
   }
 }
 
+class SqliteRelayEvents implements RelayEventRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  private static row(r: { seq: number; at: string; type: string; urgency: string; repo: string | null; work_item: string | null; body_json: string }): RelayEventRow {
+    return { seq: Number(r.seq), id: `EV-${Number(r.seq)}`, at: r.at, type: r.type, urgency: r.urgency as RelayEventRow['urgency'], repo: r.repo, workItem: r.work_item, body: JSON.parse(r.body_json) as Record<string, unknown> }
+  }
+  append(row: Omit<RelayEventRow, 'seq' | 'id'>): Promise<RelayEventRow> {
+    return this.wrap(() => {
+      const r = this.db.prepare('INSERT INTO relay_events (at, type, urgency, repo, work_item, body_json) VALUES (?, ?, ?, ?, ?, ?)').run(row.at, row.type, row.urgency, row.repo, row.workItem, '{}')
+      const seq = Number(r.lastInsertRowid)
+      const body = { ...row.body, id: `EV-${seq}`, seq }
+      this.db.prepare('UPDATE relay_events SET body_json = ? WHERE seq = ?').run(JSON.stringify(body), seq)
+      return { seq, id: `EV-${seq}`, at: row.at, type: row.type, urgency: row.urgency, repo: row.repo, workItem: row.workItem, body }
+    })
+  }
+  list(afterSeq: number, limit: number, types?: readonly string[]): Promise<RelayEventRow[]> {
+    return this.wrap(() => {
+      const marks = types && types.length ? ` AND type IN (${types.map(() => '?').join(',')})` : ''
+      const rows = this.db.prepare(`SELECT seq, at, type, urgency, repo, work_item, body_json FROM relay_events WHERE seq > ?${marks} ORDER BY seq LIMIT ?`).all(afterSeq, ...(types ?? []), limit) as unknown as Array<Parameters<typeof SqliteRelayEvents.row>[0]>
+      return rows.map(SqliteRelayEvents.row)
+    })
+  }
+  maxSeq(): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM relay_events').get() as { m: number }).m))
+  }
+  minSeq(): Promise<number> {
+    return this.wrap(() => Number((this.db.prepare('SELECT COALESCE(MIN(seq), 0) AS m FROM relay_events').get() as { m: number }).m))
+  }
+  purgeBefore(iso: string): Promise<number> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM relay_events WHERE at < ?').run(iso).changes))
+  }
+}
+
 class SqliteSystemSettings implements SystemSettingsRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1860,6 +1914,7 @@ export class SqliteStore implements MothershipStore {
   readonly settings: SettingsRepo
   readonly systemSettings: SystemSettingsRepo
   readonly reports: ReportRepo
+  readonly relayEvents: RelayEventRepo
   readonly people: PeopleRepo
   readonly invites: InviteRepo
   private readonly txRepos: Tx
@@ -1893,6 +1948,7 @@ export class SqliteStore implements MothershipStore {
     this.settings = new SqliteSettings(this.db, queued)
     this.systemSettings = new SqliteSystemSettings(this.db, queued)
     this.reports = new SqliteReports(this.db, queued)
+    this.relayEvents = new SqliteRelayEvents(this.db, queued)
     this.people = new SqlitePeople(this.db, queued)
     this.invites = new SqliteInvites(this.db, queued)
     this.txRepos = {
@@ -1912,6 +1968,7 @@ export class SqliteStore implements MothershipStore {
       settings: new SqliteSettings(this.db, direct),
       systemSettings: new SqliteSystemSettings(this.db, direct),
       reports: new SqliteReports(this.db, direct),
+      relayEvents: new SqliteRelayEvents(this.db, direct),
       people: new SqlitePeople(this.db, direct),
       invites: new SqliteInvites(this.db, direct)
     }

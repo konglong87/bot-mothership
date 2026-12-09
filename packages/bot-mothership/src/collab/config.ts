@@ -25,7 +25,27 @@ export const RelayRepoSchema = z.object({
   /** 轮数：按「工作项 + 循环类型」计，超了交给人。review 不填 = 用 maxReviewRounds（老配置不用改）；test 默认 3。 */
   rounds: z.object({ review: z.number().int().min(1).optional(), test: z.number().int().min(1).default(3) }).default(() => ({ test: 3 })),
   /** 这个仓库的接力交接多少秒没人领取 / 没做完算超时；不填 = 用全局 relay.timeoutMinutes。 */
-  routedTimeoutSec: z.number().int().min(1).optional()
+  routedTimeoutSec: z.number().int().min(1).optional(),
+  /** 每个角色的主人 / 备份人（合并人、测试负责人、上线负责人）和仓库负责人（0.7.0）。没写 = 按 ownerOf() 找人，备份人和负责人也是同一个人。 */
+  people: z
+    .object({
+      merge: z.object({ owner: z.string().regex(SAFE_ID), backup: z.string().regex(SAFE_ID).optional() }).optional(),
+      test: z.object({ owner: z.string().regex(SAFE_ID), backup: z.string().regex(SAFE_ID).optional() }).optional(),
+      release: z.object({ owner: z.string().regex(SAFE_ID), backup: z.string().regex(SAFE_ID).optional() }).optional(),
+      lead: z.string().regex(SAFE_ID).optional()
+    })
+    .optional(),
+  /** 提醒和升级：第一次提醒的等待、之后每隔多久、同一级最多提醒几次、最后一次提醒后再等多久升到下一级（分钟）。 */
+  reminders: z
+    .object({
+      firstAfterMin: z.number().int().min(1).default(30),
+      repeatEveryMin: z.number().int().min(1).default(60),
+      maxPerLevel: z.number().int().min(1).default(3),
+      escalateAfterMin: z.number().int().min(1).default(120)
+    })
+    .optional(),
+  /** 主人开了「无人值守」时，合并 / 部署关卡能不能自动放行（默认可以，条件见契约 7.7）。 */
+  unattended: z.object({ autoRelease: z.boolean().default(true) }).optional()
 })
 export type RelayRepoConfig = z.infer<typeof RelayRepoSchema>
 

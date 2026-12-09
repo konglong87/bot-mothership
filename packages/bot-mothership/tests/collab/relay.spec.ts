@@ -139,7 +139,7 @@ describe('场景 C：测试打回 → 返工 → 顺向', () => {
     const dev = (await open(c, A, 'dev'))!
     expect(dev.assignee).toMatchObject({ kind: 'bot', id: 'wish-dev' })
     expect(dev.artifactRefs).toContain(`${A}/test@v1`) // 打回带测试产物（里面有步骤和截图）
-    expect(JSON.parse(await c.store.content(await c.store.find(A, 'test', { version: 1 }))).steps[0]).toMatchObject({ name: '点保存', ok: false, screenshot: 'shot-1.png' })
+    expect(JSON.parse(await c.store.content(await c.store.find(A, 'test', { version: 1 }))).steps[0]).toMatchObject({ name: expect.stringContaining('点保存'), ok: false, screenshot: 'shot-1.png' })
     // 新提交
     const mr2 = await putMr(c, A, SHA2)
     expect(mr2.route).toMatchObject({ step: 'review' })

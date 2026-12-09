@@ -28,10 +28,10 @@ const putSvc = (rig: Rig, token: string, type: string, sha: string, content: Rec
 const queue = async (rig: Rig, token: string, role: string, state = 'routed') => (await api(rig, 'GET', `/v1/service/handoffs?role=${role}&state=${state}`, { token })).body.handoffs as Array<{ id: string; workItem: string; state: string; relay: Record<string, unknown>; assignee: Record<string, unknown> }>
 
 const mr = (c: Ctx, sha: string) => c.b['dev-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'mr', content: `MR ${sha}`, ref: ref(sha) })
-const review = (c: Ctx, sha: string, verdict = 'pass') => c.b['rev-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'review', ref: ref(sha), content: JSON.stringify({ mr: '!204', sourceSha: sha, verdict, findings: [], summary: verdict === 'pass' ? '没问题' : '要改' }) })
+const review = (c: Ctx, sha: string, verdict = 'pass') => c.b['rev-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'review', ref: ref(sha), content: JSON.stringify({ mr: '!204', sourceSha: sha, verdict, findings: verdict === 'changes' ? [{ level: 'must', text: '要改' }] : [], summary: verdict === 'pass' ? '没问题' : '要改' }) })
 const merged = (c: Ctx, sha: string) => putSvc(c.rig, c.svc.merge, 'merge', sha, { outcome: 'merged', reason: '已合并', mr: '!204', by: 'merge-bot', targetBranch: 'dev-test', sourceSha: sha, mergedSha: MERGED })
 const deployed = (c: Ctx, sha: string) => putSvc(c.rig, c.svc.deploy, 'deploy', sha, { verdict: 'ok', env: 'test', version: MERGED, workItems: [WI] })
-const tested = (c: Ctx, sha: string, verdict: 'pass' | 'fail', summary = '结论') => putSvc(c.rig, c.svc.test, 'test', sha, { verdict, env: 'test', version: MERGED, sha, summary, verified: [], unverified: [], steps: [{ name: '点保存', ok: verdict === 'pass', screenshot: 'a.png' }], links: [] })
+const tested = (c: Ctx, sha: string, verdict: 'pass' | 'fail', summary = '结论') => putSvc(c.rig, c.svc.test, 'test', sha, { verdict, env: 'test', version: MERGED, sha, summary, verified: [], unverified: [], steps: [{ name: '点保存', ok: verdict === 'pass', detail: verdict === 'pass' ? undefined : summary, screenshot: 'a.png' }], links: [] })
 const card = async (c: Ctx) => ((await adm(c.rig, c.admin, 'GET', 'work-items')).body.items as Array<Record<string, any>>).find(i => i.workItem === WI)!
 const gateId = async (c: Ctx, state = 'pending') => ((await adm(c.rig, c.admin, 'GET', `gates?state=${state}`)).body.gates as Array<{ id: string }>)[0]?.id
 

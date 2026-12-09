@@ -3,6 +3,7 @@ import type { PutInput } from './artifacts.ts'
 import type { Collab } from './collab.ts'
 import type { RelayRepoConfig } from './config.ts'
 import { RelayRepoSchema } from './config.ts'
+import { createHash } from 'node:crypto'
 import { GateStore } from './relay-gates.ts'
 import type { Gate, GateKind } from './relay-gates.ts'
 import { pickAssignee } from './router.ts'
@@ -26,6 +27,30 @@ export interface RelayHooks {
   settings?: () => Promise<Record<string, RelayRepoConfig>>
   /** 给人发通知（母舰里是后台收件箱）；没装就只写审计。 */
   notify?: (person: string, text: string, workItem: string, ctx: Ctx) => Promise<void>
+  /** 「需要人」的事件（0.7.0，给钉钉桥拉的事件流）；母舰装上，单机用法不装。 */
+  emit?: (event: RelayEmit, ctx: Ctx) => Promise<void>
+  /** 这个人开了「无人值守」吗（0.7.0，契约 7.7）；没装 = 都没开。 */
+  presence?: (person: string) => Promise<boolean>
+  /** 这个工作项有没有挂着的申诉（申诉中不自动放行、不新开返工）。 */
+  appealPending?: (workItem: string) => Promise<boolean>
+}
+
+/** 引擎发出的一个「需要人」的事件（还没有补全负责人、链接、收件人；母舰的事件服务补）。契约 7.3。 */
+export interface RelayEmit {
+  type: string
+  workItem: string
+  repo: string
+  /** 这件事归哪个角色：merge = 合并人，test = 测试负责人，release = 上线负责人。 */
+  role: 'merge' | 'test' | 'release'
+  text: string
+  round?: number
+  detail?: Record<string, unknown>
+  gate?: { id: string; kind: GateKind; sha: string; targetBranch?: string; state: string }
+  mr?: { id: string }
+  actions?: string[]
+  /** 紧急（夜间也发）；不给按类型默认。 */
+  urgent?: boolean
+  of?: string
 }
 
 export type RelayStep = 'dev' | 'review' | 'merge' | 'deploy' | 'test'
@@ -112,10 +137,10 @@ async function json<T>(c: Collab, m: Manifest, schema: { safeParse: (v: unknown)
     return undefined
   }
 }
-type ReviewC = { verdict: 'pass' | 'changes' | 'human'; sourceSha: string; mr: string; summary: string }
+type ReviewC = { verdict: 'pass' | 'changes' | 'human'; sourceSha: string; mr: string; summary: string; findings: Array<{ level: string; file?: string; text: string }> }
 type MergeC = { outcome: 'merged' | 'conflict' | 'blocked' | 'rejected'; reason: string; mergedSha?: string; sourceSha?: string; reviewRef?: string; targetBranch?: string }
-type DeployC = { verdict: 'ok' | 'failed'; env: string; version: string; failureKind?: 'build' | 'infra' | 'unknown'; reason?: string }
-type TestC = { verdict: 'pass' | 'fail' | 'human'; env: string; version: string; summary: string; steps: Array<{ name: string; ok: boolean; detail?: string }>; suspectUnrelated?: boolean }
+type DeployC = { verdict: 'ok' | 'failed'; env: string; version: string; failureKind?: 'build' | 'infra' | 'unknown'; reason?: string; pipelineUrl?: string }
+type TestC = { verdict: 'pass' | 'fail' | 'human'; env: string; version: string; summary: string; steps: Array<{ name: string; ok: boolean; detail?: string; screenshot?: string }>; links?: unknown[]; suspectUnrelated?: boolean }
 
 const reviewOf = (c: Collab, m: Manifest) => json<ReviewC>(c, m, ReviewContentSchema)
 const mergeOf = (c: Collab, m: Manifest) => json<MergeC>(c, m, MergeContentSchema)
@@ -144,6 +169,91 @@ async function audit(c: Collab, ctx: Ctx, kind: string, data: Record<string, unk
   } catch {
     // 审计写不进去不能让接力停下
   }
+}
+
+async function emit(c: Collab, ctx: Ctx, st: State, type: string, p: Omit<RelayEmit, 'type' | 'workItem' | 'repo' | 'mr'>): Promise<void> {
+  if (!c.relay.emit) return
+  try {
+    await c.relay.emit({ type, workItem: st.workItem, repo: st.repo, mr: { id: st.mrId }, ...p }, ctx)
+  } catch (error) {
+    await audit(c, ctx, 'relay.emit.failed', { workItem: st.workItem, eventType: type, reason: (error as Error).message })
+  }
+}
+
+/** 把 roundsDetail 的「第 N 轮（…）：…」行拆成 [{ round, reason }]。 */
+const roundList = (detail?: string): Array<{ round: number; reason: string }> =>
+  (detail ?? '')
+    .split('\n')
+    .map(l => /^第 ([0-9]+) 轮[^：]*：(.*)$/.exec(l))
+    .filter((m): m is RegExpExecArray => !!m)
+    .slice(-10)
+    .map(m => ({ round: Number(m[1]), reason: m[2]!.slice(0, 200) }))
+
+export type RelayRole = 'merge' | 'test' | 'release'
+
+/** 一个角色现在的主人 / 备份人 / 仓库负责人：仓库设置里写了就用，没写 = ownerOf() 找的那个人（三个都是他）。 */
+export function rolePeople(c: Collab, cfg: RelayRepoConfig, workItem: string, manifests: readonly Manifest[], role: RelayRole): { owner: string; backup: string; lead: string } {
+  const fallback = ownerOf(c, workItem, manifests)
+  const entry = cfg.people?.[role]
+  const owner = entry?.owner ?? fallback
+  return { owner, backup: entry?.backup ?? cfg.people?.lead ?? owner, lead: cfg.people?.lead ?? entry?.backup ?? owner }
+}
+
+const norm = (t: string | undefined): string => (t ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)
+const hash8 = (t: string): string => createHash('sha256').update(t).digest('hex').slice(0, 8)
+
+/** 失败指纹（契约 7.5）：同一循环里两次连续失败指纹相同 = 同一个失败。 */
+export function testFingerprint(v: TestC): string {
+  const f = v.steps.find(x => !x.ok)
+  return `t:${f ? `${f.name}|${norm(f.detail ?? v.summary)}` : norm(v.summary)}`
+}
+export function reviewFingerprint(v: ReviewContentLike): string {
+  const must = v.findings.filter(x => x.level === 'must').map(x => `${x.file ?? ''}|${norm(x.text)}`).sort()
+  return `r:${hash8(must.join('\n'))}`
+}
+type ReviewContentLike = { findings: Array<{ level: string; file?: string; text: string }> }
+
+/** 打回要有证据（契约 7.5）：测试 = 有失败步骤和说明，并且有截图或日志链接；审核 = 至少一条有文字的 must。 */
+export const testHasEvidence = (v: TestC): boolean => v.steps.some(x => !x.ok && !!x.detail?.trim()) && (v.steps.some(x => !x.ok && !!x.screenshot) || (v.links?.length ?? 0) > 0)
+export const reviewHasEvidence = (v: ReviewContentLike): boolean => v.findings.some(x => x.level === 'must' && !!x.text.trim())
+
+interface Check {
+  name: string
+  ok: boolean
+  detail?: string
+}
+
+/** 无人值守自动放行的 6 个条件（契约 7.7）。 */
+async function unattendedChecks(c: Collab, st: State, kind: GateKind, owner: string): Promise<{ ok: boolean; checks: Check[] }> {
+  const checks: Check[] = []
+  const add = (name: string, ok: boolean, detail?: string) => checks.push({ name, ok, ...(detail ? { detail } : {}) })
+  const reviews = st.manifests.filter(m => m.type === 'review' && m.status !== 'superseded')
+  let passBy: Manifest | undefined
+  for (const m of reviews) {
+    const v = await reviewOf(c, m)
+    if (v?.verdict === 'pass' && shaMatches(v.sourceSha, st.sha)) passBy = m
+  }
+  const other = !!passBy && (passBy.author.kind === 'bot' || passBy.author.kind === 'service') && !(passBy.author.kind === st.mr.author.kind && passBy.author.id === st.mr.author.id) && passBy.author.id !== owner
+  add('review_by_other', other, passBy ? `审核结论作者 ${passBy.author.kind}:${passBy.author.id}` : '没有针对当前提交的审核通过结论')
+  const merges = await Promise.all(st.manifests.filter(m => m.type === 'merge').map(m => mergeOf(c, m)))
+  add('no_conflict', !merges.some(x => x?.outcome === 'conflict' && !!x.sourceSha && shaMatches(x.sourceSha, st.sha)))
+  const reviewN = await reviewCount(c, st, x => x.verdict === 'changes')
+  const testN = (await Promise.all(st.manifests.filter(m => m.type === 'test').map(m => testOf(c, m)))).filter(x => x && x.verdict !== 'pass').length
+  const rlimit = st.cfg.rounds.review ?? c.config.maxReviewRounds
+  add('rounds_left', reviewN < rlimit && testN < st.cfg.rounds.test, `审核 ${reviewN}/${rlimit}，测试 ${testN}/${st.cfg.rounds.test}`)
+  add('no_repeat_failure', !(await hasRepeatFailure(c, st)))
+  add('no_appeal', !(await c.relay.appealPending?.(st.workItem)))
+  add('test_branch_only', !/^(master|main|prod|production|release.*|hotfix.*)$/i.test(st.cfg.testBranch), `测试分支 ${st.cfg.testBranch}`)
+  void kind
+  return { ok: checks.every(x => x.ok), checks }
+}
+
+/** 最近两次失败（同一循环）指纹相同吗。 */
+async function hasRepeatFailure(c: Collab, st: State): Promise<boolean> {
+  const tests = (await Promise.all(st.manifests.filter(m => m.type === 'test').sort((a, b) => a.version - b.version).map(m => testOf(c, m)))).filter((x): x is TestC => !!x && x.verdict !== 'pass')
+  if (tests.length >= 2 && testFingerprint(tests[tests.length - 1]!) === testFingerprint(tests[tests.length - 2]!)) return true
+  const reviews = (await Promise.all(st.manifests.filter(m => m.type === 'review').sort((a, b) => a.version - b.version).map(m => reviewOf(c, m)))).filter((x): x is ReviewC => !!x && x.verdict === 'changes')
+  return reviews.length >= 2 && reviewFingerprint(reviews[reviews.length - 1] as unknown as ReviewContentLike) === reviewFingerprint(reviews[reviews.length - 2] as unknown as ReviewContentLike)
 }
 
 async function notifyOwner(c: Collab, ctx: Ctx, st: State, text: string): Promise<void> {
@@ -196,7 +306,7 @@ async function promote(c: Collab, ctx: Ctx, env: string): Promise<void> {
 }
 
 /** 交给人：开一个派给负责人的交接（带每轮的原因），并通知。 */
-async function toHuman(c: Collab, ctx: Ctx, st: State, step: RelayStep, reason: string, refs: string[], detail?: string): Promise<RelayResult> {
+async function toHuman(c: Collab, ctx: Ctx, st: State, step: RelayStep, reason: string, refs: string[], detail?: string, cause = 'other'): Promise<RelayResult> {
   const person = ownerOf(c, st.workItem, st.manifests)
   const open = (await activeHandoffs(c, st.workItem)).find(h => h.assignee.kind === 'person' && h.relay?.step === step && shaMatches(h.relay.sha, st.sha) && h.relay.humanFor)
   let handoffId = open?.id
@@ -205,6 +315,14 @@ async function toHuman(c: Collab, ctx: Ctx, st: State, step: RelayStep, reason: 
     handoffId = h.id
   }
   await audit(c, ctx, 'relay.human', { workItem: st.workItem, step, reason, handoffId })
+  const limitCause = cause === 'review_changes_limit' || cause === 'test_fail_limit'
+  await emit(c, ctx, st, limitCause ? 'rounds.exceeded' : 'human.required', {
+    role: step === 'test' ? 'test' : 'merge',
+    text: `${st.workItem} 的接力停在「${stepLabel(step)}」，需要你处理：${reason}`.slice(0, 300),
+    detail: limitCause ? { loop: cause === 'test_fail_limit' ? 'test' : 'review', round: roundList(detail).length || undefined, limit: st.cfg.rounds[cause === 'test_fail_limit' ? 'test' : 'review'] ?? c.config.maxReviewRounds, lastReason: reason.slice(0, 200), rounds: roundList(detail) } : { step, cause, reason: reason.slice(0, 200), rounds: roundList(detail) },
+    actions: limitCause ? ['retry', 'reject'] : ['retry', 'reject', 'appeal'],
+    ...(limitCause || cause === 'no_bot' || cause === 'budget' ? { urgent: true } : {})
+  })
   await notifyOwner(c, ctx, st, `${st.workItem} 的接力停在「${stepLabel(step)}」，需要你处理：${reason}${detail ? `\n${detail}` : ''}`)
   await promote(c, ctx, st.cfg.env)
   return { result: 'human', step, ...(handoffId ? { handoffId } : {}), reason }
@@ -223,6 +341,7 @@ async function toDev(c: Collab, ctx: Ctx, st: State, reason: string, refs: strin
   const round = st.manifests.filter(m => m.type === 'mr').length + 1
   const h = await openHandoff(c, ctx, st, { step: 'dev', assignee, refs: [st.mrRef, ...refs], reason: reason.slice(0, 200), ruleId, round })
   await audit(c, ctx, 'relay.rework', { workItem: st.workItem, handoffId: h.id, to: assignee, reason, round })
+  await emit(c, ctx, st, 'rework.sent', { role: 'merge', text: `${st.workItem} 已退回开发（第 ${round} 轮）：${reason}`.slice(0, 300), round, detail: { round, toSource: assignee.id, reason: reason.slice(0, 200), evidenceRef: refs[refs.length - 1] ?? st.mrRef }, actions: [] })
   await promote(c, ctx, st.cfg.env)
   return { result: 'created', step: 'dev', handoffId: h.id, reason }
 }
@@ -243,6 +362,7 @@ async function invalidate(c: Collab, ctx: Ctx, st: State, newMr: Manifest): Prom
     if (g.state !== 'pending' || shaMatches(g.sha, st.sha)) continue
     await c.relay.gates.decide(g.id, { state: 'superseded', decidedBy: 'router', reason: `开发提交已更新为 ${st.sha.slice(0, 8)}，关卡作废` })
     await audit(c, ctx, 'relay.gate.superseded', { gateId: g.id, workItem: st.workItem, sha: g.sha, newSha: st.sha })
+    await emit(c, ctx, st, 'gate.superseded', { role: 'merge', text: `${g.id} 作废：开发提交已更新为 ${st.sha.slice(0, 8)}`, gate: { id: g.id, kind: g.kind, sha: g.sha, ...(g.testBranch ? { targetBranch: g.testBranch } : {}), state: 'superseded' }, detail: { reason: `开发提交已更新为 ${st.sha.slice(0, 8)}，关卡作废`, newSha: st.sha }, actions: [] })
     out.push(g.id)
   }
   let released = false
@@ -289,10 +409,23 @@ async function onReview(c: Collab, ctx: Ctx, st: State, m: Manifest): Promise<Re
   if (!v) return { result: 'failed', reason: 'review 内容读不出来' }
   await settle(c, ctx, st, 'review', m)
   if (v.verdict === 'pass') return openGate(c, ctx, st, 'merge', { reviewRef: refOf(m) })
-  if (v.verdict === 'human') return toHuman(c, ctx, st, 'review', `审核认为需要人工处理：${v.summary}`, [refOf(m)])
+  if (v.verdict === 'human') return toHuman(c, ctx, st, 'review', `审核认为需要人工处理：${v.summary}`, [refOf(m)], undefined, 'review_human')
   const limit = st.cfg.rounds.review ?? c.config.maxReviewRounds
   const n = await reviewCount(c, st, x => x.verdict === 'changes')
-  if (n >= limit) return toHuman(c, ctx, st, 'review', `审核已要求修改 ${n} 轮（上限 ${limit} 轮），转人工`, [refOf(m)], await roundsDetail(c, st, 'review'))
+  if (!reviewHasEvidence(v)) {
+    const k = (await Promise.all(st.manifests.filter(x => x.type === 'review' && x.version < m.version && x.status !== 'superseded').map(x => reviewOf(c, x)))).filter(x => x && x.verdict === 'changes' && !reviewHasEvidence(x)).length + 1
+    await emit(c, ctx, st, 'evidence.missing', { role: 'merge', text: `${st.workItem} 的审核要求修改但没有具体意见，已退回审核方（第 ${k} 次）`, detail: { loop: 'review', times: k }, actions: [] })
+    if (k >= 2) return toHuman(c, ctx, st, 'review', '审核连续两次要求修改但没有具体意见，转人工', [refOf(m)], undefined, 'evidence_missing')
+    const picked = pickAssignee(c.config, 'review', st.workItem, [], await c.handoffs.pools())
+    await openHandoff(c, ctx, st, { step: 'review', assignee: picked.assignee, refs: [st.mrRef], reason: `审核要求修改但没有具体意见，退回重做（第 ${k} 次）`, ruleId: 'relay-review-no-evidence', round: n + 1 })
+    return { result: 'created', step: 'review', reason: '没有证据，退回审核' }
+  }
+  const prevReview = (await Promise.all(st.manifests.filter(x => x.type === 'review' && x.version < m.version).sort((a, b) => a.version - b.version).map(x => reviewOf(c, x)))).filter((x): x is ReviewC => !!x).at(-1)
+  if (prevReview?.verdict === 'changes' && reviewFingerprint(prevReview) === reviewFingerprint(v)) {
+    await emit(c, ctx, st, 'repeat.failure', { role: 'merge', text: `${st.workItem} 审核连续两次提出同样的问题，停止打回，转人`, detail: { loop: 'review', fingerprint: hash8(reviewFingerprint(v)), reason: v.summary.slice(0, 200) }, actions: ['retry', 'appeal'], urgent: true })
+    return toHuman(c, ctx, st, 'review', `审核连续两次提出同样的问题（${v.summary.slice(0, 100)}），转人工`, [refOf(m)], await roundsDetail(c, st, 'review'), 'repeat_failure')
+  }
+  if (n >= limit) return toHuman(c, ctx, st, 'review', `审核已要求修改 ${n} 轮（上限 ${limit} 轮），转人工`, [refOf(m)], await roundsDetail(c, st, 'review'), 'review_changes_limit')
   return toDev(c, ctx, st, `审核要求修改（第 ${n}/${limit} 轮），退回开发`, [refOf(m)], 'relay-review-changes')
 }
 
@@ -301,8 +434,26 @@ async function openGate(c: Collab, ctx: Ctx, st: State, kind: GateKind, extra: {
   const auto = (kind === 'merge' ? st.cfg.gates.merge : st.cfg.gates.deploy) === 'auto'
   const gate = await c.relay.gates.create({ project: st.project, workItem: st.workItem, kind, state: auto ? 'confirmed' : 'pending', auto, repo: st.repo, mr: st.mrId, sha: st.sha, ...extra, env: st.cfg.env, testBranch: st.cfg.testBranch, ...(auto ? { decidedBy: 'auto', decidedAt: c.now().toISOString() } : {}) })
   await audit(c, ctx, 'relay.gate.open', { gateId: gate.id, workItem: st.workItem, gateKind: kind, auto, sha: st.sha })
+  let conditionsFailed: string[] = []
+  let ownerUnattended = false
+  if (!auto && st.cfg.unattended?.autoRelease !== false && c.relay.presence) {
+    const owner = rolePeople(c, st.cfg, st.workItem, st.manifests, 'merge').owner
+    if (await c.relay.presence(owner)) {
+      ownerUnattended = true
+      const chk = await unattendedChecks(c, st, kind, owner)
+      if (chk.ok) {
+        const decided = await c.relay.gates.decide(gate.id, { state: 'confirmed', decidedBy: 'auto:unattended', autoRule: 'unattended' })
+        await audit(c, ctx, 'relay.gate.auto', { gateId: gate.id, workItem: st.workItem, gateKind: kind, rule: 'unattended', owner, checks: chk.checks })
+        await emit(c, ctx, st, 'gate.auto_released', { role: 'merge', text: `${gate.id} 已按「无人值守」自动放行（${kind === 'merge' ? `合并到 ${st.cfg.testBranch}` : `部署到 ${st.cfg.env}`}）`, gate: { id: gate.id, kind, sha: st.sha, targetBranch: st.cfg.testBranch, state: 'confirmed' }, detail: { rule: 'unattended', checks: chk.checks }, actions: [] })
+        const next = await afterGate(c, ctx, st, decided)
+        return { ...next, gateId: gate.id }
+      }
+      conditionsFailed = chk.checks.filter(x => !x.ok).map(x => x.name)
+    }
+  }
   if (!auto) {
     await notifyOwner(c, ctx, st, `${gate.id}：${st.workItem} 的 ${kind === 'merge' ? `审核已通过，等你确认合并到 ${st.cfg.testBranch}` : `已合并，等你确认部署到 ${st.cfg.env} 环境`}（MR ${st.mrId}，提交 ${st.sha.slice(0, 8)}）。在后台「待处理关卡」里确认或驳回。`)
+    await emit(c, ctx, st, 'gate.pending', { role: 'merge', text: `${gate.id}：${kind === 'merge' ? `审核已通过，等你确认合并到 ${st.cfg.testBranch}` : `已合并，等你确认部署到 ${st.cfg.env}`}`, gate: { id: gate.id, kind, sha: st.sha, targetBranch: st.cfg.testBranch, state: 'pending' }, detail: { ...(extra.reviewRef ? { reviewRef: extra.reviewRef } : {}), ...(extra.mergeRef ? { mergeRef: extra.mergeRef } : {}), conditionsFailed, ...(ownerUnattended ? { ownerUnattended: true } : {}) }, actions: ['confirm', 'reject'] })
     return { result: 'gate', gateId: gate.id, reason: '等人确认' }
   }
   const next = await afterGate(c, ctx, st, gate)
@@ -335,8 +486,9 @@ async function onMerge(c: Collab, ctx: Ctx, st: State, m: Manifest): Promise<Rel
     return openGate(c, ctx, st, 'deploy', { mergeRef: refOf(m), mergedSha: v.mergedSha })
   }
   if (v.outcome === 'conflict') {
+    await emit(c, ctx, st, 'merge.conflict', { role: 'merge', text: `${st.workItem} 合并有冲突：${v.reason}`.slice(0, 300), detail: { files: [], reason: v.reason.slice(0, 200), targetBranch: v.targetBranch ?? st.cfg.testBranch }, actions: ['retry'] })
     const n = (await Promise.all(st.manifests.filter(x => x.type === 'merge').map(x => mergeOf(c, x)))).filter(x => x?.outcome === 'conflict').length
-    if (n >= 2) return toHuman(c, ctx, st, 'merge', `合并冲突第 ${n} 次（只自动退回开发 1 次），转人工：${v.reason}`, [refOf(m)])
+    if (n >= 2) return toHuman(c, ctx, st, 'merge', `合并冲突第 ${n} 次（只自动退回开发 1 次），转人工：${v.reason}`, [refOf(m)], undefined, 'repeat_conflict')
     return toDev(c, ctx, st, `合并有冲突，退回开发：${v.reason}`, [refOf(m)], 'relay-merge-conflict')
   }
   return toHuman(c, ctx, st, 'merge', `合并没有完成（${v.outcome}）：${v.reason}`, [refOf(m)])
@@ -355,6 +507,7 @@ async function onDeploy(c: Collab, ctx: Ctx, st: State, m: Manifest): Promise<Re
     return { result: 'created', step: 'test', handoffId: h.id }
   }
   await settle(c, ctx, st, 'deploy', m)
+  await emit(c, ctx, st, 'deploy.failed', { role: 'merge', text: `${st.workItem} 部署到 ${v.env} 失败（${v.failureKind ?? 'unknown'}）：${v.reason ?? ''}`.slice(0, 300), detail: { failureKind: v.failureKind ?? 'unknown', reason: (v.reason ?? '').slice(0, 200), env: v.env, ...(v.pipelineUrl ? { pipelineUrl: v.pipelineUrl } : {}) }, actions: ['retry'], ...(v.failureKind === 'infra' ? { urgent: true } : {}) })
   // 失败：占着的环境放掉
   let res: RelayResult
   if (v.failureKind === 'build') {
@@ -386,12 +539,25 @@ async function onTest(c: Collab, ctx: Ctx, st: State, m: Manifest): Promise<Rela
   let res: RelayResult
   if (v.verdict === 'pass') {
     await audit(c, ctx, 'relay.done', { workItem: st.workItem, sha: st.sha, ref: refOf(m), env: v.env })
+    await emit(c, ctx, st, 'test.passed', { role: 'release', text: `测试环境已验收：${st.workItem} 在 ${v.env} 通过端到端测试，可以安排上线`, detail: { env: v.env, version: v.version, summary: (v.summary ?? '').slice(0, 300), screenshots: v.steps.map(x => x.screenshot).filter((x): x is string => !!x && x.startsWith('att:')).map(x => x.slice(4)).slice(0, 3) }, actions: ['mark_live'] })
     await notifyOwner(c, ctx, st, `测试环境已验收：${st.workItem}（MR ${st.mrId}，提交 ${st.sha.slice(0, 8)}）在 ${v.env} 环境通过端到端测试。${v.summary ? `\n${v.summary}` : ''}\n上线由人按现有流程做。`)
     res = { result: 'ended', step: 'test', reason: '测试环境已验收' }
   } else {
     const n = (await Promise.all(st.manifests.filter(x => x.type === 'test').map(x => testOf(c, x)))).filter(x => x && x.verdict !== 'pass').length
     const limit = st.cfg.rounds.test
-    if (n >= limit) res = await toHuman(c, ctx, st, 'test', `端到端测试已不通过 ${n} 轮（上限 ${limit} 轮），停止自动循环，转人工`, [refOf(m)], await roundsDetail(c, st, 'test'))
+    await emit(c, ctx, st, 'test.failed', { role: 'test', text: `${st.workItem} 端到端测试不通过（第 ${n}/${limit} 轮）：${v.summary}`.slice(0, 300), round: n, detail: { failedSteps: v.steps.filter(x => !x.ok).slice(0, 5).map(x => ({ name: x.name, detail: (x.detail ?? '').slice(0, 200), ...(x.screenshot?.startsWith('att:') ? { screenshot: x.screenshot.slice(4) } : {}) })), rounds: n, limit, willRework: n < limit }, actions: ['appeal'] })
+    const prevFail = (await Promise.all(st.manifests.filter(x => x.type === 'test' && x.version < m.version).sort((a, b) => a.version - b.version).map(x => testOf(c, x)))).filter((x): x is TestC => !!x).at(-1)
+    if (!testHasEvidence(v)) {
+      const k = (await Promise.all(st.manifests.filter(x => x.type === 'test' && x.version < m.version && x.status !== 'superseded').map(x => testOf(c, x)))).filter(x => x && x.verdict !== 'pass' && !testHasEvidence(x)).length + 1
+      await emit(c, ctx, st, 'evidence.missing', { role: 'test', text: `${st.workItem} 的测试失败没有证据（失败步骤、截图或日志），已退回测试 bot 补（第 ${k} 次）`, detail: { loop: 'test', times: k }, actions: [] })
+      if (k >= 2) return toHuman(c, ctx, st, 'test', '测试失败连续两次没有证据（失败步骤 + 截图或日志），转人工', [refOf(m)], undefined, 'evidence_missing')
+      await openHandoff(c, ctx, st, { step: 'test', assignee: pool('test'), refs: [st.mrRef, refOf(m)], reason: `测试失败没有证据，退回测试 bot 补证据（第 ${k} 次）`, ruleId: 'relay-test-no-evidence', relay: { env: v.env } })
+      return { result: 'created', step: 'test', reason: '没有证据，退回测试' }
+    }
+    if (prevFail && prevFail.verdict !== 'pass' && testFingerprint(prevFail) === testFingerprint(v)) {
+      await emit(c, ctx, st, 'repeat.failure', { role: 'test', text: `${st.workItem} 同一个测试失败连续出现两次，停止打回，转人`, detail: { loop: 'test', fingerprint: hash8(testFingerprint(v)), reason: v.summary.slice(0, 200) }, actions: ['retry', 'appeal'], urgent: true })
+      res = await toHuman(c, ctx, st, 'test', `同一个测试失败连续出现两次（${v.summary.slice(0, 100)}），转人工`, [refOf(m)], await roundsDetail(c, st, 'test'), 'repeat_failure')
+    } else if (n >= limit) res = await toHuman(c, ctx, st, 'test', `端到端测试已不通过 ${n} 轮（上限 ${limit} 轮），停止自动循环，转人工`, [refOf(m)], await roundsDetail(c, st, 'test'), 'test_fail_limit')
     else res = await toDev(c, ctx, st, `端到端测试${v.verdict === 'human' ? '要人看' : '不通过'}（第 ${n}/${limit} 轮）：${v.summary}`.slice(0, 200), [refOf(m)], 'relay-test-fail')
   }
   await promote(c, ctx, v.env)
@@ -464,7 +630,7 @@ export async function relayGuard(c: Collab, ctx: Ctx, input: PutInput): Promise<
 
 // ---------- 关卡：确认 / 驳回 ----------
 
-export async function decideGate(c: Collab, ctx: Ctx, id: string, decision: 'approve' | 'reject', reason?: string): Promise<{ gate: Gate; next?: RelayResult }> {
+export async function decideGate(c: Collab, ctx: Ctx, id: string, decision: 'approve' | 'reject', reason?: string, opts?: { via?: string; decidedVia?: { service: string; channel: string; actor: string }; then?: 'human' | 'rework' }): Promise<{ gate: Gate; next?: RelayResult }> {
   if (ctx.actor.kind !== 'person') {
     await audit(c, ctx, 'relay.gate.denied', { gateId: id, reason: '只有人能确认关卡' })
     throw new CollabError('GATE_DENIED', `只有人能确认或驳回关卡，${ctx.actor.kind}:${ctx.actor.id} 不行`)
@@ -477,12 +643,14 @@ export async function decideGate(c: Collab, ctx: Ctx, id: string, decision: 'app
     await c.relay.gates.decide(id, { state: 'superseded', decidedBy: 'router', reason: '开发提交已更新' })
     throw new CollabError('STALE_SHA', `${id} 针对的提交 ${gate.sha.slice(0, 8)} 已经不是当前提交${st ? ` ${st.sha.slice(0, 8)}` : ''}，不能确认`)
   }
-  const decided = await c.relay.gates.decide(id, { state: decision === 'approve' ? 'confirmed' : 'rejected', decidedBy: ctx.actor.id, ...(reason?.trim() ? { reason: reason.trim() } : {}) })
+  const decided = await c.relay.gates.decide(id, { state: decision === 'approve' ? 'confirmed' : 'rejected', decidedBy: ctx.actor.id, ...(opts?.decidedVia ? { decidedVia: opts.decidedVia } : {}), ...(reason?.trim() ? { reason: reason.trim() } : {}) })
   await audit(c, ctx, decision === 'approve' ? 'relay.gate.approve' : 'relay.gate.reject', { gateId: id, workItem: gate.workItem, gateKind: gate.kind, sha: gate.sha, ...(reason?.trim() ? { reason: reason.trim() } : {}) })
   const s = st!
+  await emit(c, ctx, s, 'gate.decided', { role: 'merge', text: `${id} ${decision === 'approve' ? '已确认' : `被驳回：${reason!.trim()}`}`.slice(0, 300), gate: { id, kind: gate.kind, sha: gate.sha, ...(gate.testBranch ? { targetBranch: gate.testBranch } : {}), state: decided.state }, detail: { state: decided.state, by: ctx.actor.id, via: opts?.via ?? 'admin', ...(reason?.trim() ? { reason: reason.trim() } : {}) }, actions: [] })
   try {
     if (decision === 'approve') return { gate: decided, next: await afterGate(c, ctx, s, decided) }
-    return { gate: decided, next: await toHuman(c, ctx, s, gate.kind, `${id} 被驳回：${reason!.trim()}`, [decided.reviewRef ?? decided.mergeRef ?? s.mrRef]) }
+    if (opts?.then === 'rework') return { gate: decided, next: await toDev(c, ctx, s, `${id} 被人驳回，退回开发：${reason!.trim()}`.slice(0, 200), [decided.reviewRef ?? decided.mergeRef ?? s.mrRef], 'relay-gate-reject') }
+    return { gate: decided, next: await toHuman(c, ctx, s, gate.kind, `${id} 被驳回：${reason!.trim()}`, [decided.reviewRef ?? decided.mergeRef ?? s.mrRef], undefined, 'rejected') }
   } catch (error) {
     await audit(c, ctx, 'relay.failed', { workItem: gate.workItem, gateId: id, reason: (error as Error).message })
     return { gate: decided, next: { result: 'failed', reason: (error as Error).message } }
@@ -495,7 +663,7 @@ export async function relayHandoffStopped(c: Collab, ctx: Ctx, h: Handoff, reaso
   try {
     const st = await resolve(c, h.workItem)
     if (!st || !shaMatches(st.sha, h.relay.sha)) return undefined
-    const res = await toHuman(c, ctx, st, h.relay.step, `${h.assignee.kind}:${h.assignee.id} 没能完成「${stepLabel(h.relay.step)}」：${reason}`, [st.mrRef])
+    const res = await toHuman(c, ctx, st, h.relay.step, `${h.assignee.kind}:${h.assignee.id} 没能完成「${stepLabel(h.relay.step)}」：${reason}`, [st.mrRef], undefined, 'service_failed')
     if (h.relay.step === 'deploy' || h.relay.step === 'test') await promote(c, ctx, h.relay.env ?? st.cfg.env)
     return res
   } catch (error) {
@@ -529,13 +697,15 @@ export async function relaySweep(c: Collab, ctx: Ctx = SYSTEM_CTX): Promise<numb
         if (!picked.fellBack) {
           await c.handoffs.force(ctx, h.id, 'routed', `${h.assignee.id} ${minutes}没有动静，改派给 ${picked.assignee.id}`, { assignee: picked.assignee })
           await audit(c, ctx, 'relay.timeout', { workItem: h.workItem, handoffId: h.id, action: 'reassign', from: h.assignee.id, to: picked.assignee.id })
+          await emit(c, ctx, st, 'handoff.timeout', { role: h.relay.step === 'test' ? 'test' : 'merge', text: `${st.workItem} 的「${stepLabel(h.relay.step)}」${minutes}没有动静，已改派给 ${picked.assignee.id}`, detail: { step: h.relay.step, from: h.assignee.id, action: 'reassign', to: picked.assignee.id, waitedSec: waited, limitSec: Math.round(limitMs / 1000) }, actions: [] })
           n += 1
           continue
         }
       }
       await c.handoffs.force(ctx, h.id, 'cancelled', `${h.assignee.id} ${minutes}没有处理，超时取消，转人`)
       await audit(c, ctx, 'relay.timeout', { workItem: h.workItem, handoffId: h.id, action: 'human', from: h.assignee.id })
-      await toHuman(c, ctx, st, h.relay.step, `${h.assignee.kind === 'service' ? `${stepLabel(h.relay.step)}服务` : h.assignee.id} ${minutes}没有处理（上限 ${limitText}），交给人`, [st.mrRef])
+      await emit(c, ctx, st, 'handoff.timeout', { role: h.relay.step === 'test' ? 'test' : 'merge', text: `${st.workItem} 的「${stepLabel(h.relay.step)}」${minutes}没有人处理，已转人`, detail: { step: h.relay.step, from: h.assignee.id, action: 'human', waitedSec: waited, limitSec: Math.round(limitMs / 1000) }, actions: ['retry'] })
+      await toHuman(c, ctx, st, h.relay.step, `${h.assignee.kind === 'service' ? `${stepLabel(h.relay.step)}服务` : h.assignee.id} ${minutes}没有处理（上限 ${limitText}），交给人`, [st.mrRef], undefined, 'timeout')
       n += 1
     } catch (error) {
       await audit(c, ctx, 'relay.failed', { workItem: h.workItem, handoffId: h.id, reason: (error as Error).message })
