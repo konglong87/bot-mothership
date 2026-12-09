@@ -1,6 +1,7 @@
 import { ApiError } from './client.ts'
 import type { ServiceClient } from './client.ts'
 import type { Log } from './log.ts'
+import type { HeartbeatStats } from './heartbeat.ts'
 import { oneLine } from './types.ts'
 import type { ArtifactOut, Handoff } from './types.ts'
 
@@ -53,7 +54,7 @@ class TimeoutError extends Error {}
  * 领（routed）→ claim → handler 做事（带超时）→ 交产物（内联 JSON）→ transition。
  * 业务结论一律走产物，交接推进到 done；程序出错 / 超时则尽量交一份如实说明的失败产物，交接推进到 failed，原因写进 reason。
  */
-export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; start(): void; stop(): Promise<void> } {
+export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; start(): void; stop(): Promise<void>; stats(): HeartbeatStats } {
   const { client, handler, log } = opts
   const t: BotTuning = { ...DEFAULT_TUNING, ...opts.tuning }
   const stopCtl = new AbortController()
@@ -61,6 +62,7 @@ export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; star
   let loop: Promise<void> | undefined
   let wake: (() => void) | undefined
   const finished = new Set<string>()
+  const stats: HeartbeatStats = { handled: 0, failed: 0, consecutiveFailures: 0 }
 
   const sleep = (ms: number): Promise<void> =>
     new Promise(resolve => {
@@ -144,6 +146,12 @@ export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; star
     }
 
     const to = failure ? 'failed' : 'done'
+    stats.handled++
+    stats.lastHandoffAt = new Date().toISOString()
+    if (failure) {
+      stats.failed++
+      stats.consecutiveFailures++
+    } else stats.consecutiveFailures = 0
     const reason = failure ? failure.reason : `${handler.role} 完成`
     try {
       await withRetry('transition', () => client.transition(handoff.id, to, reason, refs))
@@ -212,6 +220,7 @@ export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; star
 
   return {
     tick,
+    stats: () => ({ ...stats }),
     start() {
       if (loop) return
       log({ ev: 'bot.start', role: handler.role, pollMs: t.pollMs, push: Boolean(opts.push) })

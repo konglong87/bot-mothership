@@ -48,7 +48,9 @@ export const UiStepSchema = z.object({
   name,
   type: z.literal('ui'),
   do: z.array(DoActionSchema).default([]),
-  expect: z.array(UiExpectSchema).default([])
+  expect: z.array(UiExpectSchema).default([]),
+  /** true = 这一步通过后截一张图留证（失败时总会截；整套通过后另有一张最终页面截图）。 */
+  screenshot: z.boolean().optional()
 })
 export type UiStep = z.infer<typeof UiStepSchema>
 

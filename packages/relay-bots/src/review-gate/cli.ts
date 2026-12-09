@@ -1,6 +1,8 @@
 import { ServiceClient } from '../client.ts'
 import { makeLog } from '../log.ts'
 import { GateConfigError, loadGateConfig, readGateToken } from './config.ts'
+import { createHeartbeat } from '../heartbeat.ts'
+import { packageVersion } from '../version.ts'
 import { createReviewGate } from './gate.ts'
 
 export const GATE_HELP = `relay-bot gate — 审核闸门：读审核员 bot 的意见，核对后用服务令牌写 review（影子：不发 MR 评论、不发钉钉）
@@ -36,7 +38,8 @@ export async function runGateCli(args: string[], io: { out: (s: string) => void;
       return 0
     }
     const log = makeLog(line => process.stderr.write(line + '\n'), () => [token])
-    const gate = createReviewGate({ client: new ServiceClient({ url: config.mothership.url, token }), project: config.project, workItems, reviewers: config.reviewers, log })
+    const client = new ServiceClient({ url: config.mothership.url, token })
+    const gate = createReviewGate({ client, project: config.project, workItems, reviewers: config.reviewers, log })
     if (cmd === 'once') {
       const results = await gate.tick()
       for (const r of results) io.out(`${r.workItem} ${r.result}${r.ref ? ` ${r.ref}` : ''}${r.verdict ? ` ${r.verdict}` : ''}${r.code ? ` ${r.code}` : ''}`)
@@ -46,7 +49,10 @@ export async function runGateCli(args: string[], io: { out: (s: string) => void;
     const stop = new AbortController()
     process.once('SIGINT', () => stop.abort())
     process.once('SIGTERM', () => stop.abort())
+    const beat = config.heartbeat ? createHeartbeat({ client, role: 'review-gate', instance: config.instance ?? 'review-gate-1', version: packageVersion(), log, stats: () => gate.stats() }) : undefined
+    beat?.start()
     await gate.loop(stop.signal, config.pollMs)
+    await beat?.stop()
     return 0
   } catch (error) {
     if (error instanceof GateConfigError) {

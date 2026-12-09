@@ -16,6 +16,11 @@ export interface CodeupFlowPipelineOptions {
    * 另外传 RELAY_ENV、RELAY_WORK_ITEMS。
    */
   versionVar?: string
+  /**
+   * 运行时选分支：流水线代码源的仓库地址 → 分支（云效 `runningBranchs`）。试点只部署测试分支，**不能是正式分支**（调用方负责检查）。
+   * 不写 = 用流水线里配置的默认分支。
+   */
+  runningBranches?: Record<string, string> | undefined
   /** 每次运行都带的固定运行变量（别放密钥）。 */
   extraEnvs?: Record<string, string> | undefined
   /** 给人看的运行页地址，`{pipelineId}` / `{runId}` 会被替换。默认 `https://flow.aliyun.com/pipelines/{pipelineId}/builds/{runId}`。 */
@@ -82,7 +87,7 @@ export class CodeupFlowPipeline implements Pipeline {
     // 1. 触发（不重试：重试可能触发两次）
     let runId: string
     try {
-      const r = await client.request<unknown>('POST', `${this.base()}/runs`, { signal: req.signal, body: { params: JSON.stringify({ envs }) } })
+      const r = await client.request<unknown>('POST', `${this.base()}/runs`, { signal: req.signal, body: { params: JSON.stringify({ ...(this.o.runningBranches && Object.keys(this.o.runningBranches).length > 0 ? { runningBranchs: this.o.runningBranches } : {}), envs }) } })
       const id = typeof r === 'number' || typeof r === 'string' ? String(r) : r && typeof r === 'object' && 'pipelineRunId' in r ? String((r as { pipelineRunId: unknown }).pipelineRunId) : ''
       if (!/^\d+$/.test(id)) return { ok: false, failureKind: 'infra', reason: `云效触发流水线后没有返回运行 ID（返回：${oneLine(JSON.stringify(r) ?? '', 80)}）` }
       runId = id

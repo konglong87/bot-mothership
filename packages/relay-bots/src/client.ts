@@ -146,6 +146,37 @@ export class ServiceClient {
     }
   }
 
+  /** 心跳（契约 7.8）。母舰是旧版（没有这个接口）会抛 404 的 ApiError，由调用方决定怎么处理。 */
+  async heartbeat(body: object): Promise<{ nextInSec?: number; staleAfterSec?: number }> {
+    const json = (await this.call('POST', '/v1/service/heartbeat', body)) as { nextInSec?: unknown; staleAfterSec?: unknown } | undefined
+    return { ...(typeof json?.nextInSec === 'number' ? { nextInSec: json.nextInSec } : {}), ...(typeof json?.staleAfterSec === 'number' ? { staleAfterSec: json.staleAfterSec } : {}) }
+  }
+
+  /**
+   * 上传一张测试截图（契约 7.9）：请求体是图片原始字节。返回附件 id（写进测试产物时用 `att:<id>`）。
+   * 令牌要有 report 能力或 types 里有 test；图片 ≤ 2 MiB，只认 png / jpeg / webp。
+   */
+  async putAttachment(p: { workItem: string; name: string; bytes: Uint8Array; contentType: 'image/png' | 'image/jpeg' | 'image/webp' }): Promise<string> {
+    const q = new URLSearchParams({ workItem: p.workItem, name: p.name })
+    const timeout = AbortSignal.timeout(this.timeoutMs)
+    const res = await this.fetchImpl(`${this.url}/v1/service/attachments?${q}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${this.token}`, 'content-type': p.contentType, accept: 'application/json' },
+      body: p.bytes,
+      signal: timeout
+    })
+    const text = await res.text()
+    let json: { id?: unknown; code?: unknown; message?: unknown } = {}
+    try {
+      json = text ? (JSON.parse(text) as typeof json) : {}
+    } catch {
+      // 非 JSON
+    }
+    if (!res.ok) throw new ApiError(res.status, typeof json.code === 'string' ? json.code : undefined, `POST /v1/service/attachments -> ${res.status}${typeof json.code === 'string' ? ` ${json.code}` : ''}${typeof json.message === 'string' ? `: ${json.message}` : ''}`)
+    if (typeof json.id !== 'string' || !/^att_[A-Za-z0-9_-]+$/.test(json.id)) throw new ApiError(502, 'BAD_RESPONSE', 'attachment put returned no id')
+    return json.id
+  }
+
   /** 门铃（SSE，可选）。每来一个 `message` 事件产出一次；调用方用 signal 停。 */
   async *bell(role: string, signal: AbortSignal): AsyncGenerator<void> {
     const res = await this.fetchImpl(`${this.url}/v1/service/push?role=${encodeURIComponent(role)}`, {

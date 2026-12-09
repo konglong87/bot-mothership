@@ -1,8 +1,11 @@
+import { writeFile } from 'node:fs/promises'
 import type { Browser, Locator, Page } from 'playwright-core'
 import { looksUnreachable, resolveUrl } from './api-step.ts'
 import type { BrowserSession, StepDriver, StepOutcome } from './driver.ts'
 import type { UiExpect, UiStep } from './test-spec.ts'
 import { oneLine } from '../types.ts'
+
+const SHOT_MAX = 1_900_000
 
 export interface PlaywrightDriverOptions {
   headless?: boolean
@@ -26,7 +29,11 @@ export class PlaywrightDriver implements StepDriver {
     return {
       runUi: (step, baseUrl, timeoutMs) => runUi(page, step, baseUrl, timeoutMs),
       screenshot: async path => {
-        await page.screenshot({ path, fullPage: true })
+        // 母舰单张图片 ≤ 2 MiB（契约 7.9）：先整页 PNG，太大就换整页 JPEG，再大就只截可见区域的 JPEG。文件头决定真实类型，上传时按它声明。
+        let buf = await page.screenshot({ fullPage: true })
+        if (buf.length > SHOT_MAX) buf = await page.screenshot({ fullPage: true, type: 'jpeg', quality: 70 })
+        if (buf.length > SHOT_MAX) buf = await page.screenshot({ type: 'jpeg', quality: 50 })
+        await writeFile(path, buf)
       },
       close: async () => {
         await browser.close().catch(() => {})

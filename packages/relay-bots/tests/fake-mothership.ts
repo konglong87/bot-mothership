@@ -54,6 +54,11 @@ export interface FakeMothership {
   enableRepo(repo: string): void
   /** 让某个接口先失败 n 次（模拟母舰抖动）。key = `METHOD /path-prefix`。 */
   failNext: Map<string, number>
+  /** 收到的心跳（POST /v1/service/heartbeat，契约 7.8）；noHeartbeat = true 时像 0.6.6 一样 404。 */
+  heartbeats: Record<string, any>[]
+  noHeartbeat: boolean
+  /** 收到的附件（POST /v1/service/attachments，契约 7.9）；令牌 types 里要有 test。 */
+  attachments: { id: string; workItem: string; name: string; contentType: string; bytes: number }[]
   addToken(token: string, name: string, roles: string[], types: string[]): void
   addHandoff(h: { role: string; workItem: string; project?: string; round?: number; artifactRefs?: string[]; extra?: Record<string, unknown> }): FakeHandoff
   putArtifact(a: { workItem: string; type: string; content: unknown; project?: string; author?: string; authorKind?: 'bot' | 'service' | 'person'; mrRef?: { repo: string; mrId: string; sourceSha: string } }): FakeArtifact
@@ -96,6 +101,9 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     enabledRepos: new Set<string>(),
     enableRepo: repo => void self.enabledRepos.add(repo),
     failNext,
+    heartbeats: [],
+    noHeartbeat: false,
+    attachments: [],
     addToken: (token, name, roles, types) => void tokens.set(token, { name, roles, types }),
     addHandoff(h) {
       const handoff: FakeHandoff = {
@@ -151,6 +159,28 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       return json(res, 503, { error: 'unavailable', message: 'try later' })
     }
 
+    if (method === 'POST' && url.pathname === '/v1/service/heartbeat') {
+      if (self.noHeartbeat) return json(res, 404, { error: 'not_found' })
+      const b = (await readBody(req)) as Record<string, any> | undefined
+      if (!b || typeof b.instance !== 'string' || typeof b.role !== 'string' || typeof b.version !== 'string' || !['ok', 'degraded', 'draining'].includes(b.state)) return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT' })
+      self.heartbeats.push({ ...b, _service: who.name })
+      return json(res, 200, { ok: true, nextInSec: 30, staleAfterSec: 90 })
+    }
+    if (method === 'POST' && url.pathname === '/v1/service/attachments') {
+      if (!who.types.includes('test')) return json(res, 403, { error: 'forbidden', code: 'CAP_REQUIRED' })
+      const chunks: Buffer[] = []
+      for await (const c of req) chunks.push(c as Buffer)
+      const bytes = Buffer.concat(chunks)
+      const ct = String(req.headers['content-type'] ?? '')
+      const isPng = bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+      const isJpg = bytes[0] === 0xff && bytes[1] === 0xd8
+      if (!['image/png', 'image/jpeg', 'image/webp'].includes(ct)) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT' })
+      if ((ct === 'image/png' && !isPng) || (ct === 'image/jpeg' && !isJpg)) return json(res, 400, { error: 'bad_request', code: 'BAD_CONTENT', message: '文件头和声明的类型不符' })
+      if (bytes.length > 2 * 1024 * 1024) return json(res, 413, { error: 'too_large', code: 'TOO_LARGE' })
+      const id = `att_${String(++seq).padStart(4, '0')}`
+      self.attachments.push({ id, workItem: url.searchParams.get('workItem') ?? '', name: url.searchParams.get('name') ?? '', contentType: ct, bytes: bytes.length })
+      return json(res, 200, { id, bytes: bytes.length, contentType: ct, workItem: url.searchParams.get('workItem') })
+    }
     if (method === 'GET' && url.pathname === '/v1/service/handoffs') {
       const role = url.searchParams.get('role') ?? ''
       if (!who.roles.includes(role)) return json(res, 403, { error: 'forbidden', code: 'ROLE_NOT_ALLOWED' })

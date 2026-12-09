@@ -91,7 +91,9 @@ describe('测试 bot（假浏览器 + 本地小站点）', () => {
   it('顺利：api + ui 步骤全过 → pass，产物字段齐全，只在有 ui 步骤时才开浏览器', async () => {
     const driver = new FakeDriver()
     const h = await go(driver, { specRoot: writeSpec(SPEC) })
-    expect(out()).toMatchObject({ verdict: 'pass', env: 'test', version: MERGED, sha: SHA, workItem: 'WI-1', repo: 'toy', verified: ['超出 0..100 的读数被拒绝，正常读数被接受'], links: [] })
+    expect(out()).toMatchObject({ verdict: 'pass', env: 'test', version: MERGED, sha: SHA, workItem: 'WI-1', repo: 'toy', verified: ['超出 0..100 的读数被拒绝，正常读数被接受'] })
+    expect(out().links).toHaveLength(1) // 整套通过后开过浏览器：一张最终页面截图
+    expect(out().links[0]).toMatch(/-final-final\.png$/)
     expect(out().steps.map((s: { name: string; ok: boolean }) => [s.name, s.ok])).toEqual([['150 被拒绝', true], ['97 被接受', true], ['点保存后提示已保存', true]])
     expect(out().suspectUnrelated).toBeUndefined()
     expect(site.readings).toHaveLength(1) // 97 被收，150 被拒

@@ -16,7 +16,11 @@ export const GateConfigSchema = z
     workItems: z.array(z.string().regex(ID)).max(100).default([]),
     /** 每行一个工作项（# 开头和行尾 # 后面是注释）；每轮重读，不用重启。写错了沿用上一次读到的。 */
     workItemsFile: z.string().optional(),
-    pollMs: z.number().int().min(1000).default(15_000)
+    pollMs: z.number().int().min(1000).default(15_000),
+    /** 给母舰报心跳（契约 7.8）；母舰是旧版时自动静默。 */
+    heartbeat: z.boolean().default(true),
+    /** 心跳里的实例名，默认 review-gate-1。 */
+    instance: z.string().regex(ID).optional()
   })
   .strict()
 export type GateConfig = z.infer<typeof GateConfigSchema>

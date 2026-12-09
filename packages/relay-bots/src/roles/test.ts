@@ -5,6 +5,7 @@ import type { BrowserSession, StepDriver } from '../adapters/driver.ts'
 import { noStepWriter } from '../adapters/step-writer.ts'
 import type { StepWriter } from '../adapters/step-writer.ts'
 import { resolveUrl, runApiStep } from '../adapters/api-step.ts'
+import { probeVersion } from '../adapters/version-probe.ts'
 import { BUILTIN_SMOKE, TestSpecSchema, loadSpecs, newRand, substitute } from '../adapters/test-spec.ts'
 import type { Step, TestSpec } from '../adapters/test-spec.ts'
 import type { HandoffContext, RoleHandler } from '../framework.ts'
@@ -21,8 +22,13 @@ export interface TestRoleOptions {
   envs: Record<string, { baseUrl: string; versionPath?: string }>
   /** 截图 / 附件存放目录。 */
   artifactsDir: string
-  /** 截图链接的对外前缀；不填就是 file:// 链接。 */
+  /** 截图链接的对外前缀；不填就是 file:// 链接。有 uploader 时不用。 */
   publicBaseUrl?: string
+  /**
+   * 把截图交给母舰存（契约 7.9），返回写进测试产物的引用（`att:<附件 id>`）。上传失败就抛：这张截图不挂链接（只记日志、写进 unverified），不影响测试结论。
+   * 没有 uploader（本机演练）时仍用 file:// / publicBaseUrl 链接。
+   */
+  uploader?: (a: { workItem: string; name: string; file: string }) => Promise<string>
   stepWriter?: StepWriter
   /** 单步超时（默认 10 秒；ui 的 expect 自己有 timeoutMs，默认 2 秒）。 */
   stepTimeoutMs?: number
@@ -86,14 +92,8 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       // 版本核对：环境自己报告的版本必须是刚部署的那个
       const vp = o.envs[repoCfg.env]?.versionPath
       if (vp) {
-        try {
-          const res = await (o.fetch ?? fetch)(resolveUrl(baseUrl, vp), { signal: AbortSignal.timeout(o.stepTimeoutMs ?? 10_000) })
-          const body = (await res.json().catch(() => undefined)) as { sha?: unknown } | undefined
-          if (!res.ok || typeof body?.sha !== 'string') return human(`环境的版本接口 ${vp} 没有返回 {"sha": …}（HTTP ${res.status}），没法确认部署的是不是 ${version.slice(0, 12)}`, repoCfg.env, version)
-          if (!sameSha(body.sha, version)) return human(`环境上跑的是 ${body.sha.slice(0, 12)}，不是刚部署的 ${version.slice(0, 12)}（部署错版本或被别人覆盖），不测`, repoCfg.env, version)
-        } catch (error) {
-          return human(`测试环境连不上（读版本接口失败：${oneLine((error as Error).message, 100)}），需要人看环境`, repoCfg.env, version)
-        }
+        const probe = await probeVersion(resolveUrl(baseUrl, vp), version, { timeoutMs: o.stepTimeoutMs ?? 10_000, ...(o.fetch ? { fetch: o.fetch } : {}) })
+        if (!probe.ok) return human(probe.sha ? `${probe.reason}（部署错版本或被别人覆盖），不测` : `测试环境的版本接口 ${vp} 有问题：${probe.reason}，没法确认部署的是不是 ${version.slice(0, 12)}`, repoCfg.env, version)
       }
 
       // 测试规格：仓库里的 `_smoke.json`（每次先跑）+ 工作项自己的规格；工作项没有规格时问 StepWriter；都没有就内置冒烟
@@ -130,6 +130,28 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       const links: string[] = []
       let failed: { index: number; unreachable: boolean } | undefined
       const shotDir = join(o.artifactsDir, slug(handoff.workItem))
+      const shoot = async (sess: BrowserSession, i: number, stepName: string, tag: string): Promise<string | undefined> => {
+        const file = join(shotDir, `${mr.sha.slice(0, 7)}-${String(i + 1).padStart(2, '0')}-${slug(stepName)}-${tag}.png`)
+        try {
+          await sess.screenshot(file)
+        } catch (error) {
+          log({ ev: 'test.screenshot-failed', error: oneLine((error as Error).message, 120) })
+          return undefined
+        }
+        let ref: string
+        if (o.uploader) {
+          try {
+            ref = await o.uploader({ workItem: handoff.workItem, name: file.split('/').pop()!, file })
+          } catch (error) {
+            log({ ev: 'test.screenshot-upload-failed', error: oneLine((error as Error).message, 160) })
+            uploadFailed = true
+            return undefined
+          }
+        } else ref = o.publicBaseUrl ? `${o.publicBaseUrl.replace(/\/+$/, '')}/${slug(handoff.workItem)}/${file.split('/').pop()}` : pathToFileURL(file).href
+        links.push(ref)
+        return ref
+      }
+      let uploadFailed = false
       const timeoutMs = o.stepTimeoutMs ?? 10_000
       try {
         await mkdir(shotDir, { recursive: true })
@@ -146,23 +168,21 @@ export function testRole(o: TestRoleOptions): RoleHandler {
             r = await session.runUi(step, baseUrl, 2000)
           }
           if (r.ok) {
-            steps.push({ name: step.name, ok: true, ...(r.detail ? { detail: r.detail } : {}) })
+            const keep = session && step.type === 'ui' && step.screenshot === true ? await shoot(session, i, step.name, 'ok') : undefined
+            steps.push({ name: step.name, ok: true, ...(r.detail ? { detail: r.detail } : {}), ...(keep ? { screenshot: keep } : {}) })
             continue
           }
           let screenshot: string | undefined
-          if (session && step.type === 'ui') {
-            const file = join(shotDir, `${mr.sha.slice(0, 7)}-${String(i + 1).padStart(2, '0')}-${slug(step.name)}.png`)
-            try {
-              await session.screenshot(file)
-              screenshot = o.publicBaseUrl ? `${o.publicBaseUrl.replace(/\/+$/, '')}/${slug(handoff.workItem)}/${file.split('/').pop()}` : pathToFileURL(file).href
-              links.push(screenshot)
-            } catch (error) {
-              log({ ev: 'test.screenshot-failed', error: oneLine((error as Error).message, 120) })
-            }
-          }
+          if (session && step.type === 'ui') screenshot = await shoot(session, i, step.name, 'fail')
           steps.push({ name: step.name, ok: false, detail: r.detail, ...(screenshot ? { screenshot } : {}) })
           failed = { index: i, unreachable: r.unreachable === true }
           break
+        }
+        // 整套通过：开过浏览器就再留一张最终页面的截图（验收证据），挂在最后一步上
+        if (!failed && session && steps.length > 0) {
+          const fin = await shoot(session, steps.length - 1, 'final', 'final')
+          const lastStep = steps[steps.length - 1]!
+          if (fin && !lastStep.screenshot) steps[steps.length - 1] = { ...lastStep, screenshot: fin }
         }
       } finally {
         await session?.close()
@@ -172,7 +192,9 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       const passedNames = steps.filter(s => s.ok).map(s => s.name)
       const verified = item?.verified ?? (item?.expectation ? [item.expectation] : passedNames)
       const unverified = [...(item?.unverified ?? []), ...skipped]
-      if (!failed) return out(ctx, head, repoCfg.env, version, { verdict: 'pass', summary: `${steps.length} 步全部通过（规格：${specSource}）`, steps, links, verified, unverified })
+      if (!failed) {
+        return out(ctx, head, repoCfg.env, version, { verdict: 'pass', summary: `${steps.length} 步全部通过（规格：${specSource}）`, steps, links, verified, unverified: uploadFailed ? [...unverified, '验收截图没能上传到母舰'] : unverified })
+      }
 
       const bad = steps[steps.length - 1]!
       if (failed.unreachable) return out(ctx, head, repoCfg.env, version, { verdict: 'human', summary: `测试环境连不上（${bad.detail ?? ''}），需要人看环境`, steps, links, verified: passedNames, unverified: [...unverified, '本次改动的端到端行为（环境不通）'] })

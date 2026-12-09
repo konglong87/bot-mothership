@@ -39,6 +39,8 @@ const FlowCfg = z.object({
   pipelineId: z.string().regex(/^\d+$/, '流水线 ID 是数字'),
   versionVar: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/).optional(),
   extraEnvs: z.record(z.string(), z.string()).optional(),
+  /** 运行时选分支：流水线代码源的仓库地址 → 分支（只能是测试分支，正式分支名配置直接被拒）。 */
+  branches: z.record(z.string().min(1), z.string().min(1)).optional(),
   runUrlTemplate: z.string().optional(),
   pollMs: z.number().int().min(100).optional(),
   timeoutMs: z.number().int().min(1000).optional(),
@@ -59,7 +61,9 @@ const DeployEnvCfg = z.object({
   infraExitCodes: z.array(z.number().int()).optional(),
   buildPattern: z.string().optional(),
   infraPattern: z.string().optional(),
-  pipelineUrl: z.string().optional()
+  pipelineUrl: z.string().optional(),
+  /** 部署后核对版本：反复 GET `url`（返回 {"sha"|"commit"|"version": …}），等于这次合并提交才算成功。 */
+  verify: z.object({ url: z.url(), waitMs: z.number().int().min(0).max(30 * 60_000).optional(), pollMs: z.number().int().min(500).optional() }).optional()
 })
 const DeployCfg = z.object({
   repos: z.record(z.string(), z.object({ env: envName })),
@@ -73,6 +77,8 @@ const TestCfg = z.object({
   repos: z.record(z.string(), z.object({ env: envName, specRoot: z.string().optional() })),
   envs: z.record(envName, z.object({ baseUrl: z.url(), versionPath: z.string().startsWith('/').optional() })),
   artifactsDir: z.string().optional(),
+  /** 截图上传到母舰存（契约 7.9，0.7.0 起）；false = 只存本机、写 file:// 链接（本机演练）。 */
+  uploadScreenshots: z.boolean().default(true),
   publicBaseUrl: z.string().optional(),
   stepTimeoutMs: z.number().int().min(100).optional(),
   browser: z.object({ headless: z.boolean().default(true), executablePath: z.string().optional() }).default({ headless: true })
@@ -90,6 +96,10 @@ export const ConfigSchema = z.object({
   pollMs: z.number().int().min(1000).default(15_000),
   timeoutMs: z.number().int().min(1000).default(10 * 60_000),
   push: z.boolean().default(false),
+  /** 给母舰报心跳（契约 7.8，每 30 秒）。母舰是旧版（没有接口）时自动静默。 */
+  heartbeat: z.boolean().default(true),
+  /** 心跳里的实例名（同一个服务下唯一，重启后保持不变）。默认 <role>-1。 */
+  instance: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).optional(),
   /** 锁、日志、截图放这里（默认 ./.relay-bot，相对配置文件）。 */
   stateDir: z.string().default('.relay-bot'),
   merge: MergeCfg.optional(),
@@ -134,7 +144,13 @@ export function loadConfig(path: string): { config: RelayConfig; dir: string } {
     }
   }
   if (config.deploy) {
+    const isProtected = protectedMatcher([])
     for (const [env, e] of Object.entries(config.deploy.envs)) {
+      for (const [url, branch] of Object.entries(e.flow?.branches ?? {})) {
+        if (!isSafeBranchName(branch)) throw new ConfigError(`deploy.envs.${env}.flow.branches 的分支名不合法：${branch}`)
+        if (isProtected(branch)) throw new ConfigError(`deploy.envs.${env}.flow.branches：${url} 的分支 ${branch} 是正式分支（main / master / 发布分支…），部署 bot 只部署测试分支`)
+        if (/^[a-z][a-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/i.test(url)) throw new ConfigError(`deploy.envs.${env}.flow.branches 的仓库地址里不能带用户名密码`)
+      }
       if (!!e.command === !!e.flow) throw new ConfigError(`deploy.envs.${env}：command（本机脚本）和 flow（云效流水线）要写且只写一个`)
       if (e.flow && !config.deploy.codeup) throw new ConfigError(`deploy.envs.${env} 用了 flow，要配 deploy.codeup 段（令牌、接入点）`)
     }

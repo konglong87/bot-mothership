@@ -1,4 +1,6 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ServiceClient } from './client.ts'
 import { CodeupFlowPipeline } from './adapters/codeup-flow-pipeline.ts'
 import { CodeupGitHost } from './adapters/codeup-git-host.ts'
 import { LocalGitHost } from './adapters/local-git-host.ts'
@@ -19,7 +21,7 @@ import { ConfigError } from './config.ts'
 const yunxiaoClient = (c: CodeupConfig, dir: string): YunxiaoClient => new YunxiaoClient({ ...(c.baseUrl ? { baseUrl: c.baseUrl } : {}), ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}), token: () => readCodeupToken(c, dir) })
 
 /** 按配置组装角色（适配器：本机 git 或云效 Codeup / 本机脚本或云效 Flow / Playwright）。 */
-export function buildHandler(config: RelayConfig, dir: string): RoleHandler {
+export function buildHandler(config: RelayConfig, dir: string, deps: { client?: ServiceClient } = {}): RoleHandler {
   const state = resolveIn(dir, config.stateDir)
   switch (config.role) {
     case 'merge': {
@@ -36,12 +38,16 @@ export function buildHandler(config: RelayConfig, dir: string): RoleHandler {
         run: req => {
           const e = d.envs[req.env]
           if (!e) throw new ConfigError(`没有配置环境 ${req.env} 的部署命令`)
-          if (e.flow) return new CodeupFlowPipeline({ ...e.flow, client: flowClient!, organizationId: d.codeup?.organizationId }).run(req)
+          if (e.flow) {
+            const { branches, ...flow } = e.flow
+            return new CodeupFlowPipeline({ ...flow, runningBranches: branches, client: flowClient!, organizationId: d.codeup?.organizationId }).run(req)
+          }
           const { flow: _flow, ...script } = e
           return new ScriptPipeline({ ...script, command: script.command!, ...(e.cwd ? { cwd: resolveIn(dir, e.cwd) } : {}), logDir: join(state, 'logs') }).run(req)
         }
       }
-      return deployRole({ pipeline, repos: d.repos, lockDir: join(state, 'locks'), ...(d.lockWaitMs !== undefined ? { lockWaitMs: d.lockWaitMs } : {}) })
+      const verify = Object.fromEntries(Object.entries(d.envs).flatMap(([env, e]) => (e.verify ? [[env, e.verify]] : [])))
+      return deployRole({ pipeline, repos: d.repos, lockDir: join(state, 'locks'), ...(Object.keys(verify).length > 0 ? { verify } : {}), ...(d.lockWaitMs !== undefined ? { lockWaitMs: d.lockWaitMs } : {}) })
     }
     case 'test': {
       const t = config.test!
@@ -51,8 +57,30 @@ export function buildHandler(config: RelayConfig, dir: string): RoleHandler {
         envs: t.envs,
         artifactsDir: t.artifactsDir ? resolveIn(dir, t.artifactsDir) : join(state, 'artifacts'),
         ...(t.publicBaseUrl ? { publicBaseUrl: t.publicBaseUrl } : {}),
+        ...(deps.client && t.uploadScreenshots ? { uploader: screenshotUploader(deps.client) } : {}),
         ...(t.stepTimeoutMs ? { stepTimeoutMs: t.stepTimeoutMs } : {})
       })
     }
+  }
+}
+
+const SHOT_MAX = 2 * 1024 * 1024
+/** 按文件头判断图片真实类型（母舰也按魔数核对，声明不符会 400）。 */
+export function sniffImage(b: Uint8Array): { contentType: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string } | undefined {
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { contentType: 'image/png', ext: 'png' }
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { contentType: 'image/jpeg', ext: 'jpg' }
+  if (b.length > 12 && String.fromCharCode(...b.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...b.subarray(8, 12)) === 'WEBP') return { contentType: 'image/webp', ext: 'webp' }
+  return undefined
+}
+
+/** 截图上传到母舰（契约 7.9），返回 `att:<附件 id>`。 */
+export function screenshotUploader(client: ServiceClient): (a: { workItem: string; name: string; file: string }) => Promise<string> {
+  return async a => {
+    const bytes = await readFile(a.file)
+    const kind = sniffImage(bytes)
+    if (!kind) throw new Error('截图文件不是 png / jpeg / webp')
+    if (bytes.length > SHOT_MAX) throw new Error(`截图 ${bytes.length} 字节，超过母舰的 2 MiB 上限`)
+    const id = await client.putAttachment({ workItem: a.workItem, name: a.name.replace(/\.[A-Za-z0-9]+$/, '') + `.${kind.ext}`, bytes, contentType: kind.contentType })
+    return `att:${id}`
   }
 }

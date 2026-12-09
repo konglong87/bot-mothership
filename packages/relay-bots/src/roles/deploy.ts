@@ -1,5 +1,6 @@
 import { EnvBusyError, withEnvLock } from '../adapters/env-lock.ts'
 import type { Pipeline } from '../adapters/pipeline.ts'
+import { probeVersion } from '../adapters/version-probe.ts'
 import type { HandoffContext, RoleHandler } from '../framework.ts'
 import { MergeContentSchema, MrContentSchema, oneLine, sameSha } from '../types.ts'
 import type { ArtifactOut } from '../types.ts'
@@ -16,6 +17,12 @@ export interface DeployRoleOptions {
   lockDir: string
   /** 等环境锁的最长时间（默认 10 分钟）。 */
   lockWaitMs?: number
+  /**
+   * 部署后核对：流水线成功后，反复 GET 这个地址（返回 `{"sha"|"commit"|"version": …}`），直到等于这次的合并提交；
+   * `waitMs` 内一直对不上 → 交 failed / infra（部署的不是这个提交：流水线部署了分支头，而分支头在合并后又动了；或服务没重启成功）。
+   */
+  verify?: Record<string, { url: string; waitMs?: number; pollMs?: number }>
+  fetch?: typeof fetch
 }
 
 /** 部署 bot（role `deploy`）：核对合并产物 → 触发流水线 → 等结果 → 交 deploy 产物（ok / failed + failureKind）。 */
@@ -75,8 +82,22 @@ export function deployRole(o: DeployRoleOptions): RoleHandler {
         if (error instanceof EnvBusyError) return fail(error.message, 'infra', {}, version)
         throw error // 适配器自己出错：交给框架如实报 failed
       }
-      if (result.ok) return out(ctx, head, envName, version, { verdict: 'ok', ...(result.pipelineUrl ? { pipelineUrl: result.pipelineUrl } : {}), ...(result.logUrl ? { logUrl: result.logUrl } : {}) })
-      return fail(result.reason, result.failureKind, { ...(result.pipelineUrl ? { pipelineUrl: result.pipelineUrl } : {}), ...(result.logUrl ? { logUrl: result.logUrl } : {}) }, version)
+      const links = { ...(result.pipelineUrl ? { pipelineUrl: result.pipelineUrl } : {}), ...(result.logUrl ? { logUrl: result.logUrl } : {}) }
+      if (result.ok) {
+        const v = o.verify?.[envName]
+        if (v) {
+          const deadline = Date.now() + (v.waitMs ?? 120_000)
+          let last = await probeVersion(v.url, version, { ...(o.fetch ? { fetch: o.fetch } : {}), signal: ctx.signal })
+          while (!last.ok && Date.now() < deadline && !ctx.signal.aborted) {
+            await new Promise(r => setTimeout(r, v.pollMs ?? 5000))
+            last = await probeVersion(v.url, version, { ...(o.fetch ? { fetch: o.fetch } : {}), signal: ctx.signal })
+          }
+          if (!last.ok) return fail(`流水线成功了，但部署后核对版本对不上：${last.reason}`, 'infra', links, version)
+          log({ ev: 'deploy.verified', workItem: handoff.workItem, sha: last.sha.slice(0, 12) })
+        }
+        return out(ctx, head, envName, version, { verdict: 'ok', ...links })
+      }
+      return fail(result.reason, result.failureKind, links, version)
     },
 
     async failureArtifact(ctx, reason, kind) {

@@ -8,6 +8,8 @@ export class FakeDriver implements StepDriver {
   opened = 0
   closed = 0
   openError: Error | undefined
+  /** 截图文件的内容（默认是个假的 'png' 文字；上传测试要用真 PNG 文件头）。 */
+  shot: Buffer | string = 'png'
   private readonly respond: (step: UiStep, index: number) => StepOutcome
   constructor(respond: (step: UiStep, index: number) => StepOutcome = () => ({ ok: true })) {
     this.respond = respond
@@ -22,7 +24,7 @@ export class FakeDriver implements StepDriver {
         return this.respond(step, this.ran.length - 1)
       },
       screenshot: async path => {
-        await writeFile(path, 'png')
+        await writeFile(path, this.shot)
       },
       close: async () => {
         this.closed++

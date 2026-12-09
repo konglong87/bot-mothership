@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ApiError } from '../client.ts'
 import type { ServiceClient } from '../client.ts'
+import type { HeartbeatStats } from '../heartbeat.ts'
 import type { Log } from '../log.ts'
 
 /**
@@ -93,8 +94,9 @@ export interface GateOptions {
   log: Log
 }
 
-export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResult[]>; loop(signal: AbortSignal, pollMs: number): Promise<void> } {
+export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResult[]>; loop(signal: AbortSignal, pollMs: number): Promise<void>; stats(): HeartbeatStats } {
   const { client, project, log } = opts
+  const stats: HeartbeatStats = { handled: 0, failed: 0, consecutiveFailures: 0 }
   /** 母舰明确拒绝过的（400 / 409）：同一份意见不重试。 */
   const refused = new Set<string>()
   /** 日志只在结果变化时写，不每 15 秒刷一行。 */
@@ -159,7 +161,16 @@ export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResul
       }
       note(r)
       out.push(r)
+      if (r.result === 'written') {
+        stats.handled++
+        stats.lastHandoffAt = new Date().toISOString()
+      }
     }
+    // 一轮里有出错的算一次失败（母舰不可用、令牌不对）；整轮没错就清零，心跳据此判 degraded
+    if (out.some(r => r.result === 'error')) {
+      stats.failed++
+      stats.consecutiveFailures++
+    } else stats.consecutiveFailures = 0
     return out
   }
 
@@ -178,5 +189,5 @@ export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResul
     }
   }
 
-  return { tick, loop }
+  return { tick, loop, stats: () => ({ ...stats }) }
 }

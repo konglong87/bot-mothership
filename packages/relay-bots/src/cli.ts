@@ -2,6 +2,8 @@ import { ServiceClient } from './client.ts'
 import { buildHandler } from './build.ts'
 import { ConfigError, codeupOf, loadConfig, readCodeupToken, readToken } from './config.ts'
 import { createBot } from './framework.ts'
+import { createHeartbeat } from './heartbeat.ts'
+import { packageVersion } from './version.ts'
 import { makeLog } from './log.ts'
 import { GATE_HELP, runGateCli } from './review-gate/cli.ts'
 
@@ -47,19 +49,23 @@ export async function runCli(args: string[], io: { out: (s: string) => void; err
     }
     const log = makeLog(line => process.stderr.write(line + '\n'), () => (codeupSecret ? [token, codeupSecret] : [token]))
     const client = new ServiceClient({ url: config.mothership.url, token })
-    const bot = createBot({ client, handler: buildHandler(config, dir), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs } })
+    const bot = createBot({ client, handler: buildHandler(config, dir, { client }), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs } })
     if (cmd === 'once') {
       const r = await bot.tick()
       io.out(r)
       return r === 'error' ? 1 : 0
     }
+    const repos = Object.keys((config[config.role] as { repos?: Record<string, unknown> } | undefined)?.repos ?? {})
+    const beat = config.heartbeat ? createHeartbeat({ client, role: config.role, instance: config.instance ?? `${config.role}-1`, version: packageVersion(), ...(repos.length > 0 ? { repos } : {}), log, stats: () => bot.stats() }) : undefined
     bot.start()
+    beat?.start()
     await new Promise<void>(resolve => {
       const stop = (): void => resolve()
       process.once('SIGINT', stop)
       process.once('SIGTERM', stop)
     })
     await bot.stop()
+    await beat?.stop()
     return 0
   } catch (error) {
     if (error instanceof ConfigError) {
