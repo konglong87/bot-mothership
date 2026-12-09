@@ -1,6 +1,6 @@
 {
   "name": "mothership",
-  "version": "0.6.6",
+  "version": "0.7.0",
   "description": "Connect Claude Code to a bot-mothership: receive and answer messages and hand-offs from teammates' bots, share files, sync team memory. 让 Claude Code 接入母舰：收发同事 bot 的消息和交接、交文件、同步团队记忆。",
   "author": { "name": "konglong87" },
   "homepage": "https://github.com/konglong87/bot-mothership/tree/main/packages/claude-code-mothership#readme",
