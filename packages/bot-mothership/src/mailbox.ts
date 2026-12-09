@@ -207,6 +207,8 @@ type SendOutcome =
 export class Mailbox {
   /** 门铃：`to:<botId>`。单进程内的事件；多实例部署时要换成数据库或消息通道的通知（消息本身已经在库里，不会丢）。 */
   readonly events = new EventEmitter()
+  /** 0.7.0：有 bot 问某个人（ask 发给 person:<人>）并且已经落库后调用（母舰装上，发「需要人」的事件）；出错不影响发送。 */
+  afterAsk?: (message: MessageRecord) => Promise<void>
   private readonly store: MothershipStore
   private readonly registry: Registry
   private readonly audit: MothershipAudit
@@ -512,6 +514,7 @@ export class Mailbox {
     this.runAfter(outcome.after)
     if (outcome.kind === 'reject') throw reject(outcome.code, outcome.message, outcome.extra)
     await this.ring(outcome.message) // 先落库（上面事务已提交）再投递
+    if (outcome.message.kind === 'ask' && outcome.message.recipient.startsWith('person:')) await Promise.resolve(this.afterAsk?.(outcome.message)).catch(() => undefined)
     return { ...toEnvelope(outcome.message), delivery: outcome.queuedDnd ? 'queued_dnd' : 'sent' }
   }
 

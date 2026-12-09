@@ -301,7 +301,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const relaySettings = new RelaySettings(store, collab, audit, now)
   const attachments = new Attachments(joinPath(dirname(collab.config.root), 'attachments'), now)
   const heartbeats = new Heartbeats(now)
-  const relayHub = new RelayHub({ store, collab, audit, now, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
+  const relayHub = new RelayHub({ store, collab, audit, now, mailbox, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
   await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
   const serviceTokens = new ServiceTokens(store, now)
@@ -840,7 +840,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     BAD_ATTACHMENT: { status: 400, error: 'bad_request' },
     TOO_LARGE: { status: 413, error: 'too_large' },
     TOO_MANY: { status: 409, error: 'conflict' },
-    QUOTA: { status: 507, error: 'quota' }
+    QUOTA: { status: 507, error: 'quota' },
+    NOT_YOUR_ASK: { status: 409, error: 'conflict' },
+    ALREADY_ANSWERED: { status: 409, error: 'conflict' },
+    ASK_EXPIRED: { status: 409, error: 'conflict' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))

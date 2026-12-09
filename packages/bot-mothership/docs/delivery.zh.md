@@ -37,7 +37,7 @@ bot-mothership service token caps --name auto-fix --add report      # 给已有�
 
 `GET /v1/service/relay-events?after=<游标>&limit=50&types=a,b`：`after=0` 从头，`after=latest` 只要新的，之后用响应里的 `next`。事件有稳定 id（`EV-<n>`），桥按 id 去重；保留 30 天（游标太老 → 410 `CURSOR_EXPIRED`）。每条事件带仓库、工作项、标题、负责人 / 备份人 / 仓库负责人、`recipients`（现在该找谁）、后台链接、MR、一句话 `text`、`detail` 和这条事件上可以做的 `actions`。
 
-事件类型：`gate.pending`（关卡待确认）、`gate.decided`、`gate.auto_released`（无人值守自动放行，事后通知）、`gate.superseded`（带作废原因）、`human.required`（转人，带每轮原因）、`handoff.timeout`、`rounds.exceeded`、`repeat.failure`、`merge.conflict`、`deploy.failed`、`test.failed`、`test.passed`（**测试环境已验收，可以安排上线**）、`appeal.pending`、`appeal.decided`、`rework.sent`、`evidence.missing`、`reminder`、`escalation`、`live.marked`、`digest.morning`、`service.offline`、`service.recovered`。
+事件类型：`ask.pending`（托管 bot 用 `ask` 问某个人，例如测试用例助手请负责人确认测试规格；`detail`：`askId`、`from`、`question` ≤ 1000 字、`to`、`deadline`；动作 `answer`）、`gate.pending`（关卡待确认）、`gate.decided`、`gate.auto_released`（无人值守自动放行，事后通知）、`gate.superseded`（带作废原因）、`human.required`（转人，带每轮原因）、`handoff.timeout`、`rounds.exceeded`、`repeat.failure`、`merge.conflict`、`deploy.failed`、`test.failed`、`test.passed`（**测试环境已验收，可以安排上线**）、`appeal.pending`、`appeal.decided`、`rework.sent`、`evidence.missing`、`reminder`、`escalation`、`live.marked`、`digest.morning`、`service.offline`、`service.recovered`。
 
 `GET /v1/service/relay-pending?person=<人>`：这个人有权处理、还在等的事。
 
@@ -57,6 +57,7 @@ bot-mothership service token caps --name auto-fix --add report      # 给已有�
 | `appeal` | 「不是 Bug / 测试写错了」：返工暂停，交给测试负责人裁决；开发 bot 不得自己改测试 |
 | `appeal_rule` | 裁决：`test_stands` / `test_voided` / `not_a_bug`，必须带理由 |
 | `mark_live` | 人上线后标「已上线」（测试环境已验收之后才行） |
+| `answer` | 回答 bot 的问询：`target: { ask }`，`text` 必填；只有被问的人能答（`NOT_PERMITTED`），复用现有 answer 逻辑，提问的 bot 照常收到回复；重复回答 409 `ALREADY_ANSWERED`，问询过期 409 `ASK_EXPIRED`。提醒同 7.6（只提醒被问的人，不升级） |
 | `presence` | 开 / 关自己的「无人值守」：`{ "unattended": true }` |
 
 权限由母舰按仓库的主人 / 备份人 / 仓库负责人判断（403 `NOT_PERMITTED`）；过期关卡拒绝并给原因（409 `GATE_SUPERSEDED` / `GATE_NOT_PENDING` / `NOT_AWAITING`）；同一 `idempotencyKey` 重复提交返回第一次的结果（`replayed: true`）；每个动作写审计 `relay.action`，关卡记录里有 `decidedVia`。桥只是把已验证的钉钉人转成母舰里的「人」，**不会在没人回复时替人确认**。

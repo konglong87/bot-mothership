@@ -404,3 +404,44 @@ describe('全局负责人 relay.global.lead（7.14-1）', () => {
     expect((await events(c)).events[0]).toMatchObject({ lead: 'zhao' })
   })
 })
+
+describe('bot 问人也走事件流（7.14-7 ask.pending / answer）', () => {
+  it('托管 bot 用 ask 问某个人 → ask.pending；被问的人用 answer 回答 → 提问的 bot 照常收到回复；别人不能代答，重复回答 409', async () => {
+    const c = await setup()
+    const sent = await c.b['dev-bot']!.call('ask', { to: 'person:lilei', body: '测试步骤我写好了，请确认：1. 打开页面 2. 点保存', workItem: WI })
+    expect(sent.isError).toBe(false)
+    const askId = sent.data.id as string
+    const ev = (await events(c)).events.find(e => e.type === 'ask.pending')!
+    expect(ev).toMatchObject({ urgency: 'normal', repo: null, workItem: WI, actions: ['answer'], recipients: [{ person: 'lilei', role: 'owner' }], detail: { askId, from: 'bot:dev-bot', to: 'lilei' } })
+    expect(ev.detail.question).toContain('测试步骤')
+    expect((await api(c.rig, 'GET', '/v1/service/relay-pending?person=lilei', { token: c.bridge })).body.items).toEqual([expect.objectContaining({ what: 'ask', askId, event: ev.id })])
+    expect((await act(c, { action: 'answer', target: { ask: askId } })).body.code).toBe('REASON_REQUIRED')
+    const other = await act(c, { action: 'answer', target: { ask: askId }, text: '通过' }, 'wangwu')
+    expect(other.status).toBe(403)
+    expect(other.body.code).toBe('NOT_PERMITTED')
+    const ok = await act(c, { action: 'answer', target: { ask: askId }, text: '确认，可以按这个跑' })
+    expect(ok.status).toBe(200)
+    expect(ok.body.result.answer).toMatchObject({ replyTo: askId, to: 'bot:dev-bot' })
+    const pulled = await c.b['dev-bot']!.call('inbox_pull')
+    expect(JSON.stringify(pulled.data)).toContain('确认，可以按这个跑')
+    expect((await act(c, { action: 'answer', target: { ask: askId }, text: '再说一次' })).body.code).toBe('ALREADY_ANSWERED')
+    expect((await api(c.rig, 'GET', '/v1/service/relay-pending?person=lilei', { token: c.bridge })).body.items).toEqual([])
+  })
+
+  it('没人回答：按 7.6 提醒（只提醒被问的人，不升级）；回答以后不再提醒；问 bot 不发事件', async () => {
+    const c = await setup()
+    await c.b['dev-bot']!.call('ask', { to: 'rev-bot', body: '你看一下' })
+    const sent = await c.b['dev-bot']!.call('ask', { to: 'person:lilei', body: '请确认' })
+    c.rig.clock.ms += 31 * 60_000
+    await c.rig.m.relayHub.sweep()
+    const evs = (await events(c)).events
+    expect(evs.filter(e => e.type === 'ask.pending')).toHaveLength(1)
+    const rem = evs.find(e => e.type === 'reminder')!
+    expect(rem).toMatchObject({ actions: ['answer'], repo: null, recipients: [{ person: 'lilei' }] })
+    await act(c, { action: 'answer', target: { ask: sent.data.id }, text: 'ok' })
+    const n = (await events(c)).events.length
+    c.rig.clock.ms += 300 * 60_000
+    await c.rig.m.relayHub.sweep()
+    expect((await events(c)).events.length).toBe(n)
+  })
+})

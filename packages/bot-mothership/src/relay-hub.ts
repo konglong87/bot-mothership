@@ -4,7 +4,8 @@ import type { RelayEmit, RelayRole, RelayStep } from './collab/relay.ts'
 import { CollabError, SAFE_ID } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
-import type { RelayEventRow } from './model.ts'
+import type { MessageRecord, RelayEventRow } from './model.ts'
+import type { Mailbox } from './mailbox.ts'
 import type { MothershipStore } from './store/types.ts'
 
 /**
@@ -29,7 +30,7 @@ const LEVELS = ['owner', 'backup', 'lead'] as const
 type Level = (typeof LEVELS)[number]
 
 /** 这些类型要人去做点什么：开着就跟踪（提醒 / 升级）。 */
-const ACTIONABLE = new Set(['gate.pending', 'human.required', 'rounds.exceeded', 'repeat.failure', 'merge.conflict', 'deploy.failed', 'handoff.timeout', 'test.passed', 'appeal.pending'])
+const ACTIONABLE = new Set(['ask.pending', 'gate.pending', 'human.required', 'rounds.exceeded', 'repeat.failure', 'merge.conflict', 'deploy.failed', 'handoff.timeout', 'test.passed', 'appeal.pending'])
 /** 紧急（夜里也发）：固定，不可配（契约 7.6）。 */
 const ALWAYS_URGENT = new Set(['rounds.exceeded', 'repeat.failure', 'service.offline'])
 
@@ -62,6 +63,9 @@ interface Track {
   lastAt: string
   urgent: boolean
   gateId?: string
+  /** ask.pending：被问的 ask 消息编号和被问的人。 */
+  askId?: string
+  to?: string
   step?: string
   stuck?: boolean
   /** 夜里攒着的：早上汇总时才开始计时。 */
@@ -88,7 +92,9 @@ export interface OnBehalfOf {
 }
 export interface ActionInput {
   action: string
-  target?: { gate?: string; workItem?: string; step?: string; event?: string }
+  target?: { gate?: string; workItem?: string; step?: string; event?: string; ask?: string }
+  /** answer：回答的正文。 */
+  text?: string
   reason?: string
   then?: string
   ruling?: string
@@ -112,9 +118,11 @@ export class RelayHub {
   private readonly audit: MothershipAudit
   private readonly now: () => Date
   private readonly publicUrl: string
+  private readonly mailbox: Mailbox | undefined
   private g: Global = DEFAULT_GLOBAL
 
-  constructor(opts: { store: MothershipStore; collab: Collab; audit: MothershipAudit; now: () => Date; publicUrl?: string }) {
+  constructor(opts: { store: MothershipStore; collab: Collab; audit: MothershipAudit; now: () => Date; publicUrl?: string; mailbox?: Mailbox }) {
+    this.mailbox = opts.mailbox
     this.store = opts.store
     this.collab = opts.collab
     this.audit = opts.audit
@@ -130,6 +138,7 @@ export class RelayHub {
     this.collab.relay.emit = (e, ctx) => this.emit(e, ctx)
     this.collab.relay.presence = async person => this.g.presence[person]?.unattended === true
     this.collab.relay.appealPending = async wi => (await this.appeals())[wi]?.state === 'pending'
+    if (this.mailbox) this.mailbox.afterAsk = m => this.askPending(m)
   }
 
   // ---------- 设置 ----------
@@ -287,6 +296,45 @@ export class RelayHub {
     await this.putKv(KEY_TRACK, tracks)
   }
 
+  /** bot 问某个人（契约 7.14-7）：发 ask.pending，被问的人可以在聊天里用 answer 动作回答。urgency = normal，提醒规则同 7.6（只提醒被问的人，不升级：只有被问的人能回答）。 */
+  async askPending(m: MessageRecord): Promise<void> {
+    const to = m.recipient.replace(/^person:/, '')
+    const from = m.sender
+    const at = this.now().toISOString()
+    const question = m.body.slice(0, 1000)
+    const quiet = this.inQuiet()
+    const body = {
+      at,
+      type: 'ask.pending',
+      urgency: 'normal',
+      repo: null,
+      workItem: m.workItem,
+      title: m.workItem ?? '问询',
+      recipients: [{ person: to, role: 'owner', why: `${from} 问了你` }],
+      owner: to,
+      backup: to,
+      lead: this.lead(),
+      links: { admin: `${this.publicUrl}/admin/`, external: null },
+      text: `${from} 问了你：${question.slice(0, 200)}`,
+      detail: { askId: m.id, from, question, to, ...(m.deadline ? { deadline: m.deadline } : {}) },
+      actions: ['answer']
+    }
+    const track = async (eventId: string, held: boolean) => {
+      const tracks = await this.kv<Record<string, Track>>(KEY_TRACK, {})
+      tracks[eventId || `H-${at}-ask-${m.id}`] = { eventId, type: 'ask.pending', repo: '', workItem: m.workItem ?? '', role: 'merge', level: 'owner', reminders: 0, levelSince: at, lastAt: at, urgent: false, askId: m.id, to, ...(held ? { heldUntilDigest: true } : {}) }
+      await this.putKv(KEY_TRACK, tracks)
+    }
+    if (quiet) {
+      const held = await this.kv<Array<Record<string, unknown>>>(KEY_HELD, [])
+      held.push({ ...body, heldAt: at })
+      await this.putKv(KEY_HELD, held.slice(-200))
+      await track('', true)
+      return
+    }
+    const row = await this.store.relayEvents.append({ at, type: 'ask.pending', urgency: 'normal', repo: null, workItem: m.workItem, body })
+    await track(row.id, false)
+  }
+
   /** 服务离线 / 恢复（心跳，契约 7.8）：没有仓库，找全局负责人（defaultPerson）；离线是紧急的。 */
   async serviceEvent(type: 'service.offline' | 'service.recovered', beat: { service: string; instance: string; role: string; lastBeatAt: string }): Promise<void> {
     const lead = this.lead()
@@ -325,6 +373,10 @@ export class RelayHub {
 
   private async stillOpen(t: Track): Promise<boolean> {
     try {
+      if (t.type === 'ask.pending') {
+        const m = t.askId ? await this.store.messages.get(t.askId) : undefined
+        return !!m && !m.answeredAt && ['pending', 'claimed', 'acked'].includes(m.status)
+      }
       if (t.type === 'gate.pending') return !!t.gateId && (await this.collab.relay.gates.get(t.gateId)).state === 'pending'
       if (t.type === 'test.passed') return !(await this.liveMarks())[t.workItem]
       if (t.type === 'appeal.pending') return (await this.appeals())[t.workItem]?.state === 'pending'
@@ -369,13 +421,14 @@ export class RelayHub {
         changed = true
         continue
       }
-      const { cfg, manifests, report } = await this.context(t.workItem, t.repo)
-      if (!cfg) continue
-      const people = this.people(t.role, cfg, t.workItem, manifests)
-      const rem = { firstAfterMin: 30, repeatEveryMin: 60, maxPerLevel: 3, escalateAfterMin: 120, ...(cfg.reminders ?? {}) }
+      const isAsk = t.type === 'ask.pending'
+      const { cfg, manifests, report } = isAsk ? { cfg: undefined, manifests: [], report: undefined } : await this.context(t.workItem, t.repo)
+      if (!cfg && !isAsk) continue
+      const people = isAsk ? { owner: t.to!, backup: t.to!, lead: this.lead() } : this.people(t.role, cfg!, t.workItem, manifests)
+      const rem = { firstAfterMin: 30, repeatEveryMin: 60, maxPerLevel: 3, escalateAfterMin: 120, ...(cfg?.reminders ?? {}) }
       const sinceMin = (iso: string) => (now.getTime() - Date.parse(iso)) / 60_000
       const ev = (type: string, extra: Record<string, unknown>, text: string, level: Level, urgent: boolean, why?: string) =>
-        this.store.relayEvents.append({ at: nowIso, type, urgency: urgent ? 'urgent' : 'normal', repo: t.repo, workItem: t.workItem, body: { ...this.body({ type, workItem: t.workItem, repo: t.repo, role: t.role, text, ...(t.gateId ? { gate: { id: t.gateId, kind: 'merge', sha: '', state: 'pending' } } : {}), detail: extra, of: t.eventId, actions: [] }, people, level, why ?? '', report, urgent) } })
+        this.store.relayEvents.append({ at: nowIso, type, urgency: urgent ? 'urgent' : 'normal', repo: t.repo || null, workItem: t.workItem || null, body: { ...this.body({ type, workItem: t.workItem, repo: t.repo, role: t.role, text, ...(t.gateId ? { gate: { id: t.gateId, kind: 'merge', sha: '', state: 'pending' } } : {}), detail: extra, of: t.eventId, actions: isAsk ? ['answer'] : [] }, people, level, why ?? '', report, urgent), repo: t.repo || null, workItem: t.workItem || null } })
       const ofText = `${t.workItem}（${t.type}）`
       if (t.reminders < rem.maxPerLevel) {
         const due = t.reminders === 0 ? sinceMin(t.levelSince) >= rem.firstAfterMin : sinceMin(t.lastAt) >= rem.repeatEveryMin
@@ -386,6 +439,9 @@ export class RelayHub {
           changed = true
           n += 1
         }
+      } else if (isAsk) {
+        t.stuck = true // 只有被问的人能回答，不升级；提醒用完就不再打扰
+        changed = true
       } else if (sinceMin(t.lastAt) >= rem.escalateAfterMin) {
         const nextIdx = LEVELS.indexOf(t.level) + 1
         if (nextIdx >= LEVELS.length) {
@@ -423,6 +479,10 @@ export class RelayHub {
     const tracks = Object.values(await this.kv<Record<string, Track>>(KEY_TRACK, {}))
     for (const t of tracks) {
       if (!(await this.stillOpen(t))) continue
+      if (t.type === 'ask.pending') {
+        if (t.to === person) out.push({ workItem: t.workItem || null, repo: null, what: 'ask', askId: t.askId, since: t.levelSince, event: t.eventId || null })
+        continue
+      }
       const { cfg, manifests } = await this.context(t.workItem, t.repo)
       if (!cfg) continue
       const p = this.people(t.role, cfg, t.workItem, manifests)
@@ -510,13 +570,26 @@ export class RelayHub {
         result = await this.markLive(target.workItem, person, `${input.onBehalfOf.channel}:${input.onBehalfOf.actor}`, ctx)
         break
       }
+      case 'answer': {
+        if (!target.ask) throw bad('answer 要 target.ask')
+        const text = (input.text ?? '').trim()
+        if (!text) throw new CollabError('REASON_REQUIRED', 'answer 必须带 text')
+        if (!this.mailbox) throw bad('这个母舰没有消息功能')
+        const ask = await this.store.messages.get(target.ask)
+        if (!ask || ask.kind !== 'ask') throw new CollabError('NOT_FOUND', `找不到问询 ${target.ask}`)
+        if (ask.recipient !== `person:${person}`) throw new CollabError('NOT_PERMITTED', `这条问询是问 ${ask.recipient} 的，${person} 不能代答`)
+        // 复用现有的 answer 逻辑：以这个人的身份回答，提问的 bot 照常收到回复（重复回答 → ALREADY_ANSWERED）
+        const env = await this.mailbox.send({ kind: 'person', id: person }, { kind: 'answer', replyTo: ask.id, body: text, idempotencyKey: `act-${input.idempotencyKey}`.slice(0, 100) }, ctx)
+        result = { answer: { id: env.id, to: env.to, replyTo: ask.id } }
+        break
+      }
       case 'presence': {
         if (typeof input.unattended !== 'boolean') throw bad('presence 要 unattended: true | false')
         result = { presence: await this.setPresence(person, person, input.unattended, ctx, `${input.onBehalfOf.channel}:${input.onBehalfOf.actor}`) }
         break
       }
       default:
-        throw bad(`不认识的动作：${input.action}（confirm / reject / retry / appeal / appeal_rule / mark_live / presence）`)
+        throw bad(`不认识的动作：${input.action}（confirm / reject / retry / appeal / appeal_rule / mark_live / answer / presence）`)
     }
     await this.audit.append('relay.action', ctx, { service, channel: input.onBehalfOf.channel, actor: input.onBehalfOf.actor, person, action: input.action, target, ...(reason ? { reason } : {}), idempotencyKey: input.idempotencyKey })
     seen[`${service}:${input.idempotencyKey}`] = { at: this.now().toISOString(), result }
