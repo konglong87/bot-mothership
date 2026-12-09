@@ -61,14 +61,14 @@ describe('测试截图附件（7.9）', () => {
     const rig = await startRig({ relaySweepMs: 0 })
     const test = (await rig.m.serviceTokens.create('test-bot', ['test'], ['test'])).token
     const none = (await rig.m.serviceTokens.create('merge-bot', ['merge'])).token
-    const r = await upload(rig, test, 'IHHY-1', PNG)
+    const r = await upload(rig, test, 'BUG-1', PNG)
     expect(r.status).toBe(200)
     const body = (await r.json()) as Record<string, any>
-    expect(body).toMatchObject({ bytes: PNG.length, contentType: 'image/png', workItem: 'IHHY-1' })
+    expect(body).toMatchObject({ bytes: PNG.length, contentType: 'image/png', workItem: 'BUG-1' })
     expect(body.id).toMatch(/^att_[0-9a-f]{16}$/)
-    expect(((await (await upload(rig, test, 'IHHY-1', PNG)).json()) as { id: string }).id).toBe(body.id)
-    expect(((await (await upload(rig, test, 'IHHY-2', PNG)).json()) as { id: string }).id).not.toBe(body.id)
-    expect((await upload(rig, none, 'IHHY-1', PNG)).status).toBe(403)
+    expect(((await (await upload(rig, test, 'BUG-1', PNG)).json()) as { id: string }).id).toBe(body.id)
+    expect(((await (await upload(rig, test, 'BUG-2', PNG)).json()) as { id: string }).id).not.toBe(body.id)
+    expect((await upload(rig, none, 'BUG-1', PNG)).status).toBe(403)
     const { statSync, readdirSync } = await import('node:fs')
     const dir = `${rig.dir}/attachments`
     const png = readdirSync(dir).find(n => n.endsWith('.png'))!
@@ -78,12 +78,12 @@ describe('测试截图附件（7.9）', () => {
   it('限制：只认 png / jpeg / webp；SVG 和声明与文件头不符被拒；单个 ≤ 2 MiB；坏编号 400', async () => {
     const rig = await startRig({ relaySweepMs: 0 })
     const test = (await rig.m.serviceTokens.create('test-bot', ['test'], ['test'])).token
-    expect((await upload(rig, test, 'IHHY-1', Buffer.from('<svg/>'), 'image/svg+xml')).status).toBe(400)
-    expect((await upload(rig, test, 'IHHY-1', JPG, 'image/png')).status).toBe(400)
-    expect((await upload(rig, test, 'IHHY-1', JPG, 'image/jpeg')).status).toBe(200)
-    expect((await upload(rig, test, 'IHHY-1', Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]))).status).toBe(413)
+    expect((await upload(rig, test, 'BUG-1', Buffer.from('<svg/>'), 'image/svg+xml')).status).toBe(400)
+    expect((await upload(rig, test, 'BUG-1', JPG, 'image/png')).status).toBe(400)
+    expect((await upload(rig, test, 'BUG-1', JPG, 'image/jpeg')).status).toBe(200)
+    expect((await upload(rig, test, 'BUG-1', Buffer.concat([PNG, Buffer.alloc(2 * 1024 * 1024)]))).status).toBe(413)
     expect((await upload(rig, test, '.bad', PNG)).status).toBe(400)
-    expect((await upload(rig, test, 'IHHY-1', Buffer.alloc(0))).status).toBe(400)
+    expect((await upload(rig, test, 'BUG-1', Buffer.alloc(0))).status).toBe(400)
   })
 
   it('读：管理员读到真实类型和安全响应头；bridge、上传方、上报方能读；别的服务 404', async () => {
@@ -92,7 +92,7 @@ describe('测试截图附件（7.9）', () => {
     const bridge = (await rig.m.serviceTokens.create('dingtalk-bridge', [], undefined, ['bridge'])).token
     const other = (await rig.m.serviceTokens.create('merge-bot', ['merge'])).token
     const admin = (await rig.m.adminTokens.create('lilei')).token
-    const { id } = (await (await upload(rig, test, 'IHHY-1', PNG)).json()) as { id: string }
+    const { id } = (await (await upload(rig, test, 'BUG-1', PNG)).json()) as { id: string }
     const a = await fetch(`${rig.url}/admin/v1/attachments/${id}`, { headers: { authorization: `Bearer ${admin}` } })
     expect(a.status).toBe(200)
     expect(a.headers.get('content-type')).toBe('image/png')

@@ -1,5 +1,7 @@
 # Bot relay: dev → review → merge → deploy to test → end-to-end test
 
+> 0.7.0 adds a "needs a human" event stream, chat-bridge write-back, reminders and escalation, unattended auto-release, and send-back evidence / repeated-failure rules on top of this chain: see [`delivery.en.md`](delivery.en.md).
+
 > Mothership 0.6+. **Off by default**: repositories without relay enabled behave exactly as before (`autoRoute` and `handoff_create` are unchanged).
 
 Bots do not call each other. They hand in **artifacts**; the mothership applies a rule table and **dispatches the next leg**. Places that need a human stop at a **gate**; failures go back to dev for a limited number of rounds, then to a person.

@@ -455,40 +455,40 @@ describe('看板：来源上报的卡（0.7.0）', () => {
 
   it('接单列有卡；卡上有来源标签；外部编号链接；已上线列有卡且默认收起', async () => {
     await open()
-    cardsState().push(reported('IHHY-1'), reported('IHHY-2', { stage: 'live', liveAt: nowIso(), liveBy: 'konglong', status: { kind: 'done', label: '已上线', reason: '', since: nowIso(), action: null, waitingFor: null } }))
+    cardsState().push(reported('BUG-1'), reported('BUG-2', { stage: 'live', liveAt: nowIso(), liveBy: 'alice', status: { kind: 'done', label: '已上线', reason: '', since: nowIso(), action: null, waitingFor: null } }))
     await refresh()
-    expect(ids(col('intake'))).toEqual(['IHHY-1'])
-    expect(ids(col('live'))).toEqual(['IHHY-2'])
-    expect($('.bc-source', cardOf('IHHY-1')).textContent).toBe('自动修复')
-    expect($('a.bc-ext', cardOf('IHHY-1')).textContent).toBe('外部链接') // 外部编号和工作项编号相同：只显示一个链接
-    cardsState().push(reported('IHHY-3', { externalId: 'BUG-77' }))
+    expect(ids(col('intake'))).toEqual(['BUG-1'])
+    expect(ids(col('live'))).toEqual(['BUG-2'])
+    expect($('.bc-source', cardOf('BUG-1')).textContent).toBe('自动修复')
+    expect($('a.bc-ext', cardOf('BUG-1')).textContent).toBe('外部链接') // 外部编号和工作项编号相同：只显示一个链接
+    cardsState().push(reported('BUG-3', { externalId: 'BUG-77' }))
     await refresh()
-    expect($('a.bc-ext', cardOf('IHHY-3')).textContent).toBe('BUG-77')
-    expect($('a.bc-ext', cardOf('IHHY-3')).getAttribute('href')).toBe('https://projex.example.com/x')
+    expect($('a.bc-ext', cardOf('BUG-3')).textContent).toBe('BUG-77')
+    expect($('a.bc-ext', cardOf('BUG-3')).getAttribute('href')).toBe('https://projex.example.com/x')
     expect(col('live').classList.contains('collapsed')).toBe(true)
   })
 
   it('来源 / 仓库 / 类型筛选；「我是」+「只看等我处理」只留等我的，等我的卡高亮', async () => {
     await open()
-    cardsState().push(reported('IHHY-1', { waitingOn: ['konglong'], status: { kind: 'waiting_human', label: '待确认 · 等人', reason: '', since: nowIso(), action: null, waitingFor: 'human' } }), reported('REQ-1', { source: 'wish', kind: 'requirement', repo: 'Web/huyu-web' }), reported('IHHY-4'))
+    cardsState().push(reported('BUG-1', { waitingOn: ['alice'], status: { kind: 'waiting_human', label: '待确认 · 等人', reason: '', since: nowIso(), action: null, waitingFor: 'human' } }), reported('REQ-1', { source: 'wish', kind: 'requirement', repo: 'Web/web-app' }), reported('BUG-4'))
     await refresh()
     pick('#board-source', 'wish')
-    await waitFor(() => ids().includes('REQ-1') && !ids().includes('IHHY-1'))
+    await waitFor(() => ids().includes('REQ-1') && !ids().includes('BUG-1'))
     pick('#board-source', '')
-    pick('#board-repo', 'Web/huyu-web')
-    await waitFor(() => ids().includes('REQ-1') && !ids().includes('IHHY-4'))
+    pick('#board-repo', 'Web/web-app')
+    await waitFor(() => ids().includes('REQ-1') && !ids().includes('BUG-4'))
     pick('#board-repo', '')
     pick('#board-type', 'requirement')
-    await waitFor(() => !ids().includes('IHHY-1') && ids().includes('REQ-1'))
+    await waitFor(() => !ids().includes('BUG-1') && ids().includes('REQ-1'))
     pick('#board-type', '')
-    expect($('#board-me').value).toBe('konglong')
+    expect($('#board-me').value).toBe('alice')
     const mine = $('#board-mine')
     mine.checked = true
     mine.dispatchEvent(new Event('change', { bubbles: true }))
     await waitFor(() => ids().length === 1)
-    expect(ids()).toEqual(['IHHY-1'])
-    expect(cardOf('IHHY-1').classList.contains('waiting-me')).toBe(true)
-    expect($('.bc-me', cardOf('IHHY-1')).textContent).toBe('等你')
+    expect(ids()).toEqual(['BUG-1'])
+    expect(cardOf('BUG-1').classList.contains('waiting-me')).toBe(true)
+    expect($('.bc-me', cardOf('BUG-1')).textContent).toBe('等你')
   })
 })
 
@@ -508,15 +508,15 @@ describe('服务页和标上线按钮（0.7.0）', () => {
   it('完成列的卡片详情里有标上线按钮；标了以后卡片进上线列', async () => {
     await open()
     cardsState().push({
-      workItem: 'IHHY-9', project: 'p', title: '测试通过的', stage: 'done', status: { kind: 'done', label: '测试环境已验收', reason: '', since: new Date().toISOString(), action: null, waitingFor: null },
+      workItem: 'BUG-9', project: 'p', title: '测试通过的', stage: 'done', status: { kind: 'done', label: '测试环境已验收', reason: '', since: new Date().toISOString(), action: null, waitingFor: null },
       assignee: null, participants: [], round: 1, artifacts: {}, relay: null, handoff: null, updatedAt: new Date().toISOString(), manual: false, source: 'auto-fix', kind: 'bug', externalId: null, externalUrl: null, adminUrl: null, repo: 'R', reported: null, waitingOn: [], liveAt: null, liveBy: null
     })
     await refresh()
-    cardOf('IHHY-9').click()
+    cardOf('BUG-9').click()
     await waitFor(() => byText('button', '标已上线…'))
     byText('button', '标已上线…').click()
     await waitFor(() => $$('.overlay .dialog').length >= 2)
     $('button[type="submit"]', $$('.overlay .dialog').at(-1)).click()
-    await waitFor(() => cardsState().find(c => c.workItem === 'IHHY-9').stage === 'live')
+    await waitFor(() => cardsState().find(c => c.workItem === 'BUG-9').stage === 'live')
   })
 })

@@ -972,3 +972,16 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 - `POST /v1/me/wakes`（bot 令牌，每个 bot 每分钟 30 次）写审计 `wake.reported`（字段 `event / messageIds? / handoffId? / detail? / workItem? / workItems? / clientKind`），工作项详情的时间线（上面）显示关联到该工作项的事件；审计页（`GET /admin/v1/audit`）按普通审计事件列出。接口细节见 `docs/reference.zh.md`。
 - (English) `clientKind` (`ds-bot` default, `claude-code`, `codex`, `other`) is self-reported at device-code login, stored on the bot and shown (optional read-only field) in the admin bot list / bot detail, the pending device list, the board card's `assignee.clientKind` and the directory. Treat a missing field as `ds-bot`. `POST /v1/me/wakes` writes the `wake.reported` audit event; the work-item timeline shows those linked to the item (`kind: "wake.reported"`, summaries such as "started" are localized in the Chinese UI). See `docs/reference.en.md`.
 - `GET /v1/inbox/summary` 的每一项多了 `wakeable`（母舰此刻会不会为这条消息响门铃，和门铃同一处判断）、可选 `workItem`、可选 `handoffId`（只有交接消息有）。(English) Each summary item gains `wakeable` (would the mothership ring the doorbell for it now — same decision as the doorbell), optional `workItem` and optional `handoffId` (handoff messages only). Old clients ignore them.
+
+## 0.7.0 新增（唯一总看板、需要人、服务心跳）
+
+向后兼容：下面都是新增的路径、参数和字段，0.6.6 的页面和调用方不受影响。完整说明见 [`docs/delivery.zh.md`](../docs/delivery.zh.md)。
+
+- `GET /work-items`：新增查询参数 `source`（`auto-fix` / `wish` / `team` / `none`）、`kind`（`bug` / `requirement`）、`repo`、`waiting=<人>`、`finished`（不给 = 结束 7 天内的照常返回，`0` = 已结束的都不要，`1` = 全要）；`stage` 多了 `intake`（接单）和 `live`（已上线），`counts.byStage` 的键是 9 个。卡片多了字段：`source`、`kind`、`externalId`、`externalUrl`、`adminUrl`、`repo`、`reported`（`{ stage, state, at, note, by }` 或 `null`）、`waitingOn`（`string[]`）、`liveAt`、`liveBy`。只有上报、没有产物的工作项也会出现（`project` 是上报的，没给就是 `src-<source>`）。
+- `GET /work-items/:id`：时间线里有 `kind: "report"` 的上报节点和 `kind: "live"`；多了 `attachments`（`[{ id, name, contentType, bytes, at }]`）。只有上报的工作项也能打开。
+- `POST /work-items/:id/live`：标「已上线」（要测试环境已验收，409 `conflict`：`NOT_AWAITING`）。`{ ok, live: { at, by } }`。
+- `GET /settings/relay-global`、`PATCH /settings/relay-global`：夜间时段和每个人的「无人值守」。`{ quiet: { from, to, tz }, presence: { <人>: { unattended, since? } } }`；PATCH 可以带 `quiet`（部分字段）和 `presence: { person, unattended }`。
+- `PATCH /settings/relay`（接力设置）：每个仓库多了 `people`、`reminders`、`unattended` 三块（`null` = 删掉），见 `docs/delivery.zh.md`。
+- `GET /services/health`：`{ instances: [{ service, instance, role, version, state, online, ageSec, lastBeatAt, startedAt, repos?, note?, stats? }] }`，离线的排最前。
+- `GET /attachments/:id`：附件原始字节（`image/png` / `image/jpeg` / `image/webp`），带 `nosniff` 和 `content-security-policy: sandbox`。
+- 关卡记录多了可选字段 `decidedVia`（`{ service, channel, actor }`，经钉钉桥确认时）和 `autoRule`（`"unattended"`，无人值守自动放行时）。
