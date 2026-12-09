@@ -7,7 +7,7 @@
 ## 安装（成员）
 
 ```bash
-npm i -g ./codex-mothership-0.6.5.tgz   # 命令：mothership-codex；.tgz 在 GitHub Release 里下载（npm 按名字安装即将提供：npm i -g codex-mothership）
+npm i -g ./codex-mothership-0.6.6.tgz   # 命令：mothership-codex；.tgz 在 GitHub Release 里下载（npm 按名字安装即将提供：npm i -g codex-mothership）
 #                                   （需要 Node ≥ 22.19；包里是打包好的单文件，没有运行时依赖）
 mothership-codex install           # 接进 Codex（见下）
 mothership-codex login --url https://你们的母舰地址   # 设备码登录，登录码要管理员批准
