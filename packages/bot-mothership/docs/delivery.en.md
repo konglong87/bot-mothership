@@ -65,6 +65,7 @@ The mothership decides permission from the repository's owner / backup / lead (4
 ## Send-back, evidence, rounds
 
 - When a test or review fails, the mothership opens a `dev` hand-off for the original developer (a service author gets it directly; it takes it with the existing `GET /v1/service/handoffs`, `claim`, `transition`).
+- The `dev` hand-off carries `relay.evidence`: a failed test = `loop: test` with `failedSteps` (name, description, screenshot / log attachment ids), the round and the limit; a review asking for changes = `loop: review` with `findings`; a human reject or a merge conflict = `loop: human` with `humanReason`. The source system can rework from it as soon as it takes the hand-off.
 - A send-back needs evidence: test = a failed step with a description plus a screenshot or log link; review = at least one `must` finding with text; a human reject = a reason. Without evidence it goes back to the tester / reviewer (`evidence.missing`); a second time without evidence → handed to a human.
 - Round limits default to 3 (`rounds.review`, `rounds.test`, per repository). **The same failure twice in a row** stops the loop and hands the item to a human (`repeat.failure`). Fingerprint: test = first failed step name + first 80 characters of its description; review = all `must` findings.
 

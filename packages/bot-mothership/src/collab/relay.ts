@@ -137,7 +137,7 @@ async function json<T>(c: Collab, m: Manifest, schema: { safeParse: (v: unknown)
     return undefined
   }
 }
-type ReviewC = { verdict: 'pass' | 'changes' | 'human'; sourceSha: string; mr: string; summary: string; findings: Array<{ level: string; file?: string; text: string }> }
+type ReviewC = { verdict: 'pass' | 'changes' | 'human'; sourceSha: string; mr: string; summary: string; findings: Array<{ level: string; file?: string; line?: number; text: string }> }
 type MergeC = { outcome: 'merged' | 'conflict' | 'blocked' | 'rejected'; reason: string; mergedSha?: string; sourceSha?: string; reviewRef?: string; targetBranch?: string }
 type DeployC = { verdict: 'ok' | 'failed'; env: string; version: string; failureKind?: 'build' | 'infra' | 'unknown'; reason?: string; pipelineUrl?: string }
 type TestC = { verdict: 'pass' | 'fail' | 'human'; env: string; version: string; summary: string; steps: Array<{ name: string; ok: boolean; detail?: string; screenshot?: string }>; links?: unknown[]; suspectUnrelated?: boolean }
@@ -332,8 +332,31 @@ async function toHuman(c: Collab, ctx: Ctx, st: State, step: RelayStep, reason: 
 
 const stepLabel = (s: RelayStep): string => ({ dev: '开发', review: '审核', merge: '合并', deploy: '部署', test: '测试' })[s]
 
+/** 退回开发时带的证据（契约 7.5-2）：按结论产物填；人驳回（或合并 / 部署这类不是测试、审核的退回）= loop human + 原因。截图 / 日志是附件 id（att: 前缀去掉）。 */
+async function buildEvidence(c: Collab, st: State, ref: string, reason: string, devRound: number, humanReason?: string): Promise<NonNullable<RelayInfo['evidence']>> {
+  const m = st.manifests.find(x => refOf(x) === ref)
+  const att = (v: unknown): string | undefined => (typeof v === 'string' && v ? (v.startsWith('att:') ? v.slice(4) : v) : undefined)
+  if (!humanReason && m?.type === 'test') {
+    const v = await testOf(c, m)
+    if (v) {
+      const failed = v.steps.filter(x => !x.ok)
+      const firstLink = (v.links ?? []).map(l => (typeof l === 'string' ? l : (l as { url?: string } | null)?.url)).find(l => !!l)
+      const n = (await Promise.all(st.manifests.filter(x => x.type === 'test').map(x => testOf(c, x)))).filter(x => x && x.verdict !== 'pass').length
+      return { loop: 'test', ref, round: Math.max(1, n), limit: st.cfg.rounds.test, summary: v.summary.slice(0, 300), failedSteps: failed.slice(0, 10).map((x, i) => ({ name: x.name, ...(x.detail ? { detail: x.detail.slice(0, 300) } : {}), ...(att(x.screenshot) ? { screenshot: att(x.screenshot)! } : {}), ...(i === 0 && att(firstLink) ? { log: att(firstLink)! } : {}) })) }
+    }
+  }
+  if (!humanReason && m?.type === 'review') {
+    const v = await reviewOf(c, m)
+    if (v) {
+      const n = await reviewCount(c, st, x => x.verdict === 'changes')
+      return { loop: 'review', ref, round: Math.max(1, n), limit: st.cfg.rounds.review ?? c.config.maxReviewRounds, summary: v.summary.slice(0, 300), findings: v.findings.slice(0, 30).map(f => ({ level: f.level, ...(f.file ? { file: f.file } : {}), ...((f as { line?: number }).line ? { line: (f as { line: number }).line } : {}), text: f.text.slice(0, 300) })) }
+    }
+  }
+  return { loop: 'human', ref, round: devRound, humanReason: (humanReason ?? reason).slice(0, 300) }
+}
+
 /** 退回开发：原开发方是服务（自动修复）就派给它本人，是 bot 就派回同一个 bot（不可用再挑），是人就挑一个开发 bot。 */
-async function toDev(c: Collab, ctx: Ctx, st: State, reason: string, refs: string[], ruleId: string): Promise<RelayResult> {
+async function toDev(c: Collab, ctx: Ctx, st: State, reason: string, refs: string[], ruleId: string, humanReason?: string): Promise<RelayResult> {
   const author = st.mr.author
   const pools = await c.handoffs.pools()
   let assignee: Assignee
@@ -341,7 +364,8 @@ async function toDev(c: Collab, ctx: Ctx, st: State, reason: string, refs: strin
   else if (author.kind === 'bot' && (pools?.dev ? pools.dev.some(b => b.id === author.id && !b.blocked) : c.config.bots.dev.includes(author.id))) assignee = { kind: 'bot', id: author.id, role: 'dev' }
   else assignee = pickAssignee(c.config, 'dev', st.workItem, [], pools).assignee
   const round = st.manifests.filter(m => m.type === 'mr').length + 1
-  const h = await openHandoff(c, ctx, st, { step: 'dev', assignee, refs: [st.mrRef, ...refs], reason: reason.slice(0, 200), ruleId, round })
+  const evidence = await buildEvidence(c, st, refs[refs.length - 1] ?? st.mrRef, reason, round, humanReason)
+  const h = await openHandoff(c, ctx, st, { step: 'dev', assignee, refs: [st.mrRef, ...refs], reason: reason.slice(0, 200), ruleId, round, relay: { evidence } })
   await audit(c, ctx, 'relay.rework', { workItem: st.workItem, handoffId: h.id, to: assignee, reason, round })
   await emit(c, ctx, st, 'rework.sent', { role: 'merge', text: `${st.workItem} 已退回开发（第 ${round} 轮）：${reason}`.slice(0, 300), round, detail: { round, toSource: assignee.id, reason: reason.slice(0, 200), evidenceRef: refs[refs.length - 1] ?? st.mrRef }, actions: [] })
   await promote(c, ctx, st.cfg.env)
@@ -651,7 +675,7 @@ export async function decideGate(c: Collab, ctx: Ctx, id: string, decision: 'app
   await emit(c, ctx, s, 'gate.decided', { role: 'merge', text: `${id} ${decision === 'approve' ? '已确认' : `被驳回：${reason!.trim()}`}`.slice(0, 300), gate: { id, kind: gate.kind, sha: gate.sha, ...(gate.testBranch ? { targetBranch: gate.testBranch } : {}), state: decided.state }, detail: { state: decided.state, by: ctx.actor.id, via: opts?.via ?? 'admin', ...(reason?.trim() ? { reason: reason.trim() } : {}) }, actions: [] })
   try {
     if (decision === 'approve') return { gate: decided, next: await afterGate(c, ctx, s, decided) }
-    if (opts?.then === 'rework') return { gate: decided, next: await toDev(c, ctx, s, `${id} 被人驳回，退回开发：${reason!.trim()}`.slice(0, 200), [decided.reviewRef ?? decided.mergeRef ?? s.mrRef], 'relay-gate-reject') }
+    if (opts?.then === 'rework') return { gate: decided, next: await toDev(c, ctx, s, `${id} 被人驳回，退回开发：${reason!.trim()}`.slice(0, 200), [decided.reviewRef ?? decided.mergeRef ?? s.mrRef], 'relay-gate-reject', reason!.trim()) }
     return { gate: decided, next: await toHuman(c, ctx, s, gate.kind, `${id} 被驳回：${reason!.trim()}`, [decided.reviewRef ?? decided.mergeRef ?? s.mrRef], undefined, 'rejected') }
   } catch (error) {
     await audit(c, ctx, 'relay.failed', { workItem: gate.workItem, gateId: id, reason: (error as Error).message })

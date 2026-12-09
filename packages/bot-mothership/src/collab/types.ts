@@ -244,7 +244,20 @@ export const RelayInfoSchema = z.object({
   /** 这个交接是不是排在环境锁后面（还没轮到它，状态是 new）。 */
   queued: z.boolean().optional(),
   /** 转人时的原因（人收到的交接）。 */
-  humanFor: z.string().optional()
+  humanFor: z.string().optional(),
+  /** 0.7.0（契约 7.5-2）：退回开发的交接带的证据，来源系统（自动修复）领到后据此返工。 */
+  evidence: z
+    .object({
+      loop: z.enum(['test', 'review', 'human']),
+      ref: z.string(),
+      round: z.number().int().min(1),
+      limit: z.number().int().min(1).optional(),
+      summary: z.string().optional(),
+      failedSteps: z.array(z.object({ name: z.string(), detail: z.string().optional(), screenshot: z.string().optional(), log: z.string().optional() })).optional(),
+      findings: z.array(z.object({ level: z.string(), file: z.string().optional(), line: z.number().int().optional(), text: z.string() })).optional(),
+      humanReason: z.string().optional()
+    })
+    .optional()
 })
 export type RelayInfo = z.infer<typeof RelayInfoSchema>
 

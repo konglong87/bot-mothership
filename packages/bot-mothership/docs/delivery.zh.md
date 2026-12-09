@@ -65,6 +65,7 @@ bot-mothership service token caps --name auto-fix --add report      # 给已有�
 ## 打回、证据、轮数
 
 - 测试 / 审核不过时，母舰给原开发方开 `dev` 交接（来源系统是服务就派给它本人，用现有的 `GET /v1/service/handoffs`、`claim`、`transition` 领）。
+- 退回开发的交接带 `relay.evidence`：测试不过 = `loop: test` + `failedSteps`（名字、说明、截图 / 日志附件 id）、轮数和上限；审核要求修改 = `loop: review` + `findings`；人驳回 / 合并冲突等 = `loop: human` + `humanReason`。来源系统领到交接就能据此返工。
 - 打回必须带证据：测试 = 失败步骤 + 说明 + 截图或日志；审核 = 至少一条有文字的 `must`；人驳回 = 理由。没证据的退回测试 / 审核方重做（`evidence.missing`），第 2 次仍没有 → 转人。
 - 轮数上限默认 3（`rounds.review`、`rounds.test`，每仓库可改）；**同一失败连续两次** → 不再打回，直接转人（`repeat.failure`）。失败指纹：测试 = 第一个失败步骤名 + 失败说明前 80 字；审核 = 所有 `must` 项。
 

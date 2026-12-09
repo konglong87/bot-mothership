@@ -477,3 +477,50 @@ describe('审核闸门发现待审工作项（7.14-8 review-pending）', () => {
     expect((await api(c.rig, 'GET', '/v1/service/info', { token: gate })).body.features).toContain('review-pending')
   })
 })
+
+describe('退回开发的交接带证据 relay.evidence（7.5-2）', () => {
+  const devHandoff = async (c: Ctx) => (await c.rig.m.collab.handoffs.list({ workItem: WI })).filter(h => h.relay?.step === 'dev').at(-1)!
+
+  it('测试不过：来源系统（服务）用 GET /v1/service/handoffs/:id 读到失败步骤、截图 / 日志附件 id、轮数和上限', async () => {
+    const c = await setup()
+    const src = (await c.rig.m.serviceTokens.create('auto-fix', ['mr'], ['dev'], ['report'])).token
+    const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('x')])
+    const up = async (name: string) => ((await (await fetch(`${c.rig.url}/v1/service/attachments?workItem=${WI}&name=${name}`, { method: 'POST', headers: { authorization: `Bearer ${c.svc.test}`, 'content-type': 'image/png' }, body: new Uint8Array(Buffer.concat([PNG, Buffer.from(name)])) })).json()) as { id: string }).id
+    const shot = await up('s.png')
+    const log = await up('log.png')
+    await api(c.rig, 'POST', '/v1/service/artifacts', { token: src, body: { project: 'demo', workItem: WI, type: 'mr', content: 'MR', ref: ref(SHA1) } })
+    await review(c, SHA1)
+    await act(c, { action: 'confirm', target: { gate: await gateId(c) } })
+    await merged(c, SHA1)
+    await deployed(c, SHA1)
+    await tested(c, SHA1, 'fail', { steps: [{ name: '点保存', ok: false, detail: '保存没反应', screenshot: `att:${shot}` }, { name: '打开页面', ok: true }], links: [`att:${log}`], summary: '保存按钮点了没有反应' })
+    const h = await devHandoff(c)
+    expect(h.assignee).toMatchObject({ kind: 'service', id: 'auto-fix' })
+    const got = await api(c.rig, 'GET', `/v1/service/handoffs/${h.id}`, { token: src })
+    expect(got.status).toBe(200)
+    expect(got.body.relay.evidence).toEqual({ loop: 'test', ref: `${WI}/test@v1`, round: 1, limit: 3, summary: '保存按钮点了没有反应', failedSteps: [{ name: '点保存', detail: '保存没反应', screenshot: shot, log }] })
+    const list = await api(c.rig, 'GET', '/v1/service/handoffs?role=dev&state=routed', { token: src })
+    expect(list.body.handoffs[0].relay.evidence.loop).toBe('test')
+  })
+
+  it('审核要求修改：evidence.loop = review，带 findings（文件 / 行 / 文字）、轮数和上限', async () => {
+    const c = await setup()
+    await mr(c, SHA1)
+    await review(c, SHA1, 'changes', [{ level: 'must', file: 'src/a.ts', line: 12, text: '空指针' }, { level: 'suggest', text: '加注释' }])
+    const h = await devHandoff(c)
+    expect(h.relay!.evidence).toEqual({ loop: 'review', ref: `${WI}/review@v1`, round: 1, limit: 3, summary: '要改', findings: [{ level: 'must', file: 'src/a.ts', line: 12, text: '空指针' }, { level: 'suggest', text: '加注释' }] })
+  })
+
+  it('人驳回关卡 then: rework：evidence.loop = human，带 humanReason；合并冲突这类也是 human + 原因', async () => {
+    const c = await setup()
+    await toGate(c)
+    await act(c, { action: 'reject', target: { gate: await gateId(c) }, reason: '接口还要改' })
+    const h = await devHandoff(c)
+    expect(h.relay!.evidence).toMatchObject({ loop: 'human', humanReason: '接口还要改', round: 2 })
+    const c2 = await setup()
+    await toGate(c2)
+    await act(c2, { action: 'confirm', target: { gate: await gateId(c2) } })
+    await putSvc(c2.rig, c2.svc.merge, 'merge', SHA1, { outcome: 'conflict', reason: '文件 a.ts 冲突', mr: '!204', by: 'merge-bot', targetBranch: 'dev-test', sourceSha: SHA1 })
+    expect((await devHandoff(c2)).relay!.evidence).toMatchObject({ loop: 'human', humanReason: expect.stringContaining('冲突') })
+  })
+})
