@@ -85,7 +85,12 @@ fetch_release() {  # $1 = 版本号（不带 v）；结果：$APP/releases/$1
   rm -rf "${dir}.partial"; mv "$tmp/x/package" "${dir}.partial"; rm -rf "$tmp"
   say "安装依赖（低优先级；可用内存低于 ${MIN_BUILD_MEM}M 会中止，旧版本照常运行）"
   local io=(); command -v ionice >/dev/null && io=(ionice -c3)
-  ( cd "${dir}.partial" && nice -n 10 ${io[@]+"${io[@]}"} env npm_config_registry="$NPM_REGISTRY" npm install --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error ) >"$LOGDIR/relay-npm-$v.log" 2>&1 &
+  # 两个坑（12-09 主机实测）：① 私有 Node（RELAY_NODE）不在 PATH 里，`env npm` 找不到 npm → 把它所在目录放进 PATH；
+  # ② 包里的 package.json 带 devDependencies（vitest 等），npm 10.9.3 即使 --omit=dev 也先构建含 dev 依赖的依赖树，在 vitest 的 peer 依赖上崩
+  #    （Cannot read properties of null (reading 'edgesOut')）→ 装之前先把 devDependencies 删掉（运行只要 playwright-core 和 zod）
+  local node_bin; node_bin=$(find_node)
+  ( cd "${dir}.partial" && "$node_bin" -e "const f='package.json',p=JSON.parse(require('fs').readFileSync(f));delete p.devDependencies;require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')" \
+    && PATH="$(dirname "$node_bin"):$PATH" nice -n 10 ${io[@]+"${io[@]}"} env npm_config_registry="$NPM_REGISTRY" npm install --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error ) >"$LOGDIR/relay-npm-$v.log" 2>&1 &
   local bp=$! a
   while kill -0 "$bp" 2>/dev/null; do
     a=$(avail_mb)
