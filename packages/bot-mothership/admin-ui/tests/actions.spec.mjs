@@ -479,7 +479,7 @@ describe('出错的时候', () => {
     await env.view('handoffs')
     expect($('.error-panel').textContent).toContain('母舰出错了：数据库忙')
     byText('button', '重试', $('.error-panel')).click()
-    await waitFor(() => $$('article.item').length === 4)
+    await waitFor(() => $$('article.ho-group').length === 3)
     expect($('.error-panel')).toBeNull()
   })
 

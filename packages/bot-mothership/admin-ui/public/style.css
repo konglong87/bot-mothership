@@ -2770,3 +2770,206 @@ h1.brand-title {
     grid-template-columns: 1fr;
   }
 }
+
+/* ===== 交接页：按任务分组 ===== */
+.ho-groups {
+  display: grid;
+  gap: 10px;
+}
+.ho-group {
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--rg-blue);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.ho-group.cat-attention {
+  border-left-color: var(--rg-amber);
+}
+.ho-group.cat-done {
+  border-left-color: var(--rg-green);
+}
+.ho-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, 340px);
+  gap: 4px 10px;
+  align-items: center;
+  padding: 8px 12px 8px 6px;
+}
+.ho-toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ho-toggle:hover,
+.ho-toggle:focus-visible {
+  background: var(--code-bg);
+  outline: none;
+}
+.ho-chevron {
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  transition: transform 0.12s;
+}
+.ho-group[data-open='true'] .ho-chevron {
+  transform: rotate(45deg);
+}
+.ho-title {
+  min-width: 0;
+}
+.ho-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.ho-open-detail {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ho-open-detail:hover {
+  text-decoration: underline;
+}
+.ho-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+}
+.ho-meta {
+  font-size: 12px;
+}
+.ho-graph {
+  min-width: 0;
+}
+.ho-body {
+  padding: 2px 12px 10px 42px;
+  border-top: 1px solid var(--border);
+}
+.ho-seg-title {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.ho-tl {
+  position: relative;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ho-tl::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 5px;
+  width: 2px;
+  background: var(--border);
+}
+.ho-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 0 10px;
+  padding: 5px 0;
+}
+.ho-dot {
+  position: relative;
+  z-index: 1;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--rg-grey);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.ho-dot.done {
+  background: var(--rg-green);
+}
+.ho-dot.running {
+  background: var(--rg-blue);
+}
+.ho-dot.warn,
+.ho-dot.queued {
+  background: var(--rg-amber);
+}
+.ho-dot.bad {
+  background: var(--rg-red);
+}
+.ho-main {
+  min-width: 0;
+}
+.ho-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: center;
+  font-size: 14px;
+}
+.ho-time,
+.ho-dur,
+.ho-id {
+  font-size: 12px;
+}
+.ho-id {
+  margin-left: auto;
+}
+.ho-reason {
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--muted);
+}
+.ho-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: center;
+  margin-top: 1px;
+  font-size: 12px;
+}
+.ho-hist-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.ho-hist-toggle:hover {
+  text-decoration: underline;
+}
+@media (max-width: 900px) {
+  .ho-head {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .ho-graph {
+    grid-column: 2;
+  }
+  .ho-body {
+    padding-left: 14px;
+  }
+  .ho-id {
+    margin-left: 0;
+  }
+}

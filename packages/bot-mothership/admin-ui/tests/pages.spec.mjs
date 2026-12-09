@@ -143,19 +143,26 @@ describe('九个页面都能加载并显示示例数据', () => {
     expect(pageText()).toContain('共 80 条，没有更多了')
   })
 
-  it('交接：列表、状态历史、按状态筛选', async () => {
+  it('交接：按任务分组、组里一行一个交接、状态历史、按类别筛选', async () => {
     await env.view('handoffs')
-    expect($$('article.item')).toHaveLength(4)
-    expect(card('H-0003').textContent).toContain('评审中')
-    expect(card('H-0003').textContent).toContain('!141')
-    const details = $('details', card('H-0002'))
-    expect(details.textContent).toContain('MR !140 已提交')
-    expect(details.textContent).toContain('状态历史（4 步）')
-    expect(details.textContent).toContain('REQ-0008/design@v1')
-    select('state', 'done')
-    search()
-    await waitFor(() => $$('article.item').length === 1)
-    expect(card('H-0001')).toBeTruthy()
+    const group = wi => $(`article.ho-group[data-work-item="${wi}"]`)
+    expect($$('article.ho-group').map(a => a.dataset.workItem)).toEqual(['BUG-3454', 'REQ-0008', 'REQ-0009']) // 都在「要处理」，最近更新的在前
+    expect(group('REQ-0008').textContent).toContain('SpO2 提醒阈值可配置')
+    expect(group('REQ-0008').textContent).toContain('共 2 个交接')
+    expect($$('li.ho-row', group('REQ-0008')).map(r => r.dataset.handoff)).toEqual(['H-0001', 'H-0002'])
+    expect($('li[data-handoff="H-0003"]').textContent).toContain('评审中')
+    const h2 = $('li[data-handoff="H-0002"]')
+    expect(h2.textContent).toContain('MR !140 已提交')
+    expect(h2.textContent).toContain('状态历史（4 步）')
+    expect($('ol.history', h2)).toBeNull()
+    $('.ho-hist-toggle', h2).click()
+    const history = $('ol.history', $('li[data-handoff="H-0002"]'))
+    expect(history.textContent).toContain('路由到开发')
+    expect(history.textContent).toContain('MR !140 已提交')
+    expect($('.board-chip[data-category=""] .board-chip-count').textContent).toBe('3')
+    $('.board-chip[data-category="done"]').click()
+    expect($$('article.ho-group')).toHaveLength(0)
+    expect(pageText()).toContain('没有符合条件的任务')
   })
 
   it('死信和熔断：两个列表', async () => {

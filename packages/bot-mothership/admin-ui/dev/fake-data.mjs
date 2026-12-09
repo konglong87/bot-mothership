@@ -709,3 +709,66 @@ export function buildRelayGraphs(nowMs) {
 
   return [g30, g31, g32, g33, g34]
 }
+
+/**
+ * 接力工作项（REQ-0030～0034）的交接，和 buildRelayGraphs 里的链路对得上：
+ * 0030 开发、审核都完成了，停在合并关卡；0031 测试打回一次，新提交重新走到测试；0032 全部完成；0033 部署在环境锁后面排队；0034 测试 3 轮不过转人。
+ * 交接页按任务分组、接力的按开发提交分段，看这些最直观。
+ */
+export function buildRelayHandoffs(nowMs) {
+  const MIN = 60_000
+  const at = ago => new Date(nowMs - ago).toISOString()
+  const owner = { kind: 'person', id: 'lilei' }
+  const sys = { kind: 'service', id: 'relay' }
+  const WHO = {
+    dev: { kind: 'bot', id: 'li-dev', role: 'dev' },
+    review: { kind: 'bot', id: 'review-1', role: 'review' },
+    deploy: { kind: 'service', id: 'deploy-bot', role: 'deploy' },
+    test: { kind: 'service', id: 'test-bot', role: 'test' },
+    owner
+  }
+  const base = { repo: 'Toy/relay-toy', env: 'test', testBranch: 'dev-test' }
+  /** [编号, 工作项, 步骤, 状态, 轮次, 提交, 创建距今, 最后更新距今, 最后一句原因, 附加] */
+  const make = (no, wi, step, state, round, sha, created, updated, reason, extra = {}) => {
+    const who = extra.assignee ?? WHO[step]
+    const route = { from: 'new', to: 'routed', by: sys, reason: '接力：派给下一步', at: at(created - 1 * MIN), artifactRefs: [] }
+    const tail = state === 'done' || state === 'failed' ? [{ from: 'in_progress', to: state, by: who.kind === 'person' ? owner : { kind: who.kind, id: who.id }, reason, at: at(updated), artifactRefs: extra.refs ?? [] }] : []
+    const history = [{ from: null, to: 'new', by: sys, reason: extra.createReason ?? '接力：开新一步', at: at(created), artifactRefs: [] }]
+    if (!extra.queued) history.push(route)
+    if (!extra.queued && (state === 'in_progress' || tail.length)) history.push({ from: 'routed', to: 'in_progress', by: { kind: who.kind, id: who.id }, reason: '开始', at: at(created - 3 * MIN), artifactRefs: [] })
+    history.push(...tail)
+    return {
+      id: `HO-${wi}-${no}`, project: 'pilot', workItem: wi, trigger: 'relay', createdAt: at(created), createdBy: sys, assignee: who, round, state, updatedAt: at(updated),
+      history, artifactRefs: extra.refs ?? [],
+      relay: { step, ...base, sha, mr: extra.mr ?? '!204', ...(extra.queued ? { queued: true } : {}), ...(extra.humanFor ? { humanFor: extra.humanFor } : {}) }
+    }
+  }
+  const s30 = 'a1b2c3d4e5f60718'
+  const s31a = '0123456789abcdef'
+  const s31b = 'f6e5d4c3b2a10987'
+  const s33 = '5555666677778888'
+  const s34a = 'aaaa111122223333'
+  const s34b = 'bbbb444455556666'
+  const s34c = 'cccc777788889999'
+  return [
+    make(1, 'REQ-0030', 'dev', 'done', 1, s30, 22 * MIN, 12 * MIN, '实现完成，提交 MR !204', { refs: ['REQ-0030/mr@v1'] }),
+    make(2, 'REQ-0030', 'review', 'done', 1, s30, 12 * MIN, 4 * MIN, '审核通过，没有阻塞问题', { refs: ['REQ-0030/review@v1'] }),
+    make(1, 'REQ-0031', 'dev', 'done', 1, s31a, 90 * MIN, 62 * MIN, '实现完成，提交 MR !205', { refs: ['REQ-0031/mr@v1'] }),
+    make(2, 'REQ-0031', 'review', 'done', 1, s31a, 62 * MIN, 55 * MIN, '审核通过', { refs: ['REQ-0031/review@v1'] }),
+    make(3, 'REQ-0031', 'test', 'failed', 1, s31a, 42 * MIN, 38 * MIN, '登录页扫码按钮点了没反应', { refs: ['REQ-0031/test@v1'] }),
+    make(4, 'REQ-0031', 'dev', 'done', 2, s31b, 38 * MIN, 30 * MIN, '修好扫码按钮，新提交', { refs: ['REQ-0031/mr@v2'], createReason: '接力：测试没过，退回开发（第 2 轮）' }),
+    make(5, 'REQ-0031', 'test', 'in_progress', 2, s31b, 18 * MIN, 7 * MIN, '开始', { refs: [] }),
+    make(1, 'REQ-0032', 'dev', 'done', 1, '1111222233334444', 50 * MIN, 44 * MIN, '实现完成', { refs: ['REQ-0032/mr@v1'] }),
+    make(2, 'REQ-0032', 'review', 'done', 1, '1111222233334444', 44 * MIN, 40 * MIN, '审核通过', { refs: ['REQ-0032/review@v1'] }),
+    make(4, 'REQ-0032', 'test', 'done', 1, '1111222233334444', 24 * MIN, 20 * MIN, '端到端测试通过', { refs: ['REQ-0032/test@v1'] }),
+    make(1, 'REQ-0033', 'dev', 'done', 1, s33, 70 * MIN, 50 * MIN, '实现完成', { refs: ['REQ-0033/mr@v1'] }),
+    make(3, 'REQ-0033', 'deploy', 'new', 1, s33, 3 * MIN, 3 * MIN, '排在 test 环境后面，轮到会自动开始', { queued: true, mr: '!206', createReason: '排在 test 环境后面，轮到会自动开始' }),
+    make(1, 'REQ-0034', 'dev', 'done', 1, s34a, 240 * MIN, 200 * MIN, '实现完成', { refs: ['REQ-0034/mr@v1'] }),
+    make(2, 'REQ-0034', 'test', 'failed', 1, s34a, 180 * MIN, 170 * MIN, 'CSV 里中文乱码', { refs: ['REQ-0034/test@v1'] }),
+    make(5, 'REQ-0034', 'dev', 'done', 2, s34b, 168 * MIN, 120 * MIN, '改了编码', { refs: ['REQ-0034/mr@v2'] }),
+    make(6, 'REQ-0034', 'test', 'failed', 2, s34b, 110 * MIN, 100 * MIN, 'Excel 打开仍然乱码', { refs: ['REQ-0034/test@v2'] }),
+    make(9, 'REQ-0034', 'dev', 'done', 3, s34c, 98 * MIN, 40 * MIN, '加了 BOM', { refs: ['REQ-0034/mr@v3'] }),
+    make(10, 'REQ-0034', 'test', 'failed', 3, s34c, 35 * MIN, 12 * MIN, '第 3 次仍有一列乱码', { refs: ['REQ-0034/test@v3'] }),
+    make(12, 'REQ-0034', 'test', 'routed', 3, s34c, 10 * MIN, 9 * MIN, '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工', { assignee: { kind: 'person', id: 'lilei' }, humanFor: '端到端测试已不通过 3 轮（上限 3 轮），停止自动循环，转人工' })
+  ]
+}

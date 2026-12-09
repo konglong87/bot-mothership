@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildSampleState, buildWorkItems } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
@@ -162,6 +162,7 @@ export async function startFakeAdmin(options = {}) {
   state.relayRepos = !options.relay ? {} : { 'Toy/relay-toy': { enabled: true, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 }, source: 'config' } }
   // 接力实况图：顺向（REQ-0030、0032）、打回再顺向（REQ-0031）、排队（0033）、3 轮后转人（0034）；测试可以直接改 state.relayGraphs 看图跟着变
   state.relayGraphs = !options.relay ? [] : buildRelayGraphs(now().getTime())
+  if (options.relay) state.handoffs.push(...buildRelayHandoffs(now().getTime()))
   const TYPE_NAME = { requirement: '需求', design: '设计', plan: '方案' }
   const workItemView = card => {
     const ref = card.status.action?.type === 'confirm' ? card.status.action.ref : null
