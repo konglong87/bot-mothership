@@ -39,7 +39,7 @@ export async function runGateCli(args: string[], io: { out: (s: string) => void;
     }
     const log = makeLog(line => process.stderr.write(line + '\n'), () => [token])
     const client = new ServiceClient({ url: config.mothership.url, token })
-    const gate = createReviewGate({ client, project: config.project, workItems, reviewers: config.reviewers, log })
+    const gate = createReviewGate({ client, project: config.project, workItems, reviewers: config.reviewers, discover: config.discover, log })
     if (cmd === 'once') {
       const results = await gate.tick()
       for (const r of results) io.out(`${r.workItem} ${r.result}${r.ref ? ` ${r.ref}` : ''}${r.verdict ? ` ${r.verdict}` : ''}${r.code ? ` ${r.code}` : ''}`)

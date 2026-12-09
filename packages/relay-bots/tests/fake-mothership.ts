@@ -57,6 +57,9 @@ export interface FakeMothership {
   /** 收到的心跳（POST /v1/service/heartbeat，契约 7.8）；noHeartbeat = true 时像 0.6.6 一样 404。 */
   heartbeats: Record<string, any>[]
   noHeartbeat: boolean
+  /** GET /v1/service/review-pending（审核闸门发现待审工作项）的返回；noReviewPending = true 时像旧母舰一样 404。 */
+  reviewPending: { workItem: string; project: string; sourceSha?: string; opinionRef?: string | null }[]
+  noReviewPending: boolean
   /** 收到的附件（POST /v1/service/attachments，契约 7.9）；令牌 types 里要有 test。 */
   attachments: { id: string; workItem: string; name: string; contentType: string; bytes: number }[]
   addToken(token: string, name: string, roles: string[], types: string[]): void
@@ -103,6 +106,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     failNext,
     heartbeats: [],
     noHeartbeat: false,
+    reviewPending: [],
+    noReviewPending: false,
     attachments: [],
     addToken: (token, name, roles, types) => void tokens.set(token, { name, roles, types }),
     addHandoff(h) {
@@ -159,6 +164,11 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       return json(res, 503, { error: 'unavailable', message: 'try later' })
     }
 
+    if (method === 'GET' && url.pathname === '/v1/service/review-pending') {
+      if (self.noReviewPending) return json(res, 404, { error: 'not_found' })
+      if (!who.types.includes('review')) return json(res, 403, { error: 'forbidden', code: 'TYPE_NOT_ALLOWED' })
+      return json(res, 200, { items: self.reviewPending })
+    }
     if (method === 'POST' && url.pathname === '/v1/service/heartbeat') {
       if (self.noHeartbeat) return json(res, 404, { error: 'not_found' })
       const b = (await readBody(req)) as Record<string, any> | undefined

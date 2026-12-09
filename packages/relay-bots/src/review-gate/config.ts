@@ -17,6 +17,8 @@ export const GateConfigSchema = z
     /** 每行一个工作项（# 开头和行尾 # 后面是注释）；每轮重读，不用重启。写错了沿用上一次读到的。 */
     workItemsFile: z.string().optional(),
     pollMs: z.number().int().min(1000).default(15_000),
+    /** 向母舰要待审工作项（GET /v1/service/review-pending，0.7.0 起）；旧母舰自动回退到只看 workItems / workItemsFile。 */
+    discover: z.boolean().default(true),
     /** 给母舰报心跳（契约 7.8）；母舰是旧版时自动静默。 */
     heartbeat: z.boolean().default(true),
     /** 心跳里的实例名，默认 review-gate-1。 */

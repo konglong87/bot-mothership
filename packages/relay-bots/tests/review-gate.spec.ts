@@ -187,3 +187,64 @@ describe('配置和命令行', () => {
     expect(check.stdout).toContain('配置 OK')
   })
 })
+
+describe('审核闸门自己发现待审工作项（review-pending，契约 7.15-12）', () => {
+  it('手工清单是空的也能工作：母舰报的工作项被核对、写 review（用母舰给的 project）', async () => {
+    putMr()
+    putOpinion()
+    m.reviewPending = [{ workItem: WI, project: 'demo', sourceSha: SHA1, opinionRef: `${WI}/doc@v1` }]
+    const results = await gate({ workItems: () => [] }).tick()
+    expect(results).toMatchObject([{ workItem: WI, result: 'written', verdict: 'pass' }])
+    expect(m.latest(WI, 'review')).toBeTruthy()
+    expect(m.requests.filter(r => r.path === '/v1/service/review-pending')).toHaveLength(1)
+  })
+
+  it('手工清单和发现的合并去重：同一个工作项只看一次', async () => {
+    putMr()
+    putOpinion()
+    m.reviewPending = [{ workItem: WI, project: 'demo' }, { workItem: 'BUG-7', project: 'demo' }]
+    const results = await gate({ workItems: () => [WI] }).tick()
+    expect(results.map(r => r.workItem).sort()).toEqual([WI, 'BUG-7'].sort())
+    expect(results.find(r => r.workItem === WI)!.result).toBe('written')
+    expect(results.find(r => r.workItem === 'BUG-7')!.result).toBe('no_mr')
+  })
+
+  it('发现到的工作项也要审核员写的意见：作者不是名单里的 bot → 不写 review（接口只做发现，信任边界不变）', async () => {
+    putMr()
+    putOpinion(opinion(), 'someone-else')
+    m.reviewPending = [{ workItem: WI, project: 'demo' }]
+    const results = await gate({ workItems: () => [] }).tick()
+    expect(results[0]!.result).toBe('not_reviewer')
+    expect(m.latest(WI, 'review')).toBeUndefined()
+  })
+
+  it('旧母舰（404）：回退到手工清单，只记一行日志，之后 5 分钟内不再问', async () => {
+    m.noReviewPending = true
+    putMr()
+    putOpinion()
+    const g = gate({ workItems: () => [WI] })
+    expect((await g.tick())[0]!.result).toBe('written')
+    await g.tick()
+    await g.tick()
+    expect(lines.filter(l => l.includes('gate.discover.unsupported'))).toHaveLength(1)
+    expect(m.requests.filter(r => r.path === '/v1/service/review-pending')).toHaveLength(1)
+  })
+
+  it('discover=false：不问母舰', async () => {
+    m.reviewPending = [{ workItem: WI, project: 'demo' }]
+    putMr()
+    putOpinion()
+    expect(await gate({ workItems: () => [], discover: false }).tick()).toEqual([])
+    expect(m.requests.some(r => r.path === '/v1/service/review-pending')).toBe(false)
+  })
+
+  it('母舰报错（503）：只记一次，不影响手工清单', async () => {
+    m.failNext.set('GET /v1/service/review-pending', 5)
+    putMr()
+    putOpinion()
+    const g = gate({ workItems: () => [WI] })
+    await g.tick()
+    await g.tick()
+    expect(lines.filter(l => l.includes('gate.discover.failed'))).toHaveLength(1)
+  })
+})

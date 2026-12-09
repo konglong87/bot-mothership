@@ -87,7 +87,9 @@ export interface GateResult {
 export interface GateOptions {
   client: ServiceClient
   project: string
-  /** 每轮取一次要盯的工作项。 */
+  /** 向母舰要待审工作项（GET /v1/service/review-pending）：true 时每轮合并进要盯的清单；旧母舰（404）自动回退到只看 workItems，每 5 分钟再试。默认 true。 */
+  discover?: boolean
+  /** 每轮取一次要盯的工作项（手工清单，可以空；发现到的会加进来）。 */
   workItems: () => string[]
   /** 算「审核员」的 bot 名字（母舰记的作者）。 */
   reviewers: string[]
@@ -108,7 +110,7 @@ export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResul
     if (r.result !== 'no_mr' && r.result !== 'no_opinion') log({ event: 'gate.review', ...r })
   }
 
-  async function one(workItem: string): Promise<GateResult> {
+  async function one(workItem: string, project: string): Promise<GateResult> {
     const mr = await client.getArtifact(workItem, 'mr', { latest: true }, project)
     if (!mr?.mrRef) return { workItem, result: 'no_mr' }
     const doc = await client.getArtifact(workItem, 'doc', { latest: true }, project)
@@ -149,12 +151,42 @@ export function createReviewGate(opts: GateOptions): { tick(): Promise<GateResul
     }
   }
 
+  let discoverOff = false
+  let discoverRetryAt = 0
+  let discoverFailing = false
+  async function discovered(): Promise<Array<{ workItem: string; project: string }>> {
+    if (opts.discover === false) return []
+    if (discoverOff && Date.now() < discoverRetryAt) return []
+    try {
+      const items = await client.listReviewPending()
+      if (discoverOff || discoverFailing) log({ event: 'gate.discover.ok', recovered: true })
+      discoverOff = false
+      discoverFailing = false
+      return items
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 404 || error.code === 'TYPE_NOT_ALLOWED')) {
+        // 旧母舰没有接口（404）或令牌没有 review 类型：只看手工清单，5 分钟后再试
+        if (!discoverOff) log({ event: 'gate.discover.unsupported', status: error.status, code: error.code })
+        discoverOff = true
+        discoverRetryAt = Date.now() + 5 * 60_000
+      } else if (!discoverFailing) {
+        log({ event: 'gate.discover.failed', error: error instanceof ApiError ? (error.code ?? `http_${error.status}`) : 'network' })
+        discoverFailing = true
+      }
+      return []
+    }
+  }
+
   async function tick(): Promise<GateResult[]> {
     const out: GateResult[] = []
-    for (const workItem of opts.workItems()) {
+    // 手工清单（用配置里的 project）+ 母舰发现的（用各自的 project）；同一个工作项只看一次
+    const todo = new Map<string, string>()
+    for (const w of opts.workItems()) todo.set(w, project)
+    for (const d of await discovered()) if (!todo.has(d.workItem)) todo.set(d.workItem, d.project)
+    for (const [workItem, proj] of todo) {
       let r: GateResult
       try {
-        r = await one(workItem)
+        r = await one(workItem, proj)
       } catch (error) {
         // 母舰暂时不可用、令牌不对等：下一轮再试，不标记已处理
         r = { workItem, result: 'error', code: error instanceof ApiError ? (error.code ?? `http_${error.status}`) : 'network' }

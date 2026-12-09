@@ -247,7 +247,7 @@ relay-bot gate run   --config gate.json     # 持续运行
   "reviewers": ["bb01-reviewer-hosted"], "workItems": [], "workItemsFile": "watch.txt", "pollMs": 15000 }
 ```
 
-- `workItemsFile`：每行一个工作项（`#` 后面是注释），**每轮重读**，加工作项不用重启。母舰目前没有「列出有待审核意见的工作项」的服务接口，所以试点阶段要盯哪些工作项由配置给。
+- `workItemsFile`：每行一个工作项（`#` 后面是注释），**每轮重读**，加工作项不用重启。这份手工清单现在只是补充：母舰 0.7.0 起有只读接口 `GET /v1/service/review-pending`（令牌 types 要含 `review`），闸门每轮自己问「当前提交有审核交接、还没有 review 产物」的工作项并和手工清单合并（`discover`，默认开；旧母舰 404 自动回退到只看手工清单，每 5 分钟再试）。接口只做发现：谁写的意见、提交对不对、格式合不合格仍按上面的规则核对。
 - 令牌：环境变量 `RELAY_BOT_TOKEN` 或 `tokenFile`（权限必须是 0600），配置里写 `token` 会被拒绝；日志里令牌整个抹掉。
 - 一个工作项同一个提交只写一份 review；要重新审核，开发提交新的 mr（新提交）。
 - 只需要「写 review」这一个权限：令牌不能写别的类型。

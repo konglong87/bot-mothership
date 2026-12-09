@@ -146,6 +146,21 @@ export class ServiceClient {
     }
   }
 
+  /**
+   * 审核闸门发现待审工作项（GET /v1/service/review-pending，0.7.0）：令牌 types 里要有 review。
+   * 旧母舰没有这个接口（404），由调用方回退。无正文，最多 100 条。
+   */
+  async listReviewPending(): Promise<Array<{ workItem: string; project: string; sourceSha?: string; opinionRef?: string | null }>> {
+    const json = (await this.call('GET', '/v1/service/review-pending')) as { items?: unknown } | undefined
+    const items = Array.isArray(json?.items) ? json!.items : []
+    const out: Array<{ workItem: string; project: string; sourceSha?: string; opinionRef?: string | null }> = []
+    for (const it of items) {
+      const o = it as { workItem?: unknown; project?: unknown; sourceSha?: unknown; opinionRef?: unknown }
+      if (typeof o.workItem === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o.workItem) && typeof o.project === 'string' && o.project) out.push({ workItem: o.workItem, project: o.project, ...(typeof o.sourceSha === 'string' ? { sourceSha: o.sourceSha } : {}), ...(typeof o.opinionRef === 'string' || o.opinionRef === null ? { opinionRef: o.opinionRef } : {}) })
+    }
+    return out
+  }
+
   /** 心跳（契约 7.8）。母舰是旧版（没有这个接口）会抛 404 的 ApiError，由调用方决定怎么处理。 */
   async heartbeat(body: object): Promise<{ nextInSec?: number; staleAfterSec?: number }> {
     const json = (await this.call('POST', '/v1/service/heartbeat', body)) as { nextInSec?: unknown; staleAfterSec?: unknown } | undefined

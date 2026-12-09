@@ -247,7 +247,7 @@ relay-bot gate run   --config gate.json     # keep running
   "reviewers": ["bb01-reviewer-hosted"], "workItems": [], "workItemsFile": "watch.txt", "pollMs": 15000 }
 ```
 
-- `workItemsFile`: one work item per line (`#` starts a comment), **re-read every round**, so adding one needs no restart. The mothership has no service endpoint yet that lists work items with an opinion waiting, so for the pilot the config names what to watch.
+- `workItemsFile`: one work item per line (`#` starts a comment), **re-read every round**, so adding one needs no restart. This manual list is now only a supplement: since 0.7.0 the mothership has the read-only `GET /v1/service/review-pending` (the token's types must include `review`), and the gate asks it every round for work items whose current commit has a review hand-off but no review artifact yet, merged with the manual list (`discover`, default on; an old mothership answers 404 and the gate falls back to the manual list, retrying every 5 minutes). The endpoint only discovers: who wrote the opinion, whether the commit matches and whether the format is valid are still checked by the rules above.
 - Token: env `RELAY_BOT_TOKEN` or `tokenFile` (mode must be 0600); a `token` key in the config is refused; the log wipes the token.
 - One review per work item and commit; to review again the developer submits a new mr (new commit).
 - It needs only the right to write `review`: the token cannot write any other type.
