@@ -9,6 +9,8 @@ import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
 import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
 import type { RelayHub } from './relay-hub.ts'
+import type { Attachments } from './attachments.ts'
+import type { Heartbeats } from './heartbeats.ts'
 import type { RelaySettings } from './relay-settings.ts'
 import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
@@ -63,6 +65,8 @@ export interface AdminDeps {
   limitSettings: LimitSettings
   relaySettings: RelaySettings
   relayHub: RelayHub
+  attachments: Attachments
+  heartbeats: Heartbeats
   promptLog: PromptLog
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
@@ -570,7 +574,7 @@ export function createAdminHandler(d: AdminDeps) {
     const gates = await d.collab.relay.gates.listIn(project, workItem) // 接力：这个工作项的所有关卡；gate = 当前待确认的那个（没有 = null）
     // 接力实况图（含全部轮次）：只在这个工作项排着队时才扫所有交接去找谁占着环境，平时只用它自己的交接
     const relayGraph = await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))
-    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates, relayGraph: relayGraph ?? null }
+    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates, relayGraph: relayGraph ?? null, attachments: d.attachments.listFor(workItem).map(a => ({ id: a.id, name: a.name, contentType: a.contentType, bytes: a.bytes, at: a.at })) }
   }
 
   /** 这个工作项有部署在排队吗：有才去扫所有交接找谁占着环境（平时只用它自己的交接）。 */
@@ -745,6 +749,7 @@ export function createAdminHandler(d: AdminDeps) {
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       return { ok: true, repo: await d.relaySettings.update(admin, repo, fields, reason || undefined, ctx) }
     }
+    if (is('GET', 'services', 'health')) return { instances: d.heartbeats.list() }
     if (is('GET', 'settings', 'relay-global')) return d.relayHub.global()
     if (is('PATCH', 'settings', 'relay-global')) {
       const b = await body()
@@ -1358,6 +1363,16 @@ export function createAdminHandler(d: AdminDeps) {
       if (!admin) {
         void d.audit.append('auth.denied', ANONYMOUS, { reason: bearer ? 'bad_admin_token' : 'no_token', path: p, remote: d.clientIp ? d.clientIp(req) : req.socket.remoteAddress })
         send(res, 401, { error: 'unauthorized', message: '管理员令牌不对，或者已经被吊销' })
+        return true
+      }
+      const att = /^\/admin\/v1\/attachments\/([^/]+)$/.exec(p)
+      if (att && req.method === 'GET') {
+        const got = d.attachments.read(decodeURIComponent(att[1]!))
+        if (!got) send(res, 404, { error: 'not_found', message: '没有这个附件' })
+        else {
+          res.writeHead(200, { 'content-type': got.meta.contentType, 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'cache-control': 'private, max-age=3600' })
+          res.end(got.bytes)
+        }
         return true
       }
       const out = await route(req.method ?? 'GET', p.slice('/admin/v1'.length), url.searchParams, req, admin.name)

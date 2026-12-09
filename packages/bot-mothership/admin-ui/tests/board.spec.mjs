@@ -491,3 +491,32 @@ describe('看板：来源上报的卡（0.7.0）', () => {
     expect($('.bc-me', cardOf('IHHY-1')).textContent).toBe('等你')
   })
 })
+
+describe('服务页和标上线按钮（0.7.0）', () => {
+  it('服务页：离线的排最前并有提示', async () => {
+    await open()
+    env.fake.state.serviceHealth = [
+      { service: 'merge-bot', instance: 'merge-1', role: 'merge', version: '0.7.0', state: 'ok', online: true, lastBeatAt: new Date().toISOString(), repos: ['Toy/relay-toy'] },
+      { service: 'test-bot', instance: 'test-1', role: 'test', version: '0.7.0', state: 'ok', online: false, lastBeatAt: new Date(Date.now() - 600_000).toISOString(), repos: [] }
+    ]
+    await env.view('services')
+    await waitFor(() => $('.view-body[data-view="services"] table.data'))
+    expect(text($('.view-body[data-view="services"]'))).toContain('1 个服务离线')
+    expect($$('.view-body[data-view="services"] tbody tr')).toHaveLength(2)
+  })
+
+  it('完成列的卡片详情里有标上线按钮；标了以后卡片进上线列', async () => {
+    await open()
+    cardsState().push({
+      workItem: 'IHHY-9', project: 'p', title: '测试通过的', stage: 'done', status: { kind: 'done', label: '测试环境已验收', reason: '', since: new Date().toISOString(), action: null, waitingFor: null },
+      assignee: null, participants: [], round: 1, artifacts: {}, relay: null, handoff: null, updatedAt: new Date().toISOString(), manual: false, source: 'auto-fix', kind: 'bug', externalId: null, externalUrl: null, adminUrl: null, repo: 'R', reported: null, waitingOn: [], liveAt: null, liveBy: null
+    })
+    await refresh()
+    cardOf('IHHY-9').click()
+    await waitFor(() => byText('button', '标已上线…'))
+    byText('button', '标已上线…').click()
+    await waitFor(() => $$('.overlay .dialog').length >= 2)
+    $('button[type="submit"]', $$('.overlay .dialog').at(-1)).click()
+    await waitFor(() => cardsState().find(c => c.workItem === 'IHHY-9').stage === 'live')
+  })
+})

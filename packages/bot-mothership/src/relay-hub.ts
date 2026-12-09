@@ -271,6 +271,16 @@ export class RelayHub {
     await this.putKv(KEY_TRACK, tracks)
   }
 
+  /** 服务离线 / 恢复（心跳，契约 7.8）：没有仓库，找全局负责人（defaultPerson）；离线是紧急的。 */
+  async serviceEvent(type: 'service.offline' | 'service.recovered', beat: { service: string; instance: string; role: string; lastBeatAt: string }): Promise<void> {
+    const lead = this.collab.config.defaultPerson
+    const at = this.now().toISOString()
+    const urgent = type === 'service.offline'
+    const text = type === 'service.offline' ? `服务 ${beat.service}（${beat.instance}，${beat.role}）心跳丢了，最后一次 ${beat.lastBeatAt}` : `服务 ${beat.service}（${beat.instance}）恢复了心跳`
+    await this.store.relayEvents.append({ at, type, urgency: urgent ? 'urgent' : 'normal', repo: null, workItem: null, body: { at, type, urgency: urgent ? 'urgent' : 'normal', repo: null, workItem: null, title: beat.service, recipients: [{ person: lead, role: 'lead', why: '服务心跳' }], links: { admin: `${this.publicUrl}/admin/#services`, external: null }, text, detail: { service: beat.service, instance: beat.instance, role: beat.role, lastBeatAt: beat.lastBeatAt }, actions: [] } })
+    await this.audit.append('service.heartbeat.state', { actor: { kind: 'bot', id: 'router' } }, { service: beat.service, instance: beat.instance, state: type === 'service.offline' ? 'offline' : 'online' })
+  }
+
   // ---------- 读 ----------
 
   async list(afterRaw: string | undefined, limit: number, types?: string[]): Promise<{ events: Array<Record<string, unknown>>; next: string; hasMore: boolean }> {

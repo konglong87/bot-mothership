@@ -1066,6 +1066,12 @@ export async function startFakeAdmin(options = {}) {
     if (query.get('only') === 'graph') return { relayGraph: graph }
     return { item, timeline, gate: state.gates.filter(g => g.workItem === item.workItem && g.state === 'pending').at(-1) ?? null, gates: state.gates.filter(g => g.workItem === item.workItem), relayGraph: graph }
   })
+  route('GET', '/services/health', () => ({ instances: state.serviceHealth ?? [] }))
+  route('POST', '/work-items/:id/live', ({ params }) => {
+    const c = workItemData.cards.find(x => x.workItem === params.id) ?? (() => { throw notFound(`没有这个工作项：${params.id}`) })()
+    Object.assign(c, { stage: 'live', liveAt: iso(), liveBy: adminName, waitingOn: [], status: { kind: 'done', label: '已上线', reason: '', since: iso(), action: null, waitingFor: null } })
+    return { ok: true, live: { at: c.liveAt, by: adminName } }
+  })
   route('GET', '/relay/live', () => {
     const DAY = 24 * 3_600_000
     const items = state.relayGraphs.filter(g => g.state !== 'done' || now().getTime() - Date.parse(g.finishedAt) <= DAY).sort((a, b) => Number(a.state === 'done') - Number(b.state === 'done') || b.updatedAt.localeCompare(a.updatedAt))

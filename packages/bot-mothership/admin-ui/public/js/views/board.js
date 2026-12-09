@@ -1,5 +1,6 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
 import { BOARD_KINDS, relayStepLabel, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, reportStageLabel, personLabel, reportStateLabel, roleLabel, sourceLabel, timelineKindLabel } from '../labels.js'
+import { runAction } from '../actions.js'
 import { relayGraphBlock, startLivePoll } from '../relay-graph.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
@@ -87,6 +88,8 @@ function detailContent(ctx, x, d) {
       x.handoff ? [h('dt', null, '交接'), h('dd', null, h('code', null, x.handoff.id), ` · ${handoffStateLabel(x.handoff.state)}`)] : null,
       x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
     ),
+    x.stage === 'done' && !x.liveAt ? h('p', null, button('标已上线…', { tone: 'primary', title: '人上线之后在这里标记；只有测试环境已验收的才能标', onclick: async () => { if (await runAction(ctx, { title: `标记 ${x.workItem} 已上线`, intro: '确认这个工作项已经由人上线了。卡片会进「已上线」列，等你的提醒会停。', confirmLabel: '已上线', path: `work-items/${encodeURIComponent(x.workItem)}/live`, buildBody: () => ({}), success: `${x.workItem} 已标记上线` })) ctx.toast('已标记，刷新看板可以看到') } })) : null,
+    d.attachments?.length ? [h('h3', null, `截图和附件（${d.attachments.length}）`), h('ul', { class: 'timeline' }, d.attachments.map(a => h('li', null, `${a.name} · ${Math.round(a.bytes / 1024)} KB · ${a.contentType} · `, h('code', null, a.id))))] : null,
     h('h3', null, `时间线（${timeline.length} 条，最新在前）`),
     timeline.length ? h('ul', { class: 'timeline' }, timeline.slice(0, TIMELINE_LIMIT).map(row)) : h('p', { class: 'muted' }, '还没有记录'),
     timeline.length > TIMELINE_LIMIT ? h('details', null, h('summary', null, `更早的 ${timeline.length - TIMELINE_LIMIT} 条`), h('ul', { class: 'timeline' }, timeline.slice(TIMELINE_LIMIT).map(row))) : null,

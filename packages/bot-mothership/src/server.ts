@@ -11,7 +11,7 @@ import { canRead, readArtifact, routeAfterPut } from './collab/collab.ts'
 import { relayHandoffStopped, relaySweep } from './collab/relay.ts'
 import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, ROLES, tryParseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
-import { dirname, resolve as resolvePath } from 'node:path'
+import { dirname, join as joinPath, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { AdminTokens } from './admin-auth.ts'
@@ -51,6 +51,8 @@ import { ServiceTokens } from './service-auth.ts'
 import type { ServiceCap } from './service-auth.ts'
 import { WorkItemReports } from './reports.ts'
 import { RelayHub } from './relay-hub.ts'
+import { Attachments, attachmentRefs } from './attachments.ts'
+import { Heartbeats } from './heartbeats.ts'
 import type { ActionInput } from './relay-hub.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
@@ -145,6 +147,8 @@ export interface Mothership {
   serviceTokens: ServiceTokens
   relaySettings: RelaySettings
   relayHub: RelayHub
+  attachments: Attachments
+  heartbeats: Heartbeats
   /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
   refreshRoles: () => Promise<void>
   close: () => Promise<void>
@@ -220,6 +224,17 @@ const json = (res: ServerResponse, status: number, value: unknown, headers: Reco
   res.end(JSON.stringify(value))
 }
 
+async function readBytes(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > maxBytes) throw new HttpError(413, '请求体太大')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks)
+}
+
 async function readJson(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   try {
     return JSON.parse(await readBody(req, maxBytes))
@@ -284,13 +299,15 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const relaySettings = new RelaySettings(store, collab, audit, now)
+  const attachments = new Attachments(joinPath(dirname(collab.config.root), 'attachments'), now)
+  const heartbeats = new Heartbeats(now)
   const relayHub = new RelayHub({ store, collab, audit, now, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
   await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -819,7 +836,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     NOT_AWAITING: { status: 409, error: 'conflict' },
     CURSOR_EXPIRED: { status: 410, error: 'gone' },
     NOT_FOUND: { status: 404, error: 'not_found' },
-    GATE_NOT_FOUND: { status: 404, error: 'not_found' }
+    GATE_NOT_FOUND: { status: 404, error: 'not_found' },
+    BAD_ATTACHMENT: { status: 400, error: 'bad_request' },
+    TOO_LARGE: { status: 413, error: 'too_large' },
+    TOO_MANY: { status: 409, error: 'conflict' },
+    QUOTA: { status: 507, error: 'quota' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -834,7 +855,31 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     try {
       if (url.pathname === '/v1/service/info') {
         if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions'] })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments'] })
+      }
+      if (url.pathname === '/v1/service/heartbeat') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+        const r = heartbeats.report(service.name, await readJson(req))
+        return json(res, 200, { ok: true, nextInSec: r.nextInSec, staleAfterSec: r.staleAfterSec })
+      }
+      if (url.pathname === '/v1/service/attachments' || url.pathname.startsWith('/v1/service/attachments/')) {
+        const id = url.pathname.slice('/v1/service/attachments/'.length)
+        if (req.method === 'POST' && url.pathname === '/v1/service/attachments') {
+          if (!ServiceTokens.hasCap(service, 'report') && !ServiceTokens.mayWrite(service, 'test')) throw new CollabError('CAP_REQUIRED', `服务 ${service.name} 的令牌需要 report 能力，或者能写 test 产物`)
+          const wi = url.searchParams.get('workItem') ?? ''
+          const meta = attachments.put(service.name, wi, url.searchParams.get('name') ?? 'screenshot', String(req.headers['content-type'] ?? ''), await readBytes(req, 2 * 1024 * 1024 + 1))
+          void audit.append('attachment.put', who, { workItem: wi, attachment: meta.id, bytes: meta.bytes, contentType: meta.contentType })
+          return json(res, 200, { id: meta.id, bytes: meta.bytes, sha256: meta.sha256, contentType: meta.contentType, workItem: meta.workItem })
+        }
+        if (req.method === 'GET' && id) {
+          const got = attachments.read(decodeURIComponent(id))
+          const item = got ? await store.reports.getItem(got.meta.workItem) : undefined
+          const mine = got ? (await collab.handoffs.listForService(service.name, service.roles, {})).some(h => h.workItem === got.meta.workItem) : false
+          if (!got || !(ServiceTokens.hasCap(service, 'bridge') || item?.reportedBy === service.name || got.meta.by === service.name || mine)) return json(res, 404, { error: 'not_found' })
+          res.writeHead(200, { 'content-type': got.meta.contentType, 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'cache-control': 'private, max-age=3600' })
+          return void res.end(got.bytes)
+        }
+        return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
       }
       if (url.pathname === '/v1/service/relay-events') {
         needCap('bridge')
@@ -886,6 +931,9 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (!ServiceTokens.mayWrite(service, input.type)) {
           void audit.append('service.denied', who, { type: input.type, workItem: input.workItem, reason: 'type_not_in_token', allowedTypes: service.types })
           return json(res, 403, { error: 'forbidden', code: 'TYPE_NOT_ALLOWED', message: `服务 ${service.name} 的令牌不能写 ${input.type}（它的清单：${service.types.join('、')}）` })
+        }
+        if (input.type === 'test') {
+          for (const attId of attachmentRefs(input.content)) if (attachments.meta(attId)?.workItem !== input.workItem) throw new CollabError('BAD_ATTACHMENT', `附件 ${attId} 不存在，或不属于工作项 ${input.workItem}（先 POST /v1/service/attachments 上传）`)
         }
         const m = await collab.store.put(who, { project: input.project, workItem: input.workItem, type: input.type, content: input.content, ...(input.format ? { format: input.format } : {}), ...(input.round ? { round: input.round } : {}), ...(input.parentVersion ? { parentVersion: input.parentVersion } : {}), ...(input.ref ? { ref: input.ref } : {}), ...(input.repo !== undefined ? { repo: input.repo } : {}) })
         // 接力仓库：结论交上来，引擎按规则开下一棒（返回里带 route，说明开了哪一棒、停在哪个关卡）；没启用接力的仓库没有 route
@@ -1044,6 +1092,16 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
             lastHubSweep = now().getTime()
             await relayHub.sweep()
             await relayHub.purge()
+            attachments.purge()
+            const tr = heartbeats.transitions()
+            for (const r of tr.offline) {
+              await relayHub.serviceEvent('service.offline', r)
+              heartbeats.mark(r.service, r.instance, true)
+            }
+            for (const r of tr.recovered) {
+              await relayHub.serviceEvent('service.recovered', r)
+              heartbeats.mark(r.service, r.instance, false)
+            }
           } // 接力超时：每个维护周期（默认 5 秒）扫一遍，所以超时秒数的精度约 5 秒
         })().catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)),
       opts.sweepIntervalMs ?? 5000
@@ -1077,6 +1135,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     serviceTokens,
     relaySettings,
     relayHub,
+    attachments,
+    heartbeats,
     refreshRoles,
     close: async () => {
       for (const t of timers) clearInterval(t)
