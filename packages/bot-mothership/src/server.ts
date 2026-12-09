@@ -50,6 +50,8 @@ import { RelaySettings } from './relay-settings.ts'
 import { ServiceTokens } from './service-auth.ts'
 import type { ServiceCap } from './service-auth.ts'
 import { WorkItemReports } from './reports.ts'
+import { RelayHub } from './relay-hub.ts'
+import type { ActionInput } from './relay-hub.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
 import { TeamMemory } from './team-memory.ts'
@@ -78,6 +80,8 @@ export interface MothershipOptions {
   scanIntervalMs?: number
   /** 接力环节超时扫描并在后台维护循环里（周期 = sweepIntervalMs，默认 5 秒）；0 = 不扫（测试里手动调 relaySweep）。 */
   relaySweepMs?: number
+  /** 「需要人」的提醒 / 升级 / 早间汇总扫描的间隔（毫秒，默认 30 秒）。 */
+  hubSweepMs?: number
   sweepIntervalMs?: number
   /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
   promptMaintainMs?: number
@@ -140,6 +144,7 @@ export interface Mothership {
   adminTokens: AdminTokens
   serviceTokens: ServiceTokens
   relaySettings: RelaySettings
+  relayHub: RelayHub
   /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
   refreshRoles: () => Promise<void>
   close: () => Promise<void>
@@ -279,11 +284,13 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const relaySettings = new RelaySettings(store, collab, audit, now)
+  const relayHub = new RelayHub({ store, collab, audit, now, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
+  await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -804,7 +811,15 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     KIND_LOCKED: { status: 409, error: 'conflict' },
     SOURCE_LOCKED: { status: 409, error: 'conflict' },
     TOO_MANY_NODES: { status: 409, error: 'conflict' },
-    RATE_LIMITED: { status: 429, error: 'rate_limited' }
+    RATE_LIMITED: { status: 429, error: 'rate_limited' },
+    NOT_PERMITTED: { status: 403, error: 'forbidden' },
+    REASON_REQUIRED: { status: 400, error: 'bad_request' },
+    GATE_SUPERSEDED: { status: 409, error: 'conflict' },
+    GATE_NOT_PENDING: { status: 409, error: 'conflict' },
+    NOT_AWAITING: { status: 409, error: 'conflict' },
+    CURSOR_EXPIRED: { status: 410, error: 'gone' },
+    NOT_FOUND: { status: 404, error: 'not_found' },
+    GATE_NOT_FOUND: { status: 404, error: 'not_found' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -819,7 +834,36 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     try {
       if (url.pathname === '/v1/service/info') {
         if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report'] })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions'] })
+      }
+      if (url.pathname === '/v1/service/relay-events') {
+        needCap('bridge')
+        if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+        const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1), 200)
+        const types = (url.searchParams.get('types') ?? '').split(',').map(t => t.trim()).filter(Boolean)
+        return json(res, 200, await relayHub.list(url.searchParams.get('after') ?? undefined, limit, types.length ? types : undefined))
+      }
+      if (url.pathname === '/v1/service/relay-pending') {
+        needCap('bridge')
+        if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+        return json(res, 200, { items: await relayHub.pending(url.searchParams.get('person') ?? '') })
+      }
+      if (url.pathname === '/v1/service/relay-actions') {
+        if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+        const body = (await readJson(req)) as Partial<ActionInput> | null
+        if (!body || typeof body !== 'object' || typeof body.action !== 'string') return json(res, 400, { error: 'bad_request', code: 'BAD_INPUT', message: '要给 action' })
+        if (ServiceTokens.hasCap(service, 'bridge')) return json(res, 200, await relayHub.act(body as ActionInput, service.name))
+        // 来源系统（report 能力）只能申诉自己上报的工作项
+        needCap('report')
+        const wi = body.target?.workItem
+        const item = wi ? await store.reports.getItem(wi) : undefined
+        if (body.action !== 'appeal' || !wi || !item || item.reportedBy !== service.name) throw new CollabError('NOT_OWNER', '只有 bridge 令牌能做这个动作；report 令牌只能申诉自己上报的工作项（action: appeal）')
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+        if (!reason) throw new CollabError('REASON_REQUIRED', '申诉必须带理由')
+        const kind = body.kind === 'not_a_bug' ? 'not_a_bug' : body.kind === 'test_wrong' ? 'test_wrong' : undefined
+        if (!kind) throw new CollabError('BAD_INPUT', 'kind 要是 not_a_bug 或 test_wrong')
+        const r = await relayHub.fileAppeal(wi, kind, reason, `service:${service.name}`, null, body.ofRound, who)
+        return json(res, 200, { ok: true, action: 'appeal', result: r, replayed: false })
       }
       const reportPath = /^\/v1\/service\/work-items\/([^/]+)(\/status)?$/.exec(url.pathname)
       if (reportPath) {
@@ -985,6 +1029,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const port = (http.address() as AddressInfo).port
   hosts.add(`127.0.0.1:${port}`).add(`localhost:${port}`)
 
+  let lastHubSweep = 0
   const timers = [
     setInterval(() => void dispatcher.scan(SYSTEM).catch(error => console.error(`[mothership] 调度器：${(error as Error).message}`)), opts.scanIntervalMs ?? 500),
     setInterval(() => void mailbox.maintain(SYSTEM).catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)), opts.sweepIntervalMs ?? 5000),
@@ -994,7 +1039,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         void (async () => {
           await deviceLogin.maintain()
           await teamMemory.announce()
-          if (opts.relaySweepMs !== 0) await relaySweep(collab) // 接力超时：每个维护周期（默认 5 秒）扫一遍，所以超时秒数的精度约 5 秒
+          if (opts.relaySweepMs !== 0) await relaySweep(collab)
+          if (opts.relaySweepMs !== 0 && now().getTime() - lastHubSweep >= (opts.hubSweepMs ?? 30_000)) {
+            lastHubSweep = now().getTime()
+            await relayHub.sweep()
+            await relayHub.purge()
+          } // 接力超时：每个维护周期（默认 5 秒）扫一遍，所以超时秒数的精度约 5 秒
         })().catch(error => console.error(`[mothership] 后台维护：${(error as Error).message}`)),
       opts.sweepIntervalMs ?? 5000
     )
@@ -1026,6 +1076,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     adminTokens,
     serviceTokens,
     relaySettings,
+    relayHub,
     refreshRoles,
     close: async () => {
       for (const t of timers) clearInterval(t)

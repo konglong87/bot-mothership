@@ -8,6 +8,7 @@ import { decideGate, ownerOf, relayFacts, relayGraphFacts, relayRepo, relayRepos
 import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
 import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
+import type { RelayHub } from './relay-hub.ts'
 import type { RelaySettings } from './relay-settings.ts'
 import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
@@ -61,6 +62,7 @@ export interface AdminDeps {
   audit: MothershipAudit
   limitSettings: LimitSettings
   relaySettings: RelaySettings
+  relayHub: RelayHub
   promptLog: PromptLog
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
@@ -121,6 +123,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   GATE_NOT_FOUND: [404, 'not_found'],
   GATE_NOT_PENDING: [409, 'gate_not_pending'],
   GATE_DENIED: [403, 'forbidden'],
+  NOT_AWAITING: [409, 'conflict'],
   STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
   RATE_LIMITED: [429, 'rate_limited']
 }
@@ -469,7 +472,8 @@ export function createAdminHandler(d: AdminDeps) {
     const reportRelay = !rf && reportItem?.repo ? await relayRepo(d.collab, reportItem.repo) : undefined
     const relay = rf ? { env: rf.env, gates: rf.gates, endedAt: rf.endedAt } : reportRelay?.enabled ? { env: reportRelay.env, gates: [], endedAt: null } : undefined
     const owner = reportItem?.owner ?? ownerOf(d.collab, workItem, manifests)
-    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(relay ? { relay } : {}), ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}), owner, breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
+    const live = (await d.relayHub.liveMarks())[workItem]
+    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(relay ? { relay } : {}), ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}), owner, ...(live ? { live } : {}), breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
     return { card, handoffs, messages, reportItem, reportNodes }
   }
 
@@ -740,6 +744,24 @@ export function createAdminHandler(d: AdminDeps) {
       const reason = str(r)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       return { ok: true, repo: await d.relaySettings.update(admin, repo, fields, reason || undefined, ctx) }
+    }
+    if (is('GET', 'settings', 'relay-global')) return d.relayHub.global()
+    if (is('PATCH', 'settings', 'relay-global')) {
+      const b = await body()
+      if (b.quiet !== undefined) {
+        if (!b.quiet || typeof b.quiet !== 'object') throw bad('quiet 要是 { from, to, tz }')
+        await d.relayHub.setQuiet(admin, b.quiet as Record<string, string>, ctx)
+      }
+      if (b.presence !== undefined) {
+        const p = b.presence as { person?: unknown; unattended?: unknown } | null
+        if (!p || typeof p.person !== 'string' || typeof p.unattended !== 'boolean') throw bad('presence 要是 { person, unattended: true | false }')
+        await d.relayHub.setPresence(admin, p.person, p.unattended, ctx, 'admin')
+      }
+      return { ok: true, ...d.relayHub.global() }
+    }
+    if (method === 'POST' && seg[0] === 'work-items' && seg.length === 3 && seg[2] === 'live') {
+      const r = await d.relayHub.markLive(seg[1]!, admin, 'admin', ctx) // 管理员标已上线（和钉钉里的同一套检查：测试环境已验收之后才行）
+      return { ok: true, ...r }
     }
     if (is('GET', 'settings', 'relay')) return d.relaySettings.view()
     if (is('PATCH', 'settings', 'relay')) {

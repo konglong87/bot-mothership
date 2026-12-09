@@ -98,6 +98,8 @@ export interface DeriveInput {
   report?: { item: ReportItemRow; nodes: readonly ReportNodeRow[] }
   /** 负责人（等人处理时「等谁」；调用方用 ownerOf 算好）。 */
   owner?: string
+  /** 人标的「已上线」（relay.live 设置里的）。 */
+  live?: { at: string; by: string }
   /** 这个工作项上未重置的熔断。 */
   breakers?: ReadonlyArray<{ openedAt: string }>
   /** 涉及到的 bot（承办人、作者）；查不到的 bot 当作未知（不判离线、不判停止）。 */
@@ -203,7 +205,8 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
   const item = report?.item
   const reportedNode = report?.nodes.length ? report.nodes[report.nodes.length - 1]! : undefined
   const repoOfFiles = input.manifests.find(m => m.repo)?.repo ?? input.manifests.find(m => m.ref)?.ref?.repo ?? null
-  const awaitingLive = !!input.relay?.endedAt && !item?.liveAt
+  const live = input.live ?? (item?.liveAt ? { at: item.liveAt, by: item.liveBy ?? '' } : undefined)
+  const awaitingLive = !!input.relay?.endedAt && !live
   const waiting = base.status.kind === 'waiting_human' || awaitingLive
   const card: WorkItemCard = {
     ...base,
@@ -215,16 +218,16 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
     repo: item?.repo ?? repoOfFiles,
     reported: reportedNode ? { stage: reportedNode.stage, state: reportedNode.state, at: reportedNode.at, note: reportedNode.note, by: reportedNode.by } : null,
     waitingOn: waiting && input.owner ? [input.owner] : [],
-    liveAt: item?.liveAt ?? null,
-    liveBy: item?.liveBy ?? null
+    liveAt: live?.at ?? null,
+    liveBy: live?.by || null
   }
   if (item && hasWork && item.title && base.title === workItemOf(input)) card.title = clip(item.title, 80)
-  if (item?.liveAt) {
+  if (live) {
     card.stage = 'live'
-    card.status = { kind: 'done', label: '已上线', reason: `${item.liveBy ?? '有人'} 标记已上线`, since: item.liveAt, action: null, waitingFor: null }
+    card.status = { kind: 'done', label: '已上线', reason: `${live.by || '有人'} 标记已上线`, since: live.at, action: null, waitingFor: null }
     card.waitingOn = []
-    card.finishedAt = item.liveAt
-    card.updatedAt = maxIso(card.updatedAt, item.liveAt) ?? card.updatedAt
+    card.finishedAt = live.at
+    card.updatedAt = maxIso(card.updatedAt, live.at) ?? card.updatedAt
   }
   return card
 }

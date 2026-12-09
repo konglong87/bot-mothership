@@ -672,6 +672,50 @@ export async function relayHandoffStopped(c: Collab, ctx: Ctx, h: Handoff, reaso
   }
 }
 
+// ---------- 重试 / 申诉（0.7.0） ----------
+
+/**
+ * 人在转人处理之后选「重试」：针对同一个提交重新开这一棒的交接，不增加轮数。
+ * requireHuman = true（默认）要求这一棒现在确实停在「转人」；申诉裁决「测试作废」时用 false（重测）。
+ */
+export async function relayRetry(c: Collab, ctx: Ctx, workItem: string, step: RelayStep, opts: { reason?: string; requireHuman?: boolean } = {}): Promise<RelayResult> {
+  const st = await resolve(c, workItem)
+  if (!st) throw new CollabError('NOT_AWAITING', `${workItem} 不在接力里（仓库没启用接力，或还没有 mr）`)
+  const human = (await activeHandoffs(c, workItem)).find(h => h.assignee.kind === 'person' && h.relay?.step === step && shaMatches(h.relay.sha, st.sha) && h.relay.humanFor)
+  if (!human && opts.requireHuman !== false) throw new CollabError('NOT_AWAITING', `${workItem} 的「${stepLabel(step)}」现在没有停在转人处理，不能重试`)
+  if (human) await c.handoffs.force(ctx, human.id, 'cancelled', `人选择重试${opts.reason ? `：${opts.reason}` : ''}`.slice(0, 200))
+  const why = `人选择重试「${stepLabel(step)}」${opts.reason ? `：${opts.reason}` : ''}`.slice(0, 200)
+  await audit(c, ctx, 'relay.retry', { workItem, step, reason: opts.reason ?? '' })
+  if (step === 'merge' || step === 'deploy') {
+    const gate = (await c.relay.gates.listIn(st.project, workItem)).filter(g => g.kind === step && g.state === 'confirmed' && shaMatches(g.sha, st.sha)).at(-1)
+    if (!gate) throw new CollabError('NOT_AWAITING', `${workItem} 没有针对当前提交已确认的${step === 'merge' ? '合并' : '部署'}关卡，没法重试`)
+    return afterGate(c, ctx, st, gate)
+  }
+  if (step === 'review') {
+    const picked = pickAssignee(c.config, 'review', workItem, [], await c.handoffs.pools())
+    const h = await openHandoff(c, ctx, st, { step: 'review', assignee: picked.assignee, refs: [st.mrRef], reason: why, ruleId: 'relay-retry-review', round: (await reviewCount(c, st, () => true)) + 1 })
+    return { result: 'created', step, handoffId: h.id }
+  }
+  if (step === 'test') {
+    const deploy = st.manifests.filter(x => x.type === 'deploy' && x.status !== 'superseded').at(-1)
+    const busy = (await envHolders(c, st.cfg.env)).find(h => h.workItem !== workItem)
+    const h = await openHandoff(c, ctx, st, { step: 'test', assignee: pool('test'), refs: [st.mrRef, ...(deploy ? [refOf(deploy)] : [])], reason: why, ruleId: 'relay-retry-test', relay: { env: st.cfg.env }, ...(busy ? { queued: true } : {}) })
+    return { result: busy ? 'queued' : 'created', step, handoffId: h.id }
+  }
+  throw new CollabError('BAD_INPUT', `${step} 不能重试（可以重试 merge / deploy / test / review）`)
+}
+
+/** 申诉：这个工作项上开着的、派给服务或 bot 的开发返工交接。 */
+export async function openReworkHandoffs(c: Collab, workItem: string): Promise<Handoff[]> {
+  return (await activeHandoffs(c, workItem)).filter(h => h.relay?.step === 'dev' && h.assignee.kind !== 'person')
+}
+
+/** 对外暴露：工作项的接力状态（仓库、提交、配置、文件），给事件服务和动作用；不属于接力返回 undefined。 */
+export async function relayState(c: Collab, workItem: string): Promise<{ project: string; repo: string; cfg: RelayRepoConfig; manifests: Manifest[]; sha: string; mrId: string } | undefined> {
+  const st = await resolve(c, workItem)
+  return st ? { project: st.project, repo: st.repo, cfg: st.cfg, manifests: st.manifests, sha: st.sha, mrId: st.mrId } : undefined
+}
+
 // ---------- 超时 ----------
 
 /**
