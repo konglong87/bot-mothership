@@ -399,6 +399,91 @@ relay-bot gate run   --config gate.json     # 持续运行
 - 交产物时带 `round`（交接的轮次）和 `ref: { repo, mrId, sourceSha }`（`merge`、`deploy`、`test` 三种都带；母舰对 `deploy`、`test` 缺 ref 会直接 400，`merge` 的 `ref.sourceSha` 要和内容里的 `sourceSha` 一致）；bot 按产物**类型**读输入（最新版），不依赖交接里引用的顺序；成功后交接从 `in_progress` 推进到 `done`，出错推进到 `failed`。
 - 少量**新增的可选字段**：`deploy.reason`；`deploy`、`test` 里带 `workItem`、`repo`、`sha`（当前 mr 的 sha，供「按 SHA 作废」用）。
 
+## 在服务器上运行（systemd）
+
+`deploy/` 目录是「线上正式形态」：每个角色一个 systemd 服务、专用系统用户、崩了自动重启、日志进 journal、有内存上限，装 / 升 / 回滚一条命令。**这个目录随 npm 包 / Release 的 `relay-bots-<版本>.tgz` 一起发。**
+
+```
+/opt/relay-bots/releases/<版本>/   程序（root 所有，只读）；current 是指向当前版本的软链
+/etc/relay-bots/<角色>.json        每个角色的配置（不含机密）；有这个文件才启用该角色
+/etc/relay-bots/secrets/<角色>/    每个角色自己的令牌目录（属主是该角色的系统用户，0700）
+/etc/relay-bots/gate.env           启动闸门的条件（见下）；/etc/relay-bots/hold = 先别跑
+/var/lib/relay-bots/<角色>/        状态目录（锁、部署日志、截图）
+系统用户：relay-merge / relay-deploy / relay-test / relay-gate（nologin，没有 home）
+服务：relay-merge / relay-deploy / relay-test / relay-gate .service + relay-guard.service（守卫）
+```
+
+### 安装 / 升级 / 回滚（root）
+
+把包里的 `deploy/relay-upgrade.sh` 放到主机上（或直接 `tar -xzOf relay-bots-<版本>.tgz package/deploy/relay-upgrade.sh > relay-upgrade.sh`），然后：
+
+```bash
+bash relay-upgrade.sh install v0.7.0      # 第一次：建用户和目录、装程序和依赖、装单元、起守卫（还不启动业务服务）
+bash relay-upgrade.sh upgrade v0.7.1      # 升级：先检查新版本能读现有配置 → 切换 → 逐个重启 → 有服务起不来就自动回滚
+bash relay-upgrade.sh rollback            # 回到上一个版本
+bash relay-upgrade.sh status              # 看状态（只读）
+bash relay-upgrade.sh check               # 每个角色用自己的用户检查配置和令牌文件
+```
+
+安装会下载 GitHub Release 里的 `relay-bots-<版本>.tgz`，**对 `SHA256SUMS` 校验通过才装**（主机访问不了 GitHub 时：把包和校验值传到主机，设 `RELAY_TGZ=<文件>` 和 `RELAY_SHA256=<校验值>`）。依赖用 `npm install --omit=dev` 装（默认走国内镜像，可用 `RELAY_NPM_REGISTRY` 改），低优先级运行，可用内存低于 600 MB 会中止，旧版本照常跑。要求 Node 22.19+（`RELAY_NODE` 可指定路径）。
+
+### 配置和令牌
+
+1. 配置样例在 `/etc/relay-bots/<角色>.example.json`（装完自动放好）：复制成 `<角色>.json`，填仓库名、组织 ID、流水线 ID 等。**配置里不能有令牌。**
+2. **母舰服务令牌**（每个角色一个，在母舰所在主机上生成，**直接写进 0600 文件，不打印**）：
+
+   ```bash
+   bash relay-upgrade.sh tokens          # 默认母舰容器名 bot-mothership；已有令牌文件的角色跳过，--rotate 才会换新
+   ```
+
+   它给四个服务各发一个令牌：`relay-merge`（写 `merge`、领 `merge`）、`relay-deploy`、`relay-test`（写 `test` 产物、**上传截图**）、`review-gate`（写 `review`；母舰配置里还要有 `serviceWriters.review: ["review-gate"]`）。
+3. **云效个人访问令牌**（合并 bot 用「合并请求读写」，部署 bot 用「流水线运行」；可以是同一个令牌）：
+
+   ```bash
+   bash relay-upgrade.sh codeup-token    # 提示粘贴（不回显），写进 merge 和 deploy 各自的 0600 文件，只显示长度
+   ```
+
+   令牌**不会**出现在命令行、环境变量、日志、产物里；文件每次请求现读，换令牌不用重启。
+4. 配置里的 `tokenFile` 写 `/etc/relay-bots/secrets/<角色>/mothership.token`、`.../codeup.token`。服务以各自的系统用户运行，**合并 bot 读不到部署 bot 的令牌**。
+5. `bash relay-upgrade.sh check` 通过后 `bash relay-upgrade.sh start`。
+
+### 浏览器（测试 bot）
+
+```bash
+bash relay-upgrade.sh browser     # 下载无头 Chromium 到 /opt/relay-bots/browsers，并检查缺的系统库（只列出，不替你装）
+```
+
+缺系统库时（`libnss3`、`libgbm1`、`libasound2` 等）按系统用 apt / yum 装。测试 bot 的单元不能收紧 JIT 和命名空间（Chromium 要用），其余沙箱选项照常。内核不让普通用户用命名空间（Chromium 沙箱起不来）时，才在配置里加 `"browser": { "noSandbox": true }`。**中文页面要装中文字体**，否则截图里是方框。
+
+### 心跳、截图
+
+- **心跳**：每个服务每 30 秒 `POST /v1/service/heartbeat`（实例名默认 `<角色>-1`，可用配置 `instance` 改；`"heartbeat": false` 关掉），母舰后台「服务」页看得到；90 秒没心跳 = 离线。母舰是旧版（没有这个接口）时自动静默。连续 3 次交接失败 → 状态 `degraded`；正常停服务 → `draining`。**心跳里没有令牌或任何凭据。**
+- **截图**：测试 bot 把截图交给母舰存（`POST /v1/service/attachments`，≤ 2 MiB，png / jpeg），测试产物里写 `att:<附件 id>`。每个 ui 步骤失败时一张；规格里步骤写了 `"screenshot": true` 的通过后一张；整套通过后再留一张最终页面（验收证据）。上传失败不影响测试结论，只在 `unverified` 里写明。`test.uploadScreenshots: false` = 只存本机、写 `file://` 链接（本机演练）。
+
+### 和同机别的服务抢内存：启动闸门和守卫
+
+同机有别的服务（比如有发版内存余量检查的）时，这几个服务只要在跑就可能让余量不够。所以：
+
+- 每个服务启动前过 `relay-gate-check.sh`（fail closed）：有 `/etc/relay-bots/hold` 文件、`gate.env` 里配的状态接口读不到或「忙」、必须在跑的单元没在跑、有匹配的进程（发版 / 升级脚本）、可用内存不够，都**不启动**（退出码 75，systemd 不会反复重启它）。条件写在 `/etc/relay-bots/gate.env`（样例在 `deploy/config/gate.env.example`；都不配 = 只看 hold 文件和内存）。
+- `relay-guard.service`（root，常驻）每 3 秒过一次同一个闸门：不通过就**停掉全部交付服务**；条件恢复并连续通过 120 秒后**自动再启动**（人手动 `stop` 过的不会被拉起）。
+- **发版 / 维护窗口**：`bash relay-upgrade.sh hold on`（放 hold 并停掉全部）→ 做事 → `bash relay-upgrade.sh hold off`（守卫条件通过后自动再起，也可以 `start`）。就算忘了，守卫在条件出现后 ≤ 3 秒也会停。
+- 正在跑的交接被停掉时：母舰的交接超时会改派 / 转人，不会丢；部署中的流水线运行在云效那边会继续跑完，再次交接时会重新触发。
+
+资源上限（`deploy/systemd/*.service`）：合并 / 部署 / 审核闸门各 `MemoryMax` 160～192 MB，测试 bot 1000 MB（含 Chromium），`OOMScoreAdjust` 偏高（超了先杀这几个）。沙箱：`NoNewPrivileges`、`ProtectSystem=strict`、`ProtectHome`、`PrivateTmp`、`UMask=0077`，除测试 bot 外还有 `PrivateDevices`、`RestrictNamespaces`、`RestrictAddressFamilies`。
+
+### 部署 bot：真流水线、运行时选分支、部署后核对
+
+```json
+"envs": { "test-env": {
+  "flow": { "pipelineId": "123456", "branches": { "https://codeup.aliyun.com/<组织 ID>/<仓库>.git": "test" } },
+  "verify": { "url": "https://<测试环境>/version", "waitMs": 120000 }
+} }
+```
+
+- `flow.branches`：运行时选分支（云效 `runningBranchs`，键 = 流水线代码源的仓库地址）。**只能是测试分支**：写 `main` / `master` / 发布分支名，配置直接被拒。不写就用流水线里配置的默认分支。
+- `verify`：流水线成功后，反复 `GET` 这个地址（返回 `{"sha"|"commit"|"version": "<提交>"}`，每 5 秒一次，最多 `waitMs`），直到等于这次的合并提交；一直对不上 → `failed` / `infra`（部署的不是这个提交：流水线部署了分支头，而分支头在合并后又动了，或服务没重启成功）。
+- 测试 bot 的 `versionPath` 同样接受 `sha` / `commit` / `version` 三种键。
+
 ## 开发
 
 ```bash

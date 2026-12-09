@@ -81,7 +81,7 @@ const TestCfg = z.object({
   uploadScreenshots: z.boolean().default(true),
   publicBaseUrl: z.string().optional(),
   stepTimeoutMs: z.number().int().min(100).optional(),
-  browser: z.object({ headless: z.boolean().default(true), executablePath: z.string().optional() }).default({ headless: true })
+  browser: z.object({ headless: z.boolean().default(true), executablePath: z.string().optional(), /** 内核不让普通用户用命名空间（Chromium 沙箱起不来）时才开；systemd 单元自己已经有沙箱。 */ noSandbox: z.boolean().default(false) }).default({ headless: true, noSandbox: false })
 })
 
 export const ConfigSchema = z.object({

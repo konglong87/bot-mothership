@@ -126,8 +126,9 @@ describe('release/build-installer.mjs --mothership-url', () => {
     try {
       execFileSync('node', [script, '--out', out, '--mothership-url', 'http://mothership.example.com:18700'], { stdio: 'pipe' })
       const tgzs = readdirSync(out).filter(n => n.endsWith('.tgz'))
-      // 两个 DSH 插件 + 两个编程助手客户端（后两个不进 zip，和 zip 并排放）
-      expect(tgzs).toHaveLength(4)
+      // 两个 DSH 插件 + 两个编程助手客户端 + relay-bots（后三类不进 zip，和 zip 并排放）
+      expect(tgzs).toHaveLength(5)
+      expect(tgzs.some(n => /^relay-bots-\d/.test(n))).toBe(true)
       expect(tgzs.some(n => /^claude-code-mothership-\d/.test(n))).toBe(true)
       expect(tgzs.some(n => /^codex-mothership-\d/.test(n))).toBe(true)
       for (const f of tgzs) {

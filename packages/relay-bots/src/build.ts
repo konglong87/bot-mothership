@@ -52,7 +52,7 @@ export function buildHandler(config: RelayConfig, dir: string, deps: { client?: 
     case 'test': {
       const t = config.test!
       return testRole({
-        driver: new PlaywrightDriver({ headless: t.browser.headless, ...(t.browser.executablePath ? { executablePath: t.browser.executablePath } : {}) }),
+        driver: new PlaywrightDriver({ headless: t.browser.headless, ...(t.browser.noSandbox ? { noSandbox: true } : {}), ...(t.browser.executablePath ? { executablePath: t.browser.executablePath } : {}) }),
         repos: Object.fromEntries(Object.entries(t.repos).map(([k, v]) => [k, { env: v.env, ...(v.specRoot ? { specRoot: resolveIn(dir, v.specRoot) } : {}) }])),
         envs: t.envs,
         artifactsDir: t.artifactsDir ? resolveIn(dir, t.artifactsDir) : join(state, 'artifacts'),

@@ -2,14 +2,14 @@
 
 中文 · [English](#english)
 
-**每个新版本都要同时做两样**：① GitHub Release；② 一份「离线安装包 zip」（两个插件的 `.tgz` + `install.sh` + `INSTALL.md` + `SHA256SUMS`）。两样都附在同一个 Release 里。（从 0.5.0 起，Release 里还附 `claude-code-mothership-<版本>.tgz` 和 `codex-mothership-<版本>.tgz`：它们不是 DSH 插件，**不进 zip**，由 `build-installer.mjs` 一起打好；Claude Code 插件本身走 GitHub marketplace 安装。）（0.2.2 及更早的版本没有 zip，不补。）
+**每个新版本都要同时做两样**：① GitHub Release；② 一份「离线安装包 zip」（两个插件的 `.tgz` + `install.sh` + `INSTALL.md` + `SHA256SUMS`）。两样都附在同一个 Release 里。（从 0.7.0 起，Release 里还附 `relay-bots-<版本>.tgz`（接力链路的服务 bot，含 systemd 单元和 `relay-upgrade.sh`，**不进 zip**；装到服务器见 `packages/relay-bots/README.md`「在服务器上运行」）。）（从 0.5.0 起，Release 里还附 `claude-code-mothership-<版本>.tgz` 和 `codex-mothership-<版本>.tgz`：它们不是 DSH 插件，**不进 zip**，由 `build-installer.mjs` 一起打好；Claude Code 插件本身走 GitHub marketplace 安装。）（0.2.2 及更早的版本没有 zip，不补。）
 
 ## 步骤
 
-1. **改版本号**：五个包的 `package.json`（必须一样）、`packages/claude-code-mothership/.claude-plugin/plugin.json`、根目录 `.claude-plugin/marketplace.json`、两个客户端的 `src/version.ts`（改完要 `pnpm bundle` 重新打单文件）、`packages/dsh-plugin-mothership/src/version.ts`，README 里写着旧版本号的地方。
+1. **改版本号**：五个包加 `relay-bots` 的 `package.json`（必须一样）、`packages/claude-code-mothership/.claude-plugin/plugin.json`、根目录 `.claude-plugin/marketplace.json`、两个客户端的 `src/version.ts`（改完要 `pnpm bundle` 重新打单文件）、`packages/dsh-plugin-mothership/src/version.ts`，README 里写着旧版本号的地方。
 2. **测试和构建**（五个包都要；claude-code-mothership 和 codex-mothership 的 `pnpm install` 会提示忽略 esbuild 的构建脚本，用 `--ignore-scripts` 即可，esbuild 照样能用）：
    ```bash
-   for d in bot-mothership dsh-plugin-mothership dsh-plugin-mothership-admin claude-code-mothership codex-mothership; do (cd packages/$d && pnpm install --frozen-lockfile --ignore-scripts && pnpm typecheck && pnpm test); done
+   for d in bot-mothership dsh-plugin-mothership dsh-plugin-mothership-admin claude-code-mothership codex-mothership relay-bots; do (cd packages/$d && pnpm install --frozen-lockfile --ignore-scripts && pnpm typecheck && pnpm test); done
    (cd packages/claude-code-mothership && pnpm bundle) && (cd packages/codex-mothership && pnpm bundle) && git diff --exit-code -- packages/*/dist   # dist/ 里的单文件要提交，必须和源码一致
    claude plugin validate packages/claude-code-mothership && claude plugin validate .   # Claude Code 插件和根目录的 marketplace
    (cd packages/bot-mothership && pnpm build)

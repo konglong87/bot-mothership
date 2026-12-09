@@ -11,6 +11,8 @@ export interface PlaywrightDriverOptions {
   headless?: boolean
   /** 本机已有的 Chromium / Chrome 可执行文件；不填就用 Playwright 自己装的那个。 */
   executablePath?: string
+  /** 加 --no-sandbox：只在内核不允许 Chromium 的命名空间沙箱时用（服务器上 systemd 单元自己已经收紧了权限）。 */
+  noSandbox?: boolean
 }
 
 /** 第一期的浏览器驱动：Playwright（playwright-core）+ Chromium。 */
@@ -23,7 +25,7 @@ export class PlaywrightDriver implements StepDriver {
 
   async open(): Promise<BrowserSession> {
     const { chromium } = await import('playwright-core')
-    const browser: Browser = await chromium.launch({ headless: this.o.headless ?? true, ...(this.o.executablePath ? { executablePath: this.o.executablePath } : {}) })
+    const browser: Browser = await chromium.launch({ headless: this.o.headless ?? true, ...(this.o.noSandbox ? { chromiumSandbox: false, args: ['--no-sandbox'] } : {}), ...(this.o.executablePath ? { executablePath: this.o.executablePath } : {}) })
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: 'zh-CN' })
     const page = await context.newPage()
     return {

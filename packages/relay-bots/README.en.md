@@ -399,6 +399,75 @@ Plan §9.4 / §9.5 take precedence; where they leave things open, the convention
 - Artifacts are put with the hand-off's `round` and `ref: { repo, mrId, sourceSha }` (all of `merge`, `deploy`, `test`; the mothership answers 400 to a `deploy` / `test` without a ref, and a `merge` ref's `sourceSha` must equal the `sourceSha` in the content); the bots read inputs by artifact **type** (latest version), never by the order of the references in the hand-off; on success the hand-off goes `in_progress` → `done`, on error → `failed`.
 - A few **added optional fields**: `deploy.reason`; `deploy` and `test` carry `workItem`, `repo`, `sha` (the current mr sha, for "invalidate by SHA").
 
+## Running on a server (systemd)
+
+`deploy/` is the production shape: one systemd service per role, a dedicated system user per role, restart on failure, logs in the journal, memory limits, and one-command install / upgrade / rollback. **It ships inside the `relay-bots-<version>.tgz` attached to each Release.**
+
+```
+/opt/relay-bots/releases/<version>/   the program (owned by root, read-only); `current` is a symlink to the live one
+/etc/relay-bots/<role>.json           config per role (no secrets); a role is enabled only if its file exists
+/etc/relay-bots/secrets/<role>/       that role's own token directory (owned by the role's system user, 0700)
+/etc/relay-bots/gate.env              start-gate conditions (below); /etc/relay-bots/hold = do not run
+/var/lib/relay-bots/<role>/           state (locks, deploy logs, screenshots)
+users: relay-merge / relay-deploy / relay-test / relay-gate (nologin, no home)
+units: relay-merge / relay-deploy / relay-test / relay-gate .service + relay-guard.service
+```
+
+### Install / upgrade / rollback (root)
+
+Put `deploy/relay-upgrade.sh` on the host (e.g. `tar -xzOf relay-bots-<version>.tgz package/deploy/relay-upgrade.sh > relay-upgrade.sh`), then:
+
+```bash
+bash relay-upgrade.sh install v0.7.0      # first time: users, dirs, program + dependencies, units, guard (business services are not started yet)
+bash relay-upgrade.sh upgrade v0.7.1      # checks the new version can read the current configs → switch → restart one by one → automatic rollback if one does not come up
+bash relay-upgrade.sh rollback            # back to the previous version
+bash relay-upgrade.sh status              # read-only status
+bash relay-upgrade.sh check               # each role checks its config and token files as its own user
+```
+
+It downloads `relay-bots-<version>.tgz` from the GitHub Release and **installs only if the SHA-256 matches `SHA256SUMS`** (no GitHub from the host: upload the package and set `RELAY_TGZ=<file>` and `RELAY_SHA256=<hash>`). Dependencies are installed with `npm install --omit=dev` (a China mirror by default, `RELAY_NPM_REGISTRY` to change), niced, aborted if available memory drops below 600 MB (the old version keeps running). Needs Node 22.19+ (`RELAY_NODE` to point at it).
+
+### Config and tokens
+
+1. Examples are placed in `/etc/relay-bots/<role>.example.json`: copy to `<role>.json` and fill in repos, organization id, pipeline id. **No tokens in config.**
+2. **Mothership service tokens** (one per role, generated on the mothership host, **written straight into 0600 files, never printed**): `bash relay-upgrade.sh tokens` (roles that already have a token file are skipped; `--rotate` replaces). Names and rights: `relay-merge` (writes `merge`, takes `merge`), `relay-deploy`, `relay-test` (writes `test`, **uploads screenshots**), `review-gate` (writes `review`; the mothership config also needs `serviceWriters.review: ["review-gate"]`).
+3. **Yunxiao personal access token** (merge bot: merge requests read/write; deploy bot: pipeline runs; one token can serve both): `bash relay-upgrade.sh codeup-token` prompts for a paste (no echo), writes the merge and deploy 0600 files and prints only the length. The token never appears on a command line, in the environment, logs or artifacts; the file is re-read on every request.
+4. In the configs `tokenFile` is `/etc/relay-bots/secrets/<role>/mothership.token` and `.../codeup.token`. Services run as their own users, so **the merge bot cannot read the deploy bot's token**.
+5. When `bash relay-upgrade.sh check` passes, `bash relay-upgrade.sh start`.
+
+### Browser (test bot)
+
+`bash relay-upgrade.sh browser` downloads headless Chromium to `/opt/relay-bots/browsers` and lists missing system libraries (it does not install them for you; use apt / yum for `libnss3`, `libgbm1`, `libasound2`, …). The test unit cannot restrict JIT and namespaces (Chromium needs them); everything else stays sandboxed. Only if the kernel forbids unprivileged namespaces (Chromium's sandbox cannot start) add `"browser": { "noSandbox": true }`. **Install CJK fonts** for Chinese pages, or screenshots show boxes.
+
+### Heartbeat and screenshots
+
+- **Heartbeat**: every 30 s each service `POST`s `/v1/service/heartbeat` (instance defaults to `<role>-1`, config `instance` to change, `"heartbeat": false` to turn off); it appears on the mothership's Services page; no heartbeat for 90 s = offline. An old mothership without the endpoint is handled silently. 3 failed hand-offs in a row → `degraded`; a normal stop → `draining`. **No token or credential is in a heartbeat.**
+- **Screenshots**: the test bot stores screenshots in the mothership (`POST /v1/service/attachments`, ≤ 2 MiB, png / jpeg) and writes `att:<attachment id>` into the test artifact: one per failing ui step, one per passing step marked `"screenshot": true` in the spec, and one final page after a fully passing run (acceptance evidence). A failed upload never changes the verdict; it is noted in `unverified`. `test.uploadScreenshots: false` keeps files local with `file://` links (local drills).
+
+### Sharing the host: start gate and guard
+
+When other services on the host have a memory-headroom check for releases, these services can make it fail just by running. So:
+
+- Before starting, every service passes `relay-gate-check.sh` (fail closed): a `/etc/relay-bots/hold` file, a status endpoint configured in `gate.env` that cannot be read or says "busy", a required unit that is not active, a matching process (a release / upgrade script), or too little available memory → **do not start** (exit code 75, systemd does not restart it in a loop). Conditions live in `/etc/relay-bots/gate.env` (example: `deploy/config/gate.env.example`; none configured = hold file and memory only).
+- `relay-guard.service` (root, resident) runs the same gate every 3 s: if it fails it **stops all delivery services**; once it passes for 120 s in a row it **starts them again** (services you stopped by hand are not restarted).
+- **Release / maintenance window**: `bash relay-upgrade.sh hold on` (hold + stop all) → work → `bash relay-upgrade.sh hold off` (the guard restarts them once the gate passes, or `start`). If you forget, the guard stops them within 3 s of the condition appearing.
+- A hand-off that is cut short is reassigned / escalated by the mothership's hand-off timeout, not lost; a running Flow pipeline keeps running at Yunxiao and is triggered again on the next hand-off.
+
+Limits (`deploy/systemd/*.service`): merge / deploy / review gate `MemoryMax` 160–192 MB each, test bot 1000 MB (Chromium included), high `OOMScoreAdjust` (these are killed first). Sandbox: `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`, `UMask=0077`, plus `PrivateDevices`, `RestrictNamespaces`, `RestrictAddressFamilies` for all but the test bot.
+
+### Deploy bot: real pipeline, runtime branch, post-deploy check
+
+```json
+"envs": { "test-env": {
+  "flow": { "pipelineId": "123456", "branches": { "https://codeup.aliyun.com/<org id>/<repo>.git": "test" } },
+  "verify": { "url": "https://<test environment>/version", "waitMs": 120000 }
+} }
+```
+
+- `flow.branches`: pick the branch at run time (Yunxiao `runningBranchs`, key = the pipeline source's repository address). **Test branches only**: `main` / `master` / release branch names are rejected at config load. Omit to use the pipeline's default branch.
+- `verify`: after the pipeline succeeds, `GET` this address repeatedly (`{"sha"|"commit"|"version": "<commit>"}`, every 5 s, up to `waitMs`) until it equals the merge commit; never matching → `failed` / `infra` (the pipeline deployed the branch head and it moved after the merge, or the service did not restart).
+- The test bot's `versionPath` accepts `sha` / `commit` / `version` too.
+
 ## Development
 
 ```bash

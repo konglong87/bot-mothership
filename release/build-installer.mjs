@@ -13,6 +13,8 @@ import { addFileToTgz, inspectTgz } from './tgz.mjs'
 const ROOT = resolve(import.meta.dirname, '..')
 const PLUGINS = ['dsh-plugin-mothership', 'dsh-plugin-mothership-admin']
 const CLIENTS = ['claude-code-mothership', 'codex-mothership']
+// relay-bots（接力链路的服务 bot）：编译好 lib/ 后打成 .tgz，装到服务器用 packages/relay-bots/deploy/relay-upgrade.sh（不进 zip）
+const RELAY = 'relay-bots'
 const args = process.argv.slice(2)
 const out = resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : join(ROOT, 'release', 'dist'))
 
@@ -32,8 +34,8 @@ if (args.includes('--mothership-url')) {
   if (!preset) throw new Error('--mothership-url 要写成 http(s)://…（不带账号密码、查询和锚点）')
 }
 
-const versions = [...PLUGINS, ...CLIENTS].map(n => JSON.parse(readFileSync(join(ROOT, 'packages', n, 'package.json'), 'utf8')).version)
-if (new Set(versions).size !== 1) throw new Error(`两个插件和两个客户端的版本号要一致，现在是 ${versions.join(' / ')}`)
+const versions = [...PLUGINS, ...CLIENTS, RELAY].map(n => JSON.parse(readFileSync(join(ROOT, 'packages', n, 'package.json'), 'utf8')).version)
+if (new Set(versions).size !== 1) throw new Error(`两个插件、两个客户端和 relay-bots 的版本号要一致，现在是 ${versions.join(' / ')}`)
 const version = versions[0]
 
 rmSync(out, { recursive: true, force: true })
@@ -82,6 +84,17 @@ for (const f of readdirSync(out).filter(f => CLIENTS.some(n => f.startsWith(`${n
   if (problems.length > 0) throw new Error(`${f} 里有 macOS 附加属性：\n  ${problems.slice(0, 8).join('\n  ')}`)
   clientTgz.push(f)
 }
-if (clientTgz.length !== CLIENTS.length) throw new Error(`应该有 ${CLIENTS.length} 个客户端 .tgz，实际 ${clientTgz.length}`)
+// relay-bots：先编译（lib/ 不进仓库），再打包；同样检查 macOS 附加属性
+execFileSync('pnpm', ['build'], { cwd: join(ROOT, 'packages', RELAY), stdio: 'inherit' })
+execFileSync('pnpm', ['pack', '--pack-destination', out], { cwd: join(ROOT, 'packages', RELAY), stdio: 'inherit', env: { ...process.env, COPYFILE_DISABLE: '1' } })
+const relayTgz = `relay-bots-${version}.tgz`
+{
+  const { problems } = inspectTgz(join(out, relayTgz))
+  if (problems.length > 0) throw new Error(`${relayTgz} 里有 macOS 附加属性：\n  ${problems.slice(0, 8).join('\n  ')}`)
+  const names = execFileSync('tar', ['-tzf', join(out, relayTgz)], { encoding: 'utf8' }).split('\n')
+  for (const need of ['package/bin/relay-bot', 'package/lib/cli.js', 'package/deploy/relay-upgrade.sh', 'package/deploy/relay-gate-check.sh', 'package/deploy/relay-guard.sh', 'package/deploy/systemd/relay-merge.service']) if (!names.includes(need)) throw new Error(`${relayTgz} 里缺 ${need}`)
+}
+clientTgz.push(relayTgz)
+if (clientTgz.length !== CLIENTS.length + 1) throw new Error(`应该有 ${CLIENTS.length} 个客户端 .tgz 加 relay-bots 的 .tgz，实际 ${clientTgz.length}`)
 writeFileSync(join(out, 'SHA256SUMS'), [...tgz, ...clientTgz].map(f => `${sha(join(out, f))}  ${f}`).concat(`${sha(zip)}  mothership-plugins-${version}.zip`).join('\n') + '\n')
 console.log(`已生成 ${zip}\n同目录还有：${[...tgz, ...clientTgz].join('、')}、SHA256SUMS`)
