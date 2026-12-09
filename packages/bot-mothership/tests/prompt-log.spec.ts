@@ -8,7 +8,7 @@ const DAY = 86_400_000
 const iso = (ms: number) => new Date(ms).toISOString()
 
 async function setup() {
-  const rig = await startRig()
+  const rig = await startRig({ viewReasonOptional: false }) // 这里测「必须写理由」；免理由（测试期默认）在 admin.spec 的「查看正文免理由」里测
   const a = await rig.add('li-dev', 'dev', 'local', 'lilei')
   const b = await rig.add('zhang-design', 'design', 'local', 'zhangsan')
   const admin = (await rig.m.adminTokens.create('boss')).token

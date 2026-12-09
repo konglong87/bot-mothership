@@ -2,7 +2,7 @@ import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, qs, timeAbs } from '../dom.js'
 import { ARTIFACT_STATUSES, ARTIFACT_TYPES, MACHINE_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactStatusText, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
-import { avatarEl, linkEl } from './shared.js'
+import { avatarEl, linkEl, reasonFree, viewLabel } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
 
@@ -70,15 +70,27 @@ export default {
 
     /** 看文件内容：要理由，写审计。有内容副本就显示内容副本；只有链接就显示链接；内联的显示内联内容。 */
     async function viewContent(a) {
-      const done = await ctx.openDialog({
-        title: `查看文件内容 ${a.ref}`,
-        intro: '文件内容默认不显示；查看会写进审计（admin.artifact.viewed），记下是哪位管理员、什么理由。',
-        fields: [reasonField({ required: true, hint: '例如：核对设计稿和实现是否一致' })],
-        confirmLabel: '看内容',
-        submit: v => ctx.api.post(`artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/content`, { reason: v.reason })
-      })
-      if (!done) return
-      const r = done.result
+      const url = `artifacts/${encodeURIComponent(a.workItem)}/${a.type}/${a.version}/content`
+      let r
+      if (reasonFree(ctx)) {
+        // 测试期免填理由：直接看，审计照写
+        try {
+          r = await ctx.api.post(url, {})
+        } catch (e) {
+          ctx.toast(e.message, 'bad')
+          return
+        }
+      } else {
+        const done = await ctx.openDialog({
+          title: `查看文件内容 ${a.ref}`,
+          intro: '文件内容默认不显示；查看会写进审计（admin.artifact.viewed），记下是哪位管理员、什么理由。',
+          fields: [reasonField({ required: true, hint: '例如：核对设计稿和实现是否一致' })],
+          confirmLabel: '看内容',
+          submit: v => ctx.api.post(url, { reason: v.reason })
+        })
+        if (!done) return
+        r = done.result
+      }
       if (r.snapshot) {
         await ctx.infoDialog({
           title: `文件内容 ${r.ref}`,
@@ -127,7 +139,7 @@ export default {
           x.link ? [h('dt', null, '内容副本'), h('dd', null, x.snapshot ? [snapshotBadge(x), ` 存于 `, timeAbs(x.snapshot.capturedAt, ctx.now()), x.snapshot.sourceTitle ? ` · 来源「${x.snapshot.sourceTitle}」` : '', h('div', { class: 'muted small-text' }, `哈希 ${x.snapshot.sha256.slice(0, 16)} · 内容只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由、记审计）看得到`)] : [snapshotBadge(x), h('div', { class: 'muted small-text' }, '收到的 bot 打不开链接时，会请分享的人附上内容副本')])] : null,
           h('dt', null, x.link ? '链接哈希' : '内容哈希'), h('dd', null, h('code', null, x.sha256.slice(0, 16)))
         ),
-        h('div', { class: 'row-actions' }, confirmable(x) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(x) }) : null, button('看内容…', { tone: confirmable(x) ? '' : 'primary', onclick: () => viewContent(x) })),
+        h('div', { class: 'row-actions' }, confirmable(x) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(x) }) : null, button(viewLabel(ctx, '看内容'), { tone: confirmable(x) ? '' : 'primary', onclick: () => viewContent(x) })),
         h('h3', null, '版本历史'),
         dataTable(
           [
@@ -175,7 +187,7 @@ export default {
         metaItems.length ? h('div', { class: 'ac-meta' }, metaItems) : null,
         a.confirmedBy ? h('div', { class: 'ac-meta' }, h('span', null, '由 ', h('strong', null, a.confirmedBy), ' 确认 · ', timeAbs(a.confirmedAt, ctx.now()))) : null,
         h('div', { class: 'ac-foot' }, h('code', null, a.ref), ` · ${a.workItem} · 第 ${a.round} 轮 · `, timeAbs(a.createdAt, ctx.now())),
-        h('div', { class: 'row-actions' }, confirmable(a) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(a) }) : null, button('详情', { onclick: () => showDetail(a) }), button('看内容…', { onclick: () => viewContent(a) }))
+        h('div', { class: 'row-actions' }, confirmable(a) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(a) }) : null, button('详情', { onclick: () => showDetail(a) }), button(viewLabel(ctx, '看内容'), { onclick: () => viewContent(a) }))
       )
     }
 

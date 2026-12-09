@@ -2,7 +2,7 @@ import { reasonField } from '../actions.js'
 import { fmtTime, h, qs, timeAbs } from '../dom.js'
 import { personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar, section } from '../ui.js'
-import { botTag } from './shared.js'
+import { botTag, reasonFree } from './shared.js'
 
 const WINDOWS = [
   ['', '全部时间'],
@@ -141,24 +141,42 @@ export default {
       )
     })
 
-    // ---------- 提示词列表（只有元数据） ----------
+    /** 正文预览：前 140 字，长的能原地展开 / 收起。 */
+    function previewCell(text) {
+      const chars = [...text]
+      if (chars.length <= 140) return h('div', { class: 'prompt-text' }, text)
+      const body = h('div', { class: 'prompt-text' }, `${chars.slice(0, 140).join('')}…`)
+      const toggle = button('展开', {
+        onclick: () => {
+          const open = toggle.textContent === '展开'
+          body.textContent = open ? text : `${chars.slice(0, 140).join('')}…`
+          toggle.textContent = open ? '收起' : '展开'
+        }
+      })
+      return h('div', null, body, toggle)
+    }
+
+    // ---------- 提示词列表（要理由时只有元数据；测试期免理由时带正文） ----------
     reloadPrompts = asyncPanel(promptHost, async () => {
       const f = current()
       Object.assign(state, f)
       const base = { ...filterOf(f), limit: 50 }
-      const first = await ctx.api.get(`prompts${qs(base)}`)
+      // 测试期免填理由：列表直接带正文（走 POST prompts/view，每次加载写一条审计）、能按关键词搜；要理由时列表只有元数据
+      const free = reasonFree(ctx)
+      const page = offset => (free ? ctx.api.post('prompts/view', { ...base, ...(f.q ? { q: f.q } : {}), ...(offset ? { offset } : {}) }) : ctx.api.get(`prompts${qs({ ...base, ...(offset ? { offset } : {}) })}`))
+      const first = await page(0)
       const all = [...first.prompts]
       let next = first.next
-      const people = first.people
+      const people = free ? (await ctx.api.get(`prompts${qs({ ...filterOf(f), limit: 1 })}`)).people : first.people
 
       bar = filterBar(
         [
           { name: 'owner', label: '人', type: 'select', options: [['', `全部（${people.length} 人）`], ...people.map(p => [p.owner, personLabel(p.owner, p.ownerName)]), ...(f.owner && !people.some(p => p.owner === f.owner) ? [[f.owner, personLabel(f.owner)]] : [])], value: f.owner },
           { name: 'window', label: '时间', type: 'select', options: WINDOWS, value: f.window },
-          { name: 'q', label: '关键词（搜正文，要填理由）', placeholder: '只在「查看正文」时用', value: f.q }
+          { name: 'q', label: free ? '关键词（搜正文）' : '关键词（搜正文，要填理由）', placeholder: free ? '例如：迁移、REQ-0008' : '只在「查看正文」时用', value: f.q }
         ],
         () => reloadPrompts(),
-        { extra: [button('刷新', { onclick: () => reloadPrompts() }), button('查看当前筛选的正文…', { tone: 'primary', onclick: () => viewBodies({}) })] }
+        { extra: [button('刷新', { onclick: () => reloadPrompts() }), free ? null : button('查看当前筛选的正文…', { tone: 'primary', onclick: () => viewBodies({}) })].filter(Boolean) }
       )
 
       const chips = h(
@@ -185,21 +203,23 @@ export default {
             { label: '人', render: p => personLabel(p.owner, p.ownerName) },
             { label: 'bot', render: p => botTag(ctx, p.botId) },
             { label: '对话', render: p => h('span', { class: 'muted small-text' }, `${p.conversation} #${p.seq}`) },
-            { label: '字数', render: p => `${p.chars} 字`, cls: 'num' },
-            { label: '正文', render: p => button('看正文…', { onclick: () => viewBodies({ id: p.id, filter: f, label: `${personLabel(p.owner, p.ownerName)} 在 ${fmtTime(p.at)} 的一条提示词（${p.chars} 字）` }) }), cls: 'nowrap' }
+            { label: '字数', render: p => `${p.chars ?? [...p.text].length} 字`, cls: 'num' },
+            free
+              ? { label: '正文', render: p => previewCell(p.text), cls: 'prompt-text-col' }
+              : { label: '正文', render: p => button('看正文…', { onclick: () => viewBodies({ id: p.id, filter: f, label: `${personLabel(p.owner, p.ownerName)} 在 ${fmtTime(p.at)} 的一条提示词（${p.chars} 字）` }) }), cls: 'nowrap' }
           ],
           all,
           { empty: '没有符合条件的提示词', hint: '换个筛选条件试试；成员的插件开着「提示词记录」、对自己的 bot 说话以后，这里就会出现（如果管理员关了团队总开关就不会有新的）。' }
         )
-        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null
+        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, free ? `共 ${all.length} 条，没有更多了。` : `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null
         wrap.replaceChildren(...[h('div', { class: 'prompt-table' }, table), tail].filter(Boolean))
       }
       async function loadMore(e) {
         e.currentTarget.disabled = true
         try {
-          const page = await ctx.api.get(`prompts${qs({ ...base, offset: all.length })}`)
-          all.push(...page.prompts)
-          next = page.next
+          const more = await page(all.length)
+          all.push(...more.prompts)
+          next = more.next
         } catch (err) {
           ctx.toast(err.message, 'bad')
         }
@@ -210,7 +230,7 @@ export default {
     })
 
     host.append(
-      h('p', { class: 'muted intro' }, '这里是成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出），由成员电脑上的插件脱敏、截断后上传，用来做每周总结。列表只显示谁、什么时候、多少字；看正文要写理由，每次查看都会写进审计（admin.prompts.viewed），审计里不带正文。成员能在插件的「接入母舰」页随时关掉「同步会话日志」；团队总开关和保留天数在「设置」页。'),
+      h('p', { class: 'muted intro' }, '这里是成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出），由成员电脑上的插件脱敏、截断后上传，用来做每周总结。要不要填理由看「设置 → 查看正文」：测试期默认不用填，列表里直接带正文、能按关键词搜；关掉以后列表只显示谁、什么时候、多少字，看正文要写理由。每次查看都会写进审计（admin.prompts.viewed），审计里不带正文。成员能在插件的「接入母舰」页随时关掉「同步会话日志」；团队总开关和保留天数在「设置」页。'),
       section('每周总结', { intro: '每周一早上对上一个自然周自动出：每人一段「这周主要在做什么 / 问了哪些问题」，加一段全队概览，同时放进管理员收件箱。' }, summaryHost),
       section('提示词', {}, promptHost, bodiesHost)
     )

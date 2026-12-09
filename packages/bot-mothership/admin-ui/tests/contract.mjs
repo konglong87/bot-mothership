@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/new-bot', 'settings/viewing', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -291,6 +291,42 @@ export function describeAdminContract(vt, name, factory) {
         expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'new-bot', before: { directory: was.value }, after: { directory: target } })
         const back = await ok('PATCH', 'settings/new-bot', { values: { directory: was.overridden ? was.value : null } })
         expect(back.settings[0]).toMatchObject({ value: was.value, overridden: was.overridden })
+      })
+    })
+
+    describe('设置：查看正文要不要填理由（测试期开关）', () => {
+      it('GET：一项 reasonOptional（布尔，带默认值和是否改过）；PATCH 改了马上读得到并写审计、overview 里也有；打开后看正文不填理由也行，审计记「免理由（测试期）」；不合法拒绝', async () => {
+        const read = async () => (await ok('GET', 'settings/viewing')).settings[0]
+        const was = await read()
+        expect(was).toMatchObject({ key: 'reasonOptional' })
+        expect(typeof was.value).toBe('boolean')
+        expect(typeof was.default).toBe('boolean')
+        expect(typeof was.overridden).toBe('boolean')
+        expect(typeof (await ok('GET', 'settings/viewing')).note).toBe('string')
+        for (const values of [{ reasonOptional: 'yes' }, { reasonOptional: 1 }, { nope: true }, {}, null]) expectError(await call('PATCH', 'settings/viewing', { body: { values } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/viewing', { body: { values: { reasonOptional: true }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        expectError(await call('PATCH', 'settings/viewing', { token: null, body: { values: { reasonOptional: true } } }), 401, 'unauthorized')
+        expectError(await call('POST', 'settings/viewing/reset', { token: null, body: {} }), 401, 'unauthorized')
+        const reason = `契约检查 ${Date.now()}`
+        try {
+          const on = await ok('PATCH', 'settings/viewing', { values: { reasonOptional: true }, reason })
+          expect(on.ok).toBe(true)
+          expect(on.settings[0].value).toBe(true)
+          expect((await ok('GET', 'overview')).viewing).toEqual({ reasonOptional: true })
+          const { entries } = await ok('GET', 'audit?kind=admin.settings.updated&limit=20')
+          if (!was.value) expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'viewing', before: { reasonOptional: false }, after: { reasonOptional: true } })
+          const { messages } = await ok('GET', 'messages?limit=1')
+          const id = messages[0].id
+          const free = await ok('POST', `messages/${encodeURIComponent(id)}/body`, {})
+          expect(typeof free.body).toBe('string')
+          const viewed = (await ok('GET', 'audit?kind=admin.body.viewed&limit=5')).entries
+          expect(viewed[0]).toMatchObject({ admin: h.adminName, messageId: id, reason: '免理由（测试期）', reasonFree: true })
+          expect(JSON.stringify(viewed[0])).not.toContain(free.body)
+          expectError(await call('POST', `messages/${encodeURIComponent(id)}/body`, { body: { reason: 'x'.repeat(301) } }), 400, 'bad_request')
+        } finally {
+          const back = await ok('PATCH', 'settings/viewing', { values: { reasonOptional: was.overridden ? was.value : null } })
+          expect(back.settings[0]).toMatchObject({ value: was.value, overridden: was.overridden })
+        }
       })
     })
 

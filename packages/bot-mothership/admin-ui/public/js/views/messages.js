@@ -1,7 +1,7 @@
 import { h, qs, timeAbs } from '../dom.js'
 import { KINDS, MESSAGE_STATUSES, kindLabel, messageStatusLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, filterBar } from '../ui.js'
-import { botTag, viewMessageBody } from './shared.js'
+import { botTag, bodyToggle } from './shared.js'
 
 const tone = s => ({ pending: 'warn', claimed: 'info', acked: 'ok', dead: 'bad', expired: 'muted' })[s] ?? 'muted'
 
@@ -43,8 +43,6 @@ export default {
       { extra: button('刷新', { onclick: () => reload() }) }
     )
 
-    const viewBody = m => viewMessageBody(ctx, m)
-
     const rowsTable = rows =>
       dataTable(
         [
@@ -55,7 +53,7 @@ export default {
           { label: '跳数', render: m => String(m.hop), cls: 'num' },
           { label: '状态', render: m => h('div', null, badge(messageStatusLabel(m.status), tone(m.status)), m.lastError ? h('div', { class: 'muted small-text' }, m.lastError) : null) },
           { label: '投递', render: m => `${m.attempts} 次`, cls: 'nowrap' },
-          { label: '正文', render: m => h('div', { class: 'row-actions' }, button('看正文…', { onclick: () => viewBody(m) }), h('span', { class: 'muted small-text' }, `${m.bodyChars} 字`)), cls: 'nowrap' }
+          { label: '正文', render: m => bodyToggle(ctx, m, h('span', { class: 'muted small-text' }, `${m.bodyChars} 字`)), cls: 'body-col' }
         ],
         rows,
         { empty: '没有符合条件的消息', hint: '换个筛选条件试试；bot 之间有来往（问询、交接、通知）或你发了周知以后，这里就会出现。' }
@@ -71,7 +69,7 @@ export default {
       next = first.next
       const wrap = h('div')
       const paint = () => {
-        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null
+        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要点「展开正文」（要不要填理由看后台设置）。`) : null
         wrap.replaceChildren(...[rowsTable(all), tail].filter(Boolean)) // replaceChildren(null) 会把 null 当文字显示出来
       }
       async function loadMore(e) {

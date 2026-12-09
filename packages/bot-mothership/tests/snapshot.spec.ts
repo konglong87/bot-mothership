@@ -8,7 +8,7 @@ const adm = (rig: Awaited<ReturnType<typeof startRig>>, token: string, method: '
 
 /** 作者 wang-pm（主人 lilei）、收件人 zhang-dev（主人 zhao）、旁人 other（主人 qian）。 */
 async function setup() {
-  const rig = await startRig()
+  const rig = await startRig({ viewReasonOptional: false }) // 这里测「必须写理由」；免理由在 admin.spec 里测
   const author = await connect(rig, await rig.add('wang-pm', 'product', 'local', 'lilei'))
   const dev = await connect(rig, await rig.add('zhang-dev', 'frontend', 'local', 'zhao'))
   const other = await connect(rig, await rig.add('other-bot', 'backend', 'local', 'qian'))

@@ -5,7 +5,7 @@ import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui
 import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
 import { openRenamePersonDialog } from './people.js'
-import { avatarEl, viewMessageBody } from './shared.js'
+import { avatarEl, viewLabel, viewMessageBody } from './shared.js'
 
 /** 管理员直接改 bot 的角色：从角色清单里选，理由可不填；写审计 admin.bot.role_changed，通知这个 bot 的主人。 */
 export function openRoleDialog(ctx, bot) {
@@ -107,7 +107,7 @@ export default {
       for (const e of page.events) {
         const mid = e.data?.messageId
         box.list.append(
-          h('li', null, timeAbs(e.at, ctx.now()), ' ', badge(e.type, typeTone(e.type)), ' ', e.summary, mid ? [' ', button('看正文…', { onclick: () => viewMessageBody(ctx, { id: mid, sender: e.data.from ?? arg, recipient: e.data.to ?? arg, kind: '' }) })] : null)
+          h('li', null, timeAbs(e.at, ctx.now()), ' ', badge(e.type, typeTone(e.type)), ' ', e.summary, mid ? [' ', button(viewLabel(ctx, '看正文'), { onclick: () => viewMessageBody(ctx, { id: mid, sender: e.data.from ?? arg, recipient: e.data.to ?? arg, kind: '' }) })] : null)
         )
       }
       box.more.replaceChildren(page.next ? button('更早的…', { onclick: () => { box.more.replaceChildren(); void loadActivity(box, page.next).catch(err => ctx.toast(err.message, 'bad')) } }) : h('span', { class: 'muted small-text' }, box.list.children.length ? '没有更早的了' : ''))

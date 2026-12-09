@@ -1,9 +1,30 @@
 import { reasonField } from '../actions.js'
 import { h } from '../dom.js'
 import { kindLabel, personLabel } from '../labels.js'
+import { button } from '../ui.js'
 
-/** 看一条消息的正文：先填理由（至少 2 个字），母舰写审计 admin.body.viewed，再把正文显示在弹窗里。消息页、对话页、bot 详情页共用。 */
+/** 测试期开关：看正文不用填理由（母舰设置「查看正文（测试期）」，默认开；审计照写）。读的是总览里的 viewing，12 秒刷新一次。 */
+export const reasonFree = ctx => ctx.overview?.viewing?.reasonOptional === true
+
+/** 看正文类的按钮字：免理由时不带省略号（点了就看，不再弹窗）。 */
+export const viewLabel = (ctx, text) => (reasonFree(ctx) ? text : `${text}…`)
+
+/**
+ * 看一条消息的正文。要理由时：先填理由（至少 2 个字），母舰写审计 admin.body.viewed，再把正文显示在弹窗里；
+ * 免理由（测试期）时：直接看，审计照写（理由记成「免理由（测试期）」）。消息页、对话页、bot 详情页共用。
+ */
 export async function viewMessageBody(ctx, m) {
+  if (reasonFree(ctx)) {
+    let b
+    try {
+      b = await ctx.api.post(`messages/${encodeURIComponent(m.id)}/body`, {})
+    } catch (e) {
+      ctx.toast(e.message, 'bad')
+      return
+    }
+    await showBody(ctx, b)
+    return
+  }
   const done = await ctx.openDialog({
     title: `查看消息正文 ${m.id}`,
     intro: h('p', { class: 'intro' }, `${m.sender} → ${m.recipient} · ${m.kind}。消息正文默认不显示；查看会写进审计（admin.body.viewed），记下是哪位管理员、什么理由。`),
@@ -12,12 +33,42 @@ export async function viewMessageBody(ctx, m) {
     submit: v => ctx.api.post(`messages/${encodeURIComponent(m.id)}/body`, { reason: v.reason })
   })
   if (!done) return
-  const b = done.result
-  await ctx.infoDialog({
+  await showBody(ctx, done.result)
+}
+
+const showBody = (ctx, b) =>
+  ctx.infoDialog({
     title: `消息正文 ${b.id}`,
     intro: `${b.sender} → ${b.recipient} · ${kindLabel(b.kind)}${b.workItem ? ` · ${b.workItem}` : ''}。这次查看已写入审计。`,
     content: h('div', null, h('pre', { class: 'body-text' }, b.body), b.refs?.length ? h('p', { class: 'muted' }, `引用：${b.refs.join('、')}`) : null)
   })
+
+/**
+ * 正文按钮 + 原地展开：免理由时点一下就在原处展开正文（再点收起；每次展开写一条审计，收起再展开会再写一条）；
+ * 要理由时还是原来的「看正文…」弹窗。`extra` 是紧跟按钮的内容（比如字数）。
+ */
+export function bodyToggle(ctx, m, extra = null) {
+  if (!reasonFree(ctx)) return h('div', { class: 'row-actions' }, button('看正文…', { onclick: () => viewMessageBody(ctx, m) }), extra)
+  const box = h('div', { class: 'body-inline', hidden: true })
+  const toggle = button('展开正文', { onclick: onToggle })
+  async function onToggle() {
+    if (!box.hidden) {
+      box.hidden = true
+      toggle.textContent = '展开正文'
+      return
+    }
+    toggle.disabled = true
+    try {
+      const b = await ctx.api.post(`messages/${encodeURIComponent(m.id)}/body`, {})
+      box.replaceChildren(...[h('pre', { class: 'body-text' }, b.body), b.refs?.length ? h('p', { class: 'muted small-text' }, `引用：${b.refs.join('、')}`) : null].filter(Boolean)) // replaceChildren(null) 会把 null 当文字显示出来
+      box.hidden = false
+      toggle.textContent = '收起正文'
+    } catch (e) {
+      ctx.toast(e.message, 'bad')
+    }
+    toggle.disabled = false
+  }
+  return h('div', { class: 'body-toggle' }, h('div', { class: 'row-actions' }, toggle, extra), box)
 }
 
 /** bot 的名字：显示名为主、id 为辅（小字）；没有显示名就只显示 id。 */

@@ -21,7 +21,7 @@ describe('设置页：限流与熔断', () => {
   it('导航里有「设置」；显示 8 项当前值、默认值、范围，没改过的没有「已修改」', async () => {
     expect($('a[data-view="settings"]').textContent).toContain('设置')
     expect(document.title).toContain('设置')
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '派单与唤醒预算', '提示词记录', '主人的显示名'])
+    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '提示词记录', '主人的显示名'])
     expect($$('.setting-row', $('.settings-form'))).toHaveLength(8)
     expect(input('breaker.windowMinutes').value).toBe('10')
     expect(input('breaker.maxMessages').value).toBe('20')
@@ -31,7 +31,7 @@ describe('设置页：限流与熔断', () => {
     expect(input('quarantine.fanoutWindowSeconds').value).toBe('60')
     expect(rowOf('breaker.maxMessages').textContent).toContain('默认 20 条 · 范围 2～1000')
     expect($$('.setting-row .badge', $('.settings-form'))).toHaveLength(0)
-    expect($$('.setting-group h3').map(e => e.textContent)).toEqual(['来回熔断', '发送上限', '自动隔离', '名录可见范围', '每天唤醒上限', '收集与保留'])
+    expect($$('.setting-group h3').map(e => e.textContent)).toEqual(['来回熔断', '发送上限', '自动隔离', '名录可见范围', '测试期免填理由', '每天唤醒上限', '收集与保留'])
     expect($('.setting-group[data-group="breaker"] .setting-summary').textContent).toContain('10 分钟内互发超过 20 条消息就熔断')
     expect($('.setting-group[data-group="quarantine"] .setting-summary').textContent).toContain('60 秒内发给了 5 个不同的对象')
     expect(pageText()).toContain('还没有人改过')

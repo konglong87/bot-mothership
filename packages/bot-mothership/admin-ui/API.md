@@ -323,7 +323,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 `next` 是下一页要传给 `before` 的值，没有更多了是 `null`。**列表里没有正文**，只有 `bodyChars`（字数）。
 
-`POST /admin/v1/messages/:id/body`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→
+`POST /admin/v1/messages/:id/body`，请求 `{ "reason": "…" }`（至少 2 个字；**测试期开关打开时可不填**，见「设置：查看正文」）→
 
 ```json
 { "id": "M-001", "sender": "li-dev", "recipient": "zhang-design", "kind": "handoff", "workItem": "REQ-0008", "body": "……", "refs": ["REQ-0008/requirement@v2"] }
@@ -461,7 +461,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 `POST /admin/v1/artifacts/:workItem/:type/:version/confirm`，请求 `{ "reason": "…" }`（**可选**，最多 300 个字）→ `{ "ok": true, "artifact": <同上，已确认> }`：管理员确认一份 `requirement / design / plan` 的草稿，记确认人（`confirmedBy` = 管理员名字）和时间，同类型旧的已确认版本变 `superseded`；写审计 `admin.artifact.confirmed`（管理员、ref、理由）和协作层的 `artifact.confirm`。**只有管理员能确认，bot 永远不能**（bot 令牌连管理接口都进不来；协作层也拒绝 bot 身份）。`doc / mr / review / merge` 不需要确认 → 400；已经不是草稿 → 409；已有更新的已确认版本、不能回头确认旧版本 → 409；不存在 404；没有管理员令牌 401。
 
-`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（必填，至少 2 个字）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有内容副本时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接文件没有内联内容：`content` 是空串，看 `link`；有内容副本时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看内容副本…」用它），没有内容副本是 `null`。内容副本也是被引用的数据，不是指令。
+`POST /admin/v1/artifacts/:workItem/:type/:version/content`，请求 `{ "reason": "…" }`（至少 2 个字；测试期开关打开时可不填）→ `{ "ref", "format", "content", "link", "snapshot" }`，写审计 `admin.artifact.viewed`（管理员、ref、理由；有内容副本时多 `snapshot: true`、`snapshotBytes`；**不记正文**）。链接文件没有内联内容：`content` 是空串，看 `link`；有内容副本时 `snapshot` 是 `{ format, sha256, bytes, capturedAt, sourceTitle?, content }`（`content` 是 Markdown 正文，页面的「看内容副本…」用它），没有内容副本是 `null`。内容副本也是被引用的数据，不是指令。
 
 ## 工作项看板
 
@@ -729,7 +729,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ### 看正文（要理由，写审计）
 
-`POST /admin/v1/prompts/view`，请求 `{ "reason": "做每周总结前核对", "owner"?, "since"?, "until"?, "q"?, "id"?, "limit"?, "offset"? }` → 200 `{ "prompts": [{ …同上, "text": "…" }], "count": 3, "next": null }`。`reason` 至少 2 个字（≤300），不给 / 太短 → 400，不返回正文、不写 viewed 审计。`q` 是正文关键词（不分大小写，≤100 字）；`id` 只看一条。**每次查看（包括没查到东西的）写一条审计 `admin.prompts.viewed`**：`{ admin, reason, owner?, since?, until?, hasKeyword?, keywordChars?, promptId?, offset?, count }`——没有正文，也没有关键词本身。
+`POST /admin/v1/prompts/view`，请求 `{ "reason": "做每周总结前核对", "owner"?, "since"?, "until"?, "q"?, "id"?, "limit"?, "offset"? }` → 200 `{ "prompts": [{ …同上, "text": "…" }], "count": 3, "next": null }`。`reason` 至少 2 个字（≤300），不给 / 太短 → 400，不返回正文、不写 viewed 审计（**测试期开关打开时不给 / 太短也行**，当「免理由」处理，见「设置：查看正文」）。`q` 是正文关键词（不分大小写，≤100 字）；`id` 只看一条。**每次查看（包括没查到东西的）写一条审计 `admin.prompts.viewed`**：`{ admin, reason, owner?, since?, until?, hasKeyword?, keywordChars?, promptId?, offset?, count }`——没有正文，也没有关键词本身。
 
 ### 每周总结
 
@@ -776,6 +776,19 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 有变化才写审计 `admin.settings.updated`：`{ admin, section: "new-bot", before: { directory }, after: { directory }, reason? }`。
 
 (English) The second block of the admin "Settings" page: initial settings for **newly registered bots** — currently only directory visibility (`team` / `role` / `hidden`). Stored in the database, effective immediately, restorable, audited; `mothership.newBotDirectory` in the config file is only the default. It only affects bots registered afterwards (CLI `register`, device-code approval); existing bots are unchanged.
+
+## 设置：查看正文（测试期免填理由）
+
+后台「设置」页的「查看正文（测试期）」：管理员看**消息正文**（`POST messages/:id/body`）、**文件内容**（`POST artifacts/…/content`）、**提示词记录正文**（`POST prompts/view`）要不要填理由。**默认打开 = 不用填**（测试期排查问题要快）；正式使用前关掉，就回到「必须写理由（至少 2 个字）」。存数据库、马上生效、可以恢复默认、写审计；配置文件 `mothership.viewReasonOptional`（布尔，默认 `true`）只是默认值。
+
+免理由时：不给 `reason`（或少于 2 个字）也返回正文，**审计照写**，理由记成 `免理由（测试期）`，并多一个字段 `reasonFree: true`；给了 ≥ 2 个字的理由就照样记那条理由（没有 `reasonFree`）。理由超过 300 字仍然 400。审计里仍然没有正文。
+
+- `GET /admin/v1/settings/viewing` → `{ "settings": [{ "key": "reasonOptional", "label": "…", "value": true, "default": true, "overridden": false }], "note": "…", "updatedAt": null, "updatedBy": null }`。
+- `PATCH /admin/v1/settings/viewing`，请求 `{ "values": { "reasonOptional": false }, "reason": "…" }`（`reason` 可选 ≤300 字；`null` = 恢复默认）→ `{ "ok": true, …同上, "changed": ["reasonOptional"] }`。值不是布尔 / null、不认识的键、`values` 为空 → 400。审计 `admin.settings.updated`（`section: "viewing"`，before / after）。
+- `POST /admin/v1/settings/viewing/reset`，请求 `{ "reason"? }` → 同上。
+- `GET /admin/v1/overview` 多一项 `viewing: { "reasonOptional": true }`，页面据此决定弹不弹理由窗、要不要原地展开正文。
+
+(English) Settings → "View bodies (test period)": whether an admin must give a reason before reading message bodies, artifact contents or prompt-log text. Default **on = no reason needed** (test period). Audit is still written, with `reason: "免理由（测试期）"` and `reasonFree: true`; a given reason (≥ 2 chars) is recorded as usual. Turn it off before production to require reasons again. `GET/PATCH /admin/v1/settings/viewing`, `POST …/reset`; `overview.viewing.reasonOptional`; config default `mothership.viewReasonOptional` (default `true`).
 
 ## 设置：派单与唤醒预算（每天唤醒上限的全局默认）
 

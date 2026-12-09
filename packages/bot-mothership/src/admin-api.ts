@@ -24,6 +24,8 @@ import type { MothershipAudit } from './audit.ts'
 import type { DeviceLogin } from './device-login.ts'
 import type { LimitSettings } from './limit-settings.ts'
 import type { NewBotDefaults } from './new-bot-defaults.ts'
+import { FREE_REASON } from './view-settings.ts'
+import type { ViewSettings } from './view-settings.ts'
 import { parsePersonName } from './people.ts'
 import type { People } from './people.ts'
 import { Invites } from './invites.ts'
@@ -70,6 +72,7 @@ export interface AdminDeps {
   promptLog: PromptLog
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
+  viewSettings: ViewSettings
   people: People
   invites: Invites
   /** 对外的母舰地址（邀请链接用）；不填就按请求的 Host 推出来。 */
@@ -643,12 +646,25 @@ export function createAdminHandler(d: AdminDeps) {
       breakers: breakers.length,
       inbox: { unread: unreadPersonMail.length },
       pending: { devices: devices.filter(v => v.state === 'pending').length, proposals: pending.length, roleRequests: roleRequests.length, ...(await workItemsPending()) },
-      kill: await withOwnerNames(kills)
+      kill: await withOwnerNames(kills),
+      viewing: { reasonOptional: await d.viewSettings.reasonOptional() }
     }
   }
 
   /** 每个管理操作写一条审计，带 admin（管理员名字）。 */
   const audit = (admin: string, kind: string, data: Record<string, unknown>) => void d.audit.append(`admin.${kind}`, { actor: { kind: 'person', id: admin } }, { admin, ...data })
+
+  /**
+   * 看正文类操作的理由：测试期开关打开时可以不填（少于 2 个字当没填），审计里记成「免理由（测试期）」，并带 reasonFree: true；
+   * 关掉就回到必须写（至少 2 个字）。理由最多 300 个字。
+   */
+  async function viewReason(raw: unknown, what: string): Promise<{ reason: string; free?: true }> {
+    const reason = str(raw)
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    if ([...reason].length >= 2) return { reason }
+    if (await d.viewSettings.reasonOptional()) return { reason: FREE_REASON, free: true }
+    throw bad(`${what}要写理由（至少 2 个字）`)
+  }
 
   /** 提示词记录的设置页数据。 */
   async function promptSettingsView() {
@@ -833,13 +849,11 @@ export function createAdminHandler(d: AdminDeps) {
     }
     if (is('POST', 'prompts', 'view')) {
       const b = await body()
-      const reason = str(b.reason)
-      if ([...reason].length < 2) throw bad('看提示词正文要写理由（至少 2 个字）')
-      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      const { reason, free } = await viewReason(b.reason, '看提示词正文')
       const filter = parseAdminFilter(b)
       const names = await d.registry.ownerNames()
       const r = await d.promptLog.adminView(filter)
-      audit(admin, 'prompts.viewed', { reason, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
+      audit(admin, 'prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
       return { prompts: r.rows.map(({ receivedAt: _r, ...p }) => ({ ...p, ownerName: names.get(p.owner) ?? p.owner })), count: r.rows.length, next: r.next }
     }
 
@@ -856,6 +870,21 @@ export function createAdminHandler(d: AdminDeps) {
       const reason = str(b.reason)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       return { ok: true, ...(await d.mailbox.wake.reset(admin, reason || undefined, ctx)) }
+    }
+
+    // ---------- 设置：查看正文要不要填理由（测试期默认免填，审计照写） ----------
+    if (is('GET', 'settings', 'viewing')) return d.viewSettings.view()
+    if (is('PATCH', 'settings', 'viewing')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.viewSettings.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'viewing', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.viewSettings.reset(admin, reason || undefined, ctx)) }
     }
 
     // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------
@@ -966,12 +995,11 @@ export function createAdminHandler(d: AdminDeps) {
     }
     if (method === 'POST' && seg[0] === 'artifacts' && seg.length === 5 && seg[4] === 'content') {
       const b = await body()
-      const reason = str(b.reason)
-      if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
+      const { reason, free } = await viewReason(b.reason, '看文件内容')
       const m = await findManifest(seg[1]!, seg[2]!, seg[3]!)
       const ref = formatRef(m.workItem, m.type, m.version)
       const snapshot = await d.collab.store.snapshotContent(m)
-      audit(admin, 'artifact.viewed', { ref, reason, ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
+      audit(admin, 'artifact.viewed', { ref, reason, ...(free ? { reasonFree: true } : {}), ...(snapshot !== undefined ? { snapshot: true, snapshotBytes: m.snapshot!.bytes } : {}) })
       return { ref, format: m.format, content: await d.collab.store.content(m), link: m.link ?? null, snapshot: snapshot !== undefined ? { ...m.snapshot!, content: snapshot } : null } // 链接文件没有内联内容（content 是空串），看 link
     }
 
@@ -1271,11 +1299,10 @@ export function createAdminHandler(d: AdminDeps) {
     }
     if (method === 'POST' && seg[0] === 'messages' && seg.length === 3 && seg[2] === 'body') {
       const b = await body()
-      const reason = str(b.reason)
-      if ([...reason].length < 2) throw bad('看正文要写理由（至少 2 个字）')
+      const { reason, free } = await viewReason(b.reason, '看正文')
       const m = await d.store.messages.get(seg[1]!)
       if (!m) throw notFound(`没有这条消息：${seg[1]}`)
-      audit(admin, 'body.viewed', { messageId: m.id, sender: m.sender, recipient: m.recipient, reason })
+      audit(admin, 'body.viewed', { messageId: m.id, sender: m.sender, recipient: m.recipient, reason, ...(free ? { reasonFree: true } : {}) })
       return { id: m.id, sender: m.sender.replace(/^bot:/, ''), recipient: m.recipient.replace(/^bot:/, ''), kind: m.kind, workItem: m.workItem, body: m.body, refs: m.refs }
     }
 

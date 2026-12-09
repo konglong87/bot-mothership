@@ -30,7 +30,7 @@ describeAdminContract(vt, '真接口（母舰）', async () => {
   // 契约检查要在整组用例之间共用一个母舰，所以这里自己起（helpers 的 startRig 每个用例结束就关）
   const dir = mkdtempSync(join(tmpdir(), 'mothership-contract-'))
   const parsed = ConfigSchema.parse({ root: join(dir, 'artifacts'), owners: { 'REQ-M001': 'lilei' }, mergers: ['lilei'], defaultPerson: 'lead' })
-  const m = await startMothership({ dbPath: join(dir, 'mothership.db'), collab: { ...parsed, auditPath: join(dir, 'audit.jsonl') }, memoryApprovers: ['lilei'] })
+  const m = await startMothership({ dbPath: join(dir, 'mothership.db'), collab: { ...parsed, auditPath: join(dir, 'audit.jsonl') }, memoryApprovers: ['lilei'], viewReasonOptional: false })
   const dev = (await m.registry.register({ id: 'li-dev', owner: 'lilei', role: 'dev', trust: 'local' })).token
   await m.registry.register({ id: 'zhang-design', owner: 'zhangsan', role: 'design', trust: 'local' })
   const admin = (await m.adminTokens.create('lilei')).token
@@ -214,7 +214,7 @@ describe('管理操作都写审计，记下管理员', () => {
   })
 
   it('看消息正文：列表没有正文；要理由；审计 admin.body.viewed 不含正文', async () => {
-    const { rig, dev, admin } = await setup()
+    const { rig, dev, admin } = await setup({ viewReasonOptional: false })
     const { call } = await connect(rig, dev)
     const sent = await call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '这是一条不该出现在列表里的秘密正文' })
     expect(sent.isError).toBe(false)
@@ -476,7 +476,7 @@ const openPush = async (rig: Rig, token: string, instance: string) => {
 
 describe('产物页', () => {
   it('列表带作者和作者的主人；详情带版本历史和相关审计；正文要理由并写审计 admin.artifact.viewed', async () => {
-    const { rig, admin } = await setup()
+    const { rig, admin } = await setup({ viewReasonOptional: false })
     const bot = { actor: { kind: 'bot' as const, id: 'li-dev' } }
     const person = { actor: { kind: 'person' as const, id: 'lilei' } }
     const v1 = await rig.m.collab.store.put(bot, { project: 'pilot', workItem: 'REQ-M001', type: 'design', content: '# 设计稿 v1\n秘密设计内容' })
@@ -588,7 +588,7 @@ describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
 
 describe('对话视图', () => {
   it('bot 之间的消息按工作项或按两个 bot 串成对话；有序；不含正文；看正文走原来的理由 + 审计', async () => {
-    const { rig, dev, design, admin } = await setup()
+    const { rig, dev, design, admin } = await setup({ viewReasonOptional: false })
     const a = await connect(rig, dev)
     const b = await connect(rig, design)
     const ask = await a.call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '第一句' })
@@ -934,5 +934,63 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect((await rig.m.collab.handoffs.get(h.id)).state).toBe('needs_review')
     expect((await rig.m.audit.read()).filter(e => e.kind.startsWith('route.auto'))).toEqual([])
     expect((await adm(rig, admin, 'GET', 'work-items/REQ-C002')).body.item).toMatchObject({ stage: 'design', handoff: { id: h.id, state: 'needs_review' } })
+  })
+})
+
+describe('查看正文免理由（测试期开关）', () => {
+  it('默认打开：消息正文、文件内容、提示词正文不填理由也能看，审计照写、理由记成「免理由（测试期）」；填了就记填的', async () => {
+    const { rig, dev, admin } = await setup()
+    expect((await adm(rig, admin, 'GET', 'overview')).body.viewing).toEqual({ reasonOptional: true })
+    expect((await adm(rig, admin, 'GET', 'settings/viewing')).body.settings[0]).toMatchObject({ key: 'reasonOptional', value: true, default: true, overridden: false })
+    const { call } = await connect(rig, dev)
+    await call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '免理由的正文' })
+    const id = (await adm(rig, admin, 'GET', 'messages')).body.messages[0].id
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, {})).body.body).toBe('免理由的正文')
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '看' })).status).toBe(200) // 少于 2 个字当没填
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '排查卡住' })).status).toBe(200)
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: 'x'.repeat(301) })).status).toBe(400)
+    const viewed = (await rig.m.audit.read()).filter(e => e.kind === 'admin.body.viewed')
+    expect(viewed).toHaveLength(3)
+    expect(viewed[0]).toMatchObject({ admin: 'lilei', messageId: id, reason: '免理由（测试期）', reasonFree: true })
+    expect(viewed[2]).toMatchObject({ reason: '排查卡住' })
+    expect(viewed[2]).not.toHaveProperty('reasonFree')
+    expect(JSON.stringify(viewed)).not.toContain('免理由的正文')
+
+    const person = { actor: { kind: 'person' as const, id: 'lilei' } }
+    await rig.m.collab.store.put({ actor: { kind: 'bot' as const, id: 'li-dev' } }, { project: 'pilot', workItem: 'REQ-M001', type: 'design', content: '# 设计稿\n免理由内容' })
+    void person
+    expect((await adm(rig, admin, 'POST', 'artifacts/REQ-M001/design/1/content', {})).body.content).toContain('免理由内容')
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.artifact.viewed')[0]).toMatchObject({ reason: '免理由（测试期）', reasonFree: true })
+
+    expect((await adm(rig, admin, 'POST', 'prompts/view', {})).status).toBe(200)
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.prompts.viewed')[0]).toMatchObject({ reason: '免理由（测试期）', reasonFree: true })
+  })
+
+  it('在后台关掉就回到必须写理由；改动写审计 admin.settings.updated；恢复默认再打开', async () => {
+    const { rig, dev, admin, viewer } = await setup()
+    const { call } = await connect(rig, dev)
+    await call('ask', { to: 'zhang-design', workItem: 'REQ-M001', body: '正文' })
+    const id = (await adm(rig, admin, 'GET', 'messages')).body.messages[0].id
+    const patch = (token: string, values: unknown, reason?: string) => api(rig, 'PATCH', '/admin/v1/settings/viewing', { token, body: { values, ...(reason ? { reason } : {}) } })
+    expect((await patch(admin, { reasonOptional: 'yes' })).status).toBe(400)
+    expect((await patch(admin, { other: true })).status).toBe(400)
+    const off = await patch(admin, { reasonOptional: false }, '正式使用了')
+    expect(off.status).toBe(200)
+    expect(off.body).toMatchObject({ changed: ['reasonOptional'], settings: [{ value: false, overridden: true }] })
+    expect((await adm(rig, admin, 'GET', 'overview')).body.viewing).toEqual({ reasonOptional: false })
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, {})).status).toBe(400)
+    expect((await adm(rig, admin, 'POST', 'artifacts/REQ-M001/design/1/content', {})).status).toBe(400)
+    expect((await adm(rig, admin, 'POST', 'prompts/view', { reason: '' })).status).toBe(400)
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, { reason: '排查卡住' })).status).toBe(200)
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.settings.updated' && e.section === 'viewing')[0]).toMatchObject({ admin: 'lilei', before: { reasonOptional: true }, after: { reasonOptional: false }, reason: '正式使用了' })
+    const back = await api(rig, 'POST', '/admin/v1/settings/viewing/reset', { token: admin, body: {} })
+    expect(back.body).toMatchObject({ settings: [{ value: true, overridden: false }] })
+    expect((await adm(rig, admin, 'POST', `messages/${id}/body`, {})).status).toBe(200)
+    void viewer
+  })
+
+  it('配置里 viewReasonOptional: false 就是默认必须写理由', async () => {
+    const { rig, admin } = await setup({ viewReasonOptional: false })
+    expect((await adm(rig, admin, 'GET', 'settings/viewing')).body.settings[0]).toMatchObject({ value: false, default: false })
   })
 })

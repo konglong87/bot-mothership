@@ -1,7 +1,7 @@
 import { h, qs, timeAbs, timeEl } from '../dom.js'
 import { kindLabel, messageStatusLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, filterBar } from '../ui.js'
-import { botTag, viewMessageBody } from './shared.js'
+import { botTag, bodyToggle } from './shared.js'
 
 const tone = s => ({ pending: 'warn', claimed: 'info', acked: 'ok', dead: 'bad', expired: 'muted' })[s] ?? 'muted'
 
@@ -68,7 +68,7 @@ export const conversation = {
               { class: `bubble ${side(m.sender)}` },
               h('div', { class: 'bubble-head' }, botTag(ctx, m.sender), ' → ', botTag(ctx, m.recipient), ' · ', kindLabel(m.kind), m.workItem && c.group === 'pair' ? ` · ${m.workItem}` : '', ' ', badge(messageStatusLabel(m.status), tone(m.status))),
               m.lastError ? h('div', { class: 'muted small-text' }, m.lastError) : null,
-              h('div', { class: 'bubble-foot' }, timeAbs(m.createdAt, ctx.now()), h('span', { class: 'muted' }, ` · 第 ${m.hop} 跳 · 投递 ${m.attempts} 次 · ${m.bodyChars} 字`), ' ', button('看正文…', { onclick: () => viewMessageBody(ctx, m) }))
+              h('div', { class: 'bubble-foot' }, timeAbs(m.createdAt, ctx.now()), h('span', { class: 'muted' }, ` · 第 ${m.hop} 跳 · 投递 ${m.attempts} 次 · ${m.bodyChars} 字`), ' ', bodyToggle(ctx, m))
             )
           )
         ),

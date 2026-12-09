@@ -2,9 +2,10 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--view-free] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *   --applications：多造几条「加入申请」和一条多人邀请，看「待批准」页和邀请列表用
+ *   --view-free：打开「测试期：看正文免填理由」（真母舰默认就是打开的；假接口默认关，免得老测试的理由弹窗对不上）
  *   --relay：多造接力仓库的工作项、待确认的关卡、接力设置和「接力实况」的示例链路（顺向、打回再顺向、排队、转人），看「接力实况」页和工作项详情里的实况图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
@@ -202,7 +203,8 @@ export async function startFakeAdmin(options = {}) {
         workItemsWaitingMerge: workItems().filter(c => c.status.waitingFor === 'merge').length,
         gates: state.gates.filter(g => g.state === 'pending').length
       },
-      kill: killView()
+      kill: killView(),
+      viewing: { reasonOptional: viewing.value }
     }
   })
 
@@ -605,10 +607,9 @@ export async function startFakeAdmin(options = {}) {
     return { messages: metas, next: list.length > limit ? page[page.length - 1].seq : null }
   })
   route('POST', '/messages/:id/body', ({ params, body }) => {
-    const reason = String(body?.reason ?? '').trim()
-    if ([...reason].length < 2) throw bad('看正文要写理由（至少 2 个字）')
+    const { reason, free } = viewReason(body?.reason, '看正文')
     const m = state.messages.find(x => x.id === params.id) ?? (() => { throw notFound(`没有这条消息：${params.id}`) })()
-    writeAudit('admin.body.viewed', { messageId: m.id, sender: m.sender, recipient: m.recipient, reason })
+    writeAudit('admin.body.viewed', { messageId: m.id, sender: m.sender, recipient: m.recipient, reason, ...(free ? { reasonFree: true } : {}) })
     return { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, workItem: m.workItem, body: m.body, refs: m.refs }
   })
 
@@ -777,6 +778,51 @@ export async function startFakeAdmin(options = {}) {
     }
     return { ok: true, ...newBotView(), changed }
   }
+  // ---------- 查看正文要不要填理由（测试期开关；真母舰默认 true，假接口默认 false，用 options.viewReasonOptional / --view-free 打开） ----------
+  const VIEW_BASE = options.viewReasonOptional ?? false
+  const viewing = { value: VIEW_BASE, updatedAt: null, updatedBy: null }
+  const viewingView = () => ({
+    settings: [{ key: 'reasonOptional', label: '测试期：管理员看正文免填理由', value: viewing.value, default: VIEW_BASE, overridden: viewing.value !== VIEW_BASE }],
+    note: '打开后：看消息正文、文件内容、提示词记录正文不用填理由，审计照写（理由记成「免理由（测试期）」，填了就记填的）。正式使用前请关掉。',
+    updatedAt: viewing.updatedAt,
+    updatedBy: viewing.updatedBy
+  })
+  function setViewing(next, reason) {
+    const before = viewing.value
+    const after = next ?? VIEW_BASE
+    const changed = before === after ? [] : ['reasonOptional']
+    if (changed.length) {
+      viewing.value = after
+      Object.assign(viewing, after === VIEW_BASE ? { updatedAt: null, updatedBy: null } : { updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'viewing', before: { reasonOptional: before }, after: { reasonOptional: after }, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...viewingView(), changed }
+  }
+  route('GET', '/settings/viewing', () => viewingView())
+  route('PATCH', '/settings/viewing', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "reasonOptional": true }（null = 恢复默认）')
+    const entries = Object.entries(v)
+    if (entries.length === 0) throw bad('没有要改的项')
+    let next = null
+    for (const [key, raw] of entries) {
+      if (key !== 'reasonOptional') throw bad(`不认识的设置项：${key}`)
+      if (raw !== null && typeof raw !== 'boolean') throw bad('reasonOptional 应为 true | false（或 null 恢复默认）')
+      next = raw
+    }
+    return setViewing(next, reason)
+  })
+  route('POST', '/settings/viewing/reset', ({ body }) => setViewing(null, limitReason(body)))
+  const FREE_REASON = '免理由（测试期）'
+  /** 看正文类操作的理由：开关打开时可以不填（少于 2 个字当没填），审计记「免理由（测试期）」。 */
+  const viewReason = (raw, what) => {
+    const reason = String(raw ?? '').trim()
+    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    if ([...reason].length >= 2) return { reason }
+    if (viewing.value) return { reason: FREE_REASON, free: true }
+    throw bad(`${what}要写理由（至少 2 个字）`)
+  }
   route('GET', '/settings/new-bot', () => newBotView())
   route('PATCH', '/settings/new-bot', ({ body }) => {
     const reason = limitReason(body)
@@ -892,12 +938,10 @@ export async function startFakeAdmin(options = {}) {
     return { prompts: page.map(({ text, ...meta }) => ({ ...meta, ownerName: nameOf(meta.owner), chars: [...text].length })), people, next }
   })
   route('POST', '/prompts/view', ({ body }) => {
-    const reason = String(body?.reason ?? '').trim()
-    if ([...reason].length < 2) throw bad('看提示词正文要写理由（至少 2 个字）')
-    if ([...reason].length > 300) throw bad('理由最多 300 个字')
+    const { reason, free } = viewReason(body?.reason, '看提示词正文')
     const f = promptFilter(body ?? {})
     const { page, next } = promptRows(f)
-    writeAudit('admin.prompts.viewed', { reason, ...(f.owner ? { owner: f.owner } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
+    writeAudit('admin.prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
     return { prompts: page.map(r => ({ ...r, ownerName: nameOf(r.owner), chars: [...r.text].length })), count: page.length, next }
   })
   route('GET', '/prompts/summaries', () => ({ summaries: [...summaries].sort((a, b) => b.week.localeCompare(a.week)).map(({ overview, people, ...meta }) => ({ ...meta, people: people.length })) }))
@@ -1128,10 +1172,9 @@ export async function startFakeAdmin(options = {}) {
     return { ok: true, artifact: artifactView(a) }
   })
   route('POST', '/artifacts/:workItem/:type/:version/content', ({ params, body }) => {
-    const reason = String(body?.reason ?? '').trim()
-    if ([...reason].length < 2) throw bad('看文件内容要写理由（至少 2 个字）')
+    const { reason, free } = viewReason(body?.reason, '看文件内容')
     const a = findArtifact(params.workItem, params.type, params.version)
-    writeAudit('admin.artifact.viewed', { ref: a.ref, reason, ...(a.snapshot ? { snapshot: true, snapshotBytes: a.snapshot.bytes } : {}) })
+    writeAudit('admin.artifact.viewed', { ref: a.ref, reason, ...(free ? { reasonFree: true } : {}), ...(a.snapshot ? { snapshot: true, snapshotBytes: a.snapshot.bytes } : {}) })
     return { ref: a.ref, format: a.format, content: a.link ? '' : a.content, link: a.link ?? null, snapshot: a.snapshot ? { ...a.snapshot, content: a.snapshotContent } : null }
   })
 
@@ -1384,6 +1427,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     seats: process.argv.includes('--seats'),
     applications: process.argv.includes('--applications'),
     relay: process.argv.includes('--relay'),
+    viewReasonOptional: process.argv.includes('--view-free'),
     ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})
   })

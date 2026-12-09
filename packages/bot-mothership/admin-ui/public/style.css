@@ -2973,3 +2973,40 @@ h1.brand-title {
     margin-left: 0;
   }
 }
+
+/* ===== 测试期免理由：正文原地展开 ===== */
+.body-toggle {
+  min-width: 0;
+}
+.body-inline {
+  margin-top: 6px;
+}
+.body-inline pre.body-text {
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+td.body-col {
+  min-width: 180px;
+  max-width: 420px;
+}
+.bubble-foot .body-toggle {
+  margin-top: 4px;
+}
+td.prompt-text-col {
+  min-width: 260px;
+  max-width: 560px;
+}
+.prompt-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.viewing-form .setting-control input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+}
+.viewing-form .setting-row {
+  grid-template-columns: minmax(160px, 1.4fr) auto minmax(150px, 1.2fr);
+}

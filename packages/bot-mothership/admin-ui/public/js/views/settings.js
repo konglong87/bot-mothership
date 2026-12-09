@@ -171,6 +171,70 @@ export default {
       )
     }
 
+    /** 查看正文：测试期免填理由的开关。打开 = 看消息正文 / 文件内容 / 提示词正文不用填理由，审计照写。 */
+    function viewingForm(data) {
+      const s = data.settings[0]
+      const box = h('input', { id: 'viewing-optional', name: 'reasonOptional', type: 'checkbox', 'aria-describedby': 'viewing-hint' })
+      box.checked = s.value
+      const reason = h('input', { id: 'viewing-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：正式使用了，改回要写理由' })
+      const error = h('p', { class: 'form-error', role: 'alert' })
+      const saveButton = button('保存', { tone: 'primary', small: false, disabled: true })
+      const restore = button('恢复默认', { small: false, disabled: !s.overridden, title: s.overridden ? `恢复成「${s.default ? '免填理由' : '必须写理由'}」` : '现在就是默认值' })
+      box.addEventListener('change', () => {
+        saveButton.disabled = box.checked === s.value
+      })
+      saveButton.addEventListener('click', async () => {
+        error.textContent = ''
+        saveButton.disabled = true
+        try {
+          const r = await ctx.api.patch('settings/viewing', { values: { reasonOptional: box.checked }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+          ctx.toast(r.changed.length ? (box.checked ? '已保存：看正文不用填理由（审计照写）' : '已保存：看正文要写理由') : '没有变化')
+          ctx.refreshOverview?.().catch?.(() => {})
+          reload({ silent: true })
+        } catch (e) {
+          error.textContent = e.message
+          saveButton.disabled = box.checked === s.value
+        }
+      })
+      restore.addEventListener('click', async () => {
+        const done = await runAction(ctx, {
+          title: '恢复默认：查看正文要不要填理由',
+          intro: `恢复成默认的「${s.default ? '免填理由' : '必须写理由'}」，马上生效，写进审计（admin.settings.updated）。`,
+          fields: [reasonField()],
+          confirmLabel: '恢复默认',
+          path: 'settings/viewing/reset',
+          buildBody: v => (v.reason ? { reason: v.reason } : {}),
+          success: r => (r.changed.length ? '已恢复默认' : '本来就是默认值')
+        })
+        if (done) {
+          ctx.refreshOverview?.().catch?.(() => {})
+          reload({ silent: true })
+        }
+      })
+      return h(
+        'div',
+        { class: 'viewing-form' },
+        h('p', { class: 'muted intro' }, '管理员看消息正文、文件内容、提示词记录正文时要不要填理由。改动存在数据库里，保存后马上生效，写进审计（admin.settings.updated）。'),
+        h(
+          'div',
+          { class: 'setting-group' },
+          h('h3', null, '测试期免填理由'),
+          h('p', { class: 'setting-summary', id: 'viewing-hint' }, data.note),
+          h(
+            'div',
+            { class: `setting-row${s.overridden ? ' overridden' : ''}`, 'data-key': 'reasonOptional' },
+            h('label', { for: 'viewing-optional', class: 'setting-label' }, s.label),
+            h('div', { class: 'setting-control' }, box),
+            h('div', { class: 'setting-meta' }, h('span', { class: 'muted' }, `默认 ${s.default ? '开' : '关'}`), s.overridden ? badge('已修改', 'warn', '和默认值不一样') : null)
+          )
+        ),
+        h('div', { class: 'field' }, h('label', { for: 'viewing-reason' }, '修改理由（可不填）'), reason),
+        error,
+        h('div', { class: 'actions' }, restore, saveButton),
+        h('p', { class: 'muted small-text' }, data.updatedAt ? `最近一次修改：${data.updatedBy} · ${fmtTime(data.updatedAt)}` : '还没有人改过，现在用的是默认值。')
+      )
+    }
+
     /** 派单与唤醒：每个 bot 每天最多被母舰唤醒几次（全局默认）。单个 bot 的在它的详情页改。 */
     function wakeForm(data) {
       const s = data.settings[0]
@@ -315,12 +379,13 @@ export default {
     }
 
     reload = asyncPanel(host, async () => {
-      const [limits, newBot, wake, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
+      const [limits, newBot, viewing, wake, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/viewing'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
       return h(
         'div',
         { class: 'settings-page' },
         section('限流与熔断', {}, form(limits)),
         section('新 bot 默认值', {}, newBotForm(newBot)),
+        section('查看正文（测试期）', {}, viewingForm(viewing)),
         section('派单与唤醒预算', {}, wakeForm(wake)),
         section('提示词记录', {}, promptLogForm(promptLog)),
         section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))

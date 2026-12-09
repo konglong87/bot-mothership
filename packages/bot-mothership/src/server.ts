@@ -31,6 +31,7 @@ import { KillSwitch, pausedOf } from './kill.ts'
 import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
+import { ViewSettings } from './view-settings.ts'
 import { Invites } from './invites.ts'
 import type { InviteLimits } from './invites.ts'
 import { JOIN_ASSETS, JOIN_CSP, JOIN_PATH, pluginPackage, readJoinAsset, renderJoinPage } from './join-page.ts'
@@ -112,6 +113,8 @@ export interface MothershipOptions {
   branding?: Branding
   /** 新 bot 默认的名录可见范围（配置文件 mothership.newBotDirectory；管理员在后台改的优先）。 */
   newBotDirectory?: 'team' | 'role' | 'hidden'
+  /** 管理员看消息正文 / 文件内容 / 提示词记录正文要不要填理由（配置文件 mothership.viewReasonOptional；后台「设置」里改的优先）。默认 true = 测试期免填，审计照写。 */
+  viewReasonOptional?: boolean
   /** 管理页面目录（默认包内的 admin-ui/public）；目录不存在就没有 /admin/ 页面，但 /admin/v1 接口照常。 */
   adminWebDir?: string
   /** 允许嵌入管理页面的网页来源（见 admin-api 的 frameAncestors）。 */
@@ -297,6 +300,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   }
   const limitSettings = new LimitSettings(store, mailbox, audit, now)
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
+  const viewSettings = new ViewSettings(store, audit, now)
+  if (opts.viewReasonOptional !== undefined) viewSettings.base = opts.viewReasonOptional
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const relaySettings = new RelaySettings(store, collab, audit, now)
@@ -308,7 +313,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
