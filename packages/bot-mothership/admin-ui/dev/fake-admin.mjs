@@ -1041,6 +1041,14 @@ export async function startFakeAdmin(options = {}) {
     let list = all
     if (q) list = list.filter(c => String(c.title ?? '').toLowerCase().includes(q) || c.workItem.toLowerCase().includes(q))
     if (query.get('bot')) list = list.filter(c => c.assignee?.id === query.get('bot'))
+    const source = query.get('source')
+    if (source) list = list.filter(c => (source === 'none' ? !c.source : c.source === source))
+    if (query.get('kind')) list = list.filter(c => c.kind === query.get('kind'))
+    if (query.get('repo')) list = list.filter(c => c.repo === query.get('repo'))
+    if (query.get('waiting')) list = list.filter(c => (c.waitingOn ?? []).includes(query.get('waiting')))
+    const ended = c => c.stage === 'done' || c.stage === 'live' || c.status.kind === 'cancelled'
+    const fin = query.get('finished')
+    list = list.filter(c => !ended(c) || fin === '1' || (fin !== '0' && (!c.finishedAt || now().getTime() - Date.parse(c.finishedAt) <= 7 * 86_400_000)))
     const count = key => list.reduce((m, c) => ({ ...m, [key(c)]: (m[key(c)] ?? 0) + 1 }), {})
     const counts = { byStage: count(c => c.stage), byStatus: count(c => c.status.kind) }
     if (query.get('stage')) list = list.filter(c => c.stage === query.get('stage'))

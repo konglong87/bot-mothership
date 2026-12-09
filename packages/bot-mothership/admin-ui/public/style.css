@@ -2086,10 +2086,10 @@ h1.brand-title {
   gap: 12px;
   align-items: start;
 }
-/* 7 列：内容区够宽（窗口 ≥ 1500px，侧栏占 220px）才排成一行，再窄就换行成 4 / 3 / 2 列 */
+/* 9 列（接单 → … → 已上线）：内容区够宽（窗口 ≥ 1500px，侧栏占 220px）才排成一行，再窄就换行成 4 / 3 / 2 列 */
 @media (min-width: 1500px) {
   .board {
-    grid-template-columns: repeat(7, minmax(0, 1fr));
+    grid-template-columns: repeat(9, minmax(0, 1fr));
     gap: 8px;
   }
 }
@@ -2177,6 +2177,29 @@ h1.brand-title {
 }
 .board-card.kind-cancelled {
   border-left-color: var(--muted);
+}
+.board-card.waiting-me {
+  border-color: var(--warn);
+  box-shadow: 0 0 0 2px var(--warn);
+}
+.bc-source,
+.bc-me {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: var(--code-bg);
+}
+.bc-me {
+  background: var(--warn);
+  color: var(--bg, #fff);
+}
+.bc-ext {
+  margin-left: 6px;
+  font-size: 0.75rem;
+}
+.board-mine {
+  align-self: end;
 }
 .bc-id {
   display: flex;

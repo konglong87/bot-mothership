@@ -475,7 +475,7 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
   const person = id => ({ kind: 'person', id })
   const card = (workItem, title, stage, status, assignee, ago, extra = {}) => ({
     workItem, project: 'pilot', title, stage, status: { reason: '', action: null, waitingFor: null, ...status }, assignee,
-    participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, relay: null, handoff: null, updatedAt: at(ago), manual: false, ...extra
+    participants: [{ id: 'wang-req', kind: 'bot', roles: ['product'] }], round: 1, artifacts: { ...none }, relay: null, handoff: null, updatedAt: at(ago), manual: false, source: null, kind: null, externalId: null, externalUrl: null, adminUrl: null, repo: null, reported: null, waitingOn: [], liveAt: null, liveBy: null, ...extra
   })
 
   const cards = [

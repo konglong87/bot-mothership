@@ -79,7 +79,7 @@ describe('看板：接力的卡', () => {
     await open('board')
     await waitFor(() => $('.board-card[data-work-item="REQ-0030"]'))
     const col = stage => $(`.board-col[data-stage="${stage}"]`)
-    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['需求', '设计', '开发', '审核', '合并部署', '测试', '完成'])
+    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['接单', '需求', '设计', '开发', '审核', '合并部署', '测试', '完成', '已上线'])
     const gateCard = $('.board-card[data-work-item="REQ-0030"]', col('merge_deploy'))
     expect(gateCard.textContent).toContain('合并关卡待确认')
     expect(gateCard.textContent).toContain('等人处理') // 状态标签：等人但不是「确认草稿」

@@ -111,8 +111,12 @@ export function fmtDuration(seconds) {
 }
 
 /** 看板：7 个阶段（左到右）和 7 种状态。接口返回英文代号，这里翻译；不认识的原样显示。合并和部署一列，卡片上标出具体哪一步（relay.label）。 */
-export const BOARD_STAGES = ['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done']
-export const boardStageLabel = table({ requirement: '需求', design: '设计', dev: '开发', review: '审核', merge_deploy: '合并部署', test: '测试', done: '完成' })
+export const BOARD_STAGES = ['intake', 'requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done', 'live']
+export const boardStageLabel = table({ intake: '接单', requirement: '需求', design: '设计', dev: '开发', review: '审核', merge_deploy: '合并部署', test: '测试', done: '完成', live: '已上线' })
+/** 工作项的来源系统（来源系统上报的）；null = 母舰内的工作项。 */
+export const sourceLabel = table({ 'auto-fix': '自动修复', wish: '许愿机', team: '新团队' })
+export const reportStageLabel = table({ intake: '接单', clarify: '澄清', locate: '定位', confirm: '待确认', dev: '开发', verify: '验证', mr: '提 MR', done: '完成', dropped: '放弃' })
+export const reportStateLabel = table({ in_progress: '进行中', waiting_human: '等人', done: '完成', failed: '失败' })
 /** 接力：关卡种类、状态、环节。 */
 export const gateKindLabel = table({ merge: '合并关卡', deploy: '部署关卡' })
 export const gateStateLabel = table({ pending: '待确认', confirmed: '已确认', rejected: '已驳回', superseded: '已作废' })
@@ -140,5 +144,5 @@ export const timelineKindLabel = table({
   'artifact.put': '提交文件', 'artifact.confirm': '确认文件', 'artifact.supersede': '文件被取代',
   'relay.gate.open': '接力关卡', 'relay.gate.approve': '关卡确认', 'relay.gate.reject': '关卡驳回', 'relay.gate.superseded': '关卡作废', 'relay.invalidate': '旧提交作废', 'relay.stale.denied': '拒绝旧结论',
   'relay.rework': '退回开发', 'relay.human': '转人', 'relay.done': '接力完成', 'relay.env.queued': '环境排队', 'relay.env.promote': '环境放行', 'relay.timeout': '环节超时', 'relay.failed': '接力出错',
-  'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', 'wake.reported': '唤醒上报', message: '消息'
+  report: '来源上报', live: '已上线', 'handoff.create': '发起交接', 'handoff.transition': '交接推进', 'route.decision': '路由决定', 'breaker.open': '熔断', 'wake.reported': '唤醒上报', message: '消息'
 })

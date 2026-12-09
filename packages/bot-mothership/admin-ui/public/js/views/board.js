@@ -1,5 +1,5 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
-import { BOARD_KINDS, relayStepLabel, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, roleLabel, timelineKindLabel } from '../labels.js'
+import { BOARD_KINDS, relayStepLabel, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, reportStageLabel, personLabel, reportStateLabel, roleLabel, sourceLabel, timelineKindLabel } from '../labels.js'
 import { relayGraphBlock, startLivePoll } from '../relay-graph.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
@@ -72,6 +72,11 @@ function detailContent(ctx, x, d) {
       'dl',
       { class: 'facts' },
       h('dt', null, '阶段'), h('dd', null, boardStageLabel(x.stage)),
+      x.source ? [h('dt', null, '来源'), h('dd', null, sourceLabel(x.source), x.kind ? ` · ${x.kind === 'bug' ? 'Bug' : '需求'}` : '', x.externalId ? [' · ', x.externalUrl ? h('a', { href: x.externalUrl, target: '_blank', rel: 'noopener noreferrer' }, x.externalId) : x.externalId] : null, x.adminUrl ? [' · ', h('a', { href: x.adminUrl, target: '_blank', rel: 'noopener noreferrer' }, '来源系统里看')] : null)] : null,
+      x.repo ? [h('dt', null, '仓库'), h('dd', null, h('code', null, x.repo))] : null,
+      x.reported ? [h('dt', null, '上报节点'), h('dd', null, `${reportStageLabel(x.reported.stage)} · ${reportStateLabel(x.reported.state)}${x.reported.note ? ` · ${x.reported.note}` : ''}`)] : null,
+      x.waitingOn?.length ? [h('dt', null, '等待'), h('dd', null, x.waitingOn.map(id => personLabel(id)).join('、'))] : null,
+      x.liveAt ? [h('dt', null, '已上线'), h('dd', null, timeAbs(x.liveAt, ctx.now()), x.liveBy ? ` · ${x.liveBy}` : '')] : null,
       h('dt', null, '状态'), h('dd', null, badge(boardBadgeLabel(st), TONE[st.kind] ?? 'muted'), st.label ? ` ${st.label}` : ''),
       st.reason ? [h('dt', null, '卡点'), h('dd', null, st.reason)] : null,
       h('dt', null, '承办'), h('dd', null, assigneeText(ctx, x.assignee)),
@@ -101,6 +106,12 @@ export default {
     let botFilter = ''
     let query = ''
     let showAllDone = false
+    let sourceFilter = ''
+    let repoFilter = ''
+    let kindFilterWork = ''
+    let me = ''
+    let onlyMine = false
+    let showOldFinished = false
     /** 窄屏下每一列是否折叠：用户点过的按用户的；没点过的，空列和完成列默认折叠。宽屏不折叠。 */
     const collapsed = new Map()
     let reload = () => {}
@@ -108,6 +119,12 @@ export default {
     // ---------- 顶部：搜索、承办 bot、状态筛选条 ----------
     const search = h('input', { id: 'board-q', name: 'q', type: 'text', placeholder: '标题或编号', autocomplete: 'off' })
     const botSelect = h('select', { id: 'board-bot', name: 'bot' }, h('option', { value: '' }, '全部'))
+    const sourceSelect = h('select', { id: 'board-source', name: 'source' }, h('option', { value: '' }, '全部'), ...['auto-fix', 'wish', 'team'].map(v => h('option', { value: v }, sourceLabel(v))), h('option', { value: 'none' }, '母舰内'))
+    const repoSelect = h('select', { id: 'board-repo', name: 'repo' }, h('option', { value: '' }, '全部'))
+    const typeSelect = h('select', { id: 'board-type', name: 'type' }, h('option', { value: '' }, '全部'), h('option', { value: 'bug' }, 'Bug'), h('option', { value: 'requirement' }, '需求'))
+    const meSelect = h('select', { id: 'board-me', name: 'me' }, h('option', { value: '' }, '（选一个人）'))
+    const mineBox = h('input', { id: 'board-mine', name: 'mine', type: 'checkbox' })
+    const oldBox = h('input', { id: 'board-old', name: 'old', type: 'checkbox' })
     const chips = h('div', { class: 'board-chips', role: 'group', 'aria-label': '按状态筛选' })
     const boardHost = h('div', { class: 'results' })
     const toolbar = h(
@@ -115,6 +132,12 @@ export default {
       { class: 'filter-bar board-toolbar' },
       h('label', { class: 'filter', for: 'board-q' }, h('span', null, '搜索'), search),
       h('label', { class: 'filter', for: 'board-bot' }, h('span', null, '承办 bot'), botSelect),
+      h('label', { class: 'filter', for: 'board-source' }, h('span', null, '来源'), sourceSelect),
+      h('label', { class: 'filter', for: 'board-repo' }, h('span', null, '仓库'), repoSelect),
+      h('label', { class: 'filter', for: 'board-type' }, h('span', null, '类型'), typeSelect),
+      h('label', { class: 'filter', for: 'board-me' }, h('span', null, '我是'), meSelect),
+      h('label', { class: 'filter board-mine', for: 'board-mine' }, mineBox, h('span', null, '只看等我处理')),
+      h('label', { class: 'filter', for: 'board-old', title: '默认只显示 7 天内结束的' }, oldBox, h('span', null, '含更早已结束的')),
       h('div', { class: 'filter-actions' }, button('刷新', { onclick: () => reload() }))
     )
 
@@ -123,10 +146,22 @@ export default {
       return !q || String(it.title ?? '').toLowerCase().includes(q) || String(it.workItem ?? '').toLowerCase().includes(q)
     }
     const matchesBot = it => !botFilter || it.assignee?.id === botFilter
-    /** 搜索和承办 bot 筛过的一批；状态筛选条上的数字按这一批算，再按状态筛出要显示的。 */
-    const scoped = () => items.filter(it => matchesQuery(it) && matchesBot(it))
+    const matchesWork = it => (!sourceFilter || (sourceFilter === 'none' ? !it.source : it.source === sourceFilter)) && (!repoFilter || it.repo === repoFilter) && (!kindFilterWork || it.kind === kindFilterWork) && (!onlyMine || (me && it.waitingOn?.includes(me)))
+    /** 搜索、承办 bot、来源、仓库、类型、「等我处理」筛过的一批；状态筛选条上的数字按这一批算，再按状态筛出要显示的。 */
+    const scoped = () => items.filter(it => matchesQuery(it) && matchesBot(it) && matchesWork(it))
     const visible = () => scoped().filter(it => !status || kindOf(it) === status)
-    const filtering = () => Boolean(status || botFilter || query.trim())
+    const filtering = () => Boolean(status || botFilter || query.trim() || sourceFilter || repoFilter || kindFilterWork || onlyMine)
+
+    function syncWorkOptions() {
+      const repos = [...new Set(items.map(it => it.repo).filter(Boolean))].sort()
+      if (repoFilter && !repos.includes(repoFilter)) repos.push(repoFilter)
+      repoSelect.replaceChildren(h('option', { value: '' }, '全部'), ...repos.map(r => h('option', { value: r }, r)))
+      repoSelect.value = repoFilter
+      const people = [...new Set([me, ...items.flatMap(it => it.waitingOn ?? [])].filter(Boolean))].sort()
+      if (!me && people.length === 1) me = people[0]
+      meSelect.replaceChildren(h('option', { value: '' }, '（选一个人）'), ...people.map(p => h('option', { value: p }, personLabel(p))))
+      meSelect.value = me
+    }
 
     function syncBotOptions() {
       const ids = new Map()
@@ -155,6 +190,7 @@ export default {
     }
 
     // ---------- 卡片和列 ----------
+    const mineWaiting = it => Boolean(me && it.waitingOn?.includes(me))
     function card(it, stage) {
       const st = it.status ?? {}
       const kind = st.kind
@@ -170,26 +206,26 @@ export default {
       return h(
         'article',
         {
-          class: `board-card kind-${kind ?? 'unknown'}`,
+          class: `board-card kind-${kind ?? 'unknown'}${mineWaiting(it) ? ' waiting-me' : ''}`,
           'data-work-item': it.workItem,
           'data-kind': kind,
           onclick: e => {
             if (!e.target.closest('.bc-foot .btn')) void showDetail(it)
           }
         },
-        h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.round > 1 ? h('span', { class: 'bc-rework', title: '审核要求修改，退回开发后的第几轮' }, `返工 · 第 ${it.round} 轮`) : null),
+        h('div', { class: 'bc-id' }, h('code', null, it.workItem), it.source ? h('span', { class: 'bc-source', title: `来源：${sourceLabel(it.source)}${it.kind ? ` · ${it.kind === 'bug' ? 'Bug' : '需求'}` : ''}` }, sourceLabel(it.source)) : null, it.externalId && it.externalId !== it.workItem ? (it.externalUrl ? h('a', { class: 'bc-ext', href: it.externalUrl, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, it.externalId) : h('span', { class: 'bc-ext' }, it.externalId)) : it.externalUrl ? h('a', { class: 'bc-ext', href: it.externalUrl, target: '_blank', rel: 'noopener noreferrer', onclick: e => e.stopPropagation() }, '外部链接') : null, mineWaiting(it) ? h('span', { class: 'bc-me', title: '等你处理' }, '等你') : null, it.round > 1 ? h('span', { class: 'bc-rework', title: '审核要求修改，退回开发后的第几轮' }, `返工 · 第 ${it.round} 轮`) : null),
         h('h3', { class: 'bc-title' }, h('button', { type: 'button', class: 'bc-title-btn', title: it.title || it.workItem }, it.title || it.workItem)),
-        h('div', { class: 'bc-status' }, badge(boardBadgeLabel(st), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, it.relay ? null : badge(boardStageLabel(it.stage), 'muted'), it.relay ? badge(it.relay.label || relayStepLabel(it.relay.step), it.relay.step === 'human' ? 'warn' : 'info', `接力：${relayStepLabel(it.relay.step)}${it.relay.env ? ` · 环境 ${it.relay.env}` : ''}`) : null),
+        h('div', { class: 'bc-status' }, badge(boardBadgeLabel(st), TONE[kind] ?? 'muted'), it.manual ? badge('人工处理', 'muted', '有人用命令行处理过，不是异常') : null, it.relay || it.stage === 'live' ? (it.stage === 'live' ? badge('已上线', 'ok') : null) : badge(boardStageLabel(it.stage), 'muted'), it.relay ? badge(it.relay.label || relayStepLabel(it.relay.step), it.relay.step === 'human' ? 'warn' : 'info', `接力：${relayStepLabel(it.relay.step)}${it.relay.env ? ` · 环境 ${it.relay.env}` : ''}`) : null),
         h('div', { class: 'bc-who', title: assigneeText(ctx, a) }, who, owner, a?.kind === 'bot' && a.online === false ? h('span', { class: 'bc-offline' }, ' · 离线') : null),
         h('div', { class: 'bc-reason', title: reasonText }, reasonText),
         hint ? h('div', { class: 'bc-hint', title: hint[1] }, hint[0]) : null,
-        h('div', { class: 'bc-foot' }, h('span', { class: 'bc-time muted' }, stage === 'done' ? '完成于 ' : '开始于 ', timeEl(when, ctx.now())), confirmRef ? button('确认…', { tone: 'primary', title: `确认 ${confirmRef.ref}`, onclick: () => confirm(confirmRef) }) : gateId ? button('确认关卡…', { tone: 'primary', title: `确认 ${gateId}`, onclick: () => openGateFromCard(ctx, gateId, () => reload({ silent: true })) }) : null)
+        h('div', { class: 'bc-foot' }, h('span', { class: 'bc-time muted' }, stage === 'done' || stage === 'live' ? (stage === 'live' ? '上线于 ' : '完成于 ') : '开始于 ', timeEl(when, ctx.now())), confirmRef ? button('确认…', { tone: 'primary', title: `确认 ${confirmRef.ref}`, onclick: () => confirm(confirmRef) }) : gateId ? button('确认关卡…', { tone: 'primary', title: `确认 ${gateId}`, onclick: () => openGateFromCard(ctx, gateId, () => reload({ silent: true })) }) : null)
       )
     }
     function column(stage, list, total) {
-      const doneFold = stage === 'done' && list.length > DONE_LIMIT
+      const doneFold = (stage === 'done' || stage === 'live') && list.length > DONE_LIMIT
       const shown = doneFold && !showAllDone ? list.slice(0, DONE_LIMIT) : list
-      const isCollapsed = collapsed.has(stage) ? collapsed.get(stage) : stage === 'done' || total === 0
+      const isCollapsed = collapsed.has(stage) ? collapsed.get(stage) : stage === 'done' || stage === 'live' || total === 0
       const body = h('div', { class: 'board-cards' })
       if (shown.length === 0) {
         body.append(h('p', { class: 'board-empty muted' }, filtering() ? '没有符合筛选的卡片' : `现在没有需求在「${boardStageLabel(stage)}」阶段`))
@@ -238,12 +274,37 @@ export default {
       botFilter = botSelect.value
       repaint()
     })
+    sourceSelect.addEventListener('change', () => {
+      sourceFilter = sourceSelect.value
+      repaint()
+    })
+    repoSelect.addEventListener('change', () => {
+      repoFilter = repoSelect.value
+      repaint()
+    })
+    typeSelect.addEventListener('change', () => {
+      kindFilterWork = typeSelect.value
+      repaint()
+    })
+    meSelect.addEventListener('change', () => {
+      me = meSelect.value
+      repaint()
+    })
+    mineBox.addEventListener('change', () => {
+      onlyMine = mineBox.checked
+      repaint()
+    })
+    oldBox.addEventListener('change', () => {
+      showOldFinished = oldBox.checked
+      reload()
+    })
 
     reload = asyncPanel(boardHost, async () => {
-      const r = await ctx.api.get('work-items?limit=500')
+      const r = await ctx.api.get(`work-items?limit=500${showOldFinished ? '&finished=1' : ''}`)
       items = Array.isArray(r.items) ? r.items : []
       loaded = true
       syncBotOptions()
+      syncWorkOptions()
       paintChips()
       return buildBoard()
     })

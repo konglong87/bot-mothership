@@ -45,9 +45,9 @@ describe('看板：页面和导航', () => {
     expect(views.find(v => v.id === 'board').autoRefresh).toBe(true)
   })
 
-  it('七列：需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成，列头带计数；没有拖拽', async () => {
+  it('九列：接单 / 需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成 / 已上线，列头带计数；没有拖拽', async () => {
     await open()
-    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['需求', '设计', '开发', '审核', '合并部署', '测试', '完成'])
+    expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['接单', '需求', '设计', '开发', '审核', '合并部署', '测试', '完成', '已上线'])
     expect(['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'].map(count)).toEqual(['3', '4', '5', '2', '0', '0', '12'])
     expect($$('[draggable="true"]')).toHaveLength(0)
     expect(document.body.innerHTML).not.toMatch(/draggable|dragstart/)
@@ -142,7 +142,7 @@ describe('看板：搜索和筛选', () => {
     expect(ids().sort()).toEqual(['REQ-0011', 'REQ-0012', 'REQ-0018', 'REQ-0021', 'REQ-0102'])
     type($('input[name="q"]'), '没有这个东西')
     expect(cards()).toHaveLength(0)
-    expect($$('.board-empty')).toHaveLength(7)
+    expect($$('.board-empty')).toHaveLength(9)
     type($('input[name="q"]'), '')
     expect(cards().length).toBeGreaterThan(20)
   })
@@ -437,5 +437,57 @@ describe('看板：顶部「需要处理」芯片和自动刷新', () => {
     cardsState().find(c => c.workItem === 'REQ-0016').title = '改了名'
     await refresh()
     expect($('.bc-title', cardOf('REQ-0016')).textContent).toBe('改了名')
+  })
+})
+
+describe('看板：来源上报的卡（0.7.0）', () => {
+  const nowIso = () => new Date().toISOString()
+  const reported = (workItem, over = {}) => ({
+    workItem, project: 'src-auto-fix', title: `上报 ${workItem}`, stage: 'intake', status: { kind: 'active', label: '定位 · 进行中', reason: '自动修复报告', since: nowIso(), action: null, waitingFor: null },
+    assignee: null, participants: [], round: 1, artifacts: {}, relay: null, handoff: null, updatedAt: nowIso(), manual: false,
+    source: 'auto-fix', kind: 'bug', externalId: workItem, externalUrl: 'https://projex.example.com/x', adminUrl: null, repo: 'Server/review_test', reported: { stage: 'locate', state: 'in_progress', at: nowIso(), note: null, by: 'auto-fix' }, waitingOn: [], liveAt: null, liveBy: null, ...over
+  })
+  const pick = (selector, value) => {
+    const el = $(selector)
+    el.value = value
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
+  it('接单列有卡；卡上有来源标签；外部编号链接；已上线列有卡且默认收起', async () => {
+    await open()
+    cardsState().push(reported('IHHY-1'), reported('IHHY-2', { stage: 'live', liveAt: nowIso(), liveBy: 'konglong', status: { kind: 'done', label: '已上线', reason: '', since: nowIso(), action: null, waitingFor: null } }))
+    await refresh()
+    expect(ids(col('intake'))).toEqual(['IHHY-1'])
+    expect(ids(col('live'))).toEqual(['IHHY-2'])
+    expect($('.bc-source', cardOf('IHHY-1')).textContent).toBe('自动修复')
+    expect($('a.bc-ext', cardOf('IHHY-1')).textContent).toBe('外部链接') // 外部编号和工作项编号相同：只显示一个链接
+    cardsState().push(reported('IHHY-3', { externalId: 'BUG-77' }))
+    await refresh()
+    expect($('a.bc-ext', cardOf('IHHY-3')).textContent).toBe('BUG-77')
+    expect($('a.bc-ext', cardOf('IHHY-3')).getAttribute('href')).toBe('https://projex.example.com/x')
+    expect(col('live').classList.contains('collapsed')).toBe(true)
+  })
+
+  it('来源 / 仓库 / 类型筛选；「我是」+「只看等我处理」只留等我的，等我的卡高亮', async () => {
+    await open()
+    cardsState().push(reported('IHHY-1', { waitingOn: ['konglong'], status: { kind: 'waiting_human', label: '待确认 · 等人', reason: '', since: nowIso(), action: null, waitingFor: 'human' } }), reported('REQ-1', { source: 'wish', kind: 'requirement', repo: 'Web/huyu-web' }), reported('IHHY-4'))
+    await refresh()
+    pick('#board-source', 'wish')
+    await waitFor(() => ids().includes('REQ-1') && !ids().includes('IHHY-1'))
+    pick('#board-source', '')
+    pick('#board-repo', 'Web/huyu-web')
+    await waitFor(() => ids().includes('REQ-1') && !ids().includes('IHHY-4'))
+    pick('#board-repo', '')
+    pick('#board-type', 'requirement')
+    await waitFor(() => !ids().includes('IHHY-1') && ids().includes('REQ-1'))
+    pick('#board-type', '')
+    expect($('#board-me').value).toBe('konglong')
+    const mine = $('#board-mine')
+    mine.checked = true
+    mine.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(() => ids().length === 1)
+    expect(ids()).toEqual(['IHHY-1'])
+    expect(cardOf('IHHY-1').classList.contains('waiting-me')).toBe(true)
+    expect($('.bc-me', cardOf('IHHY-1')).textContent).toBe('等你')
   })
 })
