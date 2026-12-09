@@ -158,3 +158,103 @@ describe('上报节点（7.2 status）', () => {
     expect(kinds[1]).toMatchObject({ changed: ['title'] })
   })
 })
+
+/** 7.2「上报状态和产物 / 交接冲突时，以产物 / 交接为准」和 7.10 看板。 */
+describe('看板：上报的工作项（7.2 / 7.10）', () => {
+  const adm = (rig: Rig, token: string, path: string) => api(rig, 'GET', `/admin/v1/${path}`, { token })
+  const board = async () => {
+    const { rig, report } = await setup()
+    const admin = (await rig.m.adminTokens.create('lilei')).token
+    return { rig, report, admin }
+  }
+  const find = (body: { items: Array<{ workItem: string }> }, id: string) => body.items.find(i => i.workItem === id) as Record<string, any>
+
+  it('只有上报：接单 / 澄清 / 定位 / 待确认在「接单」列，开发 / 验证 / 提 MR 在「开发」列，完成 / 放弃在「完成」列；卡片带来源、外部编号、仓库', async () => {
+    const { rig, report, admin } = await board()
+    const stages: Array<[string, string, string]> = [['A-1', 'clarify', 'intake'], ['A-2', 'locate', 'intake'], ['A-3', 'confirm', 'intake'], ['A-4', 'dev', 'dev'], ['A-5', 'verify', 'dev'], ['A-6', 'mr', 'dev']]
+    for (const [id, stage] of stages) {
+      await put(rig, report, id, { ...BUG, externalId: id })
+      await status(rig, report, id, { stage, state: 'in_progress' })
+    }
+    await put(rig, report, 'A-7', BUG)
+    await status(rig, report, 'A-7', { stage: 'done', state: 'done' })
+    await put(rig, report, 'A-8', BUG)
+    await status(rig, report, 'A-8', { stage: 'dropped', state: 'done', note: '无效缺陷' })
+    const list = (await adm(rig, admin, 'work-items')).body
+    for (const [id, , col] of stages) expect(find(list, id).stage, id).toBe(col)
+    expect(find(list, 'A-7')).toMatchObject({ stage: 'done', status: { kind: 'done' } })
+    expect(find(list, 'A-8')).toMatchObject({ stage: 'done', status: { kind: 'cancelled', label: '放弃' } })
+    expect(find(list, 'A-1')).toMatchObject({ source: 'auto-fix', kind: 'bug', externalId: 'A-1', repo: 'Server/review_test', title: '预约弹窗错字', project: 'src-auto-fix', reported: { stage: 'clarify', state: 'in_progress', by: 'auto-fix' } })
+    expect(list.counts.byStage).toMatchObject({ intake: 3, dev: 3, done: 2 })
+  })
+
+  it('等人：waiting_human 的上报在卡上标「等人」，waitingOn 是负责人；?waiting= 只留等这个人的', async () => {
+    const { rig, report, admin } = await board()
+    await put(rig, report, 'B-1', BUG)
+    await status(rig, report, 'B-1', { stage: 'confirm', state: 'waiting_human', note: '修复前确认' })
+    await put(rig, report, 'B-2', BUG)
+    await status(rig, report, 'B-2', { stage: 'dev', state: 'in_progress' })
+    const all = (await adm(rig, admin, 'work-items')).body
+    expect(find(all, 'B-1')).toMatchObject({ waitingOn: ['konglong'], status: { kind: 'waiting_human' } })
+    expect(find(all, 'B-2').waitingOn).toEqual([])
+    const mine = (await adm(rig, admin, 'work-items?waiting=konglong')).body
+    expect(mine.items.map((i: { workItem: string }) => i.workItem)).toEqual(['B-1'])
+    expect((await adm(rig, admin, 'work-items?waiting=nobody')).body.items).toEqual([])
+  })
+
+  it('筛选：source / kind / repo；非法值 400', async () => {
+    const { rig, report, admin } = await board()
+    const wish = (await rig.m.serviceTokens.create('wish', [], undefined, ['report'])).token
+    await put(rig, report, 'IHHY-1', BUG)
+    await put(rig, wish, 'REQ-0001', { title: '新需求', kind: 'requirement', source: 'wish', repo: 'Web/huyu-web' })
+    const ids = async (q: string) => ((await adm(rig, admin, `work-items?${q}`)).body.items as Array<{ workItem: string }>).map(i => i.workItem)
+    expect(await ids('source=wish')).toEqual(['REQ-0001'])
+    expect(await ids('source=auto-fix')).toEqual(['IHHY-1'])
+    expect(await ids('kind=requirement')).toEqual(['REQ-0001'])
+    expect(await ids('repo=Server/review_test')).toEqual(['IHHY-1'])
+    expect(await ids('q=IHHY')).toEqual(['IHHY-1'])
+    expect((await adm(rig, admin, 'work-items?source=x')).status).toBe(400)
+    expect((await adm(rig, admin, 'work-items?kind=x')).status).toBe(400)
+  })
+
+  it('有产物就以产物为准：上报说「完成」也不改列；上报的字段（来源、外部编号）仍叠到卡上；上报只进时间线', async () => {
+    const { rig, report, admin } = await board()
+    await rig.m.collab.store.put({ actor: { kind: 'person', id: 'konglong' } }, { project: 'review-test', workItem: 'IHHY-9', type: 'plan', content: '# 方案' })
+    await put(rig, report, 'IHHY-9', { ...BUG, externalId: 'IHHY-9' })
+    await status(rig, report, 'IHHY-9', { stage: 'done', state: 'done' })
+    const card = find((await adm(rig, admin, 'work-items')).body, 'IHHY-9')
+    expect(card.stage).toBe('dev') // 方案草稿 → 开发列，不是「完成」
+    expect(card).toMatchObject({ source: 'auto-fix', externalId: 'IHHY-9', reported: { stage: 'done' } })
+    const detail = (await adm(rig, admin, 'work-items/IHHY-9')).body
+    expect(detail.timeline.some((t: { kind: string; summary: string }) => t.kind === 'report' && t.summary.includes('自动修复 · 完成'))).toBe(true)
+  })
+
+  it('只有上报的工作项详情能打开，时间线里有上报节点（含轮数和备注）', async () => {
+    const { rig, report, admin } = await board()
+    await put(rig, report, 'C-1', BUG)
+    await status(rig, report, 'C-1', { stage: 'dev', state: 'in_progress', round: 2, note: '第 2 轮返工开始' })
+    const d = (await adm(rig, admin, 'work-items/C-1')).body
+    expect(d.item).toMatchObject({ workItem: 'C-1', stage: 'dev' })
+    expect(d.timeline.map((t: { summary: string }) => t.summary)).toEqual(['自动修复 · 开发 · 进行中（第 2 轮） · 第 2 轮返工开始'])
+    expect((await adm(rig, admin, 'work-items/NOPE')).status).toBe(404)
+  })
+
+  it('已上线：卡片进「已上线」列，等人清空；完成超过 7 天的默认不返回，finished=1 才有，finished=0 全不要', async () => {
+    const { rig, report, admin } = await board()
+    await put(rig, report, 'D-1', BUG)
+    await status(rig, report, 'D-1', { stage: 'done', state: 'done', at: new Date(rig.clock.ms - 1000).toISOString() })
+    await put(rig, report, 'D-2', BUG)
+    await status(rig, report, 'D-2', { stage: 'dev', state: 'in_progress' })
+    const ids = async (q: string) => ((await adm(rig, admin, `work-items${q}`)).body.items as Array<{ workItem: string }>).map(i => i.workItem).sort()
+    expect(await ids('')).toEqual(['D-1', 'D-2'])
+    expect(await ids('?finished=0')).toEqual(['D-2'])
+    rig.clock.ms += 8 * 86_400_000
+    expect(await ids('')).toEqual(['D-2'])
+    expect(await ids('?finished=1')).toEqual(['D-1', 'D-2'])
+    expect((await adm(rig, admin, 'work-items?finished=x')).status).toBe(400)
+    const item = (await rig.m.store.reports.getItem('D-2'))!
+    await rig.m.store.reports.putItem({ ...item, liveAt: new Date(rig.clock.ms).toISOString(), liveBy: 'konglong' })
+    const live = find((await adm(rig, admin, 'work-items')).body, 'D-2')
+    expect(live).toMatchObject({ stage: 'live', waitingOn: [], liveBy: 'konglong', status: { kind: 'done', label: '已上线' } })
+  })
+})

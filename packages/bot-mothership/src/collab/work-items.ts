@@ -3,6 +3,9 @@ import type { ArtifactStore } from './artifacts.ts'
 import { ReviewContentSchema, MergeContentSchema, formatRef } from './types.ts'
 import type { ArtifactType, Handoff, HandoffState, Manifest } from './types.ts'
 import type { Gate } from './relay-gates.ts'
+import type { ReportItemRow, ReportNodeRow } from '../model.ts'
+import { STAGE_LABEL, STATE_LABEL as REPORT_STATE_LABEL } from '../reports.ts'
+import type { ReportStage, ReportState } from '../reports.ts'
 
 /**
  * 任务看板的派生层：一个工作项一张卡，从现有的文件、交接、消息元数据、熔断、紧急停止、bot 在线信息实时算出来。
@@ -10,8 +13,11 @@ import type { Gate } from './relay-gates.ts'
  * 规格见方案 3.1–3.3；接口形状见 admin-ui/API.md「工作项看板」。
  */
 
-/** 看板 7 列。merge_deploy = 合并和部署（一列，卡片上标出具体哪一步）；后两列只有接力仓库的工作项会进。 */
-export const WORK_STAGES = ['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'] as const
+/**
+ * 看板 9 列（0.7.0）。intake = 接单（来源系统上报的接单 / 澄清 / 定位 / 待确认，只有还没有产物和交接的工作项会在这一列）；
+ * merge_deploy = 合并和部署（一列，卡片上标出具体哪一步）；done = 完成（接力仓库 = 测试环境已验收）；live = 已上线（人标的）。
+ */
+export const WORK_STAGES = ['intake', 'requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done', 'live'] as const
 export type WorkStage = (typeof WORK_STAGES)[number]
 
 export const WORK_STATUS_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled'] as const
@@ -88,6 +94,10 @@ export interface DeriveInput {
   mergeOutcomes?: Readonly<Record<string, MergeOutcome>>
   /** 接力：这个工作项的仓库启用了接力才给（调用方用 relayFacts 算好）；不给 = 按旧规则派生，看板和以前一样。 */
   relay?: RelayCardFacts
+  /** 来源系统上报的工作项和节点（没有上报过 = 不给）。 */
+  report?: { item: ReportItemRow; nodes: readonly ReportNodeRow[] }
+  /** 负责人（等人处理时「等谁」；调用方用 ownerOf 算好）。 */
+  owner?: string
   /** 这个工作项上未重置的熔断。 */
   breakers?: ReadonlyArray<{ openedAt: string }>
   /** 涉及到的 bot（承办人、作者）；查不到的 bot 当作未知（不判离线、不判停止）。 */
@@ -127,6 +137,19 @@ export interface WorkItemCard {
   finishedAt: string | null
   updatedAt: string
   manual: boolean
+  /** 0.7.0：来源系统上报带来的（没有上报过 = null / 空）。 */
+  source: 'auto-fix' | 'wish' | 'team' | null
+  kind: 'bug' | 'requirement' | null
+  externalId: string | null
+  externalUrl: string | null
+  adminUrl: string | null
+  repo: string | null
+  /** 当前上报节点（时间线上最后一条）。 */
+  reported: { stage: string; state: string; at: string; note: string | null; by: string } | null
+  /** 现在等哪些人处理（等人的状态 → 负责人；接力测试通过后等人标「已上线」）。 */
+  waitingOn: string[]
+  liveAt: string | null
+  liveBy: string | null
 }
 
 const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论', doc: '资料' }
@@ -146,7 +169,7 @@ export const MACHINE_TYPES = ['mr', 'review', 'merge', 'deploy', 'test'] as cons
 const statusLabel = (m: Manifest): string => (m.status === 'confirmed' ? '已确认' : m.status === 'superseded' ? '已取代' : (HUMAN_TYPES as readonly string[]).includes(m.type) ? '待确认' : (MACHINE_TYPES as readonly string[]).includes(m.type) ? '机器产物' : '草稿')
 
 const isStep = (v: string | undefined): v is WorkStep => !!v && (STEPS as readonly string[]).includes(v)
-const STAGE_ORDER: Record<WorkStage, number> = { requirement: 0, design: 1, dev: 2, review: 3, merge_deploy: 4, test: 5, done: 6 }
+const STAGE_ORDER: Record<WorkStage, number> = { intake: 0, requirement: 1, design: 2, dev: 3, review: 4, merge_deploy: 5, test: 6, done: 7, live: 8 }
 const STEP_STAGE: Record<WorkStep, WorkStage> = { requirement: 'requirement', design: 'design', dev: 'dev', review: 'review' }
 /** merge 不在这里：旧流程里合并记录不改变阶段（合并成功直接算完成），接力的阶段由关卡和交接决定。 */
 const TYPE_STAGE: Partial<Record<ArtifactType, WorkStage>> = { requirement: 'requirement', design: 'design', plan: 'dev', mr: 'dev', review: 'review', deploy: 'merge_deploy', test: 'test' }
@@ -172,7 +195,93 @@ function stageOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) 
 
 const lookup = (bots: DeriveInput['bots'], id: string): WorkItemBot | undefined => (bots instanceof Map ? bots.get(id) : bots ? (bots as Record<string, WorkItemBot>)[id] : undefined)
 
+/** 看板卡片：先按产物 / 交接 / 消息派生（现有规则），再叠上来源系统的上报（只在没有产物和交接时才决定列和状态）和「已上线」。 */
 export function deriveWorkItem(input: DeriveInput): WorkItemCard {
+  const report = input.report
+  const hasWork = input.manifests.length > 0 || input.handoffs.length > 0
+  const base = !hasWork && report ? deriveReported(input, report) : deriveCore(input)
+  const item = report?.item
+  const reportedNode = report?.nodes.length ? report.nodes[report.nodes.length - 1]! : undefined
+  const repoOfFiles = input.manifests.find(m => m.repo)?.repo ?? input.manifests.find(m => m.ref)?.ref?.repo ?? null
+  const awaitingLive = !!input.relay?.endedAt && !item?.liveAt
+  const waiting = base.status.kind === 'waiting_human' || awaitingLive
+  const card: WorkItemCard = {
+    ...base,
+    source: item?.source ?? null,
+    kind: item?.kind ?? null,
+    externalId: item?.externalId ?? null,
+    externalUrl: item?.externalUrl ?? null,
+    adminUrl: item?.adminUrl ?? null,
+    repo: item?.repo ?? repoOfFiles,
+    reported: reportedNode ? { stage: reportedNode.stage, state: reportedNode.state, at: reportedNode.at, note: reportedNode.note, by: reportedNode.by } : null,
+    waitingOn: waiting && input.owner ? [input.owner] : [],
+    liveAt: item?.liveAt ?? null,
+    liveBy: item?.liveBy ?? null
+  }
+  if (item && hasWork && item.title && base.title === workItemOf(input)) card.title = clip(item.title, 80)
+  if (item?.liveAt) {
+    card.stage = 'live'
+    card.status = { kind: 'done', label: '已上线', reason: `${item.liveBy ?? '有人'} 标记已上线`, since: item.liveAt, action: null, waitingFor: null }
+    card.waitingOn = []
+    card.finishedAt = item.liveAt
+    card.updatedAt = maxIso(card.updatedAt, item.liveAt) ?? card.updatedAt
+  }
+  return card
+}
+
+const workItemOf = (input: DeriveInput): string => input.workItem
+
+const REPORT_STAGE_COLUMN: Record<ReportStage, WorkStage> = { intake: 'intake', clarify: 'intake', locate: 'intake', confirm: 'intake', dev: 'dev', verify: 'dev', mr: 'dev', done: 'done', dropped: 'done' }
+
+/** 只有上报、没有产物和交接的工作项：列和状态由当前上报节点（时间线最后一条）决定。接力仓库里 done 只代表来源系统这边结束，不算完成。 */
+function deriveReported(input: DeriveInput, report: NonNullable<DeriveInput['report']>): WorkItemCard {
+  const { item, nodes } = report
+  const cur = nodes[nodes.length - 1]
+  const relay = !!input.relay
+  const stage: WorkStage = !cur ? 'intake' : cur.stage === 'done' && relay ? 'dev' : (REPORT_STAGE_COLUMN[cur.stage as ReportStage] ?? 'intake')
+  const make = (kind: WorkStatusKind, label: string, reason: string, waitingFor: WorkItemStatus['waitingFor'] = null): WorkItemStatus => ({ kind, label: clip(label, 60), reason: clip(reason, 200), since: cur?.at ?? item.createdAt, action: null, waitingFor })
+  const stageText = cur ? (STAGE_LABEL[cur.stage as ReportStage] ?? cur.stage) : '接单'
+  const note = cur?.note ? `：${cur.note}` : ''
+  let status: WorkItemStatus
+  if (!cur) status = make('active', '已上报', `${SOURCE_NAME[item.source]}已上报，还没有节点`)
+  else if (cur.stage === 'dropped') status = make('cancelled', '放弃', `${SOURCE_NAME[item.source]}放弃了这个工作项${note}`)
+  else if (cur.stage === 'done') status = relay ? make('active', '来源系统已完成，等待 MR', `${SOURCE_NAME[item.source]}这边结束了，等它提 MR 后由接力接管${note}`) : make('done', '完成', `${SOURCE_NAME[item.source]}报告完成${note}`)
+  else if (cur.state === 'waiting_human') status = make('waiting_human', `${stageText} · 等人`, `${SOURCE_NAME[item.source]}在「${stageText}」等人${note}`, 'human')
+  else if (cur.state === 'failed') status = make('failed', `${stageText} · 失败`, `${SOURCE_NAME[item.source]}报告「${stageText}」失败${note}`)
+  else status = make('active', `${stageText} · ${REPORT_STATE_LABEL[cur.state as ReportState] ?? cur.state}`, `${SOURCE_NAME[item.source]}报告：${stageText} ${REPORT_STATE_LABEL[cur.state as ReportState] ?? cur.state}${note}`)
+  const ended = cur && (cur.stage === 'dropped' || (cur.stage === 'done' && !relay))
+  return {
+    workItem: input.workItem,
+    project: item.project ?? `src-${item.source}`,
+    title: clip(item.title, 80),
+    stage,
+    status,
+    assignee: null,
+    participants: [],
+    round: cur?.round ?? 1,
+    artifacts: Object.fromEntries(CARD_TYPES.map(t => [t, null])) as WorkItemCard['artifacts'],
+    relay: null,
+    handoff: null,
+    startedAt: nodes[0]?.at ?? item.createdAt,
+    finishedAt: ended ? cur!.at : null,
+    updatedAt: maxIso(item.updatedAt, cur?.receivedAt ?? null) ?? item.updatedAt,
+    manual: false,
+    source: null,
+    kind: null,
+    externalId: null,
+    externalUrl: null,
+    adminUrl: null,
+    repo: null,
+    reported: null,
+    waitingOn: [],
+    liveAt: null,
+    liveBy: null
+  }
+}
+
+const SOURCE_NAME: Record<string, string> = { 'auto-fix': '自动修复', wish: '许愿机', team: '新团队' }
+
+function deriveCore(input: DeriveInput): WorkItemCard {
   const { now, workItem, project, manifests, messages } = input
   const offlineMs = input.offlineMs ?? OFFLINE_MS
   const unclaimedMs = input.unclaimedMs ?? UNCLAIMED_MS
@@ -299,7 +408,17 @@ export function deriveWorkItem(input: DeriveInput): WorkItemCard {
     startedAt,
     finishedAt: relay ? relay.endedAt : (mergedMerge?.createdAt ?? null),
     updatedAt,
-    manual
+    manual,
+    source: null,
+    kind: null,
+    externalId: null,
+    externalUrl: null,
+    adminUrl: null,
+    repo: null,
+    reported: null,
+    waitingOn: [],
+    liveAt: null,
+    liveBy: null
   }
 
   /** 接力仓库的工作项：现在在链路的哪一步（合并部署那一列里标出具体哪一步）。 */
@@ -499,7 +618,7 @@ const addrText = (a: unknown): string => {
  * 时间线：审计里和这个工作项有关的事 + 这个工作项的消息元数据，从旧到新。
  * 只有元数据（类型、版本、状态、收发双方、交接转换理由、规则表给的理由），没有文件或消息的正文。
  */
-export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet<string>; audit: readonly AuditEntry[]; messages: readonly WorkItemMessage[] }): TimelineEntry[] {
+export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet<string>; audit: readonly AuditEntry[]; messages: readonly WorkItemMessage[]; report?: { item: ReportItemRow; nodes: readonly ReportNodeRow[] } }): TimelineEntry[] {
   const { workItem, handoffIds } = input
   const out: TimelineEntry[] = []
   const prefix = `${workItem}/`
@@ -547,6 +666,15 @@ export function buildTimeline(input: { workItem: string; handoffIds: ReadonlySet
           add(`${text}${typeof e.reason === 'string' && e.reason ? `（${e.reason}）` : ''}`, ref)
         }
     }
+  }
+  if (input.report) {
+    const src = SOURCE_NAME[input.report.item.source] ?? input.report.item.source
+    for (const n of input.report.nodes) {
+      const stage = STAGE_LABEL[n.stage as ReportStage] ?? n.stage
+      const state = REPORT_STATE_LABEL[n.state as ReportState] ?? n.state
+      out.push({ at: n.at, kind: 'report', actor: { kind: 'service', id: n.by }, summary: clip(`${src} · ${stage} · ${state}${n.round > 1 ? `（第 ${n.round} 轮）` : ''}${n.note ? ` · ${n.note}` : ''}`, 200) })
+    }
+    if (input.report.item.liveAt) out.push({ at: input.report.item.liveAt, kind: 'live', actor: { kind: 'person', id: input.report.item.liveBy ?? 'unknown' }, summary: '标记已上线' })
   }
   for (const m of input.messages) {
     if (m.kind === 'broadcast') continue

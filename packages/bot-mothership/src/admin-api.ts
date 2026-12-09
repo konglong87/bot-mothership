@@ -4,7 +4,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Handoff, Manifest } from './collab/types.ts'
 import { confirmAndRoute } from './collab/collab.ts'
-import { decideGate, relayFacts, relayGraphFacts, relayRepos } from './collab/relay.ts'
+import { decideGate, ownerOf, relayFacts, relayGraphFacts, relayRepo, relayRepos } from './collab/relay.ts'
 import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
 import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
@@ -462,9 +462,15 @@ export function createAdminHandler(d: AdminDeps) {
     const handoffs = await d.collab.handoffs.listIn(project, workItem)
     const messages = (await d.store.messages.search({ workItem, order: 'asc', limit: 1000 })).map(messageFacts)
     const facts = await readContentFacts(d.collab.store, manifests)
-    const rf = await relayFacts(d.collab, workItem) // 接力仓库的工作项：看板要知道关卡、环境、有没有测试通过结束；没启用接力 = undefined，按旧规则派生
-    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(rf ? { relay: { env: rf.env, gates: rf.gates, endedAt: rf.endedAt } } : {}), breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
-    return { card, handoffs, messages }
+    let rf = await relayFacts(d.collab, workItem) // 接力仓库的工作项：看板要知道关卡、环境、有没有测试通过结束；没启用接力 = undefined，按旧规则派生
+    const reportItem = await d.store.reports.getItem(workItem)
+    const reportNodes = reportItem ? await d.store.reports.listNodes(workItem) : []
+    // 只有上报、还没有产物的工作项：仓库开了接力，「来源系统完成」就不算完成（测试通过才算）
+    const reportRelay = !rf && reportItem?.repo ? await relayRepo(d.collab, reportItem.repo) : undefined
+    const relay = rf ? { env: rf.env, gates: rf.gates, endedAt: rf.endedAt } : reportRelay?.enabled ? { env: reportRelay.env, gates: [], endedAt: null } : undefined
+    const owner = reportItem?.owner ?? ownerOf(d.collab, workItem, manifests)
+    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(relay ? { relay } : {}), ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}), owner, breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
+    return { card, handoffs, messages, reportItem, reportNodes }
   }
 
   /** 最近更新的至多 BOARD_SCAN_MAX 个工作项的卡片，按 updatedAt 从新到旧。 */
@@ -475,6 +481,11 @@ export function createAdminHandler(d: AdminDeps) {
       g.manifests.push(m)
       for (const t of [m.createdAt, m.confirmedAt ?? '']) if (t > g.recent) g.recent = t
       groups.set(m.workItem, g)
+    }
+    for (const item of await d.store.reports.listItems()) {
+      const g = groups.get(item.workItem) ?? { project: item.project ?? `src-${item.source}`, manifests: [], recent: '' }
+      if (item.updatedAt > g.recent) g.recent = item.updatedAt
+      groups.set(item.workItem, g)
     }
     const picked = [...groups.entries()].sort((a, b) => b[1].recent.localeCompare(a[1].recent)).slice(0, BOARD_SCAN_MAX)
     const bc = await boardContext()
@@ -506,10 +517,30 @@ export function createAdminHandler(d: AdminDeps) {
       if (!Number.isInteger(limit) || limit < 1) throw bad('limit 应为正整数（最大 500）')
       limit = Math.min(limit, 500)
     }
+    const source = q.get('source') || ''
+    const kind = q.get('kind') || ''
+    const repo = q.get('repo') || ''
+    const waiting = q.get('waiting') || ''
+    const finished = q.get('finished') // 不给 = 已结束 7 天内的还显示；0 = 已结束的都不要；1 = 全要
+    if (source && !['auto-fix', 'wish', 'team', 'none'].includes(source)) throw bad('source 应为 auto-fix / wish / team / none（母舰内）')
+    if (kind && !['bug', 'requirement'].includes(kind)) throw bad('kind 应为 bug / requirement')
+    if (finished !== null && finished !== '' && finished !== '0' && finished !== '1') throw bad('finished 应为 0 或 1')
     const all = await boardCards()
     const needle = (q.get('q') ?? '').trim().toLowerCase()
     const bot = q.get('bot') ?? ''
-    const scoped = all.filter(c => (!needle || c.workItem.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle)) && (!bot || (c.assignee?.kind === 'bot' && c.assignee.id === bot) || c.participants.some(p => p.id === bot)))
+    const nowMs = d.now().getTime()
+    const ended = (c: WorkItemCard) => c.stage === 'done' || c.stage === 'live' || c.status.kind === 'cancelled'
+    const showEnded = (c: WorkItemCard) => finished === '1' || (finished !== '0' && (!c.finishedAt || nowMs - Date.parse(c.finishedAt) <= 7 * 86_400_000))
+    const scoped = all.filter(
+      c =>
+        (!needle || c.workItem.toLowerCase().includes(needle) || c.title.toLowerCase().includes(needle) || (c.externalId ?? '').toLowerCase().includes(needle)) &&
+        (!bot || (c.assignee?.kind === 'bot' && c.assignee.id === bot) || c.participants.some(p => p.id === bot)) &&
+        (!source || (source === 'none' ? c.source === null : c.source === source)) &&
+        (!kind || c.kind === kind) &&
+        (!repo || c.repo === repo) &&
+        (!waiting || c.waitingOn.includes(waiting)) &&
+        (!ended(c) || showEnded(c))
+    )
     const byStage = Object.fromEntries(WORK_STAGES.map(s => [s, 0])) as Record<string, number>
     const byStatus = Object.fromEntries(WORK_STATUS_KINDS.map(s => [s, 0])) as Record<string, number>
     for (const c of scoped) {
@@ -522,15 +553,16 @@ export function createAdminHandler(d: AdminDeps) {
 
   /** 工作项详情；?only=graph 只返回接力实况图（详情弹窗每 3 秒刷新用：不算看板卡片、不读审计和消息，很轻）。 */
   async function workItemDetail(workItem: string, q: URLSearchParams) {
-    const project = await d.collab.store.findProject(workItem)
+    const reported = await d.store.reports.getItem(workItem)
+    const project = (await d.collab.store.findProject(workItem)) ?? (reported ? (reported.project ?? `src-${reported.source}`) : undefined)
     if (!project) throw notFound(`没有这个工作项：${workItem}`)
-    const manifests = await d.collab.store.manifestsOf(project, workItem)
+    const manifests = reported && !(await d.collab.store.findProject(workItem)) ? [] : await d.collab.store.manifestsOf(project, workItem)
     if (q.get('only') === 'graph') {
       const handoffs = await d.collab.handoffs.listIn(project, workItem)
       return { relayGraph: (await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))) ?? null }
     }
-    const { card, handoffs, messages } = await deriveBoardItem(await boardContext(), project, workItem, manifests)
-    const timeline = buildTimeline({ workItem, handoffIds: new Set(handoffs.map(h => h.id)), audit: (await d.audit.read()) as unknown as AuditEntry[], messages })
+    const { card, handoffs, messages, reportItem, reportNodes } = await deriveBoardItem(await boardContext(), project, workItem, manifests)
+    const timeline = buildTimeline({ workItem, handoffIds: new Set(handoffs.map(h => h.id)), audit: (await d.audit.read()) as unknown as AuditEntry[], messages, ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}) })
     const gates = await d.collab.relay.gates.listIn(project, workItem) // 接力：这个工作项的所有关卡；gate = 当前待确认的那个（没有 = null）
     // 接力实况图（含全部轮次）：只在这个工作项排着队时才扫所有交接去找谁占着环境，平时只用它自己的交接
     const relayGraph = await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))

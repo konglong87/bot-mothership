@@ -651,7 +651,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect(empty.status).toBe(200)
     expect(empty.body).toEqual({
       items: [],
-      counts: { byStage: { requirement: 0, design: 0, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0 }, byStatus: { active: 0, waiting_human: 0, clarifying: 0, stuck: 0, done: 0, failed: 0, cancelled: 0 } },
+      counts: { byStage: { intake: 0, requirement: 0, design: 0, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0, live: 0 }, byStatus: { active: 0, waiting_human: 0, clarifying: 0, stuck: 0, done: 0, failed: 0, cancelled: 0 } },
       attention: { waitingHuman: 0, waitingMerge: 0, waitingGate: 0, stuck: 0 }
     })
     expect((await adm(rig, admin, 'GET', 'overview')).body.pending.workItemsWaiting).toBe(0)
@@ -673,7 +673,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
       finishedAt: null,
       manual: false
     })
-    expect(Object.keys(r.body.items[0]).sort()).toEqual(['artifacts', 'assignee', 'finishedAt', 'handoff', 'manual', 'participants', 'project', 'relay', 'round', 'stage', 'startedAt', 'status', 'title', 'updatedAt', 'workItem'])
+    expect(Object.keys(r.body.items[0]).sort()).toEqual(['adminUrl', 'artifacts', 'assignee', 'externalId', 'externalUrl', 'finishedAt', 'handoff', 'kind', 'liveAt', 'liveBy', 'manual', 'participants', 'project', 'relay', 'repo', 'reported', 'round', 'source', 'stage', 'startedAt', 'status', 'title', 'updatedAt', 'waitingOn', 'workItem'])
     expect(Object.keys(r.body.items[0].status).sort()).toEqual(['action', 'kind', 'label', 'reason', 'since', 'waitingFor'])
     expect(r.body.counts.byStage.requirement).toBe(1)
     expect(r.body.counts.byStatus.waiting_human).toBe(1)
@@ -697,7 +697,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
 
     const all = await adm(rig, admin, 'GET', 'work-items')
     expect(all.body.items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002', 'REQ-B001'])
-    expect(all.body.counts.byStage).toEqual({ requirement: 1, design: 2, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0 })
+    expect(all.body.counts.byStage).toEqual({ intake: 0, requirement: 1, design: 2, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0, live: 0 })
     expect(all.body.counts.byStatus).toMatchObject({ waiting_human: 3, active: 0 }) // B002 设计已确认、还没有交接 = 等人开下一棒（也算等人）
 
     const list = async (qs: string) => (await adm(rig, admin, 'GET', `work-items?${qs}`)).body
@@ -709,7 +709,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
     expect((await list('bot=li-dev')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B003', 'REQ-B002'])
     expect((await list('q=导出')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B001'])
     expect((await list('q=req-b002')).items.map((i: { workItem: string }) => i.workItem)).toEqual(['REQ-B002'])
-    expect((await list('q=导出')).counts.byStage).toEqual({ requirement: 1, design: 0, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0 }) // q 缩小统计范围
+    expect((await list('q=导出')).counts.byStage).toEqual({ intake: 0, requirement: 1, design: 0, dev: 0, review: 0, merge_deploy: 0, test: 0, done: 0, live: 0 }) // q 缩小统计范围
     expect((await list('q=导出')).attention).toEqual(all.body.attention) // attention 是全队的
     expect((await list('bot=li-dev')).attention).toEqual({ waitingHuman: 2, waitingMerge: 0, waitingGate: 0, stuck: 0 })
     const one = await list('limit=1')

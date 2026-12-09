@@ -172,6 +172,8 @@ export class WorkItemReports {
     }
     const r = await this.store.reports.addNode({ workItem: id, stage: b.stage, state: b.state, round: b.round ?? 1, note: b.note ?? null, at: b.at ?? receivedAt, receivedAt, by: service })
     if (!r.recorded) return { recorded: false, duplicate: true, seq: r.seq }
+    const item = await this.store.reports.getItem(id)
+    if (item) await this.store.reports.putItem({ ...item, updatedAt: receivedAt }) // 看板按 updatedAt 排序
     return { recorded: true, seq: r.seq, ...(created ? { created } : {}) }
   }
 

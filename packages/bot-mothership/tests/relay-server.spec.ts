@@ -305,7 +305,7 @@ describe('后台：接力设置', () => {
 })
 
 describe('旧行为不变（整机）', () => {
-  it('没启用接力的仓库：mr / review 走原来的路径，没有 gates、没有 relay 审计；看板 7 列的键都在', async () => {
+  it('没启用接力的仓库：mr / review 走原来的路径，没有 gates、没有 relay 审计；看板 9 列的键都在', async () => {
     const rig = await startRig({ relaySweepMs: 0 })
     const b = await bots(rig, [['dev-bot', 'dev', 'local', 'lilei'], ['rev-bot', 'review', 'hosted', 'wangwu']])
     const admin = (await rig.m.adminTokens.create('lilei')).token
@@ -314,7 +314,7 @@ describe('旧行为不变（整机）', () => {
     expect((await adm(rig, admin, 'GET', 'gates')).body).toEqual({ gates: [] })
     expect((await rig.m.audit.read()).filter(e => e.kind.startsWith('relay.'))).toEqual([])
     const wi = await adm(rig, admin, 'GET', 'work-items')
-    expect(Object.keys(wi.body.counts.byStage)).toEqual(['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'])
+    expect(Object.keys(wi.body.counts.byStage)).toEqual(['intake', 'requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done', 'live'])
     expect(wi.body.items[0].relay).toBeNull()
     expect((await adm(rig, admin, 'GET', 'settings/relay')).body.repos).toEqual([])
   })
