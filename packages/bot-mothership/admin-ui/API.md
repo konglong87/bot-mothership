@@ -980,7 +980,7 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 - `GET /work-items`：新增查询参数 `source`（`auto-fix` / `wish` / `team` / `none`）、`kind`（`bug` / `requirement`）、`repo`、`waiting=<人>`、`finished`（不给 = 结束 7 天内的照常返回，`0` = 已结束的都不要，`1` = 全要）；`stage` 多了 `intake`（接单）和 `live`（已上线），`counts.byStage` 的键是 9 个。卡片多了字段：`source`、`kind`、`externalId`、`externalUrl`、`adminUrl`、`repo`、`reported`（`{ stage, state, at, note, by }` 或 `null`）、`waitingOn`（`string[]`）、`liveAt`、`liveBy`。只有上报、没有产物的工作项也会出现（`project` 是上报的，没给就是 `src-<source>`）。
 - `GET /work-items/:id`：时间线里有 `kind: "report"` 的上报节点和 `kind: "live"`；多了 `attachments`（`[{ id, name, contentType, bytes, at }]`）。只有上报的工作项也能打开。
 - `POST /work-items/:id/live`：标「已上线」（要测试环境已验收，409 `conflict`：`NOT_AWAITING`）。`{ ok, live: { at, by } }`。
-- `GET /settings/relay-global`、`PATCH /settings/relay-global`：夜间时段和每个人的「无人值守」。`{ quiet: { from, to, tz }, presence: { <人>: { unattended, since? } } }`；PATCH 可以带 `quiet`（部分字段）和 `presence: { person, unattended }`。
+- `GET /settings/relay-global`、`PATCH /settings/relay-global`：夜间时段、每个人的「无人值守」和全局负责人。`{ quiet: { from, to, tz }, presence: { <人>: { unattended, since? } }, lead }`（`lead` 不设 = `defaultPerson`）；PATCH 可以带 `quiet`（部分字段）、`presence: { person, unattended }` 和 `lead`（人编号，`null` = 恢复默认）。
 - `PATCH /settings/relay`（接力设置）：每个仓库多了 `people`、`reminders`、`unattended` 三块（`null` = 删掉），见 `docs/delivery.zh.md`。
 - `GET /services/health`：`{ instances: [{ service, instance, role, version, state, online, ageSec, lastBeatAt, startedAt, repos?, note?, stats? }] }`，离线的排最前。
 - `GET /attachments/:id`：附件原始字节（`image/png` / `image/jpeg` / `image/webp`），带 `nosniff` 和 `content-security-policy: sandbox`。

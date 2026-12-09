@@ -192,11 +192,13 @@ const roundList = (detail?: string): Array<{ round: number; reason: string }> =>
 export type RelayRole = 'merge' | 'test' | 'release'
 
 /** 一个角色现在的主人 / 备份人 / 仓库负责人：仓库设置里写了就用，没写 = ownerOf() 找的那个人（三个都是他）。 */
-export function rolePeople(c: Collab, cfg: RelayRepoConfig, workItem: string, manifests: readonly Manifest[], role: RelayRole): { owner: string; backup: string; lead: string } {
+export function rolePeople(c: Collab, cfg: RelayRepoConfig, workItem: string, manifests: readonly Manifest[], role: RelayRole, globalLead?: string): { owner: string; backup: string; lead: string } {
   const fallback = ownerOf(c, workItem, manifests)
   const entry = cfg.people?.[role]
   const owner = entry?.owner ?? fallback
-  return { owner, backup: entry?.backup ?? cfg.people?.lead ?? owner, lead: cfg.people?.lead ?? entry?.backup ?? owner }
+  // 仓库没配 people：备份人 = 主人（和 0.6.6 一样），最后一级 = 全局负责人（relay.global.lead，默认 defaultPerson）
+  const lead = cfg.people?.lead ?? (cfg.people ? entry?.backup ?? owner : (globalLead ?? owner))
+  return { owner, backup: entry?.backup ?? cfg.people?.lead ?? owner, lead }
 }
 
 const norm = (t: string | undefined): string => (t ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 80)

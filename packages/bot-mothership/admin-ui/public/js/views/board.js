@@ -52,6 +52,32 @@ export async function showWorkItemDetail(ctx, it) {
   stop()
 }
 
+/** 附件一行：名字、大小、id，加「查看」按钮——带管理员令牌取回图片，转成 data: 地址内嵌显示（令牌不进地址，也不用放宽内容安全策略）。 */
+function attachmentRow(ctx, a) {
+  const li = h('li', null, `${a.name} · ${Math.round(a.bytes / 1024)} KB · ${a.contentType} · `, h('code', null, a.id), ' ')
+  const view = button('查看', {
+    onclick: async () => {
+      view.disabled = true
+      try {
+        const blob = await ctx.api.blob(`attachments/${encodeURIComponent(a.id)}`)
+        const url = await new Promise((resolve, reject) => {
+          const r = new FileReader()
+          r.onload = () => resolve(String(r.result))
+          r.onerror = () => reject(new Error('读不出图片'))
+          r.readAsDataURL(blob)
+        })
+        li.append(h('div', null, h('img', { class: 'att-img', src: url, alt: a.name })))
+        view.remove()
+      } catch (e) {
+        view.disabled = false
+        ctx.toast(e.message, 'bad')
+      }
+    }
+  })
+  li.append(view)
+  return li
+}
+
 function assigneeText(ctx, a) {
   if (!a) return '未指派'
   if (a.kind !== 'bot') return actorLabel(a)
@@ -89,7 +115,7 @@ function detailContent(ctx, x, d) {
       x.manual ? [h('dt', null, '处理方式'), h('dd', null, '有人用命令行处理过（人工处理）')] : null
     ),
     x.stage === 'done' && !x.liveAt ? h('p', null, button('标已上线…', { tone: 'primary', title: '人上线之后在这里标记；只有测试环境已验收的才能标', onclick: async () => { if (await runAction(ctx, { title: `标记 ${x.workItem} 已上线`, intro: '确认这个工作项已经由人上线了。卡片会进「已上线」列，等你的提醒会停。', confirmLabel: '已上线', path: `work-items/${encodeURIComponent(x.workItem)}/live`, buildBody: () => ({}), success: `${x.workItem} 已标记上线` })) ctx.toast('已标记，刷新看板可以看到') } })) : null,
-    d.attachments?.length ? [h('h3', null, `截图和附件（${d.attachments.length}）`), h('ul', { class: 'timeline' }, d.attachments.map(a => h('li', null, `${a.name} · ${Math.round(a.bytes / 1024)} KB · ${a.contentType} · `, h('code', null, a.id))))] : null,
+    d.attachments?.length ? [h('h3', null, `截图和附件（${d.attachments.length}）`), h('ul', { class: 'timeline' }, d.attachments.map(a => attachmentRow(ctx, a)))] : null,
     h('h3', null, `时间线（${timeline.length} 条，最新在前）`),
     timeline.length ? h('ul', { class: 'timeline' }, timeline.slice(0, TIMELINE_LIMIT).map(row)) : h('p', { class: 'muted' }, '还没有记录'),
     timeline.length > TIMELINE_LIMIT ? h('details', null, h('summary', null, `更早的 ${timeline.length - TIMELINE_LIMIT} 条`), h('ul', { class: 'timeline' }, timeline.slice(TIMELINE_LIMIT).map(row))) : null,

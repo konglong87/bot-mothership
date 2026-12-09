@@ -79,17 +79,19 @@ bot-mothership service token caps --name auto-fix --add report      # 给已有�
 
 没写 `people` 的仓库，所有角色都是原来的负责人（行为和 0.6.6 一样）。升级顺序：主人 → 备份人 → 仓库负责人；到负责人还没人理就标「卡住」，每天早上汇总。主人开了「无人值守」（`presence` 动作，或 `PATCH /admin/v1/settings/relay-global`）就不等他，事件直接发给备份人。
 
+**全局负责人** `relay.global.lead`（`PATCH /admin/v1/settings/relay-global` 的 `lead`，`null` = 恢复默认；不设 = 配置里的 `defaultPerson`）：`service.offline` / `service.recovered` 的收件人，以及没配 `people` 的仓库的最后一级。仓库配了 `people` 就以 `people` 为准。
+
 夜间（默认 22:00 → 08:00 Asia/Shanghai，`PATCH /admin/v1/settings/relay-global` 的 `quiet`）不进事件流的是非紧急事件，早上发一条 `digest.morning`；紧急的照发：`rounds.exceeded`、`repeat.failure`、升到仓库负责人的 `escalation`、基础设施类部署失败、`service.offline`、没有 bot 可派 / 超预算。
 
 **无人值守自动放行合并关卡**（只在测试分支）：主人开了无人值守且全部满足才放行——审核是另一个 bot / 服务给的 `pass`（不是 MR 作者、不是主人）、没有合并冲突、审核和测试轮数没到上限、没有「同一失败两次」、没有申诉、目标不是正式分支。放行后发 `gate.auto_released` 事后通知；有任何一条不满足就按上面的规则找备份人（`detail.conditionsFailed` 写明哪条没过）。
 
 ## 服务心跳
 
-`POST /v1/service/heartbeat`：`{ instance, role, version, state: ok|degraded|draining, startedAt, repos?, note?, stats? }`，建议每 30 秒；返回 `{ nextInSec: 30, staleAfterSec: 90 }`。母舰只存每个（服务, 实例）最新一条（内存里；重启后下一次心跳补上）。后台「服务」页（`GET /admin/v1/services/health`）一行一个实例，离线的红色排最前；离线超过 5 分钟发紧急的 `service.offline`。心跳里不能带令牌或凭据。
+`POST /v1/service/heartbeat`：`{ instance, role, version, state: ok|degraded|draining, startedAt, repos?, note?, stats? }`，建议每 30 秒；返回 `{ nextInSec: 30, staleAfterSec: 90 }`。母舰只存每个（服务, 实例）最新一条（内存里；重启后下一次心跳补上）。**重启后还没收到心跳的实例不会被当成离线**，只有收到过心跳、之后又断了的才算。后台「服务」页（`GET /admin/v1/services/health`）一行一个实例，离线的红色排最前；离线超过 5 分钟发紧急的 `service.offline`。心跳里不能带令牌或凭据。
 
 ## 测试截图
 
-`POST /v1/service/attachments?workItem=<编号>&name=<文件名>`，请求体是图片原始字节，`content-type` 只认 `image/png`、`image/jpeg`、`image/webp`（不收 SVG；按文件头核对真实类型）。令牌要有 `report` 能力或能写 `test` 产物。单个 ≤ 2 MiB，每个工作项 ≤ 40 个 / 40 MiB，总量默认 2 GiB。返回 `{ id: "att_…" }`；同一工作项里相同图片得到同一个 id。把 `att:<id>` 写进测试产物的 `steps[].screenshot`（或 `links`），母舰会校验它存在且属于这个工作项。读取：`GET /v1/service/attachments/:id`（上报方、上传方、`bridge`、当前持有该工作项交接的服务），管理员 `GET /admin/v1/attachments/:id`；响应带 `nosniff` 和 `content-security-policy: sandbox`。文件放在数据目录的 `attachments/`（0600，不进数据库），保存 90 天。
+`POST /v1/service/attachments?workItem=<编号>&name=<文件名>`，请求体是图片原始字节，`content-type` 只认 `image/png`、`image/jpeg`、`image/webp`（不收 SVG；按文件头核对真实类型）。令牌要有 `report` 能力或能写 `test` 产物。单个 ≤ 2 MiB，每个工作项 ≤ 40 个 / 40 MiB，总量默认 2 GiB。返回 `{ id: "att_…" }`；同一工作项里相同图片得到同一个 id。把 `att:<id>` 写进测试产物的 `steps[].screenshot`（字符串）或 `links[]`（字符串或 `{ url }` 对象，两种都认），母舰会校验它存在且属于这个工作项。读取：`GET /v1/service/attachments/:id`（上报方、上传方、`bridge`、当前持有该工作项交接的服务），管理员 `GET /admin/v1/attachments/:id`（后台工作项详情里点「查看」：用带管理员令牌的请求取回图片，内嵌显示，令牌不进地址）；母舰自己不主动外发截图，钉钉桥只把图私聊给对应事件的 `recipients`；响应带 `nosniff` 和 `content-security-policy: sandbox`。文件放在数据目录的 `attachments/`（0600，不进数据库），保存 90 天。
 
 ## 看板
 

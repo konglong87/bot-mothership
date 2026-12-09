@@ -380,3 +380,27 @@ describe('等某人处理的列表（7.3）', () => {
     expect((await api(c.rig, 'GET', '/v1/service/relay-pending?person=lilei', { token: c.bridge })).body.items).toEqual([])
   })
 })
+
+describe('全局负责人 relay.global.lead（7.14-1）', () => {
+  it('不设 = defaultPerson；PATCH 设置 / 清除；服务离线事件和没配 people 的仓库的最后一级都用它', async () => {
+    const c = await setup({ people: undefined })
+    const get = async () => (await api(c.rig, 'GET', '/admin/v1/settings/relay-global', { token: c.admin })).body
+    expect((await get()).lead).toBe('lead')
+    expect((await api(c.rig, 'PATCH', '/admin/v1/settings/relay-global', { token: c.admin, body: { lead: 'bad id!' } })).status).toBe(400)
+    expect((await api(c.rig, 'PATCH', '/admin/v1/settings/relay-global', { token: c.admin, body: { lead: 'boss' } })).body.lead).toBe('boss')
+    await toGate(c)
+    const ev = (await events(c)).events[0]!
+    expect(ev).toMatchObject({ owner: 'lilei', backup: 'lilei', lead: 'boss' })
+    await c.rig.m.relayHub.serviceEvent('service.offline', { service: 'merge-bot', instance: 'm1', role: 'merge', lastBeatAt: '2026-12-01T00:00:00.000Z' })
+    const off = (await events(c)).events.find(e => e.type === 'service.offline')!
+    expect(off.recipients).toEqual([expect.objectContaining({ person: 'boss', role: 'lead' })])
+    expect((await api(c.rig, 'PATCH', '/admin/v1/settings/relay-global', { token: c.admin, body: { lead: null } })).body.lead).toBe('lead')
+  })
+
+  it('仓库配了 people 就以 people 为准，不受全局负责人影响', async () => {
+    const c = await setup()
+    await api(c.rig, 'PATCH', '/admin/v1/settings/relay-global', { token: c.admin, body: { lead: 'boss' } })
+    await toGate(c)
+    expect((await events(c)).events[0]).toMatchObject({ lead: 'zhao' })
+  })
+})

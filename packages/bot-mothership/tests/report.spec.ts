@@ -11,7 +11,7 @@ const setup = async () => {
 }
 const put = (rig: Rig, token: string | undefined, id: string, body: unknown) => api(rig, 'PUT', `/v1/service/work-items/${id}`, { ...(token ? { token } : {}), body })
 const status = (rig: Rig, token: string | undefined, id: string, body: unknown) => api(rig, 'POST', `/v1/service/work-items/${id}/status`, { ...(token ? { token } : {}), body })
-const BUG = { title: '预约弹窗错字', kind: 'bug', source: 'auto-fix', repo: 'Server/review_test', owner: 'alice', externalId: 'BUG-3308', externalUrl: 'https://projex.example.com/BUG-3308' }
+const BUG = { title: '预约弹窗错字', kind: 'bug', source: 'auto-fix', repo: 'Server/example-app', owner: 'alice', externalId: 'BUG-3308', externalUrl: 'https://projex.example.com/BUG-3308' }
 
 describe('令牌能力和 info（7.0）', () => {
   it('report 令牌可以没有 types / roles；info 返回版本、契约号和这把令牌的能力', async () => {
@@ -60,7 +60,7 @@ describe('上报工作项（7.2 PUT）', () => {
     const again = await put(rig, report, 'BUG-3308', { title: '预约弹窗错字（改）' })
     expect(again.status).toBe(200)
     expect(again.body.created).toBe(false)
-    expect((await rig.m.store.reports.getItem('BUG-3308'))).toMatchObject({ title: '预约弹窗错字（改）', repo: 'Server/review_test', kind: 'bug' })
+    expect((await rig.m.store.reports.getItem('BUG-3308'))).toMatchObject({ title: '预约弹窗错字（改）', repo: 'Server/example-app', kind: 'bug' })
     expect((await put(rig, report, 'BUG-3308', { kind: 'requirement' })).body).toMatchObject({ code: 'KIND_LOCKED' })
     expect((await put(rig, report, 'BUG-3308', { source: 'wish' })).body).toMatchObject({ code: 'SOURCE_LOCKED' })
     const other = (await rig.m.serviceTokens.create('wish', [], undefined, ['report'])).token
@@ -184,7 +184,7 @@ describe('看板：上报的工作项（7.2 / 7.10）', () => {
     for (const [id, , col] of stages) expect(find(list, id).stage, id).toBe(col)
     expect(find(list, 'A-7')).toMatchObject({ stage: 'done', status: { kind: 'done' } })
     expect(find(list, 'A-8')).toMatchObject({ stage: 'done', status: { kind: 'cancelled', label: '放弃' } })
-    expect(find(list, 'A-1')).toMatchObject({ source: 'auto-fix', kind: 'bug', externalId: 'A-1', repo: 'Server/review_test', title: '预约弹窗错字', project: 'src-auto-fix', reported: { stage: 'clarify', state: 'in_progress', by: 'auto-fix' } })
+    expect(find(list, 'A-1')).toMatchObject({ source: 'auto-fix', kind: 'bug', externalId: 'A-1', repo: 'Server/example-app', title: '预约弹窗错字', project: 'src-auto-fix', reported: { stage: 'clarify', state: 'in_progress', by: 'auto-fix' } })
     expect(list.counts.byStage).toMatchObject({ intake: 3, dev: 3, done: 2 })
   })
 
@@ -211,7 +211,7 @@ describe('看板：上报的工作项（7.2 / 7.10）', () => {
     expect(await ids('source=wish')).toEqual(['REQ-0001'])
     expect(await ids('source=auto-fix')).toEqual(['BUG-1'])
     expect(await ids('kind=requirement')).toEqual(['REQ-0001'])
-    expect(await ids('repo=Server/review_test')).toEqual(['BUG-1'])
+    expect(await ids('repo=Server/example-app')).toEqual(['BUG-1'])
     expect(await ids('q=BUG')).toEqual(['BUG-1'])
     expect((await adm(rig, admin, 'work-items?source=x')).status).toBe(400)
     expect((await adm(rig, admin, 'work-items?kind=x')).status).toBe(400)

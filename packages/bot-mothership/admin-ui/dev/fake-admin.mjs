@@ -1064,7 +1064,7 @@ export async function startFakeAdmin(options = {}) {
     if (art?.confirmedAt) timeline.push({ at: art.confirmedAt, kind: 'artifact.confirm', actor: { kind: 'person', id: art.confirmedBy }, summary: `确认 ${TYPE_NAME[art.type] ?? art.type} v${art.version}`, ref: art.ref })
     const graph = state.relayGraphs.find(g => g.workItem === item.workItem) ?? null
     if (query.get('only') === 'graph') return { relayGraph: graph }
-    return { item, timeline, gate: state.gates.filter(g => g.workItem === item.workItem && g.state === 'pending').at(-1) ?? null, gates: state.gates.filter(g => g.workItem === item.workItem), relayGraph: graph }
+    return { item, timeline, gate: state.gates.filter(g => g.workItem === item.workItem && g.state === 'pending').at(-1) ?? null, gates: state.gates.filter(g => g.workItem === item.workItem), relayGraph: graph, attachments: state.attachments?.[item.workItem] ?? [] }
   })
   route('GET', '/services/health', () => ({ instances: state.serviceHealth ?? [] }))
   route('POST', '/work-items/:id/live', ({ params }) => {

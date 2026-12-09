@@ -2198,6 +2198,12 @@ h1.brand-title {
   margin-left: 6px;
   font-size: 0.75rem;
 }
+.att-img {
+  max-width: 100%;
+  max-height: 420px;
+  border: 1px solid var(--border, #ccc);
+  border-radius: var(--radius);
+}
 .board-mine {
   align-self: end;
 }

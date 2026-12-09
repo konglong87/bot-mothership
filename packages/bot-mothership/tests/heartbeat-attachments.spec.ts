@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { Heartbeats } from '../src/heartbeats.ts'
 import { api, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 
@@ -53,6 +54,24 @@ describe('服务心跳（7.8）', () => {
     expect(tr().recovered.map(x => x.instance)).toEqual(['merge-1'])
     const evs = (await api(rig, 'GET', '/v1/service/relay-events?after=0', { token: bridge })).body.events as Array<Record<string, any>>
     expect(evs[0]).toMatchObject({ type: 'service.offline', urgency: 'urgent', repo: null, recipients: [{ person: 'lead', role: 'lead' }] })
+  })
+})
+
+describe('母舰重启后的心跳（7.14 审核意见）', () => {
+  it('重启后（新的内存）还没收到心跳的已知实例不算离线；收到过又断了的才算，且只通知一次', () => {
+    let ms = Date.parse('2026-12-01T00:00:00.000Z')
+    const before = new Heartbeats(() => new Date(ms))
+    before.report('merge-bot', beat())
+    // 「重启」：新实例，没有任何记录；过多久都不会冒出离线
+    const after = new Heartbeats(() => new Date(ms))
+    ms += 3_600_000
+    expect(after.list()).toEqual([])
+    expect(after.transitions()).toEqual({ offline: [], recovered: [] })
+    after.report('merge-bot', beat())
+    ms += 301_000
+    expect(after.transitions().offline.map(x => x.instance)).toEqual(['merge-1'])
+    after.mark('merge-bot', 'merge-1', true)
+    expect(after.transitions().offline).toEqual([])
   })
 })
 
@@ -119,6 +138,12 @@ describe('测试截图附件（7.9）', () => {
     expect((await put(`att:${id}`, 'REQ-A2')).body.code).toBe('BAD_ATTACHMENT')
     expect((await put(`att:${id}`)).status).toBe(200)
     expect((await put('https://example.com/a.png', 'REQ-A3')).status).toBe(200)
+    // links：字符串或 {url} 两种写法都认，也都校验
+    const withLinks = (links: unknown[], wi = 'REQ-A1') => api(rig, 'POST', '/v1/service/artifacts', { token: test, body: { project: 'demo', workItem: wi, type: 'test', ref, content: JSON.stringify({ verdict: 'pass', env: 'test', version: 'c0ffee1234567890', sha: ref.sourceSha, summary: 'ok', verified: [], unverified: [], steps: [], links }) } })
+    expect((await withLinks([`att:${id}`])).status).toBe(200)
+    expect((await withLinks([{ url: `att:${id}` }])).status).toBe(200)
+    expect((await withLinks(['att:att_0000000000000000'])).body.code).toBe('BAD_ATTACHMENT')
+    expect((await withLinks([{ url: 'att:att_0000000000000000' }])).body.code).toBe('BAD_ATTACHMENT')
     const detail = (await api(rig, 'GET', '/admin/v1/work-items/REQ-A1', { token: admin })).body
     expect(detail.attachments).toEqual([expect.objectContaining({ id, contentType: 'image/png' })])
   })

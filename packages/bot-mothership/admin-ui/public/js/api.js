@@ -62,7 +62,23 @@ export function createApi({ base, getToken, onUnauthorized, fetchImpl, timeoutMs
     if (res.status === 401) onUnauthorized?.()
     throw new ApiError(res.status, typeof payload?.error === 'string' ? payload.error : 'http_error', message)
   }
+  /** 取二进制（附件截图）：带令牌的 fetch，令牌只在请求头里，不进地址。返回 Blob。 */
+  async function blob(path) {
+    const headers = {}
+    const token = getToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+    let res
+    try {
+      res = await (fetchImpl ?? fetch)(new URL(path.replace(/^\//, ''), base).href, { method: 'GET', headers, cache: 'no-store' })
+    } catch {
+      throw new ApiError(0, 'network', '连不上母舰：网络断了，或者母舰没有启动')
+    }
+    if (res.status === 401) onUnauthorized?.()
+    if (!res.ok) throw new ApiError(res.status, 'http_error', `${FALLBACK[res.status] ?? '出错了'}（HTTP ${res.status}）`)
+    return res.blob()
+  }
   return {
+    blob,
     get: path => request('GET', path),
     post: (path, body = {}) => request('POST', path, { body }),
     patch: (path, body = {}) => request('PATCH', path, { body }),

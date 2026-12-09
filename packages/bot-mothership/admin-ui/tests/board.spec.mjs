@@ -445,7 +445,7 @@ describe('看板：来源上报的卡（0.7.0）', () => {
   const reported = (workItem, over = {}) => ({
     workItem, project: 'src-auto-fix', title: `上报 ${workItem}`, stage: 'intake', status: { kind: 'active', label: '定位 · 进行中', reason: '自动修复报告', since: nowIso(), action: null, waitingFor: null },
     assignee: null, participants: [], round: 1, artifacts: {}, relay: null, handoff: null, updatedAt: nowIso(), manual: false,
-    source: 'auto-fix', kind: 'bug', externalId: workItem, externalUrl: 'https://projex.example.com/x', adminUrl: null, repo: 'Server/review_test', reported: { stage: 'locate', state: 'in_progress', at: nowIso(), note: null, by: 'auto-fix' }, waitingOn: [], liveAt: null, liveBy: null, ...over
+    source: 'auto-fix', kind: 'bug', externalId: workItem, externalUrl: 'https://projex.example.com/x', adminUrl: null, repo: 'Server/example-app', reported: { stage: 'locate', state: 'in_progress', at: nowIso(), note: null, by: 'auto-fix' }, waitingOn: [], liveAt: null, liveBy: null, ...over
   })
   const pick = (selector, value) => {
     const el = $(selector)
@@ -518,5 +518,26 @@ describe('服务页和标上线按钮（0.7.0）', () => {
     await waitFor(() => $$('.overlay .dialog').length >= 2)
     $('button[type="submit"]', $$('.overlay .dialog').at(-1)).click()
     await waitFor(() => cardsState().find(c => c.workItem === 'BUG-9').stage === 'live')
+  })
+
+  it('详情里的截图：点「查看」用带令牌的请求取回图片，内嵌显示（data: 地址，令牌不进地址）', async () => {
+    await open()
+    cardsState().push({
+      workItem: 'BUG-8', project: 'p', title: '有截图的', stage: 'done', status: { kind: 'done', label: '测试环境已验收', reason: '', since: new Date().toISOString(), action: null, waitingFor: null },
+      assignee: null, participants: [], round: 1, artifacts: {}, relay: null, handoff: null, updatedAt: new Date().toISOString(), manual: false, source: 'auto-fix', kind: 'bug', externalId: null, externalUrl: null, adminUrl: null, repo: 'R', reported: null, waitingOn: [], liveAt: null, liveBy: null
+    })
+    env.fake.state.attachments = { 'BUG-8': [{ id: 'att_0123456789abcdef', name: 'step1.png', contentType: 'image/png', bytes: 2048, at: new Date().toISOString() }] }
+    const asked = []
+    env.app.ctx.api.blob = async path => {
+      asked.push(path)
+      return new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' })
+    }
+    await refresh()
+    cardOf('BUG-8').click()
+    await waitFor(() => byText('button', '查看'))
+    byText('button', '查看').click()
+    await waitFor(() => $('img.att-img'))
+    expect(asked).toEqual(['attachments/att_0123456789abcdef'])
+    expect($('img.att-img').getAttribute('src')).toMatch(/^data:image\/png/)
   })
 })

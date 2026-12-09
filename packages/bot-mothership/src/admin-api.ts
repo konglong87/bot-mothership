@@ -757,6 +757,10 @@ export function createAdminHandler(d: AdminDeps) {
         if (!b.quiet || typeof b.quiet !== 'object') throw bad('quiet 要是 { from, to, tz }')
         await d.relayHub.setQuiet(admin, b.quiet as Record<string, string>, ctx)
       }
+      if (b.lead !== undefined) {
+        if (b.lead !== null && typeof b.lead !== 'string') throw bad('lead 要是人的编号，或 null（恢复默认 = defaultPerson）')
+        await d.relayHub.setLead(admin, b.lead as string | null, ctx)
+      }
       if (b.presence !== undefined) {
         const p = b.presence as { person?: unknown; unattended?: unknown } | null
         if (!p || typeof p.person !== 'string' || typeof p.unattended !== 'boolean') throw bad('presence 要是 { person, unattended: true | false }')

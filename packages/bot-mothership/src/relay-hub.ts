@@ -45,6 +45,8 @@ export interface Presence {
 interface Global {
   quiet: Quiet
   presence: Record<string, Presence>
+  /** 全局负责人（不设 = 配置里的 defaultPerson）：服务离线 / 恢复的收件人，和没配 people 的仓库的最后一级。 */
+  lead?: string
 }
 const DEFAULT_GLOBAL: Global = { quiet: { from: '22:00', to: '08:00', tz: 'Asia/Shanghai' }, presence: {} }
 
@@ -124,7 +126,7 @@ export class RelayHub {
   async load(): Promise<void> {
     const row = await this.store.systemSettings.get(KEY_GLOBAL)
     const v = (row?.value ?? {}) as Partial<Global>
-    this.g = { quiet: { ...DEFAULT_GLOBAL.quiet, ...(v.quiet ?? {}) }, presence: v.presence ?? {} }
+    this.g = { quiet: { ...DEFAULT_GLOBAL.quiet, ...(v.quiet ?? {}) }, presence: v.presence ?? {}, ...(v.lead ? { lead: v.lead } : {}) }
     this.collab.relay.emit = (e, ctx) => this.emit(e, ctx)
     this.collab.relay.presence = async person => this.g.presence[person]?.unattended === true
     this.collab.relay.appealPending = async wi => (await this.appeals())[wi]?.state === 'pending'
@@ -132,8 +134,22 @@ export class RelayHub {
 
   // ---------- 设置 ----------
 
-  global(): Global {
-    return this.g
+  global(): Global & { lead: string } {
+    return { ...this.g, lead: this.lead() }
+  }
+
+  /** 全局负责人：relay.global.lead，没设就是 defaultPerson。 */
+  lead(): string {
+    return this.g.lead ?? this.collab.config.defaultPerson
+  }
+
+  async setLead(admin: string, lead: string | null, ctx: Ctx): Promise<string> {
+    if (lead !== null && !SAFE_ID.test(lead)) throw bad(`人编号不合法：${lead}`)
+    const { lead: _old, ...rest } = this.g
+    this.g = lead === null ? rest : { ...rest, lead }
+    await this.saveGlobal(admin)
+    await this.audit.append('admin.relay.lead', ctx, { admin, lead })
+    return this.lead()
   }
 
   async setQuiet(admin: string, quiet: Partial<Quiet>, ctx: Ctx): Promise<Quiet> {
@@ -193,7 +209,7 @@ export class RelayHub {
   // ---------- 发事件 ----------
 
   private people(role: RelayRole, cfg: Parameters<typeof rolePeople>[1], workItem: string, manifests: Parameters<typeof rolePeople>[3]) {
-    return rolePeople(this.collab, cfg, workItem, manifests, role)
+    return rolePeople(this.collab, cfg, workItem, manifests, role, this.lead())
   }
 
   private isAway = (person: string): boolean => this.g.presence[person]?.unattended === true
@@ -273,7 +289,7 @@ export class RelayHub {
 
   /** 服务离线 / 恢复（心跳，契约 7.8）：没有仓库，找全局负责人（defaultPerson）；离线是紧急的。 */
   async serviceEvent(type: 'service.offline' | 'service.recovered', beat: { service: string; instance: string; role: string; lastBeatAt: string }): Promise<void> {
-    const lead = this.collab.config.defaultPerson
+    const lead = this.lead()
     const at = this.now().toISOString()
     const urgent = type === 'service.offline'
     const text = type === 'service.offline' ? `服务 ${beat.service}（${beat.instance}，${beat.role}）心跳丢了，最后一次 ${beat.lastBeatAt}` : `服务 ${beat.service}（${beat.instance}）恢复了心跳`
