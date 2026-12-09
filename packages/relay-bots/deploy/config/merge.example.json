@@ -1,0 +1,11 @@
+{
+  "mothership": { "url": "http://127.0.0.1:18700", "tokenFile": "/etc/relay-bots/secrets/merge/mothership.token" },
+  "role": "merge",
+  "serviceName": "relay-merge",
+  "push": true,
+  "stateDir": "/var/lib/relay-bots/merge",
+  "merge": {
+    "codeup": { "organizationId": "<your Yunxiao organization id>", "tokenFile": "/etc/relay-bots/secrets/merge/codeup.token" },
+    "repos": { "<group>/<repo>": { "testBranch": "test" } }
+  }
+}

@@ -1,0 +1,18 @@
+[Unit]
+Description=relay-bots guard (stops the delivery services while the host is busy or releasing)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@APP@/deploy/relay-guard.sh
+Restart=always
+RestartSec=5
+SyslogIdentifier=relay-guard
+MemoryMax=32M
+Nice=5
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

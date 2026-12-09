@@ -1,0 +1,6 @@
+{
+  "mothership": { "url": "http://127.0.0.1:18700", "tokenFile": "/etc/relay-bots/secrets/gate/mothership.token" },
+  "project": "<mothership project name>",
+  "reviewers": ["<reviewer bot id>"],
+  "workItemsFile": "/var/lib/relay-bots/gate/work-items.txt"
+}

@@ -1,0 +1,59 @@
+[Unit]
+Description=relay-bots test bot (headless browser tests against the test environment)
+Documentation=https://github.com/konglong87/bot-mothership/tree/main/packages/relay-bots
+After=network-online.target
+Wants=network-online.target
+# 同机的主要服务发版 / 激活时不让它跑（见 relay-gate-check.sh、relay-guard.service）
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=relay-test
+Group=relay-test
+# 启动前过闸门；闸门不通过退出 75，不会被 systemd 反复重启（守卫条件恢复后会再起）
+ExecStartPre=@APP@/deploy/relay-gate-check.sh start
+ExecStart=@NODE@ @APP@/bin/relay-bot run --config /etc/relay-bots/test.json
+Environment=NODE_ENV=production NODE_NO_WARNINGS=1 NODE_OPTIONS=--max-old-space-size=200
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=75 2
+TimeoutStopSec=30
+KillMode=control-group
+# 日志进 journal（一行一条 JSON）：journalctl -u relay-test -f
+SyslogIdentifier=relay-test
+
+# 资源上限：挨着发版服务，多占一点都会让发版余量检查不过；超了先杀这几个，不杀别人
+MemoryHigh=900M
+MemoryMax=1000M
+MemorySwapMax=0
+OOMScoreAdjust=900
+CPUQuota=100%
+TasksMax=512
+LimitNOFILE=4096
+
+# 沙箱
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+UMask=0077
+ReadWritePaths=/var/lib/relay-bots/test
+StateDirectory=relay-bots/test
+StateDirectoryMode=0700
+# 浏览器（Chromium）要用 JIT、命名空间沙箱和 /dev/shm：这几项不能收紧，其余照常收紧
+PrivateDevices=false
+MemoryDenyWriteExecute=false
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/relay-bots/browsers HOME=/var/lib/relay-bots/test
+
+[Install]
+WantedBy=multi-user.target

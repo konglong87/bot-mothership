@@ -1,0 +1,16 @@
+{
+  "mothership": { "url": "http://127.0.0.1:18700", "tokenFile": "/etc/relay-bots/secrets/deploy/mothership.token" },
+  "role": "deploy",
+  "serviceName": "relay-deploy",
+  "push": true,
+  "stateDir": "/var/lib/relay-bots/deploy",
+  "deploy": {
+    "codeup": { "organizationId": "<your Yunxiao organization id>", "tokenFile": "/etc/relay-bots/secrets/deploy/codeup.token" },
+    "repos": { "<group>/<repo>": { "env": "test-env" } },
+    "envs": {
+      "test-env": {
+        "flow": { "pipelineId": "<flow pipeline id>", "timeoutMs": 1200000 }
+      }
+    }
+  }
+}

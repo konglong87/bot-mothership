@@ -1,0 +1,12 @@
+{
+  "mothership": { "url": "http://127.0.0.1:18700", "tokenFile": "/etc/relay-bots/secrets/test/mothership.token" },
+  "role": "test",
+  "serviceName": "relay-test",
+  "push": true,
+  "stateDir": "/var/lib/relay-bots/test",
+  "test": {
+    "repos": { "<group>/<repo>": { "env": "test-env" } },
+    "envs": { "test-env": { "baseUrl": "https://<test environment address>", "versionPath": "/version" } },
+    "browser": { "headless": true, "executablePath": "/opt/relay-bots/browsers/<path to chrome-headless-shell>" }
+  }
+}

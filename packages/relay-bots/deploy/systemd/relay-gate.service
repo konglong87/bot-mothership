@@ -1,0 +1,61 @@
+[Unit]
+Description=relay-bots review gate (turns the reviewer bot opinion into the review artifact)
+Documentation=https://github.com/konglong87/bot-mothership/tree/main/packages/relay-bots
+After=network-online.target
+Wants=network-online.target
+# 同机的主要服务发版 / 激活时不让它跑（见 relay-gate-check.sh、relay-guard.service）
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=relay-gate
+Group=relay-gate
+# 启动前过闸门；闸门不通过退出 75，不会被 systemd 反复重启（守卫条件恢复后会再起）
+ExecStartPre=@APP@/deploy/relay-gate-check.sh start
+ExecStart=@NODE@ @APP@/bin/relay-bot gate run --config /etc/relay-bots/gate.json
+Environment=NODE_ENV=production NODE_NO_WARNINGS=1 NODE_OPTIONS=--max-old-space-size=80
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=75 2
+TimeoutStopSec=30
+KillMode=control-group
+# 日志进 journal（一行一条 JSON）：journalctl -u relay-gate -f
+SyslogIdentifier=relay-gate
+
+# 资源上限：挨着发版服务，多占一点都会让发版余量检查不过；超了先杀这几个，不杀别人
+MemoryHigh=128M
+MemoryMax=160M
+MemorySwapMax=0
+OOMScoreAdjust=800
+CPUQuota=50%
+TasksMax=128
+LimitNOFILE=4096
+
+# 沙箱
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectControlGroups=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+UMask=0077
+ReadWritePaths=/var/lib/relay-bots/gate
+StateDirectory=relay-bots/gate
+StateDirectoryMode=0700
+PrivateDevices=true
+MemoryDenyWriteExecute=false
+RestrictNamespaces=true
+ProtectKernelTunables=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Environment=HOME=/var/lib/relay-bots/gate
+
+[Install]
+WantedBy=multi-user.target
