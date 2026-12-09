@@ -366,6 +366,49 @@ export class HandoffService {
   }
 
   /**
+   * 需求门禁开检查交接：承办人是 req_review 角色的 hosted bot，带那份需求（草稿）的引用。
+   * 草稿本来不能交给 bot（checkRefs），这里是唯一的例外：检查员要看的就是还没确认的终稿；它读得到是因为引用出现在交接里（grantedRefs）。
+   */
+  async createCheck(ctx: Ctx, input: { workItem: string; assignee: Assignee; ref: string; checkId: string; contentHash: string; round: number; reason: string }): Promise<Handoff> {
+    const project = await this.store.requireProject(input.workItem)
+    const ref = parseRef(input.ref)
+    if (ref.workItem !== input.workItem || ref.type !== 'requirement') throw new CollabError('BAD_REF', `${input.ref} 不是工作项 ${input.workItem} 的需求`)
+    await this.store.findByRef(input.ref)
+    const at = this.now().toISOString()
+    const decision: RouteDecision = { id: `RD-reqgate-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, at, trigger: 'template', workItem: input.workItem, source: input.ref, ruleId: 'req-gate-check', target: input.assignee, round: input.round, reason: input.reason }
+    const handoff = await withLock(join(this.dir(project, input.workItem), '.lock'), async () => {
+      const existing = await this.listIn(project, input.workItem)
+      const n = existing.reduce((max, h) => Math.max(max, Number(ID_RE.exec(h.id)?.[2] ?? 0)), 0) + 1
+      const router: Actor = { kind: 'bot', id: 'router' }
+      const h: Handoff = {
+        id: `HO-${input.workItem}-${n}`,
+        project,
+        workItem: input.workItem,
+        trigger: 'template',
+        createdAt: at,
+        createdBy: router,
+        assignee: input.assignee,
+        round: input.round,
+        artifactRefs: [input.ref],
+        state: 'routed',
+        reqCheck: { checkId: input.checkId, ref: input.ref, contentHash: input.contentHash },
+        history: [
+          { from: null, to: 'new', by: router, reason: '需求门禁：提交即检查', at, artifactRefs: [input.ref] },
+          { from: 'new', to: 'routed', by: router, reason: input.reason.slice(0, 200), at, artifactRefs: [] }
+        ],
+        routing: [decision],
+        updatedAt: at
+      }
+      await this.write(h)
+      return h
+    })
+    await this.audit.append('route.decision', ctx, { decision, handoffId: handoff.id })
+    await this.audit.append('handoff.create', ctx, { handoffId: handoff.id, trigger: handoff.trigger, assignee: handoff.assignee, round: handoff.round, artifactRefs: [input.ref], reqCheck: handoff.reqCheck })
+    await this.audit.append('handoff.transition', ctx, { handoffId: handoff.id, from: 'new', to: 'routed', by: { kind: 'bot', id: 'router' }, reason: input.reason, artifactRefs: [] })
+    return handoff
+  }
+
+  /**
    * 接力引擎直接改状态（不走状态机和授权）：产物到了就给那一棒的交接结案、新提交到了就取消旧提交的交接、轮到排队的交接就放行、超时就改派。
    * 只有引擎调用；每次都写审计。已经在目标状态、或已经是终态的交接原样返回。
    */

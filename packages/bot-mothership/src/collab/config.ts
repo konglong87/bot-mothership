@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
+import { GateConfigSchema } from '../vendor/req-gate/index.ts'
 import { ArtifactTypeSchema, CollabError, ROLES, SAFE_ID } from './types.ts'
 import type { Role } from './types.ts'
 
@@ -59,7 +60,8 @@ const BotsSchema = z.object({
   requirement: SafeIds.default([]),
   design: SafeIds.default([]),
   dev: SafeIds.default([]),
-  review: SafeIds.default([])
+  review: SafeIds.default([]),
+  req_review: SafeIds.default([])
 })
 
 /**
@@ -75,7 +77,7 @@ export const ConfigSchema = z.looseObject({
    * 每个角色可派的服务参与方（服务令牌的名字，例如 dev: ["auto-fix"]）：角色里没有能派的 bot 时，先派给它们，再转人。
    * 服务走 REST 领交接（令牌的 --roles 要含这个角色），不在注册表里，母舰不知道它在不在线。
    */
-  services: z.partialRecord(z.enum(['requirement', 'design', 'dev', 'review', 'merge', 'deploy', 'test']), SafeIds).default({}),
+  services: z.partialRecord(z.enum(['requirement', 'design', 'dev', 'review', 'req_review', 'merge', 'deploy', 'test']), SafeIds).default({}),
   /** 每个角色可派的 bot，按顺序挑；改派时挑下一个。母舰运行时由注册表覆盖。 */
   bots: BotsSchema.default(() => BotsSchema.parse({})),
   /** 工作项负责人：工作项编号 → 人。转人工时找他。 */
@@ -100,6 +102,13 @@ export const ConfigSchema = z.looseObject({
       onMachineArtifact: z.boolean().default(false)
     })
     .default(() => ({ onConfirm: false, onMachineArtifact: false })),
+  /**
+   * 需求门禁（collab/req-gate.ts）：requirement 提交时强制派一次检查，检查没问题再由指示人确认。默认关：关着就和以前完全一样。
+   * gate = 检查的设置（字数上限、必须有的段落、敏感词……），公司特有的内容写在这里，不写在代码里。
+   */
+  reqGate: z
+    .object({ enabled: z.boolean().default(false), gate: GateConfigSchema.default(() => GateConfigSchema.parse({})) })
+    .default(() => ({ enabled: false, gate: GateConfigSchema.parse({}) })),
   /** 接力引擎：按仓库开关和设置，见 RelayRepoSchema。 */
   relay: RelaySchema.default(() => RelaySchema.parse({})),
   /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */

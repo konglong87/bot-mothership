@@ -79,7 +79,7 @@ export function pickAssignee(config: CollabConfig, role: Role, workItem: string,
     if (service) return { assignee: { kind: 'service', id: service, role }, fellBack: false, why: `没有可派的 bot，派给服务 ${service}` }
     return { assignee: { ...personFor(config, workItem), role }, fellBack: true }
   }
-  const eligible = pool.filter(b => !exclude.includes(b.id) && !b.blocked && (role !== 'review' || b.hosted)) // 审核只能由 hosted bot 担任
+  const eligible = pool.filter(b => !exclude.includes(b.id) && !b.blocked && ((role !== 'review' && role !== 'req_review') || b.hosted)) // 审核和需求检查只能由 hosted bot 担任
   if (eligible.length === 0) {
     // 为什么每个候选都不能派：转人和派给服务都要写出来（派给服务时以前把它吞了，排查时看不出 bot 是被停了、手动接单还是预算用完）
     const skipped = pool.filter(b => !exclude.includes(b.id)).map(b => `${b.id}（${BLOCK_LABEL[b.blocked ?? 'not-hosted']}）`)

@@ -385,7 +385,7 @@ async function invalidate(c: Collab, ctx: Ctx, st: State, newMr: Manifest): Prom
     out.push(refOf(m))
   }
   for (const g of await c.relay.gates.listIn(st.project, st.workItem)) {
-    if (g.state !== 'pending' || shaMatches(g.sha, st.sha)) continue
+    if (g.kind === 'requirement' || g.state !== 'pending' || shaMatches(g.sha, st.sha)) continue // 需求关卡绑的是需求内容，不是开发提交，新提交不动它
     await c.relay.gates.decide(g.id, { state: 'superseded', decidedBy: 'router', reason: `开发提交已更新为 ${st.sha.slice(0, 8)}，关卡作废` })
     await audit(c, ctx, 'relay.gate.superseded', { gateId: g.id, workItem: st.workItem, sha: g.sha, newSha: st.sha })
     await emit(c, ctx, st, 'gate.superseded', { role: 'merge', text: `${g.id} 作废：开发提交已更新为 ${st.sha.slice(0, 8)}`, gate: { id: g.id, kind: g.kind, sha: g.sha, ...(g.testBranch ? { targetBranch: g.testBranch } : {}), state: 'superseded' }, detail: { reason: `开发提交已更新为 ${st.sha.slice(0, 8)}，关卡作废`, newSha: st.sha }, actions: [] })
@@ -663,6 +663,7 @@ export async function decideGate(c: Collab, ctx: Ctx, id: string, decision: 'app
   }
   if (decision === 'reject' && !reason?.trim()) throw new CollabError('REASON_REQUIRED', '驳回关卡必须写理由')
   const gate = await c.relay.gates.get(id)
+  if (gate.kind === 'requirement') throw new CollabError('GATE_DENIED', `${id} 是需求关卡：只能由指示人本人在后台确认（需求门禁），不走接力的关卡通道（桥、无人值守都不行）`)
   if (gate.state === 'superseded') throw new CollabError('STALE_SHA', `${id} 针对的提交 ${gate.sha.slice(0, 8)} 已经被新提交取代，结论作废，不能确认（${gate.reason ?? ''}）`.trim())
   const st = await resolve(c, gate.workItem)
   if (gate.state === 'pending' && (!st || !shaMatches(st.sha, gate.sha))) {

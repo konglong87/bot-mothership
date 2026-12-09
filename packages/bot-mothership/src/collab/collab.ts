@@ -6,6 +6,9 @@ import { HandoffService } from './handoffs.ts'
 import { relayAfterPut, relayEnabledFor, relayGuard } from './relay.ts'
 import type { RelayHooks, RelayResult } from './relay.ts'
 import { GateStore } from './relay-gates.ts'
+import { ChecklistStore, ReqGateStore } from './req-gate-store.ts'
+import { reqGateAfterPut, reqGateConfirmGuard } from './req-gate.ts'
+import type { ReqGateResult } from './req-gate.ts'
 import { AUTO_CLOSE_PREFIX } from './work-items.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
 import type { ArtifactType, Ctx, Handoff, HandoffState, Manifest } from './types.ts'
@@ -27,14 +30,17 @@ export interface Collab {
   handoffs: HandoffService
   /** 接力引擎：关卡存储 + 母舰装上的钩子（后台改的仓库设置、给人发通知）。 */
   relay: RelayHooks & { gates: GateStore }
+  /** 需求门禁（collab/req-gate.ts）：检查记录、检查清单，和母舰装上的通知钩子（给人或 bot 发一条站内通知）。 */
+  reqGate: { checks: ReqGateStore; checklist: ChecklistStore; notify?: (to: { kind: 'person' | 'bot'; id: string }, text: string, workItem: string, ctx: Ctx) => Promise<void> }
   now: () => Date
 }
 
 export function createCollab(config: CollabConfig, now: () => Date = () => new Date()): Collab {
   const audit = new AuditLog(config.auditPath, now)
   const store = new ArtifactStore(config.root, audit, now, config.serviceWriters, config.artifacts?.linkAllowlist ?? [])
-  const c: Collab = { config, audit, store, handoffs: new HandoffService(store, audit, config, now), relay: { gates: new GateStore(store, now) }, now }
+  const c: Collab = { config, audit, store, handoffs: new HandoffService(store, audit, config, now), relay: { gates: new GateStore(store, now) }, reqGate: { checks: new ReqGateStore(store, now), checklist: new ChecklistStore(config.root, now) }, now }
   store.guard = (ctx, input) => relayGuard(c, ctx, input) // 接力仓库：拒绝针对旧提交的结论；没启用接力的仓库什么都不查
+  store.confirmGuard = (ctx, m) => reqGateConfirmGuard(c, ctx, m) // 需求门禁：带指示人的需求要先过关卡；没启用什么都不查
   return c
 }
 
@@ -120,6 +126,8 @@ export interface AutoRouteResult {
   reason?: string
   /** 接力仓库：引擎怎么处理的（开了哪一棒、停在哪个关卡、转人……）。 */
   relay?: RelayResult
+  /** 需求门禁启用时，requirement 提交后的处理：派了检查 / 没有指示人转人 / 没法检查。 */
+  reqGate?: ReqGateResult
 }
 
 /** 「同环节进行中」：这一环节的活还在做、还没提交审核（提交审核之后，审核要求修改的返工要能开新交接）。 */
@@ -220,6 +228,10 @@ export async function confirmAndRoute(c: Collab, ctx: Ctx, ref: string): Promise
  * legacy = false 表示调用方本来就不能创建交接（external 没有 handoff_create），只走接力，不走规则表。
  */
 export async function routeAfterPut(c: Collab, ctx: Ctx, m: Manifest, opts: { legacy?: boolean } = {}): Promise<AutoRouteResult | undefined> {
+  if (m.type === 'requirement') {
+    const gate = await reqGateAfterPut(c, ctx, m) // 需求门禁（启用时）：提交即检查；没启用返回 undefined，和以前一样
+    if (gate) return { result: gate.result === 'created' ? 'created' : 'skipped', ...(gate.handoffId ? { handoffId: gate.handoffId } : {}), ...(gate.reason ? { reason: gate.reason } : {}), reqGate: gate }
+  }
   const relay = await relayAfterPut(c, ctx, m)
   if (relay) return { result: relay.result === 'failed' ? 'failed' : relay.result === 'skipped' || relay.result === 'stale' ? 'skipped' : 'created', ...(relay.handoffId ? { handoffId: relay.handoffId } : {}), ...(relay.reason ? { reason: relay.reason } : {}), relay }
   if (opts.legacy === false || !c.config.autoRoute.onMachineArtifact || (m.type !== 'mr' && m.type !== 'review')) return undefined

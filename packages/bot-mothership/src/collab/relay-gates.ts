@@ -6,11 +6,14 @@ import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
 import { CollabError, SAFE_ID } from './types.ts'
 
 /**
+ * requirement 关卡（需求门禁）：需求检查没问题后由「指示人」确认，永远不能自动放行（GateStore.decide 里拒绝任何自动放行，无人值守规则也排除它）。
+ * 它没有 MR：mr = ''，sha = 需求内容哈希（需求改一个字，针对旧内容的关卡就变成 superseded）；repo 是需求的仓库（没有 = ''）。
+ *
  * 接力链路里「等人拍板」的关卡：编号 GT-<工作项>-<序号>。merge 关卡在审核通过之后、合并之前；deploy 关卡在合并之后、部署测试环境之前。
  * 设成 auto 的关卡也会留一条记录（state = confirmed、auto = true、decidedBy = auto），看板和审计能看出「这里本来有个关卡，按设置自动放行了」。
  * 每个关卡绑定一个开发提交（sha）：新提交到来后，针对旧提交的 pending 关卡变成 superseded，不能再确认。
  */
-export const GATE_KINDS = ['merge', 'deploy'] as const
+export const GATE_KINDS = ['merge', 'deploy', 'requirement'] as const
 export const GATE_STATES = ['pending', 'confirmed', 'rejected', 'superseded'] as const
 
 export const GateSchema = z.object({
@@ -38,6 +41,10 @@ export const GateSchema = z.object({
   decidedVia: z.object({ service: z.string(), channel: z.string(), actor: z.string() }).optional(),
   /** 0.7.0：自动放行的规则（例如 unattended = 主人无人值守）。 */
   autoRule: z.string().optional(),
+  /** requirement 关卡：对应的需求文件引用、检查记录编号、指示人。 */
+  requirementRef: z.string().optional(),
+  checkId: z.string().optional(),
+  instructor: z.string().optional(),
   /** 驳回理由 / 作废原因。 */
   reason: z.string().optional(),
   updatedAt: z.string()
@@ -119,6 +126,9 @@ export class GateStore {
     const dir = this.dir(project, workItem)
     return withLock(join(dir, '.lock'), async () => {
       const cur = await this.get(id)
+      if (cur.kind === 'requirement' && patch.state === 'confirmed' && (patch.autoRule || patch.decidedBy.startsWith('auto') || patch.decidedBy === 'router')) {
+        throw new CollabError('GATE_NO_AUTO', `${id} 是需求关卡：必须由指示人确认，不能自动放行`)
+      }
       if (cur.state !== 'pending') throw new CollabError('GATE_NOT_PENDING', `${id} 当前是 ${cur.state}，只有待确认（pending）的关卡能确认或驳回`)
       const at = this.now().toISOString()
       const next: Gate = { ...cur, state: patch.state, decidedBy: patch.decidedBy, decidedAt: at, updatedAt: at, ...(patch.decidedVia ? { decidedVia: patch.decidedVia } : {}), ...(patch.autoRule ? { autoRule: patch.autoRule, auto: true } : {}), ...(patch.reason ? { reason: patch.reason } : {}) }

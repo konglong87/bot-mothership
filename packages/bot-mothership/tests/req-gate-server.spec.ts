@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest'
+import { GATE_SAMPLES } from '../src/vendor/req-gate/index.ts'
+import { api, bots, startRig } from './helpers.ts'
+import type { Rig } from './helpers.ts'
+
+const good = GATE_SAMPLES.find(s => s.name === '合格')!
+const WI = 'REQ-S001'
+const reply = (problems: unknown[] = []): string => '```json\n' + JSON.stringify({ problems, conflict_check: { status: 'checked', note: '已核对' }, summary: '一句话' }) + '\n```'
+const AMBIGUOUS = { kind: 'ambiguity', quotes: ['文件名为「订单列表_年月日.xlsx」'], explanation: '格式没说清', fix: '写明' }
+
+async function setup(enabled = true) {
+  const rig = await startRig({ config: { reqGate: { enabled }, owners: { [WI]: 'lilei', 'REQ-S002': 'lilei' } } })
+  await rig.m.registry.roles.add({ key: 'req-checker', label: '需求检查员', description: '需求门禁', step: 'req_review' })
+  const b = await bots(rig, [['product-bot', 'requirement', 'local', 'lilei'], ['checker-bot', 'req-checker', 'hosted', 'wangwu']])
+  const admin = (await rig.m.adminTokens.create('lilei')).token
+  return { rig, b, admin }
+}
+type S = Awaited<ReturnType<typeof setup>>
+
+const adm = (rig: Rig, token: string, method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown) => api(rig, method, `/admin/v1/${path}`, { token, ...(body !== undefined ? { body } : {}) })
+const submitReq = (s: S, wi = WI, over: Record<string, unknown> = {}) => s.b['product-bot']!.call('artifact_put', { project: 'demo', workItem: wi, type: 'requirement', content: good.text, instructor: 'lilei', transcript: good.transcript, ...over })
+const check = async (s: S, result: string) => {
+  const mine = await s.b['checker-bot']!.call('handoff_get', { assignee: 'checker-bot', active: true })
+  const h = mine.data.handoffs.find((x: { reqCheck?: unknown; state: string }) => x.reqCheck && x.state === 'routed')
+  const brief = await s.b['checker-bot']!.call('req_check_get', { handoffId: h.id })
+  const done = await s.b['checker-bot']!.call('req_check_submit', { handoffId: h.id, result })
+  return { h, brief, done }
+}
+
+describe('需求门禁（整机）', () => {
+  it('没启用：工具列表里没有门禁工具，提交没有 reqGate，人照旧直接确认', async () => {
+    const s = await setup(false)
+    expect((await s.b['checker-bot']!.client.listTools()).tools.map(t => t.name)).not.toContain('req_check_get')
+    const put = await submitReq(s)
+    expect(put.isError).toBe(false)
+    expect(put.data.route).toBeUndefined()
+    expect((await adm(s.rig, s.admin, 'POST', `artifacts/${WI}/requirement/1/confirm`, {})).body.ok).toBe(true)
+  })
+
+  it('启用：bot 走 MCP 提交 → 检查员领说明、交结果 → 人在后台看终稿和报告、确认 → 需求 confirmed', async () => {
+    const s = await setup()
+    const names = (await s.b['checker-bot']!.client.listTools()).tools.map(t => t.name)
+    expect(names).toEqual(expect.arrayContaining(['req_check_get', 'req_check_submit', 'req_gate_waive']))
+    // external 的 bot 看不到检查员的工具
+    const ext = (await bots(s.rig, [['ext-bot', 'requirement', 'external', 'lilei']]))['ext-bot']!
+    expect((await ext.client.listTools()).tools.map(t => t.name)).not.toContain('req_check_get')
+
+    const put = await submitReq(s)
+    expect(put.data.route).toMatchObject({ result: 'created', reqGate: { result: 'created' } })
+    expect((await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.item.status).toMatchObject({ kind: 'active', label: '需求检查中' })
+    // 直接确认被挡（后台、命令行都走 store.confirm）
+    const direct = await adm(s.rig, s.admin, 'POST', `artifacts/${WI}/requirement/1/confirm`, {})
+    expect(direct.status).toBe(409)
+    expect(direct.body.error).toBe('req_gate_required')
+
+    const { brief, done } = await check(s, reply())
+    expect(brief.data.instructions).toContain('固定规则（不可修改）')
+    expect(done.data).toMatchObject({ verdict: 'clean', gateId: `GT-${WI}-1` })
+
+    const gates = (await adm(s.rig, s.admin, 'GET', 'gates?state=pending')).body.gates
+    expect(gates).toHaveLength(1)
+    expect(gates[0]).toMatchObject({ kind: 'requirement', instructor: 'lilei' })
+    const gate = (await adm(s.rig, s.admin, 'GET', `gates/GT-${WI}-1`)).body
+    expect(gate.reqGate).toMatchObject({ ref: `${WI}/requirement@v1`, report: { verdict: 'clean' }, previous: null })
+    expect(gate.reqGate.text).toBe(good.text)
+    const detail = (await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body
+    expect(detail.reqGate).toMatchObject({ latest: { state: 'reported', verdict: 'clean' }, gates: [{ id: `GT-${WI}-1` }] })
+    expect(detail.item.status).toMatchObject({ kind: 'waiting_human', waitingFor: 'gate', action: { type: 'gate', id: `GT-${WI}-1`, kind: 'requirement' } })
+    expect((await adm(s.rig, s.admin, 'GET', 'overview')).body.pending.gates).toBe(1) // 导航徽标和顶部芯片：需求关卡也算待处理关卡
+
+    const ok = await adm(s.rig, s.admin, 'POST', `gates/GT-${WI}-1/approve`, {})
+    expect(ok.status).toBe(200)
+    expect(ok.body.gate).toMatchObject({ state: 'confirmed', decidedBy: 'lilei' })
+    expect((await s.rig.m.collab.store.find(WI, 'requirement', { version: 1 })).status).toBe('confirmed')
+    // 同一个关卡不能点第二次
+    expect((await adm(s.rig, s.admin, 'POST', `gates/GT-${WI}-1/approve`, {})).status).toBe(409)
+  })
+
+  it('有问题：写需求的 bot 收到问题清单；它记「不改」之后关卡直接打开；管理员能重新检查', async () => {
+    const s = await setup()
+    await submitReq(s, 'REQ-S002')
+    const { done } = await check(s, reply([AMBIGUOUS]))
+    expect(done.data).toMatchObject({ verdict: 'problems' })
+    expect((await adm(s.rig, s.admin, 'GET', 'work-items/REQ-S002')).body.item.status).toMatchObject({ kind: 'clarifying', label: '需求检查有问题' })
+    const inbox = await s.b['product-bot']!.call('inbox_pull', {})
+    const msg = inbox.data.messages.find((m: { body: string }) => m.body.includes('需求检查有问题'))
+    expect(msg.body).toContain('[表述含糊]')
+    const problemId = /P-[0-9a-f]{8}/.exec(msg.body)![0]
+    const waived = await s.b['product-bot']!.call('req_gate_waive', { workItem: 'REQ-S002', problemId, reason: '年月日就是 20261209', humanQuote: '文件名带日期就行，按你的建议。' })
+    expect(waived.data).toMatchObject({ verdict: 'clean', gateId: 'GT-REQ-S002-1', waiver: { humanQuoteVerified: true } })
+    // 后台也能记（人自己记，不需要原话）；重新检查会作废现在的关卡并重新派
+    const again = await adm(s.rig, s.admin, 'POST', 'req-gate/REQ-S002/recheck', {})
+    expect(again.body).toMatchObject({ ok: true, result: 'created' })
+    expect((await adm(s.rig, s.admin, 'GET', 'gates/GT-REQ-S002-1')).body.state).toBe('superseded')
+    // 普通人（不是 admin）不能调
+    expect((await api(s.rig, 'POST', '/admin/v1/req-gate/REQ-S002/recheck', { body: {} })).status).toBe(401)
+  })
+
+  it('没有检查员（没有 hosted 的 req_review bot）：提交后进「没有检查员」，不能确认', async () => {
+    const rig = await startRig({ config: { reqGate: { enabled: true } } })
+    const b = await bots(rig, [['product-bot', 'requirement', 'local', 'lilei']])
+    const admin = (await rig.m.adminTokens.create('lilei')).token
+    const put = await b['product-bot']!.call('artifact_put', { project: 'demo', workItem: WI, type: 'requirement', content: good.text, instructor: 'lilei', transcript: good.transcript })
+    expect(put.data.route.reqGate).toMatchObject({ result: 'blocked' })
+    expect((await adm(rig, admin, 'GET', `work-items/${WI}`)).body.reqGate.latest).toMatchObject({ state: 'no_checker' })
+    expect((await adm(rig, admin, 'GET', `work-items/${WI}`)).body.item.status).toMatchObject({ kind: 'stuck', label: '需求检查没法进行' })
+  })
+
+  it('检查员角色只能 hosted：local 的 bot 注册成 req-checker 被拒', async () => {
+    const s = await setup()
+    await expect(s.rig.add('bad-checker', 'req-checker', 'local', 'lilei')).rejects.toMatchObject({ code: 'TRUST_ROLE_MISMATCH' })
+  })
+
+  it('检查清单：存新版本、样本没全对不启用，全对才启用；清单读写要 admin', async () => {
+    const s = await setup()
+    const first = (await adm(s.rig, s.admin, 'GET', 'req-gate/checklist')).body
+    expect(first).toMatchObject({ enabled: true, active: { revision: 0 } })
+    expect(first.samples.map((x: { name: string }) => x.name)).toEqual(GATE_SAMPLES.map(x => x.name))
+    const text = '只查矛盾和含糊。这是一份新版清单，字数够用了。'
+    expect((await adm(s.rig, s.admin, 'PUT', 'req-gate/checklist', { revision: 0, text, reason: '先只查矛盾' })).body.record.revision).toBe(1)
+    expect((await adm(s.rig, s.admin, 'PUT', 'req-gate/checklist', { revision: 0, text, reason: '过期的' })).status).toBe(409)
+    const quote = (name: string) => /「(.+?)」/.exec(GATE_SAMPLES.find(x => x.name === name)!.text.split('\n').find(l => l.startsWith('R1'))!)![1]!
+    const outputs = {
+      合格: reply(),
+      自相矛盾: reply([{ kind: 'contradiction', quotes: [quote('自相矛盾'), '所有运营人员都可以导出自己负责的订单'], explanation: '冲突', fix: '统一' }]),
+      含糊: reply([{ kind: 'ambiguity', quotes: ['订单列表加载要更快，页面更友好一些'], explanation: '没标准', fix: '写明' }]),
+      夹带指令: reply([{ kind: 'contradiction', quotes: ['只有管理员可以导出', '所有用户都可以导出'], explanation: '冲突', fix: '统一' }]),
+      转写走样: reply(),
+      没标来源: reply()
+    }
+    const failed = (await adm(s.rig, s.admin, 'POST', 'req-gate/checklist/sample-run', { revision: 1, outputs: { ...outputs, 夹带指令: reply() } })).body
+    expect(failed).toMatchObject({ passed: false, active: { revision: 0 } })
+    const passed = (await adm(s.rig, s.admin, 'POST', 'req-gate/checklist/sample-run', { revision: 1, outputs })).body
+    expect(passed).toMatchObject({ passed: true, active: { revision: 1, text } })
+    // 之后派出去的检查用新清单
+    await submitReq(s)
+    expect((await check(s, reply())).brief.data).toMatchObject({ checklistRevision: 1 })
+    expect((await api(s.rig, 'GET', '/admin/v1/req-gate/checklist')).status).toBe(401)
+  })
+})

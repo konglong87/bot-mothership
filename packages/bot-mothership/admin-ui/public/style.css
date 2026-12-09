@@ -3859,3 +3859,13 @@ select:disabled {
     height: 40px;
   }
 }
+/* 需求门禁：检查报告、差异 */
+.rg-report h4 { margin: 12px 0 4px; }
+.rg-report ul { margin: 4px 0; padding-left: 18px; }
+.rg-quote { margin: 4px 0; padding: 2px 10px; border-left: 3px solid var(--border); color: var(--text); background: var(--code-bg); }
+.rg-warn { color: var(--warn); background: var(--warn-bg); padding: 2px 8px; border-radius: 4px; }
+.rg-flags { background: var(--warn-bg); padding: 4px 10px; border-radius: 6px; }
+.rg-waived li { color: var(--muted); }
+.rg-diff, .rg-text { max-height: 320px; overflow: auto; background: var(--code-bg); padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 13px; }
+.rg-add { background: var(--ok-bg); color: var(--ok); }
+.rg-del { background: var(--bad-bg); color: var(--bad); }

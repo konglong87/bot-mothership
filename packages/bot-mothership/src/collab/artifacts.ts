@@ -5,6 +5,8 @@ import type { AuditLog } from './audit.ts'
 import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
 import { checkLink } from './links.ts'
 import type { ArtifactLink } from './links.ts'
+import { TranscriptSchema } from '../vendor/req-gate/index.ts'
+import type { TranscriptTurn } from '../vendor/req-gate/index.ts'
 import {
   ARTIFACT_TYPES,
   HUMAN_DECIDED_TYPES,
@@ -29,6 +31,9 @@ export const MAX_CONTENT_BYTES = 64 * 1024
 export const MAX_SNAPSHOT_BYTES = 256 * 1024
 export const MAX_SUMMARY_CHARS = 500
 const SNAPSHOT_FILE = 'snapshot.md'
+const TRANSCRIPT_FILE = 'transcript.json'
+/** 对话记录最多 256 KB（和内容副本一样）。 */
+export const MAX_TRANSCRIPT_BYTES = 256 * 1024
 const MAX_SOURCE_TITLE = 100
 
 /** 内容副本：读得到文档的人在分享时抓下来的 Markdown。必须和 link（来源）一起给。 */
@@ -58,6 +63,10 @@ export interface PutInput {
   ref?: MrRef
   /** 仅 requirement / design / plan：工作项做在哪个仓库（见 Manifest.repo）。 */
   repo?: string
+  /** 仅 requirement（需求门禁）：指示人（人的编号）。没有指示人的需求不开关卡、直接转人。 */
+  instructor?: string
+  /** 仅 requirement（需求门禁）：写这份需求时的对话记录，母舰用它核对「人的原话」。 */
+  transcript?: TranscriptTurn[]
 }
 
 export interface ListFilter {
@@ -115,12 +124,23 @@ export function shaMatches(a: string, b: string): boolean {
   return x.startsWith(y) || y.startsWith(x)
 }
 
+/** 确认前的检查钩子：需求门禁装上它，要求带指示人的 requirement 先过门禁。抛 CollabError 就是不让确认。 */
+export type ConfirmGuard = (ctx: Ctx, m: Manifest) => Promise<void>
+
+/** 需求门禁检查的正文：内联内容，或链接的内容副本；只有链接没有副本就没有可检查的正文。 */
+export async function gateTextOf(store: ArtifactStore, m: Manifest): Promise<string | undefined> {
+  if (!m.link) return store.content(m)
+  return store.snapshotContent(m)
+}
+
 /** 写入前的检查钩子：接力引擎装上它，拒绝针对旧提交的结论（STALE_SHA）。不改写内容，只会抛 CollabError。 */
 export type PutGuard = (ctx: Ctx, input: PutInput) => Promise<void>
 
 export class ArtifactStore {
   /** 接力引擎装上；没装 = 和以前完全一样。 */
   guard?: PutGuard
+  /** 需求门禁装上；没装 = 和以前完全一样。 */
+  confirmGuard?: ConfirmGuard
   readonly root: string
   private readonly audit: AuditLog
   private readonly now: () => Date
@@ -192,6 +212,18 @@ export class ArtifactStore {
     if (input.repo !== undefined && (!HUMAN_DECIDED_TYPES.includes(type) || typeof input.repo !== 'string' || input.repo.trim() === '' || input.repo.length > 200)) throw new CollabError('BAD_CONTENT', 'repo 只有 requirement / design / plan 能带，是仓库名（≤200 字）；mr 等文件的仓库写在 ref 里')
     if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
+    if ((input.instructor !== undefined || input.transcript !== undefined) && type !== 'requirement') throw new CollabError('BAD_CONTENT', 'instructor 和 transcript（需求门禁用）只有 requirement 能带')
+    if (input.instructor !== undefined && !SAFE_ID.test(input.instructor)) throw new CollabError('BAD_INPUT', 'instructor 要是人的编号（字母、数字、点、下划线、连字符）')
+    let transcript: Manifest['transcript']
+    let transcriptJson: string | undefined
+    if (input.transcript !== undefined) {
+      const parsed = TranscriptSchema.safeParse(input.transcript)
+      if (!parsed.success) throw new CollabError('BAD_INPUT', `transcript 要是 [{speaker: 'human' | 'bot', text}]（1～2000 条）：${parsed.error.message}`)
+      transcriptJson = JSON.stringify(parsed.data)
+      const bytes = Buffer.byteLength(transcriptJson, 'utf8')
+      if (bytes > MAX_TRANSCRIPT_BYTES) throw new CollabError('TRANSCRIPT_TOO_LARGE', `对话记录最多 ${MAX_TRANSCRIPT_BYTES / 1024} KB（这份 ${Math.ceil(bytes / 1024)} KB），请只附和这份需求有关的部分`)
+      transcript = { sha256: createHash('sha256').update(transcriptJson, 'utf8').digest('hex'), turns: parsed.data.length, bytes }
+    }
     let snapshot: Manifest['snapshot']
     if (input.snapshot !== undefined) {
       if (input.link === undefined) throw new CollabError('BAD_INPUT', '内容副本要和 link（来源链接）一起给：snapshot 是那个链接内容的 Markdown 副本')
@@ -247,10 +279,14 @@ export class ArtifactStore {
         ...(input.repo ? { repo: input.repo.trim() } : {}),
         ...(input.summary ? { summary: input.summary.trim() } : {}),
         ...(link ? { link } : {}),
-        ...(snapshot ? { snapshot } : {})
+        ...(snapshot ? { snapshot } : {}),
+        ...(input.instructor ? { instructor: input.instructor } : {}),
+        ...(type === 'requirement' && (content !== undefined || input.snapshot) ? { contentHash: createHash('sha256').update(content ?? input.snapshot!.content, 'utf8').digest('hex') } : {}),
+        ...(transcript ? { transcript } : {})
       }
       if (content !== undefined) await writeFile(join(vDir, `content.${format}`), content, { encoding: 'utf8', flag: 'wx' })
       if (input.snapshot) await writeFile(join(vDir, SNAPSHOT_FILE), input.snapshot.content, { encoding: 'utf8', flag: 'wx' })
+      if (transcriptJson) await writeFile(join(vDir, TRANSCRIPT_FILE), transcriptJson, { encoding: 'utf8', flag: 'wx' })
       await writeFileAtomic(join(vDir, 'manifest.json'), `${JSON.stringify(m, null, 2)}\n`)
       return m
     })
@@ -279,6 +315,12 @@ export class ArtifactStore {
   async snapshotContent(m: Manifest): Promise<string | undefined> {
     if (!m.snapshot) return undefined
     return readFile(join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, SNAPSHOT_FILE), 'utf8')
+  }
+
+  /** 写需求时的对话记录；没有就是 undefined。只有需求门禁的程序核对和后台用，不对 bot 开放。 */
+  async transcriptOf(m: Manifest): Promise<TranscriptTurn[] | undefined> {
+    if (!m.transcript) return undefined
+    return TranscriptSchema.parse(JSON.parse(await readFile(join(this.workItemDir(m.project, m.workItem), `round-${m.round}`, m.type, `v${m.version}`, TRANSCRIPT_FILE), 'utf8')))
   }
 
   /** 配置里列为「只能由服务身份写」的类型：不是名单里的服务一律拒绝并记审计（包括 bot 和人）。 */
@@ -347,6 +389,7 @@ export class ArtifactStore {
       await this.audit.append('artifact.confirm.denied', ctx, { ref: refText, reason: '只有人能确认文件' })
       throw new CollabError('CONFIRM_DENIED', `只有人能确认文件，${ctx.actor.kind}:${ctx.actor.id} 不行`)
     }
+    if (this.confirmGuard && ref.type === 'requirement') await this.confirmGuard(ctx, await this.findByRef(refText))
     const project = await this.requireProject(ref.workItem)
     const dir = this.workItemDir(project, ref.workItem)
     const superseded: Manifest[] = []

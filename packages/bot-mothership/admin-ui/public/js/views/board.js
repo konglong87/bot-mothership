@@ -5,6 +5,7 @@ import { relayGraphBlock, startLivePoll } from '../relay-graph.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
 import { openGateFromCard } from './gates.js'
+import { workItemBlock } from './req-gate.js'
 
 /** 完成列默认只显示最近这么多张，其余折叠。 */
 const DONE_LIMIT = 10
@@ -95,6 +96,7 @@ function detailContent(ctx, x, d) {
     'div',
     { class: 'board-detail' },
     d.relayGraph ? relayGraphBlock(d.relayGraph) : null,
+    workItemBlock(d.reqGate),
     h(
       'dl',
       { class: 'facts' },

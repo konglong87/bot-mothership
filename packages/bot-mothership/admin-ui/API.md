@@ -603,6 +603,18 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 路由理由（交接的 `routing[].reason`、审计 `route.decision`、时间线）写清楚为什么挑它，例如「设计已确认，交给开发（派给 li-dev：在线，手上 1 件，候选 3 个）」；转人时写每个候选为什么不能派，例如「候选都不能派：dev-a（手动接单）、dev-b（今日唤醒预算用完）」。
 - 命令行（`artifact confirm` 等）是另一个进程，没有注册表，仍然按配置文件 `bots` 名单的顺序挑，不看在线和负载，也不知道手动档和预算；要用这些规则请走后台确认。
 
+## 需求门禁（0.8，默认关）
+
+说明见 `docs/req-gate.zh.md`。`config.reqGate.enabled` 为假时这些功能都不发生；都需要管理员令牌。
+
+- `GET /admin/v1/gates?kind=requirement`：需求关卡。Gate 的 `kind` 多一个 `requirement`：`mr = ""`、`sha` = 需求内容哈希，另有 `requirementRef`、`checkId`、`instructor`；永远 `auto: false`。
+- `GET /admin/v1/gates/:id`：需求关卡多一个 `reqGate`：`{ ref, instructor, text, previous: { ref, text } | null, diff: [{ op: "same" | "add" | "del", text }] | null, transcript: { turns, bytes } | null, check, report, waivers }`。
+- `POST /admin/v1/gates/:id/approve`（别名 `confirm`）/ `reject`：需求关卡只有指示人本人能确认；别人（管理员）代确认必须写 `reason`（400 `REASON_REQUIRED`）。确认后需求变 `confirmed` 并走现有路由，返回 `{ ok, gate, route? }`。针对旧内容（需求已有新版本）→ 409 `stale_sha`。
+- 直接确认带指示人的需求（`POST /admin/v1/artifacts/<工作项>/requirement/<版本>/confirm`）在没有已确认的需求关卡时 → 409 `req_gate_required`。
+- `GET /admin/v1/work-items/:id` 多 `reqGate`（没有检查记录是 `null`）：`{ enabled, checks: [{ id, ref, version, state, verdict, … }], latest: { …, report } | null, waivers, gates }`。`state`：`dispatched / reported / superseded / no_checker / unreadable`。
+- `GET /admin/v1/req-gate/checklist` → `{ enabled, gate, record, active: { revision, text }, samples: [{ name, text, expect }] }`；`PUT` `{ revision, text, reason }` 存新版本（还没启用；版本对不上 409）；`POST /admin/v1/req-gate/checklist/sample-run` `{ revision, outputs: { 样本名: 检查员交回的原文 } }` → `{ ok, passed, results, active }`，全对才启用。
+- `POST /admin/v1/req-gate/:workItem/recheck`：重新检查最新的需求版本（作废现在的检查和关卡再派）；`POST /admin/v1/req-gate/:workItem/waive` `{ problemId, reason }`：人自己记「不改」。
+
 ## bot 详情（方案 16.5）
 
 `GET /admin/v1/bots/:id`

@@ -3,7 +3,7 @@ import { h } from '../dom.js'
 import { stepLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
 
-const STEPS = [['', '不参与协作路由'], ['requirement', '需求环节'], ['design', '设计环节'], ['dev', '开发环节'], ['review', '审核环节（只能由托管 bot 担任）']]
+const STEPS = [['', '不参与协作路由'], ['requirement', '需求环节'], ['design', '设计环节'], ['dev', '开发环节'], ['review', '审核环节（只能由托管 bot 担任）'], ['req_review', '需求检查环节（需求门禁，只能由托管 bot 担任）']]
 
 const fields = ({ role, create } = {}) => [
   ...(create ? [{ name: 'key', label: '标识（key）', required: true, hint: '小写英文，例如 data-analyst。创建后不能改；bot 注册、按角色寻址（role:<key>）都用它。' }] : []),

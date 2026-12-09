@@ -5,6 +5,7 @@ import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } 
 import type { ArtifactType, Handoff, Manifest } from './collab/types.ts'
 import { confirmAndRoute } from './collab/collab.ts'
 import { decideGate, ownerOf, relayAfterCancel, relayFacts, relayGraphFacts, relayRepo, relayRepos } from './collab/relay.ts'
+import { decideRequirementGate, recheckRequirement, reqGateCardFacts, reqGateEnabled, reqGateGateView, reqGateView, waiveProblem } from './collab/req-gate.ts'
 import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
 import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
@@ -130,6 +131,12 @@ const CODE_STATUS: Record<string, [number, string]> = {
   GATE_NOT_FOUND: [404, 'not_found'],
   GATE_NOT_PENDING: [409, 'gate_not_pending'],
   GATE_DENIED: [403, 'forbidden'],
+  GATE_NO_AUTO: [403, 'forbidden'],
+  REQ_GATE_REQUIRED: [409, 'req_gate_required'],
+  REQ_GATE_OFF: [409, 'conflict'],
+  CHECK_NOT_FOUND: [404, 'not_found'],
+  PROBLEM_NOT_FOUND: [404, 'not_found'],
+  REVISION_CONFLICT: [409, 'conflict'],
   NOT_AWAITING: [409, 'conflict'],
   NOT_CANCELLABLE: [409, 'conflict'],
   STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
@@ -503,9 +510,10 @@ export function createAdminHandler(d: AdminDeps) {
     // 只有上报、还没有产物的工作项：仓库开了接力，「来源系统完成」就不算完成（测试通过才算）
     const reportRelay = !rf && reportItem?.repo ? await relayRepo(d.collab, reportItem.repo) : undefined
     const relay = rf ? { env: rf.env, gates: rf.gates, endedAt: rf.endedAt } : reportRelay?.enabled ? { env: reportRelay.env, gates: [], endedAt: null } : undefined
+    const reqGate = reqGateEnabled(d.collab) && manifests.some(m => m.type === 'requirement' && m.instructor) ? await reqGateCardFacts(d.collab, project, workItem) : undefined // 需求门禁：带指示人的需求草稿按检查结果派生状态
     const owner = reportItem?.owner ?? ownerOf(d.collab, workItem, manifests)
     const live = (await d.relayHub.liveMarks())[workItem]
-    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(relay ? { relay } : {}), ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}), owner, ...(live ? { live } : {}), breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
+    const card = deriveWorkItem({ now: d.now(), project, workItem, manifests, handoffs, messages, ...facts, ...(relay ? { relay } : {}), ...(reqGate ? { reqGate } : {}), ...(reportItem ? { report: { item: reportItem, nodes: reportNodes } } : {}), owner, ...(live ? { live } : {}), breakers: bc.breakerBy.get(workItem) ?? [], bots: bc.bots, stepOf: bc.stepOf, personName: id => bc.names.get(id) ?? id })
     return { card, handoffs, messages, reportItem, reportNodes }
   }
 
@@ -602,7 +610,7 @@ export function createAdminHandler(d: AdminDeps) {
     const gates = await d.collab.relay.gates.listIn(project, workItem) // 接力：这个工作项的所有关卡；gate = 当前待确认的那个（没有 = null）
     // 接力实况图（含全部轮次）：只在这个工作项排着队时才扫所有交接去找谁占着环境，平时只用它自己的交接
     const relayGraph = await relayGraphOf(project, workItem, manifests, handoffs, await relayLocksIfQueued(handoffs))
-    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates, relayGraph: relayGraph ?? null, attachments: d.attachments.listFor(workItem).map(a => ({ id: a.id, name: a.name, contentType: a.contentType, bytes: a.bytes, at: a.at })) }
+    return { item: card, timeline, gate: gates.filter(g => g.state === 'pending').at(-1) ?? null, gates, relayGraph: relayGraph ?? null, reqGate: (await reqGateView(d.collab, project, workItem)) ?? null, attachments: d.attachments.listFor(workItem).map(a => ({ id: a.id, name: a.name, contentType: a.contentType, bytes: a.bytes, at: a.at })) }
   }
 
   /** 这个工作项有部署在排队吗：有才去扫所有交接找谁占着环境（平时只用它自己的交接）。 */
@@ -770,16 +778,58 @@ export function createAdminHandler(d: AdminDeps) {
       const list = await d.collab.relay.gates.list({ ...(state ? { state: state as never } : {}), ...(kind ? { kind: kind as never } : {}), ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}) })
       return { gates: list.sort((a, b) => b.createdAt.localeCompare(a.createdAt)) }
     }
-    if (is('GET', 'gates', '*')) return d.collab.relay.gates.get(seg[1]!)
+    if (is('GET', 'gates', '*')) {
+      const gate = await d.collab.relay.gates.get(seg[1]!)
+      const reqGate = await reqGateGateView(d.collab, gate) // 需求关卡：终稿、检查报告、和上一版的差异
+      return reqGate ? { ...gate, reqGate } : gate
+    }
     if (method === 'POST' && seg[0] === 'gates' && seg.length === 3 && ['approve', 'confirm', 'reject'].includes(seg[2]!)) {
       const b = await body()
       const reason = str(b.reason)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       const decision = seg[2] === 'reject' ? 'reject' : 'approve'
       if (decision === 'reject' && !reason) throw bad('驳回关卡必须写理由')
+      if ((await d.collab.relay.gates.get(seg[1]!)).kind === 'requirement') {
+        // 需求关卡：只有指示人本人能确认（别人代确认要写理由）；确认后需求变成 confirmed，走现有路由
+        if (decision === 'approve' && (d.collab.config.autoRoute.onConfirm || Object.values(await relayRepos(d.collab)).some(r => r.enabled))) await d.refreshRoles?.() // 自动开棒要用注册表里现在的 bot 名单
+        const r = await decideRequirementGate(d.collab, ctx, seg[1]!, decision, reason || undefined)
+        audit(admin, decision === 'approve' ? 'gate.approve' : 'gate.reject', { gateId: seg[1], workItem: r.gate.workItem, kind: 'requirement', ...(reason ? { reason } : {}) })
+        return { ok: true, gate: r.gate, ...(r.route ? { route: r.route } : {}) }
+      }
       const r = await decideGate(d.collab, ctx, seg[1]!, decision, reason || undefined) // 只有人（管理员）能确认；STALE_SHA = 针对旧提交，已作废
       audit(admin, decision === 'approve' ? 'gate.approve' : 'gate.reject', { gateId: seg[1], workItem: r.gate.workItem, ...(reason ? { reason } : {}) })
       return { ok: true, gate: r.gate, ...(r.next ? { next: r.next } : {}) }
+    }
+    // ---------- 需求门禁：检查清单、重新检查、记「不改」 ----------
+    if (is('GET', 'req-gate', 'checklist')) {
+      const record = await d.collab.reqGate.checklist.get()
+      return { enabled: reqGateEnabled(d.collab), gate: d.collab.config.reqGate.gate, record, active: await d.collab.reqGate.checklist.active(), samples: d.collab.reqGate.checklist.samples() }
+    }
+    if (is('PUT', 'req-gate', 'checklist')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if (typeof b.text !== 'string' || !Number.isInteger(b.revision)) throw bad('要给 revision（现在的版本号）和 text（新清单）')
+      const record = await d.collab.reqGate.checklist.save({ revision: b.revision as number, text: b.text, reason })
+      audit(admin, 'req_gate.checklist.saved', { revision: record.revision, reason })
+      return { ok: true, record }
+    }
+    // 样本结果：{ revision, outputs: { 样本名: 检查员交回的原文 } }；全对才启用这个版本
+    if (is('POST', 'req-gate', 'checklist', 'sample-run')) {
+      const b = await body()
+      if (!Number.isInteger(b.revision) || !b.outputs || typeof b.outputs !== 'object') throw bad('要给 revision 和 outputs（样本名 → 检查员交回的原文）')
+      const r = await d.collab.reqGate.checklist.sampleRun(b.revision as number, b.outputs as Record<string, unknown>, d.collab.config.reqGate.gate)
+      audit(admin, 'req_gate.checklist.sampled', { revision: b.revision, passed: r.record.lastRun?.passed })
+      return { ok: true, passed: r.record.lastRun?.passed ?? false, results: r.results, active: await d.collab.reqGate.checklist.active() }
+    }
+    if (is('POST', 'req-gate', '*', 'recheck')) {
+      const r = await recheckRequirement(d.collab, ctx, seg[1]!)
+      audit(admin, 'req_gate.recheck', { workItem: seg[1], result: r.result })
+      return { ok: true, ...r }
+    }
+    if (is('POST', 'req-gate', '*', 'waive')) {
+      const b = await body()
+      if (typeof b.problemId !== 'string') throw bad('要给 problemId（检查报告里的问题编号）')
+      return { ok: true, ...(await waiveProblem(d.collab, ctx, { workItem: seg[1]!, problemId: b.problemId, reason: str(b.reason) })) }
     }
     // 读写单个仓库：仓库名是 Codeup 路径，里面有斜杠，可以写成 relay/repos/group/example-app，也可以把斜杠编码成 %2F
     if ((method === 'GET' || method === 'PUT') && seg[0] === 'relay' && seg[1] === 'repos' && seg.length >= 3) {

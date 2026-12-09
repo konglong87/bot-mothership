@@ -71,6 +71,12 @@ export interface WorkItemMessage {
 export type ReviewVerdict = 'pass' | 'changes' | 'human'
 export type MergeOutcome = 'merged' | 'conflict' | 'blocked' | 'rejected'
 
+/** 需求门禁给看板的事实。 */
+export interface ReqGateCardFacts {
+  gates: readonly Gate[]
+  checks: ReadonlyArray<{ version: number; state: string; verdict: 'clean' | 'problems' | null }>
+}
+
 /** 接力仓库的工作项给看板的事实（relay.ts 的 relayFacts 的子集）。 */
 export interface RelayCardFacts {
   env: string
@@ -94,6 +100,8 @@ export interface DeriveInput {
   mergeOutcomes?: Readonly<Record<string, MergeOutcome>>
   /** 接力：这个工作项的仓库启用了接力才给（调用方用 relayFacts 算好）；不给 = 按旧规则派生，看板和以前一样。 */
   relay?: RelayCardFacts
+  /** 需求门禁（collab/req-gate.ts）：这个工作项的需求关卡和检查记录；给了才按「检查中 / 有问题 / 等指示人确认」派生带指示人的需求草稿的状态。 */
+  reqGate?: ReqGateCardFacts
   /** 来源系统上报的工作项和节点（没有上报过 = 不给）。 */
   report?: { item: ReportItemRow; nodes: readonly ReportNodeRow[] }
   /** 负责人（等人处理时「等谁」；调用方用 ownerOf 算好）。 */
@@ -117,7 +125,7 @@ export interface WorkItemStatus {
   label: string
   reason: string
   since: string | null
-  action: { type: 'confirm'; ref: string } | { type: 'gate'; ref: string; id: string; kind: 'merge' | 'deploy' } | null
+  action: { type: 'confirm'; ref: string } | { type: 'gate'; ref: string; id: string; kind: 'merge' | 'deploy' | 'requirement' } | null
   /** 等人做什么（只有 waiting_human 有）：confirm = 确认草稿（有确认按钮）；merge = 下合并命令；route = 开下一棒的交接；gate = 确认接力关卡；human = 接力转人，等人处理。其余状态是 null。 */
   waitingFor: 'confirm' | 'merge' | 'route' | 'pickup' | 'gate' | 'human' | null
 }
@@ -198,7 +206,9 @@ function stageOfHandoff(h: Handoff, stepOf: ((role: string) => WorkStep | null) 
 const lookup = (bots: DeriveInput['bots'], id: string): WorkItemBot | undefined => (bots instanceof Map ? bots.get(id) : bots ? (bots as Record<string, WorkItemBot>)[id] : undefined)
 
 /** 看板卡片：先按产物 / 交接 / 消息派生（现有规则），再叠上来源系统的上报（只在没有产物和交接时才决定列和状态）和「已上线」。 */
-export function deriveWorkItem(input: DeriveInput): WorkItemCard {
+export function deriveWorkItem(raw: DeriveInput): WorkItemCard {
+  // 需求门禁的检查交接（reqCheck）是门禁自己的事，不算任何一个环节的活，不进卡片的环节、状态和「谁在做」
+  const input = raw.handoffs.some(h => h.reqCheck) ? { ...raw, handoffs: raw.handoffs.filter(h => !h.reqCheck) } : raw
   const report = input.report
   const hasWork = input.manifests.length > 0 || input.handoffs.length > 0
   const base = !hasWork && report ? deriveReported(input, report) : deriveCore(input)
@@ -459,10 +469,21 @@ function deriveCore(input: DeriveInput): WorkItemCard {
     if (drafts[0]) {
       const m = drafts[0]
       const who = m.author.kind === 'bot' ? m.author.id : personName(m.author.id)
+      const rg = m.type === 'requirement' && m.instructor ? input.reqGate : undefined
+      if (rg) {
+        // 带指示人的需求：先检查，没问题才有关卡等指示人；检查没完、有问题时人还不用确认
+        const gate = rg.gates.filter(g => g.kind === 'requirement' && g.state === 'pending' && g.requirementRef === refOf(m)).at(-1)
+        if (gate) return make('waiting_human', `需求关卡 ${gate.id} 待确认`, `需求检查已通过，等指示人 ${gate.instructor ?? m.instructor} 确认`, gate.createdAt, { type: 'gate', ref: gate.id, id: gate.id, kind: 'requirement' }, 'gate')
+        const check = rg.checks.filter(k => k.version === m.version && k.state !== 'superseded').at(-1)
+        if (!check || check.state === 'dispatched') return make('active', '需求检查中', `${who} 提交了需求 v${m.version}，检查员正在检查（检查完才能确认）`, m.createdAt)
+        if (check.state === 'reported') return make('clarifying', check.verdict === 'clean' ? '需求关卡被驳回' : '需求检查有问题', check.verdict === 'clean' ? `指示人 ${m.instructor} 驳回了关卡，等产品 bot 按他的意思改后交新版本` : `需求 v${m.version} 的检查有问题，产品 bot 在和指示人 ${m.instructor} 逐条确认，改好会交新版本`, m.createdAt)
+        return make('stuck', '需求检查没法进行', `需求 v${m.version} 的检查${check.state === 'no_checker' ? '没有检查员可派' : '没有可检查的正文'}，处理后在后台「重新检查」`, m.createdAt)
+      }
       return make('waiting_human', `${TYPE_LABEL[m.type]} v${m.version} 待确认`, `${who} 提交了${TYPE_LABEL[m.type]} v${m.version}，等人确认，确认后交给下一环节`, m.createdAt, { type: 'confirm', ref: refOf(m) }, 'confirm')
     }
     // 3b. 接力：关卡等人确认
     if (pendingGate) {
+      if (pendingGate.kind === 'requirement') return make('waiting_human', `需求关卡 ${pendingGate.id} 待确认`, `需求检查已通过，等指示人 ${pendingGate.instructor ?? ''} 确认`, pendingGate.createdAt, { type: 'gate', ref: pendingGate.id, id: pendingGate.id, kind: pendingGate.kind }, 'gate')
       return make('waiting_human', `${pendingGate.kind === 'merge' ? '合并' : '部署'}关卡 ${pendingGate.id} 待确认`, `${pendingGate.kind === 'merge' ? `审核已通过，等人确认合并到 ${pendingGate.testBranch ?? '测试分支'}` : `已合并，等人确认部署到 ${pendingGate.env ?? '测试'} 环境`}（提交 ${pendingGate.sha.slice(0, 8)}）`, pendingGate.createdAt, { type: 'gate', ref: pendingGate.id, id: pendingGate.id, kind: pendingGate.kind }, 'gate')
     }
     // 3c. 接力：转人处理（超过轮数、驳回、合并不了……）

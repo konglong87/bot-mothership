@@ -11,7 +11,7 @@ const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发', r
 export const roleLabel = key => roleCatalog.find(r => r.key === key)?.label ?? LEGACY_ROLES[key] ?? String(key ?? '—')
 /** 下拉框用的选项：清单里的所有角色（没读到清单时用旧版的）。 */
 export const roleOptions = () => (roleCatalog.length ? roleCatalog.map(r => [r.key, r.label]) : Object.entries(LEGACY_ROLES))
-export const stepLabel = table({ requirement: '需求环节', design: '设计环节', dev: '开发环节', review: '审核环节' })
+export const stepLabel = table({ requirement: '需求环节', design: '设计环节', dev: '开发环节', review: '审核环节', req_review: '需求检查环节' })
 export const trustLabel = table({ hosted: '托管', local: '本地', external: '外部' })
 /** 客户端类型（设备码登录时自报）：DS Bot 插件 / Claude Code 接入包 / 其他。 */
 export const clientKindLabel = table({ 'ds-bot': 'DS Bot', 'claude-code': 'Claude Code', codex: 'Codex', other: '其他客户端' })
@@ -118,7 +118,7 @@ export const sourceLabel = table({ 'auto-fix': '自动修复', wish: '许愿机'
 export const reportStageLabel = table({ intake: '接单', clarify: '澄清', locate: '定位', confirm: '待确认', dev: '开发', verify: '验证', mr: '提 MR', done: '完成', dropped: '放弃' })
 export const reportStateLabel = table({ in_progress: '进行中', waiting_human: '等人', done: '完成', failed: '失败' })
 /** 接力：关卡种类、状态、环节。 */
-export const gateKindLabel = table({ merge: '合并关卡', deploy: '部署关卡' })
+export const gateKindLabel = table({ merge: '合并关卡', deploy: '部署关卡', requirement: '需求关卡' })
 export const gateStateLabel = table({ pending: '待确认', confirmed: '已确认', rejected: '已驳回', superseded: '已作废' })
 export const relayStepLabel = table({ dev: '开发返工', review: '审核', merge_gate: '合并关卡', merge: '合并', deploy_gate: '部署关卡', deploy: '部署', test: '测试', human: '转人处理', done: '已验收' })
 export const BOARD_KINDS = ['active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled']

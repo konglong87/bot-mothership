@@ -80,7 +80,13 @@ export const ManifestSchema = z.object({
    * 内容副本：能读到文档的人（或 bot）在分享那一刻抓下来的 Markdown 内容，和 link（来源）配套。母舰只记哈希和大小，内容副本单独存（snapshot.md），
    * 只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由 + 审计）读得到；别人只看到这份 manifest（标题、摘要、来源链接、内容副本大小和时间）。
    */
-  snapshot: z.object({ format: z.literal('markdown'), sha256: z.string().length(64), bytes: z.number().int().min(1), capturedAt: z.string(), sourceTitle: z.string().optional() }).optional()
+  snapshot: z.object({ format: z.literal('markdown'), sha256: z.string().length(64), bytes: z.number().int().min(1), capturedAt: z.string(), sourceTitle: z.string().optional() }).optional(),
+  /** 需求门禁：仅 requirement。指示人 = 指导 bot 写这份需求的人（人的编号）；没有指示人的需求不开关卡、直接转人。 */
+  instructor: SafeId.optional(),
+  /** 需求门禁：被检查的正文（内联内容或内容副本）的 sha256；需求改一个字就变，关卡和确认都绑它。 */
+  contentHash: z.string().length(64).optional(),
+  /** 需求门禁：写需求时的对话记录（只存哈希和大小，内容在 transcript.json，只有后台和程序核对用）。 */
+  transcript: z.object({ sha256: z.string().length(64), turns: z.number().int().min(1), bytes: z.number().int().min(1) }).optional()
 })
 export type Manifest = z.infer<typeof ManifestSchema>
 
@@ -190,7 +196,8 @@ export const HANDOFF_STATES = [
 export const HandoffStateSchema = z.enum(HANDOFF_STATES)
 export type HandoffState = z.infer<typeof HandoffStateSchema>
 
-export const ROLES = ['requirement', 'design', 'dev', 'review'] as const
+/** req_review = 需求检查员（需求门禁，只能 hosted bot 担任，见 collab/req-gate.ts）。 */
+export const ROLES = ['requirement', 'design', 'dev', 'review', 'req_review'] as const
 export const RoleSchema = z.enum(ROLES)
 export type Role = z.infer<typeof RoleSchema>
 
@@ -275,6 +282,8 @@ export const HandoffSchema = z.object({
   state: HandoffStateSchema,
   /** 接力引擎开的交接才有。 */
   relay: RelayInfoSchema.optional(),
+  /** 需求门禁开的检查交接才有：对应哪次检查、检查的是哪份需求的哪一版内容。 */
+  reqCheck: z.object({ checkId: z.string(), ref: RefSchema, contentHash: z.string().length(64) }).optional(),
   history: z.array(TransitionSchema),
   routing: z.array(RouteDecisionSchema),
   updatedAt: z.string()

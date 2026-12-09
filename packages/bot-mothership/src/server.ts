@@ -279,6 +279,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   collab.relay.notify = async (person, text, workItem, ctx) => {
     await mailbox.systemNotify({ kind: 'person', id: person }, text, workItem, ctx)
   }
+  // 需求门禁给人或 bot 的通知（检查有问题、关卡待确认、被驳回……）进收件箱；门禁没启用就不会用到
+  collab.reqGate.notify = async (to, text, workItem, ctx) => {
+    await mailbox.systemNotify({ kind: to.kind, id: to.id }, text, workItem, ctx)
+  }
   const deviceLogin = new DeviceLogin(store, registry, audit, now, opts.deviceLimits)
   deviceLogin.notifyAdmin = text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM)
   const invites = new Invites(store, registry, audit, now, deviceLogin, opts.inviteLimits)

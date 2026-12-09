@@ -13,8 +13,8 @@ export type Trust = (typeof TRUST_LEVELS)[number]
  */
 export type BotRole = string
 
-/** 协作层路由的四个环节：规则表按环节找 bot（见 collab/router.ts）；清单里的每个角色可以标明自己担任哪个环节。 */
-export const ROUTE_STEPS = ['requirement', 'design', 'dev', 'review'] as const
+/** 协作层路由的五个环节（req_review = 需求门禁的检查员，不在规则表里，由需求门禁按提交派）：规则表按环节找 bot（见 collab/router.ts）；清单里的每个角色可以标明自己担任哪个环节。 */
+export const ROUTE_STEPS = ['requirement', 'design', 'dev', 'review', 'req_review'] as const
 export type RouteStep = (typeof ROUTE_STEPS)[number]
 
 /** 旧版写死的角色（现在不在默认清单里，但仍然合法；名字和环节同名）。 */
