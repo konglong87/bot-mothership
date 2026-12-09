@@ -423,6 +423,7 @@ bash relay-upgrade.sh upgrade v0.7.1      # 升级：先检查新版本能读现
 bash relay-upgrade.sh rollback            # 回到上一个版本
 bash relay-upgrade.sh status              # 看状态（只读）
 bash relay-upgrade.sh check               # 每个角色用自己的用户检查配置和令牌文件
+bash relay-upgrade.sh check --online      # 另外对真实云效做只读检查：读测试分支、合并请求列表、流水线最近一次运行的代码源（核对 flow.branches 的地址），不创建、不合并、不触发
 ```
 
 安装会下载 GitHub Release 里的 `relay-bots-<版本>.tgz`，**对 `SHA256SUMS` 校验通过才装**（主机访问不了 GitHub 时：把包和校验值传到主机，设 `RELAY_TGZ=<文件>` 和 `RELAY_SHA256=<校验值>`）。依赖用 `npm install --omit=dev` 装（默认走国内镜像，可用 `RELAY_NPM_REGISTRY` 改），低优先级运行，可用内存低于 600 MB 会中止，旧版本照常跑。要求 Node 22.19+（`RELAY_NODE` 可指定路径）。

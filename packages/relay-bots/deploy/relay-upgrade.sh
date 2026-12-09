@@ -4,7 +4,7 @@
 #   bash relay-upgrade.sh upgrade v0.7.1     升级：装新版本 → 检查配置 → 切换 → 逐个重启 → 不对就自动回滚
 #   bash relay-upgrade.sh rollback           回到上一个版本
 #   bash relay-upgrade.sh status             看状态（只读）
-#   bash relay-upgrade.sh check              检查每个角色的配置 + 令牌文件权限（只检查，不打印令牌）
+#   bash relay-upgrade.sh check [--online]   检查每个角色的配置 + 令牌文件权限（只检查，不打印令牌）；--online 另外对真实云效做只读检查（读分支 / 合并请求 / 流水线运行）
 #   bash relay-upgrade.sh tokens [--rotate]  在母舰上给四个服务各发一个服务令牌，直接写进 0600 文件（不打印）
 #   bash relay-upgrade.sh codeup-token       提示粘贴云效令牌（不回显），写进 0600 文件并分给合并 / 部署（不打印）
 #   bash relay-upgrade.sh browser            下载无头 Chromium 并检查缺的系统库（测试 bot 用）
@@ -123,6 +123,7 @@ run_check() {  # $1 = 版本目录；对每个启用的角色，用它自己的�
   local d=$1 node r bad=0 out; node=$(find_node)
   for r in $(enabled_roles); do
     local sub=(check); [ "$r" = gate ] && sub=(gate check)
+    if [ "${RELAY_ONLINE:-0}" = 1 ] && { [ "$r" = merge ] || [ "$r" = deploy ]; }; then sub=(check --online); fi
     if out=$(runuser -u "relay-$r" -- "$node" "$d/bin/relay-bot" "${sub[@]}" --config "$ETC/$r.json" 2>&1); then say "配置检查 $r：$(echo "$out" | tr '\n' ' ')"; else say "配置检查 $r 失败：$(echo "$out" | tr '\n' ' ')"; bad=1; fi
   done
   return $bad
@@ -281,7 +282,7 @@ service_ctl() {  # $1 = start|stop|restart，其余是角色
 cmd=${1:-}
 case "$cmd" in
   status) summary ;;
-  check) d="$APP/current"; [ -d "$d" ] || die "还没装"; if run_check "$(readlink -f "$d")"; then say "✅ 全部通过"; else die "有角色的配置不对"; fi ;;
+  check) if [ "${2:-}" = --online ]; then RELAY_ONLINE=1; fi; d="$APP/current"; [ -d "$d" ] || die "还没装"; if run_check "$(readlink -f "$d")"; then say "✅ 全部通过"; else die "有角色的配置不对"; fi ;;
   install|upgrade) [ -n "${2:-}" ] || die "要给版本，如 v0.7.0"; do_install_or_upgrade "$cmd" "$2" ;;
   rollback) do_rollback ;;
   tokens) do_tokens "${2:-}" ;;

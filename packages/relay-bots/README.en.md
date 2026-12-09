@@ -423,6 +423,7 @@ bash relay-upgrade.sh upgrade v0.7.1      # checks the new version can read the 
 bash relay-upgrade.sh rollback            # back to the previous version
 bash relay-upgrade.sh status              # read-only status
 bash relay-upgrade.sh check               # each role checks its config and token files as its own user
+bash relay-upgrade.sh check --online      # also read-only checks against the real Yunxiao: test branch, merge request list, the pipeline's last run (verifies flow.branches), nothing is created, merged or triggered
 ```
 
 It downloads `relay-bots-<version>.tgz` from the GitHub Release and **installs only if the SHA-256 matches `SHA256SUMS`** (no GitHub from the host: upload the package and set `RELAY_TGZ=<file>` and `RELAY_SHA256=<hash>`). Dependencies are installed with `npm install --omit=dev` (a China mirror by default, `RELAY_NPM_REGISTRY` to change), niced, aborted if available memory drops below 600 MB (the old version keeps running). Needs Node 22.19+ (`RELAY_NODE` to point at it).

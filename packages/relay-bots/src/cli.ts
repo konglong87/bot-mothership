@@ -2,6 +2,7 @@ import { ServiceClient } from './client.ts'
 import { buildHandler } from './build.ts'
 import { ConfigError, codeupOf, loadConfig, readCodeupToken, readToken } from './config.ts'
 import { createBot } from './framework.ts'
+import { onlineCheck } from './online-check.ts'
 import { createHeartbeat } from './heartbeat.ts'
 import { packageVersion } from './version.ts'
 import { makeLog } from './log.ts'
@@ -13,6 +14,7 @@ const HELP = `relay-bot — 母舰接力链路的服务 bot（合并 / 部署 / 
   relay-bot run   --config <relay-bot.json>   持续运行（15 秒轮询，配置里 push=true 时加门铃）
   relay-bot once  --config <relay-bot.json>   只处理一轮（最多 1 个交接）后退出，演练脚本用
   relay-bot check --config <relay-bot.json>   只检查配置和令牌格式，不连母舰
+  relay-bot check --online --config <文件>    另外对真实云效做只读检查（读分支 / 合并请求列表 / 流水线运行；不创建、不合并、不触发）
   relay-bot gate  run|once|check --config <gate.json>   审核闸门（见 relay-bot gate --help）
 令牌：环境变量 RELAY_BOT_TOKEN（或配置里的 mothership.tokenFile），服务令牌，mss_ 开头。
 `
@@ -45,6 +47,11 @@ export async function runCli(args: string[], io: { out: (s: string) => void; err
     const codeupSecret = codeup ? readCodeupToken(codeup, dir) : undefined
     if (cmd === 'check') {
       io.out(`配置 OK：role=${config.role}，母舰 ${config.mothership.url}`)
+      if (args.includes('--online')) {
+        const r = await onlineCheck(config, dir)
+        for (const l of r.lines) io.out(l)
+        return r.ok ? 0 : 1
+      }
       return 0
     }
     const log = makeLog(line => process.stderr.write(line + '\n'), () => (codeupSecret ? [token, codeupSecret] : [token]))
