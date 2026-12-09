@@ -281,7 +281,7 @@ describe('Flow：运行时选分支', () => {
     y = await startFakeYunxiao()
   })
   afterEach(() => y.close())
-  const REPO_URL = 'https://codeup.aliyun.com/org123/yunxiao-bug-to-pr.git'
+  const REPO_URL = 'https://codeup.aliyun.com/org123/demo-app.git'
   const pipe = (extra: object = {}): CodeupFlowPipeline => new CodeupFlowPipeline({ client: new YunxiaoClient({ baseUrl: y.url, token: () => YX_TOKEN }), organizationId: ORG, pipelineId: '777', pollMs: 1, timeoutMs: 5000, ...extra })
 
   it('runningBranches 写进 params.runningBranchs（key = 仓库地址）；envs 照旧带提交号', async () => {
@@ -329,5 +329,43 @@ describe('配置', () => {
     writeFileSync(f, JSON.stringify({ mothership: { url: 'http://127.0.0.1:18700' }, role: 'deploy', deploy: { repos: { 'g/r': { env: 'test-env' } }, envs: { 'test-env': { command: 'true', verify: { url: 'not a url' } } } } }))
     expect(() => loadConfig(f)).toThrow(ConfigError)
     readFileSync(f)
+  })
+})
+
+describe('测试 fail 要带证据（契约 7.5-5）', () => {
+  let site: ToySite
+  beforeEach(async () => {
+    site = await startToySite(MERGED)
+  })
+  afterEach(() => site.close())
+  const run = async (spec: unknown, driver = new FakeDriver()) => {
+    const root = join(dir, 'repo')
+    mkdirSync(join(root, 'relay-tests'), { recursive: true })
+    writeFileSync(join(root, 'relay-tests', 'WI-1.json'), JSON.stringify(spec))
+    mrArtifact(m, { sha: SHA })
+    m.putArtifact({ workItem: 'WI-1', type: 'deploy', content: { verdict: 'ok', workItem: 'WI-1', repo: 'toy', sha: SHA, env: 'test', version: MERGED, workItems: ['WI-1'] } })
+    m.addHandoff({ role: 'test', workItem: 'WI-1' })
+    const { log } = collectLog()
+    const handler = testRole({ driver, repos: { toy: { env: 'test', specRoot: root } }, envs: { test: { baseUrl: site.url } }, artifactsDir: join(dir, 'shots'), stepTimeoutMs: 2000 })
+    await createBot({ client: client(), handler, log, tuning: { retryMs: 1 } }).tick()
+    return m.latest('WI-1', 'test')!.content as Record<string, any>
+  }
+
+  it('接口步骤失败（没有截图）：links 里有证据摘录，失败步骤的 detail 非空', async () => {
+    const c = await run({ steps: [{ name: '读数应该被接受', type: 'api', request: { method: 'POST', path: '/api/readings', json: { value: 150 } }, expect: { status: 201 } }] })
+    expect(c.verdict).toBe('fail')
+    const bad = c.steps.find((s: { ok: boolean }) => !s.ok)
+    expect(bad.detail.length).toBeGreaterThan(0)
+    expect(bad.screenshot).toBeUndefined()
+    expect(c.links).toHaveLength(1)
+    expect(c.links[0]).toMatch(/^evidence: 第 1 步「读数应该被接受」/)
+  })
+
+  it('ui 步骤失败（有截图）：不额外加摘录', async () => {
+    const d = new FakeDriver(() => ({ ok: false, detail: '没出现 Saved' }))
+    const c = await run({ steps: [{ name: '点保存', type: 'ui', do: [{ goto: '/' }], expect: [] }] }, d)
+    expect(c.verdict).toBe('fail')
+    expect(c.steps[0].screenshot).toBeTruthy()
+    expect(c.links.every((l: string) => !l.startsWith('evidence:'))).toBe(true)
   })
 })

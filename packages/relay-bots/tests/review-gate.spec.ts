@@ -14,10 +14,10 @@ import { tmp } from './helpers.ts'
 const GATE_TOKEN = 'mss_gate_token_0123456789'
 const SHA1 = '3f2a9c1d5e7b4a6c8d0e1f2a3b4c5d6e7f8a9b0c'
 const SHA2 = 'a'.repeat(40)
-const WI = 'IHHY-3470'
+const WI = 'BUG-101'
 const REVIEWER = 'bb01-reviewer-hosted'
-const MR_REF = (sha: string) => ({ repo: 'Server/review_test', mrId: '!135', sourceSha: sha })
-const opinion = (over: Record<string, unknown> = {}) => ({ kind: 'review-opinion', mr: '!135', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题', ...over })
+const MR_REF = (sha: string) => ({ repo: 'team/demo-app', mrId: '!42', sourceSha: sha })
+const opinion = (over: Record<string, unknown> = {}) => ({ kind: 'review-opinion', mr: '!42', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题', ...over })
 
 let m: FakeMothership
 let lines: string[]
@@ -31,14 +31,14 @@ afterEach(() => m.close())
 const gate = (over: Partial<Parameters<typeof createReviewGate>[0]> = {}) => createReviewGate({
   client: new ServiceClient({ url: m.url, token: GATE_TOKEN }), project: 'demo', workItems: () => [WI], reviewers: [REVIEWER],
   log: makeLog(l => lines.push(l), () => [GATE_TOKEN]), ...over })
-const putMr = (sha = SHA1) => m.putArtifact({ workItem: WI, type: 'mr', content: { workItem: WI, repo: 'Server/review_test', mr: '!135', sourceBranch: 'auto-fix/x', sha }, author: 'auto-fix', mrRef: MR_REF(sha) })
+const putMr = (sha = SHA1) => m.putArtifact({ workItem: WI, type: 'mr', content: { workItem: WI, repo: 'team/demo-app', mr: '!42', sourceBranch: 'fix/x', sha }, author: 'dev-service', mrRef: MR_REF(sha) })
 const putOpinion = (content: unknown = opinion(), author = REVIEWER, kind: 'bot' | 'service' | 'person' = 'bot') => m.putArtifact({ workItem: WI, type: 'doc', content, author, authorKind: kind })
 
 describe('checkOpinion（确定性检查，不碰网络）', () => {
-  const mr = { mrId: '!135', sourceSha: SHA1 }
+  const mr = { mrId: '!42', sourceSha: SHA1 }
   it('当前提交、格式对、作者是审核员：原样变成 review 内容', () => {
     const r = checkOpinion(opinion(), mr)
-    expect(r).toEqual({ ok: true, review: { mr: '!135', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题' }, notes: [] })
+    expect(r).toEqual({ ok: true, review: { mr: '!42', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题' }, notes: [] })
   })
   it('提交不是当前的（含大小写、短 SHA 前缀都按「同一个」算）', () => {
     expect(checkOpinion(opinion({ sourceSha: SHA2 }), mr)).toEqual({ ok: false, reason: 'stale' })
@@ -47,7 +47,7 @@ describe('checkOpinion（确定性检查，不碰网络）', () => {
   })
   it('MR 不是这个工作项当前的 MR', () => {
     expect(checkOpinion(opinion({ mr: '!999' }), mr)).toEqual({ ok: false, reason: 'wrong_mr' })
-    expect(checkOpinion(opinion({ mr: '135' }), mr).ok).toBe(true)
+    expect(checkOpinion(opinion({ mr: '42' }), mr).ok).toBe(true)
   })
   it('格式不对（结论不认识、没有 findings、条数太多、条目缺字段）：不是意见，给出能看懂的原因', () => {
     for (const bad of [opinion({ verdict: 'maybe' }), opinion({ findings: 'none' }), opinion({ findings: Array.from({ length: 51 }, () => ({ level: 'suggest', text: 'x' })) }),
@@ -86,7 +86,7 @@ describe('审核闸门 tick', () => {
     const review = m.latest(WI, 'review')!
     expect(review.author).toBe('review-gate')
     expect(review.mrRef).toEqual(MR_REF(SHA1))
-    expect(review.content).toEqual({ mr: '!135', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题' })
+    expect(review.content).toEqual({ mr: '!42', sourceSha: SHA1, verdict: 'pass', findings: [{ level: 'suggest', file: 'a.go', line: 3, text: '变量名可以更清楚' }], summary: '改动小，没发现问题' })
   })
   it('同一份意见不写第二次；重启（新实例）也不重复：母舰上已经有针对当前提交的 review', async () => {
     putMr(); putOpinion()
@@ -171,8 +171,8 @@ describe('配置和命令行', () => {
     expect(loaded.workItems()).toEqual([WI, 'REQ-0008'])
     writeFileSync(list, 'bad item\n')
     expect(loaded.workItems()).toEqual([WI, 'REQ-0008'])
-    writeFileSync(list, 'IHHY-9\n')
-    expect(loaded.workItems()).toEqual(['IHHY-9'])
+    writeFileSync(list, 'BUG-9\n')
+    expect(loaded.workItems()).toEqual(['BUG-9'])
   })
   it('bin gate once：处理一轮并打印结果，stderr 里没有令牌', async () => {
     putMr(); putOpinion()

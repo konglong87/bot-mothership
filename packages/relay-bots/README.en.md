@@ -228,7 +228,7 @@ reviewer bot ── artifact_put(type=doc, format=json) ──►  mothership  �
 **The reviewer's opinion** (doc, JSON, inline):
 
 ```json
-{ "kind": "review-opinion", "mr": "!135", "sourceSha": "<current head of the MR>", "verdict": "pass|changes|human",
+{ "kind": "review-opinion", "mr": "!42", "sourceSha": "<current head of the MR>", "verdict": "pass|changes|human",
   "findings": [ { "level": "must|suggest", "file": "src/a.go", "line": 12, "text": "…" } ], "summary": "…" }
 ```
 
@@ -307,7 +307,7 @@ Both adapters are implemented; a new adapter does not change the bot logic (`src
 The merge bot can also skip the Yunxiao API: configure the repository as a remote git address (`url`, Codeup's https or ssh address) and `LocalGitHost` merges directly — it clones the remote into a temporary directory, merges, and **pushes only the test branch back** (nothing is pushed on a conflict). Credentials are supplied by **git itself (credential helper / ssh)**; this program never reads or prints them, and the `url` **must not contain a user name or password** (the config is rejected). Trade-off: no merge request record is created on Codeup (only the merge commit on the test branch); no Yunxiao token needed.
 
 ```json
-"merge": { "repos": { "Server/review_test": { "url": "https://codeup.aliyun.com/<organization>/Server/review_test.git", "testBranch": "relay-test" } } }
+"merge": { "repos": { "team/demo-app": { "url": "https://codeup.aliyun.com/<organization>/team/demo-app.git", "testBranch": "relay-test" } } }
 ```
 
 Write `url` or `path`, not both; `url` and `merge.codeup` (API route) are alternatives.
@@ -333,7 +333,7 @@ The endpoint defaults to the central edition `https://openapi-rdc.aliyuncs.com` 
   "role": "merge",
   "merge": {
     "codeup": { "organizationId": "<organization id>", "tokenFile": "./codeup-merge.token" },
-    "repos": { "Server/review_test": { "testBranch": "dev-test" } }
+    "repos": { "team/demo-app": { "testBranch": "dev-test" } }
   }
 }
 ```
@@ -353,7 +353,7 @@ The endpoint defaults to the central edition `https://openapi-rdc.aliyuncs.com` 
   "role": "deploy",
   "deploy": {
     "codeup": { "organizationId": "<organization id>", "tokenFile": "./codeup-flow.token" },
-    "repos": { "Server/review_test": { "env": "test" } },
+    "repos": { "team/demo-app": { "env": "test" } },
     "envs": { "test": { "flow": { "pipelineId": "123456" } } }
   }
 }

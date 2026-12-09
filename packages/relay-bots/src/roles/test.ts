@@ -174,7 +174,7 @@ export function testRole(o: TestRoleOptions): RoleHandler {
           }
           let screenshot: string | undefined
           if (session && step.type === 'ui') screenshot = await shoot(session, i, step.name, 'fail')
-          steps.push({ name: step.name, ok: false, detail: r.detail, ...(screenshot ? { screenshot } : {}) })
+          steps.push({ name: step.name, ok: false, detail: r.detail.trim() ? r.detail : '（没有说明）', ...(screenshot ? { screenshot } : {}) })
           failed = { index: i, unreachable: r.unreachable === true }
           break
         }
@@ -199,6 +199,8 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       const bad = steps[steps.length - 1]!
       if (failed.unreachable) return out(ctx, head, repoCfg.env, version, { verdict: 'human', summary: `测试环境连不上（${bad.detail ?? ''}），需要人看环境`, steps, links, verified: passedNames, unverified: [...unverified, '本次改动的端到端行为（环境不通）'] })
       const suspect = plan[failed.index]!.smoke
+      // 母舰打回必须带证据（契约 7.5-5）：失败步骤有截图，或测试内容有 links。接口步骤没有截图时，把请求和响应摘录当证据放进 links
+      if (!bad.screenshot && links.length === 0) links.push(`evidence: 第 ${failed.index + 1} 步「${oneLine(bad.name, 60)}」${oneLine(bad.detail ?? '', 220)}`)
       return out(ctx, head, repoCfg.env, version, {
         verdict: 'fail',
         summary: `第 ${failed.index + 1} 步「${bad.name}」失败：${bad.detail ?? ''}${suspect ? '（这是通用冒烟步骤，可能不是本次改动引起的）' : ''}`,

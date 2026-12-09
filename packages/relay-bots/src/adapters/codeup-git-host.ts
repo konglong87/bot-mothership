@@ -14,7 +14,7 @@ export interface CodeupRepoOptions {
 export interface CodeupGitHostOptions {
   client: YunxiaoClient
   organizationId: string
-  /** 仓库名（MR 产物里的 repo，Codeup 路径如 `Server/review_test`）→ 可选的 ID。键必须出现，没配置的仓库一律拒绝。 */
+  /** 仓库名（MR 产物里的 repo，Codeup 路径如 `team/demo-app`）→ 可选的 ID。键必须出现，没配置的仓库一律拒绝。 */
   repos: Record<string, CodeupRepoOptions>
   /** 在内置清单之外再加的正式分支。 */
   protectedBranches?: string[] | undefined

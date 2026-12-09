@@ -143,7 +143,8 @@ describe('测试 bot（假浏览器 + 本地小站点）', () => {
     expect(c.steps[0]).toMatchObject({ ok: false })
     expect(c.steps[0].detail).toContain('HTTP 400')
     expect(c.steps[0].screenshot).toBeUndefined()
-    expect(c.links).toEqual([])
+    expect(c.links).toHaveLength(1) // 没有截图时，请求和响应摘录当证据（契约 7.5-5）
+    expect(c.links[0]).toMatch(/^evidence: 第 \d 步/)
     expect(c.unverified).toContain('未执行：后面的 ui 步骤')
     expect(driver.opened).toBe(0)
   })

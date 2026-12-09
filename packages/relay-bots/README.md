@@ -228,7 +228,7 @@ pnpm exec playwright-core install chromium    # 装的正是当前钉死的版�
 **审核员的意见**（doc，JSON，内联）：
 
 ```json
-{ "kind": "review-opinion", "mr": "!135", "sourceSha": "<MR 当前头提交>", "verdict": "pass|changes|human",
+{ "kind": "review-opinion", "mr": "!42", "sourceSha": "<MR 当前头提交>", "verdict": "pass|changes|human",
   "findings": [ { "level": "must|suggest", "file": "src/a.go", "line": 12, "text": "…" } ], "summary": "…" }
 ```
 
@@ -307,7 +307,7 @@ relay-bot gate run   --config gate.json     # 持续运行
 合并 bot 也可以不走云效接口：把仓库配成远端 git 地址（`url`，Codeup 的 https 或 ssh 地址），用 `LocalGitHost` 直接合并——每次从远端克隆到临时目录，合并，**只把测试分支推回去**（冲突时不推）。凭据由 **git 自己的凭据助手 / ssh 提供**，本程序不读、不打印；`url` 里**不能带用户名密码**（配置会拒绝）。取舍：Codeup 上不会多出「合并请求」记录（只有测试分支上的合并提交）；不需要云效令牌。
 
 ```json
-"merge": { "repos": { "Server/review_test": { "url": "https://codeup.aliyun.com/<组织>/Server/review_test.git", "testBranch": "relay-test" } } }
+"merge": { "repos": { "team/demo-app": { "url": "https://codeup.aliyun.com/<组织>/team/demo-app.git", "testBranch": "relay-test" } } }
 ```
 
 `url` 和 `path` 只写一个；`url` 与 `merge.codeup`（走接口）也是二选一。
@@ -333,7 +333,7 @@ relay-bot gate run   --config gate.json     # 持续运行
   "role": "merge",
   "merge": {
     "codeup": { "organizationId": "<云效组织 ID>", "tokenFile": "./codeup-merge.token" },
-    "repos": { "Server/review_test": { "testBranch": "dev-test" } }
+    "repos": { "team/demo-app": { "testBranch": "dev-test" } }
   }
 }
 ```
@@ -353,7 +353,7 @@ relay-bot gate run   --config gate.json     # 持续运行
   "role": "deploy",
   "deploy": {
     "codeup": { "organizationId": "<云效组织 ID>", "tokenFile": "./codeup-flow.token" },
-    "repos": { "Server/review_test": { "env": "test" } },
+    "repos": { "team/demo-app": { "env": "test" } },
     "envs": { "test": { "flow": { "pipelineId": "123456" } } }
   }
 }
