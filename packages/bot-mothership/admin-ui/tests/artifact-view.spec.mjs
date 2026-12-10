@@ -262,7 +262,8 @@ describe('artifact-view 纯函数', () => {
 
   it('markdownEl：三个反引号开头的各种写法都能渲染成代码块，不会卡死（```c++、```js title=x、```{r}、四个反引号、前面有空格）', () => {
     for (const opener of ['```c++', '```js title=x', '```{r}', '````', '````python', '``` ', '```  cpp  extra words']) {
-      const el = markdownEl(`前一段\n\n${opener}\nint x = 1;\n\`\`\`\n\n后一段`)
+      const closer = /^`+/.exec(opener)[0] // 结尾的反引号不少于开头的（和主分支的实现一致：四个开头要四个结尾）
+      const el = markdownEl(`前一段\n\n${opener}\nint x = 1;\n${closer}\n\n后一段`)
       expect($$('pre', el), opener).toHaveLength(1)
       expect($('pre', el).textContent, opener).toBe('int x = 1;')
       expect($$('p', el).map(p => p.textContent), opener).toEqual(['前一段', '后一段'])
