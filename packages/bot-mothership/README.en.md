@@ -188,7 +188,7 @@ Data lives in the SQLite tables `prompt_log` and `prompt_summaries` (migration 1
 | `admin token create\|revoke\|list` | admin tokens |
 | `service token create\|rotate\|caps\|revoke\|list` | service-identity tokens (`--name`, `--types`, `--report`, `--bridge`); `--token-file` checks it can be written before anything is created; `rotate` replaces the token under the same name; a revoked name cannot be reused |
 | `inbox <person>` · `breaker list\|reset` · `dead list\|requeue` · `queue` | inbox, breakers, dead letters, queue |
-| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | collaboration core (confirming is done by a human). From 0.7.3, writing `mr / review / merge / deploy / test`, or writing / confirming a file of a relay-enabled repository, is refused by default (`USE_REST`): the command line has no mothership runtime, so it would route by the static config; use a service token over REST for those artifacts and the admin confirm button for confirming, or `--local` for local rehearsal. |
+| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | collaboration core (confirming is done by a human). From 0.8.0, writing `mr / review / merge / deploy / test`, or writing / confirming a file of a relay-enabled repository, is refused by default (`USE_REST`): the command line has no mothership runtime, so it would route by the static config; use a service token over REST for those artifacts and the admin confirm button for confirming, or `--local` for local rehearsal. |
 
 ## Development
 

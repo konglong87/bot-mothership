@@ -419,7 +419,7 @@ Put `deploy/relay-upgrade.sh` on the host (e.g. `tar -xzOf relay-bots-<version>.
 
 ```bash
 bash relay-upgrade.sh install v0.7.0      # first time: users, dirs, program + dependencies, units, guard (business services are not started yet)
-bash relay-upgrade.sh upgrade v0.7.3      # checks the new version can read the current configs → switch → restart one by one → automatic rollback if one does not come up
+bash relay-upgrade.sh upgrade v0.8.0      # checks the new version can read the current configs → switch → restart one by one → automatic rollback if one does not come up
 bash relay-upgrade.sh rollback            # back to the previous version
 bash relay-upgrade.sh status              # read-only status
 bash relay-upgrade.sh check               # each role checks its config and token files as its own user

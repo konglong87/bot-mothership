@@ -4,11 +4,11 @@
 
 **可选**的 DSH 插件：在管理员自己的 DSH 侧栏加一个「母舰管理后台」入口，打开你配置好的 [bot-mothership](../bot-mothership/README.md) 管理页面（`/admin/`）——默认在新窗口打开，也可以嵌在面板里。只有管理员需要装；普通成员用 `dsh-plugin-mothership` 就够了。
 
-> 状态：试点版本（0.7.3）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
+> 状态：试点版本（0.8.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。
 
 ## 版本要求
 
-DSH 0.2.1-rc.3（验证过的版本）；母舰 `bot-mothership`（同仓库，建议用同一个版本，现在 0.7.3）；Node ≥ 22.19。
+DSH 0.2.1-rc.3（验证过的版本）；母舰 `bot-mothership`（同仓库，建议用同一个版本，现在 0.8.0）；Node ≥ 22.19。
 
 ## 安装
 
@@ -17,8 +17,8 @@ DSH 0.2.1-rc.3（验证过的版本）；母舰 `bot-mothership`（同仓库，�
 
 ```bash
 cd packages/dsh-plugin-mothership-admin
-pnpm install && pnpm pack                       # 得到 dsh-plugin-mothership-admin-0.7.3.tgz（没有构建步骤，纯 JavaScript）
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.7.3.tgz
+pnpm install && pnpm pack                       # 得到 dsh-plugin-mothership-admin-0.8.0.tgz（没有构建步骤，纯 JavaScript）
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.8.0.tgz
 ```
 
 装好后 profile 里多了一行 `mothership-admin`（默认关闭）。在 `~/.dsh/profiles/<profile>/cordis.patch.yml` 里打开并填地址（覆盖 bundle 插入的那一行，不是 `insert`）：

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runCli } from '../src/cli.ts'
 
-/** 0.7.3：命令行的协作层绕过母舰运行时（派单看静态配置、没有事件和后台设置），写接力产物默认拒绝，明知故犯加 --local。 */
+/** 0.8.0：命令行的协作层绕过母舰运行时（派单看静态配置、没有事件和后台设置），写接力产物默认拒绝，明知故犯加 --local。 */
 const REPO = 'group/app'
 const SHA = 'ca00eeedee84c06fda440d8ec17985c1cb119cc9'
 afterEach(() => vi.restoreAllMocks())

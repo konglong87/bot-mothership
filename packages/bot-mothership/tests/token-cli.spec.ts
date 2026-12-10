@@ -8,7 +8,7 @@ import { StoreConflictError } from '../src/store/types.ts'
 import { api, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 
-/** 0.7.3：令牌命令行——先确认能写文件再入库；rotate；已吊销的名字不能复用。 */
+/** 0.8.0：令牌命令行——先确认能写文件再入库；rotate；已吊销的名字不能复用。 */
 const cli = async (rig: Rig, ...args: string[]) => {
   const out: string[] = []
   const cfg = join(rig.dir, 'cli.json')

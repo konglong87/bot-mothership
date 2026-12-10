@@ -144,7 +144,7 @@ describe('交接页：按任务分组（接力示例）', () => {
   })
 })
 
-describe('交接页：取消交接（0.7.3）', () => {
+describe('交接页：取消交接（0.8.0）', () => {
   it('没结束的交接有取消按钮，已结束的没有；要写理由，取消后状态变已取消', async () => {
     await open()
     const open0 = env.fake.state.handoffs.find(h => !['done', 'cancelled'].includes(h.state))

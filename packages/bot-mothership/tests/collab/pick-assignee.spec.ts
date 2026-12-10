@@ -213,7 +213,7 @@ describe('交接服务：候选名单加上手上的活和上次被派的时间'
   })
 })
 
-describe('派给服务时也写出为什么跳过 bot（0.7.3）', () => {
+describe('派给服务时也写出为什么跳过 bot（0.8.0）', () => {
   const withService = makeConfig({ bots: { dev: [] }, services: { review: ['sbx-review'] } })
   const pickReview = (pool: PoolBot[]) => pickAssignee(withService, 'review', 'REQ-P001', [], { review: pool } as Pools)
 

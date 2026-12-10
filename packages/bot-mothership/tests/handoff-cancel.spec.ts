@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { api, bots, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 
-/** 0.7.3：后台「取消交接」——POST /admin/v1/handoffs/:id/cancel。 */
+/** 0.8.0：后台「取消交接」——POST /admin/v1/handoffs/:id/cancel。 */
 const REPO = 'Toy/relay-toy'
 const SHA = 'a1b2c3d4e5f60718'
 const MERGED = 'c0ffee1234567890'

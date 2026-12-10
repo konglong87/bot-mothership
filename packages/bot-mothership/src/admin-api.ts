@@ -1336,7 +1336,7 @@ export function createAdminHandler(d: AdminDeps) {
       return { handoffs: [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }
     }
 
-    // 取消一个交接（0.7.3）：人在后台说「这个交接不要了」（派错了、重复了、环节已经没意义）。必须写理由，写审计；
+    // 取消一个交接（0.8.0）：人在后台说「这个交接不要了」（派错了、重复了、环节已经没意义）。必须写理由，写审计；
     // 只改这个交接的状态：不触发接力引擎的转人（不会再开新的人工交接），占着测试环境的部署 / 测试交接取消后放掉环境锁。
     if (method === 'POST' && seg[0] === 'handoffs' && seg.length === 3 && seg[2] === 'cancel') {
       const b = await body()
