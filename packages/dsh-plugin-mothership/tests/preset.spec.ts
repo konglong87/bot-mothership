@@ -90,14 +90,17 @@ describe('release/tgz.mjs（不经系统 tar 的小工具）', () => {
 })
 
 describe('release/build-installer.mjs --mothership-url', () => {
+  // 发版脚本开头会跑敏感词检查（清单是空的就失败）：测试里给一个假词，不依赖本机的真词表
+  // （词是运行时现编的，源码里不出现）
+  const buildEnv = { ...process.env, LEAK_DENY_WORDS: `qx${Date.now().toString(36)}zv` }
   const script = new URL('../../../release/build-installer.mjs', import.meta.url).pathname
   const tgzIn = (dir: string, re: RegExp) => join(dir, readdirSync(dir).find(f => re.test(f))!)
 
   it('只把地址写进成员插件包（tgz 里 package/preset.json），管理员插件包里没有；地址不合规就报错；每个包都检查过、没有附加属性', () => {
     const out = mkdtempSync(join(tmpdir(), 'installer-test-'))
     try {
-      expect(() => execFileSync('node', [script, '--out', out, '--mothership-url', 'ftp://nope'], { stdio: 'pipe' })).toThrow(/mothership-url/)
-      execFileSync('node', [script, '--out', out, '--mothership-url', 'https://ms.example.com/'], { stdio: 'pipe' })
+      expect(() => execFileSync('node', [script, '--out', out, '--mothership-url', 'ftp://nope'], { stdio: 'pipe', env: buildEnv })).toThrow(/mothership-url/)
+      execFileSync('node', [script, '--out', out, '--mothership-url', 'https://ms.example.com/'], { stdio: 'pipe', env: buildEnv })
       const member = tgzIn(out, /^dsh-plugin-mothership-\d.*\.tgz$/)
       const admin = tgzIn(out, /^dsh-plugin-mothership-admin-\d.*\.tgz$/)
       expect(inspectTgz(member).entries).toContain('package/preset.json')
@@ -108,7 +111,7 @@ describe('release/build-installer.mjs --mothership-url', () => {
       expect(readFileSync(join(out, 'SHA256SUMS'), 'utf8')).toContain(member.split('/').at(-1)!)
       const plain = mkdtempSync(join(tmpdir(), 'installer-test-'))
       try {
-        execFileSync('node', [script, '--out', plain], { stdio: 'pipe' })
+        execFileSync('node', [script, '--out', plain], { stdio: 'pipe', env: buildEnv })
         expect(inspectTgz(tgzIn(plain, /^dsh-plugin-mothership-\d.*\.tgz$/)).entries).not.toContain('package/preset.json')
       } finally {
         rmSync(plain, { recursive: true, force: true })
@@ -124,7 +127,7 @@ describe('release/build-installer.mjs --mothership-url', () => {
     const out = mkdtempSync(join(tmpdir(), 'installer-test-'))
     const work = mkdtempSync(join(tmpdir(), 'bsdtar-'))
     try {
-      execFileSync('node', [script, '--out', out, '--mothership-url', 'http://mothership.example.com:18700'], { stdio: 'pipe' })
+      execFileSync('node', [script, '--out', out, '--mothership-url', 'http://mothership.example.com:18700'], { stdio: 'pipe', env: buildEnv })
       const tgzs = readdirSync(out).filter(n => n.endsWith('.tgz'))
       // 两个 DSH 插件 + 两个编程助手客户端 + relay-bots（后三类不进 zip，和 zip 并排放）
       expect(tgzs).toHaveLength(5)

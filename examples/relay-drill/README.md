@@ -57,7 +57,7 @@ export RELAY_DRILL_ADMIN_TOKEN=msa_…  RELAY_DRILL_DEV_TOKEN=mss_…  RELAY_DRI
 
 | 部分 | 是什么 |
 |---|---|
-| `toy-app/` | 一个很小的血氧记录（一个网页 + 一个接口，无依赖），故意埋**两个 Bug**：`TOY-1` —— 接口收下 0～100 以外的数值（审核看代码能看出来）；`TOY-2` —— 点「保存」后列表不刷新（只有端到端测试能发现）。 |
+| `toy-app/` | 一个很小的库存记录（一个网页 + 一个接口，无依赖），故意埋**两个 Bug**：`TOY-1` —— 接口收下 0～100 以外的数值（审核看代码能看出来）；`TOY-2` —— 点「保存」后列表不刷新（只有端到端测试能发现）。 |
 | `toy-app/relay-tests/` | 给测试 bot 的测试规格：`TOY-1.json`、`TOY-2.json`、`_smoke.json`；格式见 [FORMAT.md](toy-app/relay-tests/FORMAT.md)。 |
 | `setup.sh` / `teardown.sh` | 在**一个目录**里搭 / 拆本机环境（默认新建临时目录）：一个裸 git 仓库当「Codeup」（分支 `main`、`dev-test`）、各种工作目录、记录路径和端口的 `drill.json` / `env.sh`。不碰目录以外的任何东西；teardown 只删带 `.relay-drill` 标记的目录。 |
 | `pipeline.sh` | 假流水线：检出 `dev-test`（或指定 sha）→ 构建 → 在本机端口重启测试环境。**它部署 `RELAY_VERSION` 指定的 sha**（部署 bot 设成合并后的 sha），哪怕测试分支期间又前进了 —— 部署脚本**必须**部署 `RELAY_VERSION`，不能部署分支头；没有它才退回 `--ref`，再退回测试分支头。退出码：`0` 成功 · `10` 编译不过（→ `failureKind: build`）· `20` 环境问题，例如端口被占、取代码失败（→ `infra`）· `30` 其他，例如同时跑了两个（→ `unknown`）。测试环境的 `GET /version` 返回当前部署的 sha。`<目录>/inject/` 下的标记文件：`delay-sec`（流水线变慢）、`infra-fail`（弄坏环境）。`deploy/history.log` 记录每次运行（用来证明部署从不重叠）。 |

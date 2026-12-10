@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Tiny blood-oxygen log used by the relay drill. Two bugs are planted on purpose (TOY-1, TOY-2).",
+  "description": "Tiny stock log used by the relay drill. Two bugs are planted on purpose (TOY-1, TOY-2).",
   "scripts": {
     "build": "node build.mjs",
     "start": "node dist/server.js"

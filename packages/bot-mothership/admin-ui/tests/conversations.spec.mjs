@@ -22,7 +22,7 @@ describe('对话列表：一行一个对话', () => {
   it('标题带工作项编号和标题；有条数、最后时间、参与的 bot；点一行进详情', async () => {
     await open()
     const r = rowOf('REQ-0008')
-    expect(r.textContent).toContain('SpO2 提醒阈值可配置')
+    expect(r.textContent).toContain('库存提醒阈值可配置')
     expect(r.textContent).toMatch(/\d+ 条/)
     expect(r.textContent).toContain('参与的 bot')
     expect(r.getAttribute('href')).toBe('#/conversation/w~REQ-0008')

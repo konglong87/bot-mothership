@@ -250,7 +250,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - Secrets and tokens: API keys starting with `sk-…`, DS Bot / mothership tokens (`dsb_live_…`, `msi_…`), GitHub tokens, AWS access keys, Slack tokens, JWTs, `Bearer …`, private key blocks; the value in `password / secret / token / api_key / 密码 / 密钥 / 令牌 … = value`; `user:password@` in URLs; long key-like strings (32+ mixed letters and digits, base64).
 - Personal data: ID numbers (Chinese 18- and 15-digit), phone numbers (mainland China incl. +86 and space / hyphen grouping; US phone numbers and SSNs), bank card numbers (16+ consecutive digits, or groups of 4).
 - Each item is cut at **2000 characters** (redact first, then cut); attachment file names are redacted too.
-- The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste patient information into the conversation**.
+- The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste customer personal information into the conversation**.
 
 **Switches**
 - The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log**" with a switch (on by default). Switching it off stops uploads **immediately**.

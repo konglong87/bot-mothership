@@ -221,7 +221,7 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
 
 #### 提示词记录和每周总结
 
-- 成员的 DS Bot 插件会上传成员**亲手对自己 bot 打的字**（时间、对话、正文）；**AI 的回答、工具输出、插件唤醒 bot 的消息、别的 bot 转来的消息一概不传**，图片只记「[图片]」。上传前在**本机**先脱敏：密钥、令牌、密码、身份证号、手机号、银行卡号换成「[已隐藏]」，每条最多 2000 字（规则宁可多藏，但不是 100% 的保证，不要把患者信息贴进对话）。
+- 成员的 DS Bot 插件会上传成员**亲手对自己 bot 打的字**（时间、对话、正文）；**AI 的回答、工具输出、插件唤醒 bot 的消息、别的 bot 转来的消息一概不传**，图片只记「[图片]」。上传前在**本机**先脱敏：密钥、令牌、密码、身份证号、手机号、银行卡号换成「[已隐藏]」，每条最多 2000 字（规则宁可多藏，但不是 100% 的保证，不要把客户个人信息贴进对话）。
 - **只有管理员能看**（后台「运营 → 提示词记录」），看正文要填理由、每次写审计；每周一早上自动出上周的总结，放进管理员收件箱。原文默认保存 **90 天**，管理员可改。
 - **成员可以关**：「接入母舰」页里有一行「同步会话日志」和一个开关，关掉立刻停止上传；也可以在插件配置里整个关掉（`promptLog.enabled: false`）；管理员有团队总开关。默认是打开的。
 - 只在验证过的 DS Bot 版本上开启；Claude Code 和 Codex 接入包不上传提示词。说明见 [DS Bot 插件 README](packages/dsh-plugin-mothership/README.md) 的「提示词记录」一节。
@@ -532,7 +532,7 @@ The full description of each is in the package README and [`docs/reference.en.md
 
 #### Prompt log and weekly summary
 
-- A member's DS Bot plugin uploads what the member **typed to their own bot** (time, conversation, text); **the AI's replies, tool output, the plugin's wake-up messages and messages relayed from other bots are never uploaded**, and an image appears only as "[image]". Redaction happens first, **on the member's machine**: keys, tokens, passwords, national ID numbers, phone numbers and bank card numbers become "[hidden]", at most 2000 characters per message (the rules lean towards hiding too much but are not a 100% guarantee; do not paste patient information into a chat).
+- A member's DS Bot plugin uploads what the member **typed to their own bot** (time, conversation, text); **the AI's replies, tool output, the plugin's wake-up messages and messages relayed from other bots are never uploaded**, and an image appears only as "[image]". Redaction happens first, **on the member's machine**: keys, tokens, passwords, national ID numbers, phone numbers and bank card numbers become "[hidden]", at most 2000 characters per message (the rules lean towards hiding too much but are not a 100% guarantee; do not paste customer personal information into a chat).
 - **Only administrators can read it** (admin "Operations → Prompt log"); reading the text needs a reason and every view is audited; a summary of the previous week lands in the administrator inbox every Monday morning. The text is kept **90 days** by default (administrators can change this).
 - **Members can switch it off**: the "Connect to Mothership" page has a "Sync conversation log" row with a switch that stops uploading at once; the plugin config can turn it off entirely (`promptLog.enabled: false`); administrators have a team-wide master switch. It is on by default.
 - Enabled only on verified DS Bot versions; the Claude Code and Codex packages do not upload prompts. Details: the "Prompt log" section of the [DS Bot plugin README](packages/dsh-plugin-mothership/README.en.md).

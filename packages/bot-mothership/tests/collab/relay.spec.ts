@@ -46,7 +46,7 @@ describe('场景 A：顺向一次通过', () => {
     expect(dp.route).toMatchObject({ result: 'created', step: 'test' })
     expect((await c.handoffs.get(dh.id)).state).toBe('done')
     // 6 测试通过 → 通知负责人，结束
-    const tt = await putTest(c, A, SHA1, 'pass', '保存后血氧值正确')
+    const tt = await putTest(c, A, SHA1, 'pass', '保存后库存数值正确')
     expect(tt.route).toMatchObject({ result: 'ended', step: 'test' })
     expect(notes.at(-1)).toMatchObject({ person: 'alice', workItem: A })
     expect(notes.at(-1)!.text).toContain('测试环境已验收')
@@ -134,7 +134,7 @@ describe('场景 C：测试打回 → 返工 → 顺向', () => {
   it('打回带测试产物引用；新提交后审核、合并、部署、测试结论和关卡全部作废，重新走到底', async () => {
     const { c, notes } = rig()
     await driveToTest(c, A, SHA1)
-    const t1 = await putTest(c, A, SHA1, 'fail', '保存后血氧值仍显示旧值')
+    const t1 = await putTest(c, A, SHA1, 'fail', '保存后库存数值仍显示旧值')
     expect(t1.route).toMatchObject({ result: 'created', step: 'dev' })
     const dev = (await open(c, A, 'dev'))!
     expect(dev.assignee).toMatchObject({ kind: 'bot', id: 'wish-dev' })

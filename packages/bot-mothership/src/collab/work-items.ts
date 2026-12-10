@@ -292,7 +292,7 @@ function deriveReported(input: DeriveInput, report: NonNullable<DeriveInput['rep
   }
 }
 
-const SOURCE_NAME: Record<string, string> = { 'auto-fix': '自动修复', wish: '许愿机', team: '新团队' }
+const SOURCE_NAME: Record<string, string> = { 'auto-fix': '自动修复', wish: '需求机器人', team: '新团队' }
 
 function deriveCore(input: DeriveInput): WorkItemCard {
   const { now, workItem, project, manifests, messages } = input

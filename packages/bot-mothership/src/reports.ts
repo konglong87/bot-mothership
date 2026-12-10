@@ -6,7 +6,7 @@ import type { ReportItemRow, ReportNodeRow } from './model.ts'
 import type { MothershipStore } from './store/types.ts'
 
 /**
- * 来源系统（自动修复、许愿机、新团队）往母舰上报的「工作项 + 节点」（契约 7.2）。
+ * 来源系统（自动修复、需求机器人、新团队）往母舰上报的「工作项 + 节点」（契约 7.2）。
  * 只是元数据：标题、类型、来源、链接、负责人、仓库，加一条条「到了哪个节点」；不收任何正文。
  * 看板上这些节点只在「还没有产物 / 交接」时决定卡片在哪一列；有产物或交接以它们为准，上报只进时间线（见 work-items.ts）。
  */
@@ -21,7 +21,7 @@ export const REPORT_SOURCES = ['auto-fix', 'wish', 'team'] as const
 /** 节点在看板上的叫法（时间线、卡片用）。 */
 export const STAGE_LABEL: Record<ReportStage, string> = { intake: '接单', clarify: '澄清', locate: '定位', confirm: '待确认', dev: '开发', verify: '验证', mr: '提 MR', done: '完成', dropped: '放弃' }
 export const STATE_LABEL: Record<ReportState, string> = { in_progress: '进行中', waiting_human: '等人', done: '完成', failed: '失败' }
-export const SOURCE_LABEL: Record<string, string> = { 'auto-fix': '自动修复', wish: '许愿机', team: '新团队' }
+export const SOURCE_LABEL: Record<string, string> = { 'auto-fix': '自动修复', wish: '需求机器人', team: '新团队' }
 
 export const MAX_NODES_PER_ITEM = 200
 const RATE_PER_MINUTE = 120

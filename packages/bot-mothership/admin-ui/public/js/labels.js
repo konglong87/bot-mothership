@@ -114,7 +114,7 @@ export function fmtDuration(seconds) {
 export const BOARD_STAGES = ['intake', 'requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done', 'live']
 export const boardStageLabel = table({ intake: '接单', requirement: '需求', design: '设计', dev: '开发', review: '审核', merge_deploy: '合并部署', test: '测试', done: '完成', live: '已上线' })
 /** 工作项的来源系统（来源系统上报的）；null = 母舰内的工作项。 */
-export const sourceLabel = table({ 'auto-fix': '自动修复', wish: '许愿机', team: '新团队' })
+export const sourceLabel = table({ 'auto-fix': '自动修复', wish: '需求机器人', team: '新团队' })
 export const reportStageLabel = table({ intake: '接单', clarify: '澄清', locate: '定位', confirm: '待确认', dev: '开发', verify: '验证', mr: '提 MR', done: '完成', dropped: '放弃' })
 export const reportStateLabel = table({ in_progress: '进行中', waiting_human: '等人', done: '完成', failed: '失败' })
 /** 接力：关卡种类、状态、环节。 */

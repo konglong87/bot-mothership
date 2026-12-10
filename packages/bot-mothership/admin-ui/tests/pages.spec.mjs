@@ -147,7 +147,7 @@ describe('九个页面都能加载并显示示例数据', () => {
     await env.view('handoffs')
     const group = wi => $(`article.ho-group[data-work-item="${wi}"]`)
     expect($$('article.ho-group').map(a => a.dataset.workItem)).toEqual(['BUG-3454', 'REQ-0008', 'REQ-0009']) // 都在「要处理」，最近更新的在前
-    expect(group('REQ-0008').textContent).toContain('SpO2 提醒阈值可配置')
+    expect(group('REQ-0008').textContent).toContain('库存提醒阈值可配置')
     expect(group('REQ-0008').textContent).toContain('共 2 个交接')
     expect($$('li.ho-row', group('REQ-0008')).map(r => r.dataset.handoff)).toEqual(['H-0001', 'H-0002'])
     expect($('li[data-handoff="H-0003"]').textContent).toContain('评审中')

@@ -34,7 +34,7 @@ export async function startToySite(sha = '9f8e7d6c5b4a9f8e7d6c5b4a9f8e7d6c5b4a9f
       })
       return
     }
-    send(200, '<h1 id="title">SpO2 log</h1><button id="save" onclick="document.getElementById(\'msg\').textContent=\'Saved\'">save</button><div id="msg"></div><ul id="list"><li>a</li><li>b</li></ul>', 'text/html; charset=utf-8')
+    send(200, '<h1 id="title">Stock log</h1><button id="save" onclick="document.getElementById(\'msg\').textContent=\'Saved\'">save</button><div id="msg"></div><ul id="list"><li>a</li><li>b</li></ul>', 'text/html; charset=utf-8')
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const site: ToySite = {

@@ -78,7 +78,7 @@ describe('接力实况图：顺向一次通过（演练 A）', () => {
   it('纯函数：同样的输入给同样的输出，不改输入，不带文件正文', async () => {
     const r = rig()
     await driveToTest(r.c, A, SHA1)
-    await putTest(r.c, A, SHA1, 'fail', '保存后血氧值仍显示旧值')
+    await putTest(r.c, A, SHA1, 'fail', '保存后库存数值仍显示旧值')
     const manifests = await r.c.store.manifestsOf('proj', A)
     const handoffs = await r.c.handoffs.listIn('proj', A)
     const gates = await r.c.relay.gates.listIn('proj', A)

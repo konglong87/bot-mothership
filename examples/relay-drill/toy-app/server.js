@@ -1,4 +1,4 @@
-// Toy blood-oxygen log: one page + one small JSON API, no dependencies.
+// Toy stock log: one page + one small JSON API, no dependencies.
 import { createServer } from 'node:http'
 import { readFileSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'

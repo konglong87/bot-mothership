@@ -107,7 +107,7 @@ describe('场景 A（整机）：顺向一次通过，负责人收件箱有「�
     expect(await card(c)).toMatchObject({ stage: 'test', relay: { step: 'test' } })
     const [th] = await queue(rig, svc.test, 'test')
     await api(rig, 'POST', `/v1/service/handoffs/${th!.id}/claim`, { token: svc.test })
-    const done = await tested(c, SHA1, 'pass', '保存后血氧值正确')
+    const done = await tested(c, SHA1, 'pass', '保存后库存数值正确')
     expect(done.body.route.relay).toMatchObject({ result: 'ended' })
     // 结束：卡片在完成列，负责人收件箱有一条
     expect(await card(c)).toMatchObject({ stage: 'done', status: { kind: 'done' }, relay: { step: 'done' } })
@@ -131,7 +131,7 @@ describe('场景 C（整机）：测试打回 → 回到开发 bot 的交接 →
     expect((await review(c, SHA1)).data.route.relay).toMatchObject({ result: 'created', step: 'merge' }) // 合并关卡设成 auto
     await merged(c, SHA1)
     await deployed(c, SHA1)
-    expect((await tested(c, SHA1, 'fail', '保存后血氧值仍显示旧值')).body.route.relay).toMatchObject({ result: 'created', step: 'dev' })
+    expect((await tested(c, SHA1, 'fail', '保存后库存数值仍显示旧值')).body.route.relay).toMatchObject({ result: 'created', step: 'dev' })
     expect((await card(c))).toMatchObject({ stage: 'dev', relay: { step: 'dev' } })
     const mine = await b['dev-bot']!.call('handoff_get', { assignee: 'dev-bot', active: true })
     const rework = mine.data.handoffs.find((h: { relay?: { step: string } }) => h.relay?.step === 'dev')

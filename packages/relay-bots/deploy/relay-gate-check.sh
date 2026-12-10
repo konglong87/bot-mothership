@@ -4,7 +4,7 @@
 # 条件在 /etc/relay-bots/gate.env 里配（都是可选的；全不配 = 只看 hold 文件和可用内存）：
 #   RELAY_GATE_STATE_URL=http://127.0.0.1:3082/orchestrator/api/state   读得到、"running":0、没暂停才算空闲（读不到 = 不空闲）
 #   RELAY_GATE_STATE_HEADER='x-orchestrator-request: 1'
-#   RELAY_GATE_REQUIRE_ACTIVE='dsh-superagent'                           这些 systemd 单元必须是 active（空格分隔）
+#   RELAY_GATE_REQUIRE_ACTIVE='example-service'                           这些 systemd 单元必须是 active（空格分隔）
 #   RELAY_GATE_BUSY_PATTERN='linux-(release|activate)[.]py|bm-upgrade'    有进程命令行匹配这个（pgrep -f）就算忙
 #   RELAY_GATE_MIN_MEM_MB=800                                            MemAvailable 低于它就不跑（启动时要 RELAY_GATE_START_MEM_MB，默认 +1200）
 # 用法：relay-gate-check.sh [start] [角色]

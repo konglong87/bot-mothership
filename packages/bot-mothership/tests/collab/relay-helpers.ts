@@ -56,7 +56,7 @@ export async function putDeploy(c: Collab, wi: string, sha: string, verdict: 'ok
 let failSeq = 0
 
 export async function putTest(c: Collab, wi: string, sha: string, verdict: 'pass' | 'fail' | 'human', summary = '测试结论', extra: Record<string, unknown> = {}, by: Ctx = svc('test-bot')) {
-  const steps = verdict === 'pass' ? [{ name: '打开页面', ok: true }] : [{ name: `点保存 ${(failSeq += 1)}`, ok: false, detail: '血氧值仍显示旧值', screenshot: 'shot-1.png' }]
+  const steps = verdict === 'pass' ? [{ name: '打开页面', ok: true }] : [{ name: `点保存 ${(failSeq += 1)}`, ok: false, detail: '库存数值仍显示旧值', screenshot: 'shot-1.png' }]
   const m = await c.store.put(by, { project: 'proj', workItem: wi, type: 'test', ref: mrRef(sha), content: JSON.stringify({ verdict, env: 'test', version: MERGED, sha, summary, verified: [], unverified: [], steps, links: [], ...extra }) })
   return { m, route: (await routeAfterPut(c, by, m))?.relay }
 }

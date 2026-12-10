@@ -42,7 +42,7 @@ export function createMemory(config: MemoryConfig = defaultMemoryConfig()): { to
   const tools = (): LocalTool[] => [
     {
       name: 'team_memory_propose_local',
-      description: '把一条值得全队共享的规则、约定或经验提议成团队记忆（先在本机查有没有重复，再提交给母舰；你提议的会进「待批准」，由管理员决定）。只提议团队通用的内容；个人隐私、患者信息、密钥一律不要提。',
+      description: '把一条值得全队共享的规则、约定或经验提议成团队记忆（先在本机查有没有重复，再提交给母舰；你提议的会进「待批准」，由管理员决定）。只提议团队通用的内容；个人隐私、客户信息、密钥一律不要提。',
       inputSchema: { text: z.string().describe('要共享的内容，一两句话，最多 500 字'), topic: z.string().optional().describe('主题（可选，最多 60 字）') },
       async handler(args: { text: string; topic?: string }, ctx) {
         const r = await proposeTeamMemoryText({ client: ctx.client, config, text: args.text, topic: args.topic, source: 'bot', log: createLog('memory') })

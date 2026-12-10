@@ -340,7 +340,7 @@ describe.skipIf(!chromium)('测试 bot（真 Playwright）', () => {
   it('text / containsText / count / 自动等待 → pass', async () => {
     const spec = {
       steps: [
-        ui('首页标题', [{ goto: '/' }], [{ selector: 'h1', text: 'SpO2 log' }, { selector: '#list li', count: 2 }, { selector: '#list li', containsText: 'b' }]),
+        ui('首页标题', [{ goto: '/' }], [{ selector: 'h1', text: 'Stock log' }, { selector: '#list li', count: 2 }, { selector: '#list li', containsText: 'b' }]),
         ui('点保存', [{ click: '#save' }, { wait: 50 }], [{ selector: '#msg', text: 'Saved', timeoutMs: 1500 }])
       ]
     }

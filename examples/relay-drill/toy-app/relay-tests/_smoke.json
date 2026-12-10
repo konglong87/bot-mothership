@@ -3,6 +3,6 @@
   "title": "Smoke: the environment is up and serves the page",
   "steps": [
     { "name": "health endpoint answers", "type": "api", "request": { "method": "GET", "path": "/healthz" }, "expect": { "status": 200 } },
-    { "name": "home page loads", "type": "ui", "do": [{ "goto": "/" }], "expect": [{ "selector": "h1", "text": "SpO2 log" }] }
+    { "name": "home page loads", "type": "ui", "do": [{ "goto": "/" }], "expect": [{ "selector": "h1", "text": "Stock log" }] }
   ]
 }

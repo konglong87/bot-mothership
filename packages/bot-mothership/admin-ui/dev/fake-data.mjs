@@ -69,7 +69,7 @@ export function buildSampleState(nowMs) {
   // ---------- 消息 ----------
   // [发件人, 收件人, 种类, 工作项, 跳数, 状态, 投递次数, 几分钟前创建, 正文, lastError, 回复的是第几行（从 0 数）]
   const rows = [
-    ['wang-req', 'zhang-design', 'handoff', 'REQ-0008', 1, 'acked', 1, 300, '需求「SpO2 提醒阈值可配置」已确认，请出设计稿。输入：REQ-0008/requirement@v2', null, null],
+    ['wang-req', 'zhang-design', 'handoff', 'REQ-0008', 1, 'acked', 1, 300, '需求「库存提醒阈值可配置」已确认，请出设计稿。输入：REQ-0008/requirement@v2', null, null],
     ['zhang-design', 'wang-req', 'ask', 'REQ-0008', 2, 'acked', 1, 280, '阈值的默认值是多少？有没有上下限？', null, null],
     ['wang-req', 'zhang-design', 'answer', 'REQ-0008', 3, 'acked', 1, 270, '默认 90%，可调范围 85%–95%，见需求第 3 节。', null, 1],
     ['zhang-design', 'li-dev', 'handoff', 'REQ-0008', 4, 'acked', 1, 200, '设计稿已出：REQ-0008/design@v1。请按稿实现，注意移动端。', null, null],
@@ -240,7 +240,7 @@ export function buildSampleState(nowMs) {
     sha256: `${workItem}${type}${version}`.padEnd(64, 'a').slice(0, 64).replace(/[^0-9a-f]/g, 'b'), content, ...extra
   })
   const artifacts = [
-    art('REQ-0008', 'requirement', 1, 'superseded', { kind: 'bot', id: 'wang-req' }, 330, '# 需求 v1\nSpO2 提醒阈值可配置。', { confirmedBy: 'lilei', confirmedAt: at(325 * MIN), supersededBy: 2 }),
+    art('REQ-0008', 'requirement', 1, 'superseded', { kind: 'bot', id: 'wang-req' }, 330, '# 需求 v1\n库存提醒阈值可配置。', { confirmedBy: 'lilei', confirmedAt: at(325 * MIN), supersededBy: 2 }),
     art('REQ-0008', 'requirement', 2, 'confirmed', { kind: 'bot', id: 'wang-req' }, 310, '# 需求 v2\n默认 90%，可调范围 85%–95%。', { confirmedBy: 'lilei', confirmedAt: at(305 * MIN) }),
     art('REQ-0008', 'design', 1, 'confirmed', { kind: 'bot', id: 'zhang-design' }, 210, '# 设计稿 v1\n设置页：阈值滑块 + 保存按钮。', { confirmedBy: 'lilei', confirmedAt: at(200 * MIN) }),
     art('REQ-0008', 'mr', 1, 'draft', { kind: 'bot', id: 'li-dev' }, 36, '# MR !140\n实现阈值可配置。'),
@@ -497,7 +497,7 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
     card('REQ-0014', '设置页暗色模式', 'design',
       { kind: 'stuck', label: '被紧急停止', reason: '被紧急停止：设计 bot 在排查异常，先停一下', since: at(3 * HOUR) },
       zhang, 3 * HOUR, { handoff: { id: 'HO-REQ-0014-2', state: 'in_progress' } }),
-    card('REQ-0017', '血氧趋势图配色', 'design',
+    card('REQ-0017', '销量趋势图配色', 'design',
       { kind: 'active', label: '设计进行中', reason: '', since: at(25 * MIN) },
       zhang, 5 * MIN, { handoff: { id: 'HO-REQ-0017-2', state: 'in_progress' } }),
     card('BUG-3454', 'iOS 15 打开报告页白屏', 'dev',
@@ -515,7 +515,7 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
     card('REQ-0020', '体检报告分享链接', 'dev',
       { kind: 'failed', label: '失败', reason: '构建一直不过，已重试 3 轮，交接标记为失败', since: at(6 * HOUR) },
       li, 6 * HOUR, { round: 3 }),
-    card('REQ-0008', 'SpO2 提醒阈值可配置', 'review',
+    card('REQ-0008', '库存提醒阈值可配置', 'review',
       { kind: 'waiting_human', label: '审核已通过，等人下合并命令', reason: '审核 bot 的结论是 pass，MR !140 还没合并', since: at(6 * MIN), waitingFor: 'merge' },
       review, 6 * MIN, { handoff: { id: 'H-0002', state: 'done' }, artifacts: { ...none, requirement: 'REQ-0008/requirement@v2(已确认)', design: 'REQ-0008/design@v1(已确认)', mr: 'REQ-0008/mr@v1', review: 'REQ-0008/review@v1(pass)' } }),
     card('REQ-0019', '消息列表的未读角标', 'review',
@@ -533,7 +533,7 @@ export function buildWorkItems(nowMs, { relay = false } = {}) {
   /** 接力仓库的两张示例卡（startFakeAdmin({ relay: true }) 时才有）：合并关卡等人确认、测试进行中。 */
   function relayCards() {
     return [
-    card('REQ-0030', '血氧值保存后显示旧值', 'merge_deploy',
+    card('REQ-0030', '库存数值保存后显示旧值', 'merge_deploy',
       { kind: 'waiting_human', label: '合并关卡 GT-REQ-0030-1 待确认', reason: '审核已通过，等人确认合并到 dev-test（提交 a1b2c3d4）', since: at(4 * MIN), action: { type: 'gate', ref: 'GT-REQ-0030-1', id: 'GT-REQ-0030-1', kind: 'merge' }, waitingFor: 'gate' },
       review, 4 * MIN, { handoff: { id: 'HO-REQ-0030-2', state: 'done' }, relay: { step: 'merge_gate', label: '合并关卡待确认', env: 'test', gate: 'GT-REQ-0030-1' }, artifacts: { ...none, mr: 'REQ-0030/mr@v1', review: 'REQ-0030/review@v1' } }),
     card('REQ-0031', '登录页扫码失败的提示', 'test',
@@ -642,7 +642,7 @@ export function buildRelayGraphs(nowMs) {
     review: ['passed', 12 * MIN, 4 * MIN, { artifacts: ['REQ-0030/review@v1'] }],
     merge_gate: ['waiting_human', 4 * MIN, null, { gate: 'GT-REQ-0030-1', note: '等你确认', artifacts: ['REQ-0030/review@v1'] }]
   })
-  const g30 = graph('REQ-0030', '血氧值保存后显示旧值', r30, { state: 'waiting_human', updatedAt: at(4 * MIN), lock: free })
+  const g30 = graph('REQ-0030', '库存数值保存后显示旧值', r30, { state: 'waiting_human', updatedAt: at(4 * MIN), lock: free })
 
   // 打回再顺向：第 1 次测试没过 → 退回开发 → 新提交 → 重新走到测试（进行中）
   const lock31 = { env: 'test', heldBy: 'REQ-0031', step: 'test', since: at(7 * MIN), queuePosition: null }
@@ -823,7 +823,7 @@ export function buildArtifactsDemo(nowMs) {
     '@@ -0,0 +1,4 @@',
     "+import { exportReport } from '../src/export'",
     "+it('空数据只有表头', () => {",
-    "+  expect(exportReport([])).toBe('日期,血氧\\n')",
+    "+  expect(exportReport([])).toBe('日期,销量\\n')",
     '+})'
   ].join('\n')
   return [
@@ -838,7 +838,7 @@ export function buildArtifactsDemo(nowMs) {
     mk(W, 'test', 1, 'draft', sv('test-bot'), 40, JSON.stringify({
       verdict: 'fail', env: 'test', version: '1.4.2', sha, summary: '导出后的文件表头不对，2 步失败',
       verified: ['登录', '打开报告页'], unverified: ['导出 PDF'],
-      steps: [{ name: '登录', ok: true }, { name: '打开报告页', ok: true, detail: '趋势图加载 1.2 秒' }, { name: '点击导出 CSV', ok: false, detail: '下载的文件第一行是乱码', screenshot: 'att:att_demo0001' }, { name: '检查文件表头', ok: false, detail: '期望「日期,血氧」，实际「date,spo2」' }],
+      steps: [{ name: '登录', ok: true }, { name: '打开报告页', ok: true, detail: '趋势图加载 1.2 秒' }, { name: '点击导出 CSV', ok: false, detail: '下载的文件第一行是乱码', screenshot: 'att:att_demo0001' }, { name: '检查文件表头', ok: false, detail: '期望「日期,销量」，实际「date,sales」' }],
       links: [{ title: '测试录像', url: 'https://ci.example.com/e2e/runs/77' }, 'https://ci.example.com/e2e/runs/77/report'], suspectUnrelated: false
     }), { summary: '导出后的文件表头不对，2 步失败' }),
     mk('REQ-0040', 'requirement', 1, 'confirmed', { kind: 'bot', id: 'wang-req' }, 600, '# 需求\n\n夜间模式。', { confirmedBy: 'lilei', confirmedAt: at(590), summary: '夜间模式' })
