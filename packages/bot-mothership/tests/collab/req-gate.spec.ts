@@ -481,13 +481,13 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     await expect(c.handoffs.transition(person('root'), h.id, 'cancelled', '管理员取消')).resolves.toMatchObject({ state: 'cancelled' })
   })
 
-  it('#13 只有 autoRule、「auto」、「auto:」开头才算自动放行；名字恰好以 auto 开头的人不被误伤', async () => {
+  it('#13 只有 autoRule、「auto」、「auto:」开头才算自动放行；名字恰好以 auto 开头的人（automan）不被误伤', async () => {
     const { c } = rig()
     await submit(c)
     await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, CLEAN)
     for (const decidedBy of ['auto', 'auto:unattended']) await expect(c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy })).rejects.toMatchObject({ code: 'GATE_NO_AUTO' })
     await expect(c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy: 'x', autoRule: 'unattended' })).rejects.toMatchObject({ code: 'GATE_NO_AUTO' })
-    expect((await c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy: 'autumn' })).state).toBe('confirmed')
+    expect((await c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy: 'automan' })).state).toBe('confirmed')
   })
 
   it('#8 接力卡片：需求关卡不会被当成「部署关卡待确认」', async () => {
@@ -502,12 +502,5 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     expect(gates.some(g => g.kind === 'requirement' && g.state === 'pending')).toBe(true)
     expect(card.relay?.step).not.toBe('deploy_gate')
     expect(card.relay?.gate ?? null).toBeNull()
-  })
-
-  it('#9 指示人要是母舰里已有的人（装了查人的钩子时）', async () => {
-    const { c } = rig()
-    c.reqGate.personExists = async id => id === 'alice'
-    expect(await c.reqGate.personExists('alice')).toBe(true)
-    expect(await c.reqGate.personExists('nobody')).toBe(false)
   })
 })

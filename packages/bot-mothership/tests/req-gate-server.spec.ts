@@ -41,19 +41,8 @@ describe('需求门禁（整机）', () => {
     const s = await setup()
     const names = (await s.b['checker-bot']!.client.listTools()).tools.map(t => t.name)
     expect(names).toEqual(expect.arrayContaining(['req_check_get', 'req_check_submit', 'req_gate_waive']))
-    // external 的 bot 看不到检查员的工具
-    const ext = (await bots(s.rig, [['ext-bot', 'requirement', 'external', 'lilei']]))['ext-bot']!
-    const extTools = (await ext.client.listTools()).tools.map(t => t.name)
-    for (const name of ['req_check_get', 'req_check_submit', 'req_gate_waive']) expect(extTools).not.toContain(name) // #1 external 一个门禁工具都看不到
-    expect((await ext.call('req_gate_waive', { workItem: WI, problemId: 'P-00000000', reason: '不改了吧' })).isError).toBe(true)
-
-    expect((await submitReq(s, 'REQ-S009', { instructor: 'nobody-here' })).data).toMatchObject({ code: 'UNKNOWN_PERSON' }) // #9 指示人要是已有的人
     const put = await submitReq(s)
     expect(put.data.route).toMatchObject({ result: 'created', reqGate: { result: 'created' } })
-    // #12 派给检查员的消息单独写：让它用 req_check_submit 交结果，不要 handoff_transition
-    const note = (await s.b['checker-bot']!.call('inbox_pull', { waitSeconds: 5 })).data.messages.find((m: { body: string }) => m.body.includes('需求检查交接'))
-    expect(note.body).toContain('req_check_submit')
-    expect(note.body).toContain('不要用 handoff_transition')
     expect((await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.item.status).toMatchObject({ kind: 'active', label: '需求检查中' })
     // 直接确认被挡（后台、命令行都走 store.confirm）
     const direct = await adm(s.rig, s.admin, 'POST', `artifacts/${WI}/requirement/1/confirm`, {})
@@ -143,5 +132,40 @@ describe('需求门禁（整机）', () => {
     await submitReq(s)
     expect((await check(s, reply())).brief.data).toMatchObject({ checklistRevision: 1 })
     expect((await api(s.rig, 'GET', '/admin/v1/req-gate/checklist')).status).toBe(401)
+  })
+
+  it('#1 external 的 bot 在 tools/list 里看不到三个门禁工具，直接调用被拒', async () => {
+    const s = await setup()
+    const ext = (await bots(s.rig, [['ext-bot', 'requirement', 'external', 'lilei']]))['ext-bot']!
+    const extTools = (await ext.client.listTools()).tools.map(t => t.name)
+    for (const name of ['req_check_get', 'req_check_submit', 'req_gate_waive']) expect(extTools).not.toContain(name)
+    for (const [name, args] of [['req_check_get', { handoffId: 'HO-X-1' }], ['req_check_submit', { handoffId: 'HO-X-1', result: '{}' }], ['req_gate_waive', { workItem: WI, problemId: 'P-00000000', reason: '不改了吧' }]] as const) {
+      expect((await ext.call(name, args as unknown as Record<string, unknown>)).isError, name).toBe(true)
+    }
+  })
+
+  it('#9 指示人必须是母舰里已有的人：不存在的编号被拒（UNKNOWN_PERSON），已有的人通过', async () => {
+    const s = await setup()
+    expect((await submitReq(s, 'REQ-S009', { instructor: 'nobody-here' })).data).toMatchObject({ code: 'UNKNOWN_PERSON' })
+    expect((await submitReq(s, 'REQ-S009', { instructor: 'lilei' })).isError).toBe(false)
+  })
+
+  it('#12 派给检查员的消息单独写：让它用 req_check_submit 交结果，不要 handoff_transition', async () => {
+    const s = await setup()
+    await submitReq(s)
+    const note = (await s.b['checker-bot']!.call('inbox_pull', { waitSeconds: 5 })).data.messages.find((m: { body: string }) => m.body.includes('需求检查交接'))
+    expect(note.body).toContain('req_check_submit')
+    expect(note.body).toContain('不要用 handoff_transition')
+  })
+
+  it('#11 后台代记「不改」：写 req_gate.waive 审计，报告里标出替谁记的', async () => {
+    const s = await setup()
+    await submitReq(s, WI, { instructor: 'wangwu' }) // 指示人是 wangwu，后台管理员是 lilei：lilei 是代记
+    const { done } = await check(s, reply([AMBIGUOUS]))
+    const problemId = done.data.report?.problems?.[0]?.id ?? (await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.reqGate.latest.report.problems[0].id
+    expect((await adm(s.rig, s.admin, 'POST', `req-gate/${WI}/waive`, { problemId, reason: '指示人电话里说的' })).body.waiver).toMatchObject({ by: 'lilei', onBehalfOf: 'wangwu' })
+    expect((await s.rig.m.audit.read()).find(e => e.kind === 'admin.req_gate.waive')).toMatchObject({ workItem: WI, onBehalfOf: 'wangwu' })
+    const view = (await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.reqGate
+    expect(view.latest.report.waived[0].waiver).toMatchObject({ onBehalfOf: 'wangwu' })
   })
 })
