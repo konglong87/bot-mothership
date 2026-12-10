@@ -1,3 +1,4 @@
+// 防泄漏扫描脚本 scripts/leak-check.mjs 的测试（只依赖这个脚本，不依赖任何包的代码，可以原样搬到别的分支）。
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -6,10 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 // @ts-expect-error 仓库根目录下的普通 JS 脚本，没有类型声明
 import { fold, loadDenyWords, main, matcher } from '../../../scripts/leak-check.mjs'
 
-// 来自交付卡分支 dev-claude/delivery-card-392f10 的 leak-check 测试（只取 leak-check 相关的部分）；
-// 去掉了「用这台机器上的真实清单扫本分支」那条：测试一律用临时目录里的假词表，不碰本机真文件。
 const ROOT = join(import.meta.dirname, '..', '..', '..')
-
 const dirs: string[] = []
 afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true })
@@ -19,7 +17,6 @@ const tmp = (): string => {
   dirs.push(d)
   return d
 }
-
 
 describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个机制）', () => {
   it('没有环境变量、没有文件 = 空；扫描脚本以 2 退出（不会因为忘了配置就放行）', () => {
@@ -67,6 +64,13 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(main(['--tree'], { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }, () => {}, () => {}, repo)).toBe(1)
   })
 
+  it('用这台机器上的真实清单扫本分支待推送的提交（改动、文件名、提交说明；清单不在仓库里，没有清单就跳过）', ({ skip }) => {
+    if (loadDenyWords().length === 0) skip()
+    const err: string[] = []
+    // 全仓库 / 全历史扫描（--tree / --history）是手动命令：main 上以前留下的要另外处理，不让它挡住这里
+    expect(main(['--base', 'origin/main'], process.env, () => {}, (s: string) => err.push(s), ROOT), err.join('\n')).toBe(0)
+  })
+
   it('文件名命中：不打印文件名；删掉的文件、二进制内容、零宽字符和拼接写法也认得出', () => {
     const repo = tmp()
     const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
@@ -112,4 +116,3 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(text).not.toContain('甲乙丙丁')
   })
 })
-
