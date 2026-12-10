@@ -1,3 +1,4 @@
+import { reasonBody, reasonField, runAction } from '../actions.js'
 import { clear, h, timeAbs, timeEl } from '../dom.js'
 import { actorLabel, boardBadgeLabel, handoffStateLabel, roleLabel } from '../labels.js'
 import { fmtDur, relayLaneSvg } from '../relay-graph.js'
@@ -130,7 +131,8 @@ export default {
               'button',
               { type: 'button', class: 'ho-hist-toggle', 'aria-expanded': String(open), onclick: () => { if (open) expandedHistory.delete(ho.id); else expandedHistory.add(ho.id); repaint() } },
               `状态历史（${ho.history.length} 步）`
-            )
+            ),
+            ho.state === 'done' || ho.state === 'cancelled' ? null : button('取消…', { title: `取消交接 ${ho.id}（要写理由；只改这个交接，不会转人）`, onclick: async () => { if (await runAction(ctx, { title: `取消交接 ${ho.id}`, intro: '取消后这个交接不再有人处理。只改这个交接的状态，不会再开新的人工交接；理由会写进审计和交接历史。要重新处理，请让来源系统重新提交。', fields: [reasonField({ required: true, label: '取消理由' })], confirmLabel: '取消这个交接', danger: true, path: `handoffs/${encodeURIComponent(ho.id)}/cancel`, buildBody: reasonBody, success: `${ho.id} 已取消` })) reload() } })
           ),
           open ? h('ol', { class: 'history' }, ho.history.map(t => h('li', null, timeAbs(t.at, ctx.now()), ' ', t.from ? `${handoffStateLabel(t.from)} → ` : '创建 → ', h('strong', null, handoffStateLabel(t.to)), ` · ${actorLabel(t.by)} · ${t.reason}`, t.artifactRefs?.length ? h('span', { class: 'muted' }, ` · ${t.artifactRefs.join('、')}`) : null))) : null
         )

@@ -4,7 +4,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { ARTIFACT_TYPES, CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './collab/types.ts'
 import type { ArtifactType, Handoff, Manifest } from './collab/types.ts'
 import { confirmAndRoute } from './collab/collab.ts'
-import { decideGate, ownerOf, relayFacts, relayGraphFacts, relayRepo, relayRepos } from './collab/relay.ts'
+import { decideGate, ownerOf, relayAfterCancel, relayFacts, relayGraphFacts, relayRepo, relayRepos } from './collab/relay.ts'
 import { deriveEnvLocks, deriveRelayGraph } from './collab/relay-graph.ts'
 import type { RelayGraph } from './collab/relay-graph.ts'
 import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
@@ -131,6 +131,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   GATE_NOT_PENDING: [409, 'gate_not_pending'],
   GATE_DENIED: [403, 'forbidden'],
   NOT_AWAITING: [409, 'conflict'],
+  NOT_CANCELLABLE: [409, 'conflict'],
   STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
   RATE_LIMITED: [429, 'rate_limited']
 }
@@ -1333,6 +1334,22 @@ export function createAdminHandler(d: AdminDeps) {
     if (is('GET', 'handoffs')) {
       const list = await d.collab.handoffs.list({ ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}), ...(q.get('state') ? { state: q.get('state') as never } : {}) })
       return { handoffs: [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }
+    }
+
+    // 取消一个交接（0.7.3）：人在后台说「这个交接不要了」（派错了、重复了、环节已经没意义）。必须写理由，写审计；
+    // 只改这个交接的状态：不触发接力引擎的转人（不会再开新的人工交接），占着测试环境的部署 / 测试交接取消后放掉环境锁。
+    if (method === 'POST' && seg[0] === 'handoffs' && seg.length === 3 && seg[2] === 'cancel') {
+      const b = await body()
+      const reason = str(b.reason)
+      if (!reason) throw bad('取消交接必须写理由')
+      if ([...reason].length > 200) throw bad('理由最多 200 个字')
+      const cur = await d.collab.handoffs.get(seg[1]!).catch(() => undefined)
+      if (!cur) throw notFound(`没有这个交接：${seg[1]}`)
+      if (cur.state === 'cancelled' || cur.state === 'done') throw new CollabError('NOT_CANCELLABLE', `交接 ${cur.id} 已经是 ${cur.state}，不用取消`)
+      const next = await d.collab.handoffs.force(ctx, cur.id, 'cancelled', `${admin} 在后台取消：${reason}`)
+      await relayAfterCancel(d.collab, ctx, next)
+      audit(admin, 'handoff.cancel', { handoffId: next.id, workItem: next.workItem, from: cur.state, reason })
+      return { ok: true, handoff: next }
     }
 
     if (is('GET', 'dead-letters')) {

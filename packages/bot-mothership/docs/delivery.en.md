@@ -19,6 +19,10 @@ bot-mothership service token create --name dingtalk-bridge --bridge --token-file
 bot-mothership service token caps --name auto-fix --add report      # add a capability to an existing token; the token itself does not change
 ```
 
+**Token commands (0.7.3)**: `--token-file` first checks that the directory is writable and the file does not exist, then creates; if it cannot be written nothing is created (it used to leave a record whose token value was lost). `service token rotate --name <name> [--token-file <file>]` replaces the token under the same name (the old token stops working at once; types / roles / capabilities unchanged; if the file cannot be written the old token stays valid). A revoked name cannot be reused (`ALREADY_EXISTS`); create under a new name. Inside a container, write the token file to a directory the container user (`node`) can write (for example `/tmp`) and `docker cp` it out.
+
+**Collab commands on the command line (0.7.3)**: `artifact put` of `mr / review / merge / deploy / test`, or writing / confirming a file of a relay-enabled repository, is refused by default (`USE_REST`): the command line has its own collab instance without the mothership runtime (assignee choice from the registry, relay settings changed in the admin page, the event stream, the inbox), so it would route by the static config and may assign to a service nobody runs. The proper way is a service token on `POST /v1/service/artifacts`; add `--local` only for local rehearsal when you accept that.
+
 `GET /v1/service/info` returns `{ mothership, contract: 1, caps, features }`. A 0.6.6 mothership has no such endpoint (404): clients treat that as "old version" and quietly stop reporting.
 
 ## Reporting (`report`)

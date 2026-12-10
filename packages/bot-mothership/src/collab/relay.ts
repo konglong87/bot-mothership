@@ -742,6 +742,16 @@ export async function relayState(c: Collab, workItem: string): Promise<{ project
   return st ? { project: st.project, repo: st.repo, cfg: st.cfg, manifests: st.manifests, sha: st.sha, mrId: st.mrId } : undefined
 }
 
+/** 人取消了一个接力交接（后台「取消」/ 命令行 handoff move）：占着测试环境的部署 / 测试交接取消后，环境锁放掉，排队的部署轮到下一个。不开新交接、不转人。 */
+export async function relayAfterCancel(c: Collab, ctx: Ctx, h: Handoff): Promise<void> {
+  if (!h.relay || (h.relay.step !== 'deploy' && h.relay.step !== 'test')) return
+  try {
+    await promote(c, ctx, h.relay.env ?? '')
+  } catch (error) {
+    await audit(c, ctx, 'relay.failed', { workItem: h.workItem, handoffId: h.id, reason: (error as Error).message })
+  }
+}
+
 // ---------- 超时 ----------
 
 /**

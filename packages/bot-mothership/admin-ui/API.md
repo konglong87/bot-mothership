@@ -405,6 +405,10 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 直接用协作层的 Handoff（`id / project / workItem / state / assignee{kind,id,role} / createdBy / round / mr / trigger / createdAt / updatedAt / history[{from,to,by,reason,at,artifactRefs}]`，接力引擎开的交接还有 `relay{step,repo,sha,mr,env,testBranch,queued?,humanFor?}`；`assignee.kind` 多了 `service`，`role` 多了 `merge / deploy / test`）。`state`：`new / routed / in_progress / needs_review / in_review / done / blocked / failed / cancelled`。
 
+### 取消交接（0.7.3）
+
+`POST /admin/v1/handoffs/:id/cancel` `{ "reason": "派错了，取消" }`（理由必填，≤ 200 字）→ `{ ok: true, handoff }`。把一个还没结束的交接改成 `cancelled`，历史里记「<管理员> 在后台取消：理由」，审计 `admin.handoff.cancel`。**只改这个交接**：不触发接力引擎的转人（不会再开新的人工交接）；占着测试环境的部署 / 测试交接取消后会放掉环境锁，排队的部署轮到下一个。已经是 `done` / `cancelled`：409 `conflict`；不存在：404。交接页每个没结束的交接有「取消…」按钮。
+
 ## 死信
 
 `GET /admin/v1/dead-letters` →

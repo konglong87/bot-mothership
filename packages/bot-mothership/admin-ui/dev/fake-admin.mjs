@@ -657,6 +657,16 @@ export async function startFakeAdmin(options = {}) {
     return { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, workItem: m.workItem, body: m.body, refs: m.refs }
   })
 
+  route('POST', '/handoffs/:id/cancel', ({ params, body }) => {
+    const h = state.handoffs.find(x => x.id === params.id) ?? (() => { throw notFound(`没有这个交接：${params.id}`) })()
+    if (!String(body?.reason ?? '').trim()) throw bad('取消交接必须写理由')
+    if (h.state === 'cancelled' || h.state === 'done') throw conflict(`交接 ${h.id} 已经是 ${h.state}，不用取消`)
+    h.history.push({ from: h.state, to: 'cancelled', by: { kind: 'person', id: adminName }, reason: `${adminName} 在后台取消：${body.reason}`, at: iso(), artifactRefs: [] })
+    h.state = 'cancelled'
+    h.updatedAt = iso()
+    writeAudit('admin.handoff.cancel', { handoffId: h.id, workItem: h.workItem, reason: body.reason })
+    return { ok: true, handoff: h }
+  })
   route('GET', '/handoffs', ({ query }) => {
     let list = [...state.handoffs]
     if (query.get('workItem')) list = list.filter(h => h.workItem === query.get('workItem'))

@@ -186,7 +186,7 @@ Data lives in the SQLite tables `prompt_log` and `prompt_summaries` (migration 1
 | `device list\|approve\|deny` | approve device-code logins (`--role` is optional: defaults to the role the member asked for) |
 | `memory proposals\|approve\|reject` | review team-memory proposals |
 | `admin token create\|revoke\|list` | admin tokens |
-| `service token create\|revoke\|list` | service-identity tokens (`--name`, `--types`) |
+| `service token create\|rotate\|caps\|revoke\|list` | service-identity tokens (`--name`, `--types`, `--report`, `--bridge`); `--token-file` checks it can be written before anything is created; `rotate` replaces the token under the same name; a revoked name cannot be reused |
 | `inbox <person>` · `breaker list\|reset` · `dead list\|requeue` · `queue` | inbox, breakers, dead letters, queue |
 | `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | collaboration core (confirming is only possible here, by a human) |
 

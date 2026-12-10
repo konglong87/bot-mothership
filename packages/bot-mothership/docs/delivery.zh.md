@@ -19,6 +19,10 @@ bot-mothership service token create --name dingtalk-bridge --bridge --token-file
 bot-mothership service token caps --name auto-fix --add report      # 给已有令牌加能力，令牌不变
 ```
 
+**令牌命令（0.7.3）**：`--token-file` 会先确认目录可写、文件不存在，再创建；写不进去什么都不建（以前会留下一条丢了令牌值的记录）。`service token rotate --name <名> [--token-file <文件>]` 给同一个服务换新令牌（旧令牌立刻失效，可写类型 / 能领的交接 / 能力不变；写文件失败时旧令牌继续有效）。已吊销的名字不能复用（`ALREADY_EXISTS`），只能用新名字创建。容器里跑时令牌文件要写到容器用户（`node`）能写的目录（例如 `/tmp`），再 `docker cp` 出来。
+
+**命令行协作层命令（0.7.3）**：`artifact put` 写 `mr / review / merge / deploy / test`、或写 / 确认开了接力的仓库的文件，默认拒绝（`USE_REST`）：命令行是自己的一份协作层实例，没有母舰运行时（按注册表派 bot、后台里改的接力设置、事件流、收件箱），派单会按静态配置走，可能派给没人在跑的服务。正式做法是服务令牌走 `POST /v1/service/artifacts`；本机演练明知后果时加 `--local`。
+
 `GET /v1/service/info` → `{ mothership, contract: 1, caps, features }`。老版本母舰没有这个接口（404）：客户端当作旧版，静默不上报。
 
 ## 上报（`report`）
