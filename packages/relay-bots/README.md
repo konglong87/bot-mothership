@@ -419,7 +419,7 @@ relay-bot gate run   --config gate.json     # 持续运行
 
 ```bash
 bash relay-upgrade.sh install v0.7.0      # 第一次：建用户和目录、装程序和依赖、装单元、起守卫（还不启动业务服务）
-bash relay-upgrade.sh upgrade v0.8.5      # 升级：先检查新版本能读现有配置 → 切换 → 逐个重启 → 有服务起不来就自动回滚
+bash relay-upgrade.sh upgrade v0.8.6      # 升级：先检查新版本能读现有配置 → 切换 → 逐个重启 → 有服务起不来就自动回滚
 bash relay-upgrade.sh rollback            # 回到上一个版本
 bash relay-upgrade.sh status              # 看状态（只读）
 bash relay-upgrade.sh check               # 每个角色用自己的用户检查配置和令牌文件

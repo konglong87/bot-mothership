@@ -6,7 +6,7 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（0.8.5）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
+> 状态：试点版本（0.8.6）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
 
 ## 版本要求
 
@@ -15,7 +15,7 @@
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
 | ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7、0.4.9** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测；0.4.9 对着 npm 包源码和本机真实数据目录核对过（令牌 / Secrets / state.json / state.lock 格式不变）。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
-| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 0.8.5） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
+| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 0.8.6） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
 
 ```
  成员的电脑                                                     母舰（团队共用）
@@ -78,8 +78,8 @@ dsh plugin --profile <profile> add ds-bot@0.4.3
 **2. 构建并装上本插件**（在这个目录）
 
 ```bash
-pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.8.5.tgz
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.8.5.tgz
+pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-0.8.6.tgz
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.8.6.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 
