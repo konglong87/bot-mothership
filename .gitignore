@@ -4,3 +4,7 @@ lib/
 *.tgz
 .DS_Store
 release/dist/
+# 交付卡的真实配置不进仓库（relay-bots 的快照、card export 的输出）
+.relay-bot/
+cards.json
+*.card.json

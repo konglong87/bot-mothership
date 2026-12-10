@@ -81,7 +81,7 @@ DeliveryCardContent = strictObject({
     | { kind: 'flow',
         pipelineId: string /^\d+$/,
         /** 流水线代码源的仓库地址，运行时把它切到 testBranch（即现在的 flow.branches 的键）。
-            不写的话，在线校验会读流水线的代码源：只有一个代码源就自动补上，有多个就要人选。 */
+            不写 = 运行时不切分支（用流水线的默认分支）；在线校验会读流水线的代码源，默认分支不是测试分支就挡路，并列出代码源让人选。 */
         sourceUrl?: string（不能带用户名密码）,
         versionVar?: string /^[A-Za-z_][A-Za-z0-9_]*$/（默认 RELAY_VERSION）,
         timeoutMs?: int 60_000..3_600_000 }
@@ -273,7 +273,7 @@ CardSource（新文件 src/cards.ts）
 
 关于「写进 bot 的『关于』或者 soul md」：「关于」可以用来放这个仓库的常用信息，方便 bot 记住。但它**本身不会生效**：bot 读到以后，还是要调 `delivery_card_draft` 交草稿，再走校验和人工确认。后台显示的卡才是唯一的依据。这样保证「自然语言永远不直接驱动部署」。
 
-### 6.2 MCP 工具（只在 `deliveryCards.enabled` 打开时注册；`DENIED_TOOLS.external` 加上这三个）
+### 6.2 MCP 工具（只在配置 `deliveryCards.mcp` 打开时注册，默认关；`DENIED_TOOLS.external` 加上这三个）
 
 | 工具 | 做什么 |
 |---|---|
@@ -328,7 +328,7 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 | M3 | relay-merge | 合并请求列表可读（等于现在的 `check --online`） | block |
 | D1 | relay-deploy（只读） | 流水线存在，用部署令牌读得到（`GetPipeline` / `ListPipelineRuns`） | block |
 | D2 | relay-deploy | 流水线**名字**不像正式环境（`looksLikeProd`），而且编号不在主机的 `cards.denyPipelineIds` 里 | block |
-| D3 | relay-deploy | `sourceUrl` 在流水线的代码源里。没写 `sourceUrl` 时：只有一个代码源就自动补上（写进校验结果，人确认时能看到）；有多个就挡路，要人选 | block |
+| D3 | relay-deploy | `sourceUrl` 在流水线的代码源里。没写 `sourceUrl` 时：只有一个代码源、而且它的默认分支就是测试分支 → 过；否则挡路，并在结果里列出代码源让人选（**实现时改了：不自动补，卡的内容只能由人改**） | block |
 | D4 | relay-deploy | 流水线代码源的默认分支是正式分支，而卡上没有 `sourceUrl`（等于运行时不切分支，会部署 main） | block |
 | D5 | relay-deploy | 「令牌能运行这条流水线」：**只读检查做不到**（云效没有试运行接口，触发就是真跑）。标「未核对，第一次真跑时才知道」 | warn |
 | D6 | relay-deploy | `deploy.kind=command` 时，命令名在主机的 `deploy.commands` 里 | block |
@@ -467,7 +467,7 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 - 合成配置：卡优先；pin 的仓库用主机 JSON；卡过不了本机检查（正式分支、`denyPipelineIds`）就丢掉这张卡，退回主机 JSON；`cards.enabled=false` 时完全不读卡。
 - 热更新：交接 A 跑到一半时卡更新了，A 仍然用旧配置，下一个交接 B 用新配置；没变化时不重建 handler。
 - 兜底：母舰 500 / 超时就保持上一份；重启后从 `cards.json` 恢复；旧母舰返回 404，只用主机 JSON，日志只记一行。
-- 在线校验：流水线名字像正式环境 → 挡路；默认分支是 main 而且没有 sourceUrl → 挡路；只有一个代码源 → 自动补上；有两个 → 挡路；verify 地址打不开 → 挡路；令牌 403 → 挡路，原因写「令牌无效或权限不够」；整个过程中假云效**没有收到任何非 GET 请求**。
+- 在线校验：流水线名字像正式环境 → 挡路；默认分支是 main 而且没有 sourceUrl → 挡路；只有一个代码源且默认分支是测试分支 → 过；有两个 → 挡路；verify 地址打不开 → 挡路；令牌 403 → 挡路，原因写「令牌无效或权限不够」；整个过程中假云效**没有收到任何非 GET 请求**。
 - 部署：合并产物的 targetBranch 和卡上的不一样 → 失败。
 - `card export`：用现在主机上那三份 JSON 的形状，导出的卡内容正确，而且没有令牌相关字段。
 
@@ -572,7 +572,7 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 
 **第二层：开发机上的私有检查。** 清单不进仓库：
 
-- 真实的敏感词（公司名、内部域名、人名、真实编号）放在开发机的 `~/.config/bot-mothership/leak-words.txt`。这个文件在仓库外，权限 0600。
+- 真实的敏感词（公司名、内部域名、人名、真实编号）放在开发机的 `~/.config/bot-mothership/deny-words.txt`（也读需求门禁的 `~/.config/req-gate/forbidden-words.txt`）。这个文件在仓库外，权限 0600。
 - 仓库里只放脚本 `scripts/leak-check.mjs`。它扫描**所有待推送的提交**，包括每个提交的改动和提交说明，不只看最新的一版。
 - 发现敏感词就失败。输出只报文件和行号，不显示命中的词。
 - 装成本机的 `pre-push` 钩子（本机 `core.hooksPath` 设置）。ECS 上的一键发版命令，第一步也先跑它。
@@ -606,7 +606,7 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 │ 测试分支        dev-test                  dev-test                         │
 │ 测试环境        acme-test               acme-test                      │
 │ 部署方式        Flow 123456              Flow 123457  ⚠ 高风险改动         │
-│ 代码源          …/demo-app.git            …（校验时自动补上）                │
+│ 代码源          …/demo-app.git            …/demo-app.git                   │
 │ 核对版本        https://test.example.com/version（没变）                     │
 │ 测试地址        https://…（没变）                                           │
 │                                                                           │
@@ -643,3 +643,12 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 - 在本分支本地提交，不推送；全量测试通过。
 - 做完先找人独立复核，复核内容包括 §12 的六道防线逐条有测试、防泄漏扫描。
 - 复核过了再由总控批推送和发版；主机部署单独批时段。
+
+---
+
+## 16. 实现记录（第一、二期，本地提交，未推送）
+
+- 母舰：`src/delivery-card.ts`（字段和静态检查，两个包共用；relay-bots 的 `src/vendor/delivery-card.ts` 是逐字拷贝，两边都有测试比对）、`src/delivery-cards.ts`（状态机、权限、校验、回滚、导入、交付助手）、`src/delivery-card-guide.ts`（MCP 指引）、迁移 20、后台接口、服务接口、`relay-hub` 的 `card.pending` / `card.post_check_failed` 事件、接力引擎读卡；后台页面 `admin-ui/public/js/views/delivery-cards.js`；文档 `packages/bot-mothership/docs/delivery-card.zh.md`。
+- relay-bots：`src/cards.ts`（拉卡、快照、合成配置、每个交接一份 handler）、`src/card-checks.ts`（只读在线校验）、`src/card-export.ts` + `relay-bot card export`；配置新增 `cards`、`deploy.commands`、`test.cardSpecRoot`；README「仓库交付卡」一节。
+- 防泄漏：`scripts/leak-check.mjs`、`packages/bot-mothership/tests/leak-guard.spec.ts`、`.gitignore`。
+- 和方案的出入：D3 不自动补 `sourceUrl`（服务交结果改不了卡的内容）；`card.applied` 审计和心跳带版本号放到第三期；第一期没做 `card.rejected_input` 审计（静态检查不过的草稿不入库，也不记审计）。
