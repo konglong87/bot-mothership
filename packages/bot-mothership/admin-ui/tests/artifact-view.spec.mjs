@@ -290,25 +290,24 @@ describe('markdownEl 一定会返回（热修：以反引号开头又不是标�
     ['```c++', ''], // 只有开头一行
     ['说明\n```c++\ncode\n```\n后面', 'code']
   ]
-  it('```c++、四个反引号、```js title=x、```{r}、没收尾的围栏、只有一行开头：都在限定时间内返回，代码块里是原文', () => {
-    const out = renderInChild(cases.map(c => c[0]))
-    expect(out.map(o => o.pres[0] ?? '')).toEqual(cases.map(c => c[1]))
+  const frags = ['```', '````', '```c++', '```js x=1', '```{r}', '# 标题', '#', '# ', '- 项', '-', '- ', '* * *', '---', '1. 一', '1.', '> 引', '>', '', '   ', '普通文字', '`行内`', '**粗**', '[链](https://e.com)', '[坏', '    ```']
+  let seed = 12345
+  const rnd = n => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed % n
+  }
+  const docs = Array.from({ length: 400 }, () => Array.from({ length: 1 + rnd(8) }, () => frags[rnd(frags.length)]).join('\n'))
+
+  it('```c++、四个反引号、```js title=x、```{r}、没收尾的围栏、只有一行开头、四个反引号里嵌三个、随机拼的 400 组各种行：都在限定时间内返回，代码块里是原文（一个子进程跑完，省得拖慢整套测试）', () => {
+    const special = ['````\n```\nx\n```\n````\n之后', '```diff title=a\n+a\n```']
+    const out = renderInChild([...cases.map(c => c[0]), ...special, ...docs])
+    expect(out).toHaveLength(cases.length + special.length + 400)
+    expect(out.slice(0, cases.length).map(o => o.pres[0] ?? '')).toEqual(cases.map(c => c[1]))
     expect(out[6].text).toContain('说明')
     expect(out[6].text).toContain('后面')
-  })
-
-  it('四个反引号的围栏里的三个反引号不收尾；```diff 带说明词也认；随机拼 400 组各种行都能返回', () => {
-    const out = renderInChild(['````\n```\nx\n```\n````\n之后', '```diff title=a\n+a\n```'])
-    expect(out[0].pres[0]).toBe('```\nx\n```')
-    expect(out[0].text).toContain('之后')
-    expect(out[1].text).toContain('+a')
-    const frags = ['```', '````', '```c++', '```js x=1', '```{r}', '# 标题', '#', '# ', '- 项', '-', '- ', '* * *', '---', '1. 一', '1.', '> 引', '>', '', '   ', '普通文字', '`行内`', '**粗**', '[链](https://e.com)', '[坏', '    ```']
-    let seed = 12345
-    const rnd = n => {
-      seed = (seed * 1103515245 + 12345) & 0x7fffffff
-      return seed % n
-    }
-    const docs = Array.from({ length: 400 }, () => Array.from({ length: 1 + rnd(8) }, () => frags[rnd(frags.length)]).join('\n'))
-    expect(renderInChild(docs)).toHaveLength(400)
+    const [nested, diff] = out.slice(cases.length, cases.length + 2)
+    expect(nested.pres[0]).toBe('```\nx\n```') // 四个反引号的围栏里的三个反引号不收尾
+    expect(nested.text).toContain('之后')
+    expect(diff.text).toContain('+a') // ```diff 后面带说明词也认
   })
 })
