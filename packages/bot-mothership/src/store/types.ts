@@ -240,6 +240,7 @@ export interface AdminRepo {
   lastPresencePerBot(): Promise<PresenceRow[]>
 
   putHealth(row: HealthRow): Promise<void>
+  getHealth(botId: string): Promise<HealthRow | undefined>
   listHealth(): Promise<HealthRow[]>
 }
 

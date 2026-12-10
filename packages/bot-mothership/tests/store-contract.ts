@@ -702,6 +702,18 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
+      'health：按 bot 取最近一份上报（没报过 = undefined），和 listHealth 一致，再报一次覆盖',
+      withStore(async s => {
+        expect(await s.admin.getHealth('a')).toBeUndefined()
+        await s.admin.putHealth({ botId: 'a', reportedAt: at(1000), plugin: '0.4.5', dsh: null, dsBot: null, binding: 'bound', wakeups1h: 1, failures1h: 0 })
+        expect(await s.admin.getHealth('a')).toMatchObject({ botId: 'a', reportedAt: at(1000), plugin: '0.4.5', binding: 'bound', wakeups1h: 1 })
+        await s.admin.putHealth({ botId: 'a', reportedAt: at(2000), plugin: '0.4.5', dsh: null, dsBot: null, binding: 'bound', wakeups1h: 2, failures1h: 0 })
+        expect((await s.admin.getHealth('a'))?.reportedAt).toBe(at(2000))
+        expect(await s.admin.listHealth()).toEqual([await s.admin.getHealth('a')])
+      })
+    )
+
+    it(
       'services：增、按令牌哈希查（吊销后查不到）、列出带类型清单、吊销；名字重复 → StoreConflictError',
       withStore(async s => {
         await s.admin.insertService('review-gate', ['review'], 'svc-hash-1', at(0))

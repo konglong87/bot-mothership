@@ -22,7 +22,7 @@ describe('名录', () => {
     const r = await list(rig, a)
     expect(r.status).toBe(200)
     expect(r.body.bots).toEqual([
-      { id: 'li-dev', displayName: '小李的开发助手', avatar: null, owner: 'lilei', ownerName: 'lilei', role: { key: 'dev', label: '开发' }, trust: 'local', clientKind: 'ds-bot', description: '写代码、提 MR', online: false, lastSeenAt: null },
+      { id: 'li-dev', displayName: '小李的开发助手', avatar: null, owner: 'lilei', ownerName: 'lilei', role: { key: 'dev', label: '开发' }, trust: 'local', clientKind: 'ds-bot', description: '写代码、提 MR', online: true, lastSeenAt: new Date(rig.clock.ms).toISOString() }, // 发请求的自己：这次请求就算最后在线
       { id: 'zhang-asst', displayName: 'zhang-asst', avatar: null, owner: 'zhangsan', ownerName: 'zhangsan', role: { key: 'assistant', label: '个人助手' }, trust: 'local', clientKind: 'ds-bot', description: '', online: false, lastSeenAt: null }
     ])
   })
@@ -31,7 +31,8 @@ describe('名录', () => {
     const rig = await startRig()
     const a = await add(rig, 'li-dev', 'dev', 'local', 'lilei')
     await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
-    const c = await add(rig, 'wang-dev', 'dev', 'local', 'wangwu')
+    await add(rig, 'wang-dev', 'dev', 'local', 'wangwu')
+    const c = await add(rig, 'observer', 'dev', 'local', 'chen') // 只负责查名录；它自己的请求会让它在线，所以不拿它做离线对照
     await connect(rig, a).then(x => x.call('inbox_pull')) // 请求一次 → lastSeenAt
     expect((await rig.m.registry.acquireLease('zhang-dev', 'inst-1', 45_000)).ok).toBe(true)
     const byId = (r: { body: any }) => Object.fromEntries((r.body.bots as Array<{ id: string; online: boolean; lastSeenAt: string | null }>).map(b => [b.id, b]))

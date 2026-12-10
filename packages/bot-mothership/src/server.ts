@@ -494,6 +494,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         }
         res.write(': ping\n\n')
         await registry.acquireLease(bot.id, instance, leaseTtlMs)
+        await registry.seen(bot.id)
       })().catch(() => res.end())
     }, heartbeatMs)
     timer.unref()
@@ -1058,6 +1059,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
         }
         const bot = auth.bot
+        if (url.pathname !== '/mcp') await registry.seen(bot.id) // /mcp 自己会 touch（还要记客户端信息）
         if (url.pathname === '/mcp') return await handleMcp(req, res, bot)
         if (url.pathname === '/v1/push' && req.method === 'GET') return await handlePush(req, res, bot)
         if (url.pathname === '/v1/lease') return await handleLease(req, res, bot)
