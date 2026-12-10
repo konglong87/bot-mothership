@@ -103,6 +103,15 @@ describe('需求门禁：提交即检查', () => {
     await expect(recheckRequirement(c, bot('checker-bot'), WI)).rejects.toMatchObject({ code: 'NOT_ALLOWED' })
   })
 
+  it('0.8.0 的「没有可派的 bot 就派给服务」不适用于检查：配置了 req_review 服务也不派，当作没有检查员', async () => {
+    const { c } = rig({ services: { req_review: ['some-service'] } })
+    c.handoffs.dispatch = { roster: async () => ({ req_review: [{ id: 'checker-bot', online: true, hosted: false }] }) }
+    const { route } = await submit(c)
+    expect(route?.reqGate).toMatchObject({ result: 'blocked' })
+    expect((await c.reqGate.checks.listIn('proj', WI))[0]).toMatchObject({ state: 'no_checker' })
+    expect(await c.handoffs.list({ workItem: WI })).toEqual([])
+  })
+
   it('只有链接、没有内容副本：没有可检查的正文，也不能确认', async () => {
     const { c } = rig()
     const m = await c.store.put(bot('product-bot'), { project: 'proj', workItem: WI, type: 'requirement', link: { url: 'https://docs.example.com/a' }, instructor: 'alice' })
