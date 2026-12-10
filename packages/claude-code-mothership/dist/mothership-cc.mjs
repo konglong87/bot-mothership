@@ -187,7 +187,7 @@ var PLUGIN_VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    PLUGIN_VERSION = "0.8.4";
+    PLUGIN_VERSION = "0.8.5";
   }
 });
 
