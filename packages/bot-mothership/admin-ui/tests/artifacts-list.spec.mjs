@@ -70,6 +70,25 @@ describe('共享空间列表：按工作项分组的紧凑列表（默认）', (
     expect($('.ar-summary', rowOf('DOC-2b8e5d44/doc@v1')).textContent).toBe('竞品的导出功能对比表。')
   })
 
+  it('机器产物的行带结论标签（来自列表接口的 verdict）：通过 / 失败 / 已合并 / 部署成功；MR 和资料没有；卡片上也有', async () => {
+    await open()
+    const verdict = ref => $('.ar-verdict .badge', rowOf(ref))?.textContent
+    expect(verdict('REQ-0031/test@v1')).toBe('失败')
+    expect($('.ar-verdict .badge', rowOf('REQ-0031/test@v1')).classList.contains('bad')).toBe(true)
+    expect(verdict('REQ-0031/deploy@v2')).toBe('部署成功')
+    expect(verdict('REQ-0031/deploy@v1')).toBe('部署失败') // 旧版本也有
+    expect(verdict('REQ-0031/merge@v1')).toBe('已合并')
+    expect(verdict('REQ-0031/review@v2')).toBe('审核通过')
+    expect(verdict('REQ-0031/review@v1')).toBe('要修改')
+    expect(verdict('REQ-0031/mr@v2')).toBeUndefined()
+    expect(verdict('REQ-0031/doc@v1')).toBeUndefined()
+    byText('.view-switch button', '卡片').click()
+    await waitFor(() => $$('article.artifact-card').length > 0)
+    const card = ref => $$('article.artifact-card').find(c => $('.ac-foot code', c).textContent === ref)
+    expect($$('.ac-badges .badge', card('REQ-0031/test@v1')).map(b => b.textContent)).toEqual(['测试结论', '失败'])
+    expect($$('.ac-badges .badge', card('REQ-0031/mr@v2')).map(b => b.textContent)).toEqual(['MR'])
+  })
+
   it('类型按钮带每类数量：点一下只留这一类（数量不变），再点「全部」回来', async () => {
     await open()
     const chip = t => $(`.type-chip[data-type="${t}"]`)

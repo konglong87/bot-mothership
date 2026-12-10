@@ -2,7 +2,7 @@ import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, qs, timeAbs, timeEl } from '../dom.js'
 import { ARTIFACT_STATUSES, ARTIFACT_TYPES, MACHINE_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactStatusText, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
-import { renderContent } from './artifact-view.js'
+import { renderContent, verdictLabel } from './artifact-view.js'
 import { avatarEl, linkEl, reasonFree, viewLabel } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
@@ -27,6 +27,11 @@ const isMachine = a => a.status === 'draft' && MACHINE_TYPES.includes(a.type)
 const machineIcon = () => h('span', { class: 'machine-icon', role: 'img', 'aria-label': '机器产物', title: '机器产物（machine artifact）：机器产出，不用人确认' }, '⚙')
 /** 列表和卡片上的状态标签：和 stateBadge 一样，只是机器产物的草稿不显示标签（作者旁边有图标）。 */
 const stateTag = a => (isMachine(a) ? null : stateBadge(a))
+/** 机器产物的结论标签（通过 / 失败 / 已合并 ……）：来自列表接口的 verdict，没有就不显示。 */
+const verdictTag = a => {
+  const v = verdictLabel(a.type, a.verdict)
+  return v ? badge(v.text, v.tone) : null
+}
 
 const TYPE_ICON = { requirement: '📋', design: '🎨', plan: '🗺️', doc: '📄', mr: '🔀', review: '🔍', merge: '🧩', deploy: '🚀', test: '🧪' }
 
@@ -231,7 +236,7 @@ export default {
         'article',
         { class: `artifact-card${confirmable(a) ? ' needs-confirm' : ''}`, 'data-ref': a.ref },
         h('h3', { class: 'ac-title' }, title),
-        h('div', { class: 'ac-badges' }, badge(artifactTypeLabel(a.type), 'info'), stateTag(a)),
+        h('div', { class: 'ac-badges' }, badge(artifactTypeLabel(a.type), 'info'), verdictTag(a), stateTag(a)),
         h('div', { class: 'ac-author' }, avatarEl(bot?.avatar, authorName), h('span', null, h('strong', null, authorName), a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · ${a.author.id}`) : null, isMachine(a) ? [' ', machineIcon()] : null, a.authorOwner && a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · 主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)),
         summaryEl,
         toggle,
@@ -256,6 +261,7 @@ export default {
         h('span', { class: 'ar-ver' }, `v${a.version}`),
         h('span', { class: 'ar-author', title: a.author.kind === 'bot' ? `${authorName} · ${a.author.id}` : authorName }, authorName, isMachine(a) ? [' ', machineIcon()] : null),
         h('span', { class: 'ar-time muted' }, timeEl(a.createdAt, ctx.now())),
+        verdictTag(a) ? h('span', { class: 'ar-verdict' }, verdictTag(a)) : null,
         stateTag(a) ? h('span', { class: 'ar-state' }, stateTag(a)) : null,
         h('span', { class: 'ar-summary', title: a.summary || line.title }, oneLine),
         h('span', { class: 'row-actions ar-actions' }, confirmable(a) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(a) }) : null, button('详情', { onclick: () => showDetail(a) }), button(viewLabel(ctx, '看内容'), { onclick: () => viewContent(a) }))

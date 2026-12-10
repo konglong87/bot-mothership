@@ -275,6 +275,24 @@ export function createAdminHandler(d: AdminDeps) {
     const owner = m.author.kind === 'bot' ? (owners.get(m.author.id) ?? null) : m.author.kind === 'service' ? null : m.author.id
     return owner === null ? null : (names.get(owner) ?? owner)
   }
+  /** 机器产物（审核 / 合并 / 部署 / 测试）的结论，只取枚举值（pass / fail / merged ……），不含任何正文；读不出（链接文件、JSON 坏了、值不认识）是 null。给列表行显示「通过 / 失败」用，不写审计。 */
+  const VERDICT_VALUES: Partial<Record<ArtifactType, { key: string; values: readonly string[] }>> = {
+    review: { key: 'verdict', values: ['pass', 'changes', 'human'] },
+    merge: { key: 'outcome', values: ['merged', 'conflict', 'blocked', 'rejected'] },
+    deploy: { key: 'verdict', values: ['ok', 'failed'] },
+    test: { key: 'verdict', values: ['pass', 'fail', 'human'] }
+  }
+  async function verdictOf(m: Manifest): Promise<string | null> {
+    const spec = VERDICT_VALUES[m.type]
+    if (!spec || m.link) return null
+    try {
+      const v = (JSON.parse(await d.collab.store.content(m)) as Record<string, unknown>)[spec.key]
+      return typeof v === 'string' && spec.values.includes(v) ? v : null
+    } catch {
+      return null
+    }
+  }
+
   async function artifactView(m: Manifest, owners: Map<string, string>, names: Map<string, string>) {
     return {
       ref: formatRef(m.workItem, m.type, m.version),
@@ -298,6 +316,8 @@ export function createAdminHandler(d: AdminDeps) {
       parentVersion: m.parentVersion ?? null,
       sha256: m.sha256,
       summary: m.summary ?? null,
+      /** 机器产物的结论枚举值（review / test：pass、changes / fail、human；merge：merged、conflict、blocked、rejected；deploy：ok、failed）；其它类型和读不出的是 null。只增字段。 */
+      verdict: await verdictOf(m),
       /** 链接文件：内容在别处，母舰只记了链接（不会去读）；null = 内容存在母舰里。 */
       link: m.link ?? null,
       /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */

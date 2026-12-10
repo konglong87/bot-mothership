@@ -702,7 +702,17 @@ export async function startFakeAdmin(options = {}) {
 
   // ---------- 文件（共享空间）、bot 详情、对话（方案 16.5） ----------
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
-  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
+  const VERDICT_KEYS = { review: 'verdict', merge: 'outcome', deploy: 'verdict', test: 'verdict' }
+  const verdictOf = a => {
+    if (!VERDICT_KEYS[a.type] || a.link) return null
+    try {
+      const v = JSON.parse(a.content)[VERDICT_KEYS[a.type]]
+      return typeof v === 'string' ? v : null
+    } catch {
+      return null
+    }
+  }
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, verdict: verdictOf({ ...a, content: _c }), needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
   // ---------- 设置：限流与熔断（和母舰一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [

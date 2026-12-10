@@ -23,13 +23,17 @@ const VERDICTS = {
   merge: { merged: ['已合并', 'ok'], conflict: ['有冲突', 'bad'], blocked: ['被拦住', 'warn'], rejected: ['被拒绝', 'bad'] }
 }
 
+/** 结论枚举值 → { text, tone }（列表接口的 verdict 和内容里的 verdict / outcome 是同一套值）；不认识的原样显示。 */
+export function verdictLabel(type, key) {
+  if (!key) return null
+  const hit = VERDICTS[type]?.[key]
+  return hit ? { text: hit[0], tone: hit[1] } : { text: str(key), tone: 'muted' }
+}
+
 /** 一个产物内容的结论：{ text, tone } 或 null（认不出）。 */
 export function verdictOf(type, obj) {
   if (!isObj(obj)) return null
-  const key = type === 'merge' ? obj.outcome : obj.verdict
-  const hit = VERDICTS[type]?.[key]
-  if (hit) return { text: hit[0], tone: hit[1] }
-  return key ? { text: str(key), tone: 'muted' } : null
+  return verdictLabel(type, type === 'merge' ? obj.outcome : obj.verdict)
 }
 
 // ---------------------------------------------------------------- 中文字段名（认不出的类型用）

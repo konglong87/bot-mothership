@@ -453,6 +453,8 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 **类型和确认**：`doc` = **资料**（分享出来的文档，来源链接 + 可选内容副本；`artifact_share` 不指定类型时就是它），**不需要确认**，状态一直是 `draft`，页面显示「资料 · 无需确认」；`requirement / design / plan` 要人确认才算数，`needsConfirm: true`（`draft` + `needsConfirm` = 页面的「待确认」）；`mr / review / merge` 是机器产出，也不用确认。`needsConfirm` 是只增的字段，由类型决定。
 
+**结论 `verdict`（0.7.2 新增，只增字段）**：`review / merge / deploy / test` 的列表项和详情里多一个 `verdict`——结论的枚举值（`review`、`test`：`pass / changes / human`、`pass / fail / human`；`merge`：`merged / conflict / blocked / rejected`；`deploy`：`ok / failed`）；其它类型、链接文件、内容读不出或值不认识的是 `null`。母舰读内联内容里的 `verdict`（merge 是 `outcome`）这一个字段，**只返回枚举值，不返回任何正文，也不写 `admin.artifact.viewed` 审计**；页面用它在列表行上显示「通过 / 失败」。老页面忽略它即可。(English) `verdict` (additive, 0.7.2): for `review / merge / deploy / test` the enum value of the verdict (`outcome` for merge), otherwise `null`; the body is never returned and no view audit is written.
+
 从新到旧。**列表和详情都没有内容。** 文件以**链接**为主：`link` 不是 `null` = 链接文件，内容在别处（在线文档、claude.ai artifact……），母舰只记 url、标题和登记时间，**不会去读链接的内容**（隐私），此时 `sha256` 是链接地址的哈希；`link` 是 `null` = 内联文件（≤ 64 KB，存在母舰里）。`summary` 是 ≤500 字的摘要，没写是 `null`。页面上的链接用新窗口打开（`rel="noopener noreferrer"`）；链接里的内容可能被改、对方可能没权限打开、会失效，也可能夹带注入。 `authorOwner`：作者是 bot 就是它的主人；作者是人就是这个人。
 
 **内容副本**：`snapshot` 不是 `null` = 分享的人附了来源文档的 Markdown 内容副本（`bytes` 大小、`capturedAt` 抓取时间、`sourceTitle` 来源标题，`sha256` 是内容副本内容的哈希）；`null` = 没有内容副本（只有链接，或内联）。**列表和详情只给这些元数据，没有内容副本。** 页面据此显示「有内容副本 · 大小」/「只有链接」。

@@ -512,6 +512,31 @@ describe('产物页', () => {
   })
 })
 
+describe('产物页：列表上的结论（verdict）', () => {
+  it('审核 / 合并 / 部署 / 测试的列表项带结论枚举值，其它类型和链接文件是 null；只给枚举值，不给正文，也不写「看内容」的审计', async () => {
+    const { rig, admin } = await setup({ viewReasonOptional: false })
+    const bot = { actor: { kind: 'bot' as const, id: 'li-dev' } }
+    const svc = { actor: { kind: 'service' as const, id: 'ci-svc' } }
+    const sha = 'a1b2c3d4e5f6'
+    const ref = { repo: 'r', mrId: 'mr-1', sourceSha: sha }
+    const WI = 'REQ-V001'
+    const put = (ctx: typeof bot | typeof svc, type: string, body: unknown, extra: Record<string, unknown> = {}) => rig.m.collab.store.put(ctx as never, { project: 'pilot', workItem: WI, type, format: 'json', content: JSON.stringify(body), ...extra } as never)
+    await rig.m.collab.store.put(bot, { project: 'pilot', workItem: WI, type: 'design', content: '# 设计 秘密正文' })
+    await put(bot, 'review', { mr: 'mr-1', sourceSha: sha, verdict: 'changes', findings: [{ level: 'must', text: '秘密意见' }], summary: 's' }, { ref })
+    await put(svc, 'merge', { outcome: 'merged', reason: 'ok', mr: 'mr-1', by: 'ci-svc', sourceSha: sha }, { ref })
+    await put(svc, 'deploy', { verdict: 'failed', env: 'test', version: 'v1' }, { ref })
+    await put(svc, 'test', { verdict: 'pass', env: 'test', version: 'v1', summary: 's', verified: [], unverified: [], steps: [], links: [] }, { ref })
+    const list = (await adm(rig, admin, 'GET', `artifacts?workItem=${WI}`)).body.artifacts as Array<{ type: string; verdict: string | null }>
+    const by = Object.fromEntries(list.map(a => [a.type, a.verdict]))
+    expect(by).toEqual({ design: null, review: 'changes', merge: 'merged', deploy: 'failed', test: 'pass' })
+    expect(JSON.stringify(list)).not.toMatch(/秘密/)
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.artifact.viewed')).toHaveLength(0)
+    const detail = (await adm(rig, admin, 'GET', `artifacts/${WI}/test/1`)).body
+    expect(detail.artifact.verdict).toBe('pass')
+    expect(detail.versions[0].verdict).toBe('pass')
+  })
+})
+
 describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
   it('推送连上 / 断开都记成历史；每天活跃时长按本地零点切开；母舰重启补记断开', async () => {
     const { rig, dev, admin } = await setup()
