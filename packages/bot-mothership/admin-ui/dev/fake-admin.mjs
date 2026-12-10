@@ -2,11 +2,12 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--artifacts] [--view-free] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--cards] [--artifacts] [--view-free] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *   --applications：多造几条「加入申请」和一条多人邀请，看「待批准」页和邀请列表用
  *   --artifacts：多造一条接力链路的共享空间文件（资料、MR 差异、审核、合并、部署、带截图的测试结论），看「看内容」卡片和列表的分组用
  *   --view-free：打开「测试期：看正文免填理由」（真母舰默认就是打开的；假接口默认关，免得老测试的理由弹窗对不上）
+ *   --cards：造两个仓库的交付卡（acme/demo-app 有生效版本和待确认草稿，acme/shop-web 只有校验没过的草稿），看「仓库交付设置」页用
  *   --relay：多造接力仓库的工作项、待确认的关卡、接力设置和「接力实况」的示例链路（顺向、打回再顺向、排队、转人），看「接力实况」页和工作项详情里的实况图用
  *
  * 只监听 127.0.0.1。不传 --token 就每次启动随机生成一个并打印出来。
@@ -65,10 +66,11 @@ function demoPng() {
 }
 
 class ApiError extends Error {
-  constructor(status, error, message) {
+  constructor(status, error, message, extra = {}) {
     super(message)
     this.status = status
     this.error = error
+    this.extra = extra
   }
 }
 const bad = message => new ApiError(400, 'bad_request', message)
@@ -228,6 +230,7 @@ export async function startFakeAdmin(options = {}) {
     { id: 'GT-REQ-0031-2', project: 'pilot', workItem: 'REQ-0031', kind: 'deploy', state: 'confirmed', auto: true, repo: 'Toy/relay-toy', mr: '!205', sha: 'f6e5d4c3b2a10987', mergeRef: 'REQ-0031/merge@v2', mergedSha: 'c0ffee1234567890', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 30 * 60_000), decidedAt: iso(now().getTime() - 30 * 60_000), decidedBy: 'auto', updatedAt: iso(now().getTime() - 30 * 60_000) }
   ]
   state.botRepos = { 'li-dev': { 'Toy/web-admin': 'add' } }
+  state.deliveryCards = {}
   state.relayRepos = !options.relay ? {} : { 'Toy/relay-toy': { enabled: true, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 }, source: 'config' } }
   // 接力实况图：顺向（REQ-0030、0032）、打回再顺向（REQ-0031）、排队（0033）、3 轮后转人（0034）；测试可以直接改 state.relayGraphs 看图跟着变
   state.relayGraphs = !options.relay ? [] : buildRelayGraphs(now().getTime())
@@ -1179,7 +1182,164 @@ export async function startFakeAdmin(options = {}) {
   route('POST', '/gates/:id/approve', ({ params, body }) => decideGate(params.id, 'approve', body))
   route('POST', '/gates/:id/confirm', ({ params, body }) => decideGate(params.id, 'approve', body))
   route('POST', '/gates/:id/reject', ({ params, body }) => decideGate(params.id, 'reject', body))
-  const relayView = () => ({ repos: Object.entries(state.relayRepos).sort(([a], [b]) => a.localeCompare(b)).map(([repo, cfg]) => ({ repo, ...cfg })), timeoutMinutes: 30, updatedAt: state.relayUpdatedAt ?? null, updatedBy: state.relayUpdatedAt ? adminName : null })
+  const relayView = () => ({ repos: Object.entries(state.relayRepos).sort(([a], [b]) => a.localeCompare(b)).map(([repo, cfg]) => { const a = cardRows(repo).find(r => r.status === 'active'); return { repo, ...cfg, card: a ? { rev: a.rev } : null } }), timeoutMinutes: 30, updatedAt: state.relayUpdatedAt ?? null, updatedBy: state.relayUpdatedAt ? adminName : null })
+  // ---------- 仓库交付卡（方案 docs/plans/delivery-card.md） ----------
+  // state.deliveryCards：{ 仓库: [行] }；行 = { rev, status, baseRev, content, meta, createdAt, updatedAt }。测试可以直接改。
+  const CARD_OPEN = ['checking', 'ready', 'failed']
+  const HIGH_RISK = ['testBranch', 'env', 'deploy.kind', 'deploy.pipelineId', 'deploy.name', 'deploy.sourceUrl']
+  const cardRows = repo => state.deliveryCards[repo] ?? []
+  const flatCard = (v, path = '', out = {}) => {
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) flatCard(x, path ? `${path}.${k}` : k, out)
+    else if (v !== undefined) out[path] = String(v)
+    return out
+  }
+  const mkChecks = (ok, at) => [
+    { id: 'D1', level: 'block', ok, text: ok ? '流水线 123456 可读' : '流水线读不到：编号不对，或者没有权限', role: 'deploy', at },
+    { id: 'D2', level: 'block', ok: true, text: '名字不像正式环境', role: 'deploy', at },
+    { id: 'D5', level: 'warn', ok: false, text: '能不能运行：只读检查做不到，第一次真跑时才知道', role: 'deploy', at }
+  ]
+  const cardBrief = r => ({ rev: r.rev, status: r.status, at: r.updatedAt, via: r.meta.via, author: r.meta.author, blocked: r.meta.checks.filter(c => c.level === 'block' && !c.ok).length, ...(r.meta.postCheckFailed ? { postCheckFailed: true } : {}) })
+  const cardOwner = repo => { const rows = cardRows(repo); return ((rows.find(r => r.status === 'active') ?? rows.find(r => CARD_OPEN.includes(r.status)) ?? rows[0])?.content.owner) ?? null }
+  const needsAck = r => {
+    if (r.content.deploy.kind !== 'flow') return false
+    if (r.meta.checks.some(c => c.id === 'D8' && c.ok)) return false
+    const base = cardRows(r.repo ?? r.content.repo).find(x => x.rev === r.baseRev)
+    return !(base?.meta.pipelineAck?.pipelineId === r.content.deploy.pipelineId)
+  }
+  const cardFull = r => {
+    const base = cardRows(r.content.repo).find(x => x.rev === r.baseRev)
+    const a = base ? flatCard(base.content) : {}
+    const b = flatCard(r.content)
+    const diff = [...new Set([...Object.keys(a), ...Object.keys(b)])].sort().filter(k => a[k] !== b[k]).map(k => ({ field: k, before: a[k] ?? null, after: b[k] ?? null, highRisk: HIGH_RISK.includes(k) }))
+    return { repo: r.content.repo, rev: r.rev, status: r.status, baseRev: r.baseRev, content: r.content, meta: r.meta, createdAt: r.createdAt, updatedAt: r.updatedAt, diff, needsPipelineAck: needsAck(r) }
+  }
+  const staticCardProblems = c => {
+    const problems = []
+    const put = (id, field, text) => problems.push({ id, field, text })
+    if (typeof c?.repo !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(c.repo)) put('S1', 'repo', 'repo：仓库名只含字母、数字、点、下划线、斜杠、连字符')
+    if (!c?.testBranch) put('S1', 'testBranch', 'testBranch：要写测试分支')
+    else if (/^(main|master|trunk|prod|production|stable|release|online|live)$/i.test(c.testBranch) || /^(release|releases|hotfix)\//i.test(c.testBranch)) put('S2', 'testBranch', `测试分支 ${c.testBranch} 是正式分支（main / master / 发布分支…），接力链路永远不合进去`)
+    if (!c?.env) put('S1', 'env', 'env：要写测试环境')
+    else if (/^(prod|production|online|live|release|master|main)(\b|[-_.]|$)/i.test(c.env)) put('S3', 'env', `环境 ${c.env} 看起来是正式环境，接力链路不碰正式环境`)
+    if (c?.deploy?.kind === 'flow' && !/^\d{1,20}$/.test(c.deploy.pipelineId ?? '')) put('S1', 'deploy.pipelineId', 'deploy.pipelineId：流水线编号是数字')
+    for (const [f, u] of [['test.baseUrl', c?.test?.baseUrl], ['verify.url', c?.verify?.url]]) if (u !== undefined && !/^https?:\/\//.test(u)) put('S4', f, `${f} 只能是 http(s) 网址`)
+    else if (u !== undefined && /^https?:\/\/(169\.254\.|100\.100\.100\.200)/.test(u)) put('S4', f, `${f} 不能指向云服务器元数据地址或链路本地地址`)
+    if (JSON.stringify(c ?? {}).match(/(mss_|mst_|msa_|[?&](token|secret)=)/i)) put('S1', undefined, '有值看起来像令牌或密钥：令牌只放在主机文件里，不能写进卡')
+    return problems
+  }
+  const newCardDraft = (body, admin, via) => {
+    const c = body?.content
+    const problems = staticCardProblems(c)
+    if (problems.length) throw new ApiError(400, 'card_bad_content', `卡的内容不合格：${problems.map(p => p.text).join('；')}`, { problems })
+    const rows = (state.deliveryCards[c.repo] ??= [])
+    const active = rows.find(r => r.status === 'active')
+    if ((body.baseRev ?? null) !== (active?.rev ?? null)) throw new ApiError(409, 'card_conflict', `草稿是在 r${String(body.baseRev ?? '（没有）')} 上改的，但现在生效的是 ${active ? `r${active.rev}` : '（没有）'}，请刷新后再试`)
+    for (const r of rows) if (CARD_OPEN.includes(r.status)) Object.assign(r, { status: 'superseded', updatedAt: iso() })
+    const at = iso()
+    const row = { rev: Math.max(0, ...rows.map(r => r.rev)) + 1, status: 'ready', baseRev: active?.rev ?? null, content: c, meta: { author: { kind: 'admin', id: admin }, via, ...(body.reason ? { reason: body.reason } : {}), checks: mkChecks(true, at), check: { startedAt: at, done: {}, pending: false } }, createdAt: at, updatedAt: at }
+    rows.push(row)
+    writeAudit('card.draft', { repo: c.repo, rev: row.rev, via })
+    return row
+  }
+  if (options.cards) {
+    const t = now().getTime()
+    const at = n => iso(t - n * 60_000)
+    const checksOk = n => [...mkChecks(true, at(n)), { id: 'D8', level: 'block', ok: true, text: '流水线 123456 在主机已知的流水线里', role: 'deploy', at: at(n) }]
+    state.deliveryCards['acme/demo-app'] = [
+      { rev: 1, status: 'retired', baseRev: null, content: { repo: 'acme/demo-app', testBranch: 'dev-test', env: 'acme-test', deploy: { kind: 'command', name: 'deploy-demo' }, test: { baseUrl: 'https://test.example.com' }, owner: 'alice' }, meta: { author: { kind: 'admin', id: 'bob' }, via: 'admin_form', checks: [], check: { startedAt: at(900), done: {}, pending: false } }, createdAt: at(900), updatedAt: at(600) },
+      { rev: 3, status: 'active', baseRev: 1, content: { repo: 'acme/demo-app', testBranch: 'dev-test', env: 'acme-test', deploy: { kind: 'flow', pipelineId: '123456', sourceUrl: 'https://git.example.com/acme/demo-app.git' }, verify: { url: 'https://test.example.com/version' }, test: { baseUrl: 'https://test.example.com', versionPath: '/version' }, owner: 'alice' }, meta: { author: { kind: 'admin', id: 'bob' }, via: 'admin_form', checks: checksOk(300), check: { startedAt: at(300), done: {}, pending: false }, decided: { by: 'alice', at: at(290) }, pipelineAck: { pipelineId: '123456', by: 'alice', at: at(290) } }, createdAt: at(300), updatedAt: at(290) },
+      { rev: 4, status: 'ready', baseRev: 3, content: { repo: 'acme/demo-app', testBranch: 'dev-test', env: 'acme-test', deploy: { kind: 'flow', pipelineId: '123457', sourceUrl: 'https://git.example.com/acme/demo-app.git' }, verify: { url: 'https://test.example.com/version' }, test: { baseUrl: 'https://test.example.com', versionPath: '/version' }, owner: 'alice' }, meta: { author: { kind: 'bot', id: 'delivery-bot' }, via: 'mcp', instructor: 'alice', sources: { 'deploy.pipelineId': '流水线换成 123457' }, checks: mkChecks(true, at(5)).map(c => ({ ...c, text: c.text.replace('123456', '123457') })), check: { startedAt: at(6), done: {}, pending: false } }, createdAt: at(6), updatedAt: at(5) }
+    ]
+    state.deliveryCards['acme/shop-web'] = [
+      { rev: 1, status: 'failed', baseRev: null, content: { repo: 'acme/shop-web', testBranch: 'dev-test', env: 'acme-shop-test', deploy: { kind: 'flow', pipelineId: '123458' }, test: { baseUrl: 'https://shop-test.example.com' } }, meta: { author: { kind: 'admin', id: 'bob' }, via: 'import', checks: mkChecks(false, at(20)), check: { startedAt: at(21), done: {}, pending: false } }, createdAt: at(21), updatedAt: at(20) }
+    ]
+  }
+  route('GET', '/delivery-cards', () => ({ repos: Object.keys(state.deliveryCards).sort().map(repo => { const rows = cardRows(repo); const a = rows.find(r => r.status === 'active'); const o = rows.find(r => CARD_OPEN.includes(r.status)); return { repo, active: a ? cardBrief(a) : null, open: o ? cardBrief(o) : null, owner: cardOwner(repo) } }) }))
+  route('GET', '/delivery-cards/repo', ({ query }) => {
+    const repo = query.get('repo') ?? ''
+    const rows = cardRows(repo)
+    if (!rows.length) throw new ApiError(404, 'card_not_found', `仓库 ${repo} 还没有交付卡`)
+    const a = rows.find(r => r.status === 'active')
+    const o = rows.find(r => CARD_OPEN.includes(r.status))
+    return { repo, owner: cardOwner(repo), active: a ? cardFull(a) : null, open: o ? cardFull(o) : null, history: rows.map(cardBrief) }
+  })
+  route('GET', '/delivery-cards/rev', ({ query }) => {
+    const r = cardRows(query.get('repo') ?? '').find(x => x.rev === Number(query.get('rev')))
+    if (!r) throw new ApiError(404, 'card_not_found', `找不到交付卡 ${query.get('repo')} r${query.get('rev')}`)
+    return cardFull(r)
+  })
+  route('POST', '/delivery-cards/drafts', ({ body }) => {
+    const row = newCardDraft(body, adminName, 'admin_form')
+    return { repo: row.content.repo, rev: row.rev, status: row.status, warnings: row.meta.checks.filter(c => !c.ok) }
+  })
+  const cardOf = body => cardRows(body?.repo ?? '').find(r => r.rev === body?.rev) ?? (() => { throw new ApiError(404, 'card_not_found', `找不到交付卡 ${body?.repo} r${body?.rev}`) })()
+  route('POST', '/delivery-cards/recheck', ({ body }) => {
+    const r = cardOf(body)
+    if (!['ready', 'failed'].includes(r.status)) throw new ApiError(409, 'not_checkable', `r${r.rev} 现在是 ${r.status}，只有校验过的草稿能重新校验`)
+    Object.assign(r, { status: 'checking', updatedAt: iso() })
+    r.meta.check = { startedAt: iso(), done: {}, pending: true }
+    writeAudit('card.recheck', { repo: body.repo, rev: r.rev })
+    return { ok: true, status: 'checking' }
+  })
+  route('POST', '/delivery-cards/confirm', ({ body }) => {
+    const r = cardOf(body)
+    if (r.status !== 'ready') throw new ApiError(409, 'card_not_ready', `r${r.rev} 现在是 ${r.status}，不能确认`)
+    const owner = cardOwner(body.repo)
+    const reason = String(body.reason ?? '').trim()
+    if (owner && owner !== adminName && [...reason].length < 5) throw new ApiError(400, 'reason_required', `这张卡的负责人是 ${owner}：替他确认要写理由（至少 5 个字，写清楚怎么联系上他的）`)
+    let ack = r.meta.pipelineAck
+    if (needsAck(r)) {
+      if (String(body.ackPipelineId ?? '').trim() !== r.content.deploy.pipelineId) throw new ApiError(409, 'pipeline_ack_required', `流水线 ${r.content.deploy.pipelineId} 是新流水线：确认前请把流水线编号再输入一遍（ackPipelineId）`)
+      ack = { pipelineId: r.content.deploy.pipelineId, by: adminName, at: iso() }
+    }
+    const old = cardRows(body.repo).find(x => x.status === 'active')
+    if (old) Object.assign(old, { status: 'retired', updatedAt: iso() })
+    r.meta = { ...r.meta, decided: { by: adminName, at: iso(), ...(owner && owner !== adminName ? { onBehalfOf: owner } : {}), ...(reason ? { reason } : {}) }, ...(ack ? { pipelineAck: ack } : {}) }
+    Object.assign(r, { status: 'active', updatedAt: iso() })
+    writeAudit('card.confirm', { repo: body.repo, rev: r.rev, ...(reason ? { reason } : {}), ...(ack ? { ackPipelineId: ack.pipelineId } : {}) })
+    return { ok: true, repo: body.repo, rev: r.rev, retired: old?.rev ?? null }
+  })
+  route('POST', '/delivery-cards/reject', ({ body }) => {
+    const r = cardOf(body)
+    const reason = String(body.reason ?? '').trim()
+    if ([...reason].length < 2) throw new ApiError(400, 'reason_required', '驳回要写理由（至少 2 个字）')
+    if (!CARD_OPEN.includes(r.status)) throw new ApiError(409, 'card_not_ready', `r${r.rev} 现在是 ${r.status}，不能驳回`)
+    r.meta = { ...r.meta, decided: { by: adminName, at: iso(), reason } }
+    Object.assign(r, { status: 'rejected', updatedAt: iso() })
+    writeAudit('card.reject', { repo: body.repo, rev: r.rev, reason })
+    return { ok: true }
+  })
+  route('POST', '/delivery-cards/rollback', ({ body }) => {
+    const rows = cardRows(body?.repo ?? '')
+    const active = rows.find(r => r.status === 'active')
+    if (!active) throw new ApiError(404, 'card_not_found', `仓库 ${body?.repo} 没有生效的卡，没有可回滚的`)
+    const target = body.toRev == null ? [...rows].reverse().find(r => r.status === 'retired') : rows.find(r => r.rev === body.toRev)
+    if (!target || target.status !== 'retired') throw new ApiError(404, 'card_not_found', '没有可回滚到的版本')
+    const reason = String(body.reason ?? '').trim()
+    if ([...reason].length < 2) throw new ApiError(400, 'reason_required', '回滚要写理由（至少 2 个字）')
+    for (const r of rows) if (CARD_OPEN.includes(r.status)) Object.assign(r, { status: 'superseded', updatedAt: iso() })
+    Object.assign(active, { status: 'retired', updatedAt: iso() })
+    const at = iso()
+    const row = { rev: Math.max(...rows.map(r => r.rev)) + 1, status: 'active', baseRev: active.rev, content: target.content, meta: { author: { kind: 'admin', id: adminName }, via: 'rollback', reason, rolledBackFrom: target.rev, checks: [], check: { startedAt: at, done: {}, pending: true, post: true }, decided: { by: adminName, at, reason } }, createdAt: at, updatedAt: at }
+    rows.push(row)
+    writeAudit('card.rollback', { repo: body.repo, rev: row.rev, from: target.rev, reason })
+    return { ok: true, repo: body.repo, rev: row.rev, from: target.rev }
+  })
+  route('POST', '/delivery-cards/import', ({ body }) => {
+    const list = Array.isArray(body?.cards) ? body.cards : null
+    if (!list || !list.length || list.length > 50) throw bad('cards 要是 1～50 张卡（relay-bot card export 的输出）')
+    return { results: list.map(c => {
+      const repo = typeof c?.repo === 'string' ? c.repo : '(没写 repo)'
+      try {
+        const rows = cardRows(repo)
+        const row = newCardDraft({ content: c, baseRev: rows.find(r => r.status === 'active')?.rev ?? null }, adminName, 'import')
+        return { repo, ok: true, rev: row.rev }
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e
+        return { repo, ok: false, error: e.message, ...(e.extra.problems ? { problems: e.extra.problems } : {}) }
+      }
+    }) }
+  })
   route('GET', '/settings/relay', () => relayView())
   route('PATCH', '/settings/relay', ({ body }) => {
     if (typeof body?.repo !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(body.repo) || body.repo.includes('..')) throw bad('repo 要写仓库名（Codeup 路径）')
@@ -1529,7 +1689,7 @@ export async function startFakeAdmin(options = {}) {
       if (methods.length > 0) return sendJson(res, 405, { error: 'method_not_allowed', message: `这个接口不支持 ${req.method}` })
       sendJson(res, 404, { error: 'not_found', message: '没有这个接口' })
     } catch (error) {
-      if (error instanceof ApiError) return sendJson(res, error.status, { error: error.error, message: error.message })
+      if (error instanceof ApiError) return sendJson(res, error.status, { error: error.error, message: error.message, ...error.extra })
       console.error('[fake-admin]', error)
       sendJson(res, 500, { error: 'internal_error', message: '假接口出错了' })
     }
@@ -1568,6 +1728,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     artifactsDemo: process.argv.includes('--artifacts'),
     applications: process.argv.includes('--applications'),
     relay: process.argv.includes('--relay'),
+    cards: process.argv.includes('--cards'),
     viewReasonOptional: process.argv.includes('--view-free'),
     ...(arg('branding') ? { branding: JSON.parse(arg('branding')) } : {}),
     ...(process.argv.includes('--no-approver') ? { approvers: [] } : {})

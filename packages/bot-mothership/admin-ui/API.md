@@ -364,7 +364,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 工作项卡片 `artifacts` 里，机器产物（`mr / review / merge / deploy / test`）的草稿显示成「机器产物」（machine artifact），不再叫「草稿」；接口里的 `status` 仍是 `draft`。需求 / 设计 / 方案的草稿仍是「待确认」。
 
 - `GET /admin/v1/work-items/:id` 另带 `gate`（当前待确认的关卡，没有 = `null`）和 `gates`（这个工作项的全部关卡）。
-- `GET /admin/v1/settings/relay` → `{ repos: [{ repo, enabled, testBranch, env, gates: { merge, deploy }, rounds: { review?, test }, tags?, source: "config" | "admin" }], timeoutMinutes, updatedAt, updatedBy }`。`tags?`是仓库的「端」标签（`[a-z0-9_-]{1,20}`，最多 10 个，`PATCH` 里给 `null` 清空），团队记忆的适用范围可以按标签选；改标签会让各 bot 重新同步团队记忆。
+- `GET /admin/v1/settings/relay` → `{ repos: [{ repo, enabled, testBranch, env, gates: { merge, deploy }, rounds: { review?, test }, tags?, source: "config" | "admin", card: { rev } | null }], timeoutMinutes, updatedAt, updatedBy }`。`tags?`是仓库的「端」标签（`[a-z0-9_-]{1,20}`，最多 10 个，`PATCH` 里给 `null` 清空），团队记忆的适用范围可以按标签选；改标签会让各 bot 重新同步团队记忆。
 - `PATCH /admin/v1/settings/relay` `{ repo, settings, reason? }`：`settings` 里给了哪项改哪项（`gates`、`rounds` 逐项合并；`rounds.review: null` = 回到 `maxReviewRounds`）；没有这个仓库就新建（`enabled` 默认 `false`）。不合法（`env` 填了 prod / production…、枚举不对、轮数小于 1、不认识的键）→ 400。→ `{ ok, repo }`，写审计 `admin.relay.update`（带前后值）。
 - `POST /admin/v1/settings/relay/reset` `{ repo, reason? }`：删掉后台改的、回到配置文件里的值；后台没改过 → 404。→ `{ ok, repos, ... }`，写审计 `admin.relay.reset`。
 
@@ -407,6 +407,27 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - **一次尝试（run）= 开发的一个提交（mr）和它走的一遍。** 顶层的 `nodes / edges` 是**最新的一次**；更早的几次在 `earlier`（从旧到新，每次自带 `nodes / edges`，`superseded: true`，页面整条画灰；它们里还在进行 / 等人 / 排队的点都当作没到）。开发被打回、新提交还没来时，最新的一次是「等新提交」（`sha: null`，开发点 `in_progress`、其余没到），上一次放进 `earlier`。转人时（到上限、关卡被驳回、合并 / 部署失败）开发点变 `waiting_human`、`note` 写「转人：原因」，失败的那一环是 `failed`；做不完就转人（超时、服务没能完成、审核认为要人看）失败的不画红，当前环节是 `waiting_human`。
 - `round`：第几次尝试；`maxRounds`：仓库设置里端到端测试循环的上限，`limits` 是两个循环各自的上限（合并冲突 / 部署编译不过只自动退回 1 次，弧线上限按 2）。`state`：`running / waiting_human / queued / done`；`human`：有人待处理时 `{ step, reason, since }`，否则 `null`。`lock`：这个工作项所在环境的锁（`heldBy` 是占着的工作项，`queuePosition` 是它在排队时排第几，从 1 起）。
 - 页面 3 秒轮询只在页面开着、看得见的时候做（见 `admin-ui/README.md`）；这两个接口不写审计，所以不会把审计刷满。
+
+## 仓库交付卡
+
+每个仓库一张卡：往哪里合（`testBranch`）、怎么部署（`deploy`）、去哪里测（`test`）。改动先建**草稿**，relay-bots 做只读校验，负责人**确认**后才生效；令牌只放在主机上，不进卡。页面：「仓库交付设置」（`#/delivery-cards`，`#/delivery-cards/<仓库名编码>` 直接展开一个仓库）。方案见 `docs/plans/delivery-card.md`。都需要管理员令牌。下面的例子都是假数据。
+
+状态 `status`：`checking`（校验中）→ `ready`（待确认）/ `failed`（校验没过）→ `active`（生效）；`retired`（被新版本取代）、`superseded`（草稿被新草稿作废）、`rejected`（驳回）。
+
+- `GET /admin/v1/delivery-cards` → `{ repos: [{ repo, active, open, owner }] }`。`active` = 生效版本、`open` = 没处理完的草稿（都可能是 `null`），形如 `{ rev, status, at, via, author, blocked, postCheckFailed? }`；`blocked` = 没过的「挡路」校验项数；`owner` 是负责人（没有 = `null`）。
+- `GET /admin/v1/delivery-cards/repo?repo=<仓库名编码>` → `{ repo, owner, active, open, history }`。`active` / `open` 是完整的卡，`history` 是这个仓库全部版本的简要（同上）。没有这个仓库的卡 → 404 `card_not_found`。
+- `GET /admin/v1/delivery-cards/rev?repo=&rev=` → 一张完整的卡：`{ repo, rev, status, baseRev, content, meta, diff, needsPipelineAck, createdAt, updatedAt }`。
+  - `content`：卡的内容，例如 `{ "repo": "acme/demo-app", "testBranch": "dev-test", "env": "acme-test", "deploy": { "kind": "flow", "pipelineId": "123456", "sourceUrl"?, "timeoutMs"? } | { "kind": "command", "name": "deploy-demo" }, "verify"?: { "url": "https://test.example.com/version", "waitMs"? }, "test": { "baseUrl": "https://test.example.com", "versionPath"? }, "owner"?: "alice", "note"? }`。
+  - `meta`：`author { kind, id }`、`via`（`admin_form` / `import` / `mcp` / `rollback`）、`reason?`、`instructor?` 和 `sources?`（走 bot 时：字段 → 指示人的原话）、`checks: [{ id, level: "block" | "warn" | "info", ok, text, role, at }]`（逐条校验）、`check.pending`（还在等校验结果）、`decided?`（谁、什么时候、替谁确认、理由）、`pipelineAck?`、`postCheckFailed?`（回滚之后的在线校验没过：卡已生效，只标红）、`rolledBackFrom?`。
+  - `diff: [{ field, before, after, highRisk }]`：和 `baseRev` 那一版逐字段对比（`before` 是 `null` = 新增）；`highRisk` = 测试分支、环境、部署方式、流水线编号、命令名、代码源地址变了，页面标红。
+  - `needsPipelineAck`：`true` = 这是一条主机还不认识的新流水线，确认时要把编号再输入一遍（见 `confirm`）。
+- `POST /admin/v1/delivery-cards/drafts` `{ repo, content, baseRev?, reason? }` → `{ repo, rev, status, warnings }`。`baseRev` = 现在生效的版本（新建不带）；没处理完的旧草稿作废。错误：内容不合格（静态检查：格式、正式分支、正式环境、网址、像令牌的值）→ 400 `card_bad_content`，另带 `problems: [{ id, field?, text }]`，整份拒收、不入库；`baseRev` 不是现在生效的版本 → 409 `card_conflict`。
+- `POST /admin/v1/delivery-cards/recheck` `{ repo, rev }`：`ready` / `failed` 的草稿重新校验 → `{ ok, status: "checking" }`。其他状态 → 409。
+- `POST /admin/v1/delivery-cards/confirm` `{ repo, rev, reason?, ackPipelineId? }` → `{ ok, repo, rev, retired }`。错误：不是 `ready` → 409 `card_not_ready`；`needsPipelineAck` 为 `true` 而 `ackPipelineId` 不等于流水线编号 → 409 `pipeline_ack_required`；负责人不是你、`reason` 不到 5 个字 → 400 `reason_required`（代负责人确认要写清楚怎么联系上他的）；草稿的 `baseRev` 过期 → 409 `card_conflict`。写审计 `card.confirm`（新流水线另写 `card.pipeline_ack`）。
+- `POST /admin/v1/delivery-cards/reject` `{ repo, rev, reason }`：驳回；`reason` 至少 2 个字，否则 400 `reason_required`。写审计 `card.reject`。
+- `POST /admin/v1/delivery-cards/rollback` `{ repo, toRev?, reason }` → `{ ok, repo, rev, from }`：把以前生效过（`retired`）的版本复制成新版本，马上生效（救急，不等校验），之后补跑在线校验，不过就标 `postCheckFailed`；`toRev` 不给 = 最近一个被取代的版本；没走完的草稿作废。`reason` 至少 2 个字。写审计 `card.rollback`。
+- `POST /admin/v1/delivery-cards/import` `{ cards: [卡内容…] }`（`relay-bot card export` 的输出；1～50 张）→ `{ results: [{ repo, ok, rev?, error?, problems? }] }`：每张建一份草稿，逐个返回结果，一张不合格不影响别的。
+- `GET /admin/v1/settings/relay` 的每个仓库多一项 `card: { rev } | null`：有生效的卡就以卡为准，「接力设置」页的测试分支、测试环境只读，保存时不再提交这两项。
 
 ## 交接
 
