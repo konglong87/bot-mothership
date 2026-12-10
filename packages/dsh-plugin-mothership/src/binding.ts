@@ -1,5 +1,4 @@
 import { dirname, join } from 'node:path'
-import { VERIFIED_DS_BOT, isVerifiedDsBot } from './apitoken.ts'
 import { brandResolver } from './branding.ts'
 import type { Brand } from './branding.ts'
 import type { BindingConfig, Settings } from './config.ts'
@@ -105,8 +104,15 @@ export function startBinding(deps: BindingDeps): Binding {
    */
   const LOCAL_ERR = '本机 bot 找不到：'
   let local: { id: string; at: number } | undefined
-  const resolveLocal = async (): Promise<string> => {
-    if (local && now() - local.at < 60_000) return local.id
+  /** 同一时刻只发一次查询：启动时好几个任务一起第一次问 bot id，各查各的会让在途的那几个撞上改名（按旧名字找不到）。 */
+  let resolving: Promise<string> | undefined
+  const resolveLocal = (): Promise<string> => {
+    if (local && now() - local.at < 60_000) return Promise.resolve(local.id)
+    return (resolving ??= resolveLocalOnce().finally(() => {
+      resolving = undefined
+    }))
+  }
+  const resolveLocalOnce = async (): Promise<string> => {
     const saved = store.loadLocalId(binding.localBotId)
     let hit: Awaited<ReturnType<DsBotClient['resolveBot']>> | undefined
     if (saved) hit = await dsBot.resolveBot(saved).catch(() => undefined)
@@ -415,7 +421,7 @@ export function startBinding(deps: BindingDeps): Binding {
 
     /**
      * 提示词记录：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
-     * 什么时候不读、不传：配置里关了；DS Bot 版本不在验证过的名单里（不读它的文件，写日志说明）；母舰太旧（没有接口）；
+     * 什么时候不读、不传：配置里关了；母舰太旧（没有接口）；
      * 成员在页面里关了 / 团队总开关关着（只把水位推到末尾，关着期间打的字，打开后也不补传）。
      */
     const sessionsDir = deps.sessionsDir ?? join(dirname(deps.dsHome), 'sessions')
@@ -439,9 +445,6 @@ export function startBinding(deps: BindingDeps): Binding {
       guarded('prompt-log', async () => {
         if (!online || now() < promptPausedUntil) return
         if (!settings.promptLog.enabled) return promptOff('config', { hint: '配置里 promptLog.enabled = false：不读会话文件，不上传' })
-        const ds = await dsBot.info()
-        const version = ds.version || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsBot
-        if (!isVerifiedDsBot(version)) return promptOff('ds-bot-version-unverified', { version, verified: [...VERIFIED_DS_BOT], hint: '这个 DS Bot 版本没验证过会话文件的格式：不读、不上传提示词（别的功能不受影响）' })
         const team = await promptTeamSwitch()
         if (team === undefined) return promptOff('mothership-unsupported', { hint: '母舰没有提示词记录功能（/v1/me 里没有 promptLog）：不读、不上传；母舰升级后会自动恢复' })
         const pref = store.loadPromptPref()
