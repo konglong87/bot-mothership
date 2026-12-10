@@ -41,7 +41,7 @@ node release/build-installer.mjs --mothership-url https://你们的母舰地址
 
 ## 升级
 
-拿到新版本的安装包，再装一次（插件页或 `./install.sh`）。已经用命令行登录过的 bot 升级后，先停 DSH，再运行一次 `mothership-plugin setup --bot <本机 bot>`（Release 说明里会写这个版本要不要做）；用页面接入的不用做。
+拿到新版本的安装包，再装一次（插件页或 `./install.sh`）。**ds-bot 0.4.9 起有一道安全检查**：插件换了版本，ds-bot 认为它「批准后发生了变化」，会在你启用后一两秒内又把它停掉（插件页开关看着是开的，侧栏却没有「接入母舰」）。装完后到 **DS Bot 的「设置 → 插件」**，找到「母舰连接器」（带「需要重新批准」标记），点「批准」，插件就会重新启用；以后每次升级都要做一次。已经用命令行登录过的 bot 升级后，先停 DSH，再运行一次 `mothership-plugin setup --bot <本机 bot>`（Release 说明里会写这个版本要不要做）；用页面接入的不用做。
 
 ## 不用脚本（含 Windows）
 
@@ -80,6 +80,6 @@ The script verifies the files, copies the packages to `~/.dsh/plugin-packages/` 
 
 **Preset the mothership address (whoever builds the package)**: add `--mothership-url https://your-mothership` to `node release/build-installer.mjs`; the address is written into the member plugin and the page uses it by default. Without the flag there is no preset (nothing is hard-coded in the open-source repository).
 
-**Upgrading**: get the new installer and install again (Plugins page or `./install.sh`). Bots logged in from the command line: stop DSH and run `mothership-plugin setup --bot <local bot>` once (the release notes say whether a version needs it); not needed for bots connected from the page.
+**Upgrading**: get the new installer and install again (Plugins page or `./install.sh`). **From ds-bot 0.4.9 there is a security check**: when the plugin version changes, ds-bot treats it as "changed since it was approved" and switches it off again a second after you enable it (the Plugins page switch looks on, but the sidebar has no "Connect to Mothership"). After installing, open **DS Bot's Settings → Plugins**, find "Mothership connector" (tagged "Approval needed"), press Approve and it is enabled again; do this once per upgrade. Bots logged in from the command line: stop DSH and run `mothership-plugin setup --bot <local bot>` once (the release notes say whether a version needs it); not needed for bots connected from the page.
 
 **Manual install (also Windows)**: `dsh plugin --profile <profile> add file:/absolute/path/dsh-plugin-mothership-<version>.tgz` (and the `-admin-` package for administrators).
