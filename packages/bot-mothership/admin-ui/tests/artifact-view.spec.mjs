@@ -1,3 +1,6 @@
+import { spawnSync } from 'node:child_process'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { markdownEl, parseDiff, renderContent, renderGeneric, shortSha, splitMr, verdictOf } from '../public/js/views/artifact-view.js'
 import { $, $$, byText, dialog, lastAudit, startEnv, waitFor } from './helpers.mjs'
@@ -255,5 +258,57 @@ describe('artifact-view 纯函数', () => {
     expect($$('a', el).map(a => a.getAttribute('href'))).toEqual(['https://e.com'])
     expect($('pre', el).textContent).toBe('<b>x</b>')
     expect($$('b', el)).toHaveLength(0)
+  })
+})
+
+/**
+ * markdownEl 的「一定会返回」检查：放在子进程里跑、带超时——万一哪条分支又不往前走，这里是超时失败，而不是把测试进程卡死。
+ * 输入：一组 Markdown；输出：每组的 { pres（代码块文字）, text }。
+ */
+function renderInChild(inputs) {
+  const code = `
+    import { JSDOM } from 'jsdom'
+    const dom = new JSDOM('')
+    globalThis.document = dom.window.document
+    globalThis.Node = dom.window.Node
+    const { markdownEl } = await import(${JSON.stringify(pathToFileURL(resolve(process.cwd(), 'admin-ui/public/js/views/artifact-view.js')).href)})
+    const out = JSON.parse(process.argv[1]).map(md => { const el = markdownEl(md); return { pres: [...el.querySelectorAll('pre')].map(p => p.textContent), text: el.textContent } })
+    console.log(JSON.stringify(out))
+  `
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, JSON.stringify(inputs)], { cwd: process.cwd(), encoding: 'utf8', timeout: 20_000 })
+  if (r.error || r.status !== 0) throw new Error(`markdownEl 没有在限定时间内返回（或出错）：${r.error?.message ?? r.stderr}`)
+  return JSON.parse(r.stdout)
+}
+
+describe('markdownEl 一定会返回（热修：以反引号开头又不是标准围栏的行不会再卡死）', () => {
+  const cases = [
+    ['```c++\nint x;\n```', 'int x;'],
+    ['````\ncode\n````', 'code'],
+    ['```js title=x\nlet a = 1\n```', 'let a = 1'],
+    ['```{r}\n1 + 1\n```', '1 + 1'],
+    ['```\n没有收尾的代码块\n第二行', '没有收尾的代码块\n第二行'],
+    ['```c++', ''], // 只有开头一行
+    ['说明\n```c++\ncode\n```\n后面', 'code']
+  ]
+  it('```c++、四个反引号、```js title=x、```{r}、没收尾的围栏、只有一行开头：都在限定时间内返回，代码块里是原文', () => {
+    const out = renderInChild(cases.map(c => c[0]))
+    expect(out.map(o => o.pres[0] ?? '')).toEqual(cases.map(c => c[1]))
+    expect(out[6].text).toContain('说明')
+    expect(out[6].text).toContain('后面')
+  })
+
+  it('四个反引号的围栏里的三个反引号不收尾；```diff 带说明词也认；随机拼 400 组各种行都能返回', () => {
+    const out = renderInChild(['````\n```\nx\n```\n````\n之后', '```diff title=a\n+a\n```'])
+    expect(out[0].pres[0]).toBe('```\nx\n```')
+    expect(out[0].text).toContain('之后')
+    expect(out[1].text).toContain('+a')
+    const frags = ['```', '````', '```c++', '```js x=1', '```{r}', '# 标题', '#', '# ', '- 项', '-', '- ', '* * *', '---', '1. 一', '1.', '> 引', '>', '', '   ', '普通文字', '`行内`', '**粗**', '[链](https://e.com)', '[坏', '    ```']
+    let seed = 12345
+    const rnd = n => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      return seed % n
+    }
+    const docs = Array.from({ length: 400 }, () => Array.from({ length: 1 + rnd(8) }, () => frags[rnd(frags.length)]).join('\n'))
+    expect(renderInChild(docs)).toHaveLength(400)
   })
 })

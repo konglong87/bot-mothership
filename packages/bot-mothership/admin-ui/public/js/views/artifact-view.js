@@ -195,13 +195,17 @@ export function markdownEl(text) {
       i++
       continue
     }
-    const fence = /^```\s*([A-Za-z0-9_-]*)\s*$/.exec(line)
+    // 代码块：三个以上反引号开头，后面是什么都行（```c++、```js title=x、```{r}、四个反引号……），语言取第一个词；
+    // 收尾是同样多（或更多）反引号的一行；没有收尾就一直到结尾。
+    const fence = /^(`{3,})(.*)$/.exec(line)
     if (fence) {
       const code = []
+      const close = new RegExp(`^\`{${fence[1].length},}\\s*$`)
       i++
-      while (i < lines.length && !/^```\s*$/.test(lines[i])) code.push(lines[i++])
+      while (i < lines.length && !close.test(lines[i])) code.push(lines[i++])
       i++
-      root.append(fence[1] === 'diff' || fence[1] === 'patch' ? diffEl(code.join('\n')) : h('pre', { class: 'body-text av-code' }, code.join('\n')))
+      const lang = fence[2].trim().split(/\s+/)[0]
+      root.append(lang === 'diff' || lang === 'patch' ? diffEl(code.join('\n')) : h('pre', { class: 'body-text av-code' }, code.join('\n')))
       continue
     }
     const head = /^(#{1,6})\s+(.*)$/.exec(line)
@@ -231,8 +235,9 @@ export function markdownEl(text) {
       root.append(h('blockquote', null, inlineMd(q.join(' '))))
       continue
     }
-    const para = []
-    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,6}\s|```|>\s?|\s*[-*+]\s|\s*\d+[.)]\s)/.test(lines[i])) para.push(lines[i++])
+    // 段落：第一行无论如何都收（前面的分支都没认出它，不收就永远停在这一行）；后面的行遇到空行或别的块的开头才停
+    const para = [lines[i++]]
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(#{1,6}\s|`{3,}|>\s?|\s*[-*+]\s|\s*\d+[.)]\s)/.test(lines[i])) para.push(lines[i++])
     root.append(h('p', null, inlineMd(para.join(' '))))
   }
   return root
