@@ -35,9 +35,10 @@ if (args.includes('--mothership-url')) {
   if (!preset) throw new Error('--mothership-url 要写成 http(s)://…（不带账号密码、查询和锚点）')
 }
 
-// 发版前先扫敏感词（公司信息绝对不能进开源仓库）：扫当前 HEAD 的全部文件；词表缺失默认按失败处理（--allow-missing-deny-words 才放行，仍然警告）
-{
-  const check = spawnSync('node', [join(ROOT, 'scripts', 'deny-words-check.mjs'), '--root', ROOT, ...(args.includes('--allow-missing-deny-words') ? ['--allow-missing'] : [])], { stdio: 'inherit' })
+// 发版前先扫敏感词（公司信息绝对不能进开源仓库）：待推送的提交（origin/main..HEAD）和当前所有受 git 管理的文件，都用 scripts/leak-check.mjs；
+// 敏感词清单是空的也算失败（退出码 2），不会因为没配置就放行
+for (const mode of [[], ['--tree']]) {
+  const check = spawnSync('node', [join(ROOT, 'scripts', 'leak-check.mjs'), ...mode], { cwd: ROOT, stdio: 'inherit' })
   if (check.status !== 0) throw new Error('敏感词检查没通过（见上面的输出）：先清掉再打包')
 }
 
