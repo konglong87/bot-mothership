@@ -202,7 +202,7 @@ var PLUGIN_VERSION;
 var init_version = __esm({
   "../claude-code-mothership/src/version.ts"() {
     "use strict";
-    PLUGIN_VERSION = "0.8.7";
+    PLUGIN_VERSION = "0.8.8";
   }
 });
 
@@ -39682,7 +39682,7 @@ import { resolve as resolve3 } from "node:path";
 import { createInterface } from "node:readline";
 
 // src/version.ts
-var CODEX_PACKAGE_VERSION = "0.8.7";
+var CODEX_PACKAGE_VERSION = "0.8.8";
 
 // src/runner-codex.ts
 var APPROVAL_METHODS = /* @__PURE__ */ new Set(["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/permissions/requestApproval", "item/tool/requestUserInput", "mcpServer/elicitation/request", "applyPatchApproval", "execCommandApproval"]);
