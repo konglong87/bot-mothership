@@ -48,14 +48,16 @@ describe('看内容：人能看懂的卡片', () => {
     expect($('.badge', top).textContent).toBe('失败')
     expect($('.badge', top).classList.contains('bad')).toBe(true)
     expect(top.textContent).toContain('导出后的文件表头不对，2 步失败')
-    const labels = $$('.av-facts dt', d).map(x => x.textContent)
-    expect(labels).toEqual(['工作项', '环境', '版本', '提交'])
-    expect(text($('.av-facts', d))).toContain('REQ-0031')
-    expect(text($('.av-facts', d))).toContain('test')
-    expect(text($('.av-facts', d))).toContain('1.4.2')
+    // 关键字段是头部的一排胶囊（标签 + 值），不是一列表格
+    const chips = $$('.av-chips .av-chip', d).map(c => text(c))
+    expect(chips.slice(0, 4)).toEqual(['工作项 REQ-0031', '环境 test', '版本 1.4.2', expect.stringMatching(/^提交 a1b2c3d/)])
+    expect(chips.at(-1)).toMatch(/^提交者 /) // 谁交的、多久以前
     expect($('.av-sha code', d).textContent).toBe('a1b2c3d')
     expect($('.av-sha code', d).getAttribute('title')).toBe('a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')
-    expect(byText('button', '复制', d)).toBeTruthy()
+    expect(byText('button', '复制', d)).toBeTruthy() // 复制是小图标按钮，文字只给读屏
+    expect($('.av-copy svg', d)).toBeTruthy()
+    expect($('.av-copy', d).getAttribute('aria-label')).toBe('复制 a1b2c3d4e5f60718293a4b5c6d7e8f9012345678')
+    expect($('.av-status svg', d)).toBeTruthy() // 状态胶囊带图标
     // 原始 JSON 折叠
     const raw = $('details.av-raw', d)
     expect(raw.open).toBe(false)
@@ -108,7 +110,7 @@ describe('看内容：人能看懂的卡片', () => {
     let d = await look('REQ-0031/deploy@v2')
     expect($('.av-top .badge', d).textContent).toBe('部署成功')
     expect($('.av-top .badge', d).classList.contains('ok')).toBe(true)
-    expect(text($('.av-facts', d))).toContain('1.4.2')
+    expect(text($('.av-chips', d))).toContain('版本 1.4.2')
     expect($$('.av-links a', d).map(a => a.textContent)).toEqual(['流水线', '日志'])
     await close()
     // 旧版本在折叠里，也能看
@@ -125,8 +127,9 @@ describe('看内容：人能看懂的卡片', () => {
     expect($('.av-top .badge', d).textContent).toBe('已合并')
     expect($('.av-top', d).textContent).toContain('审核通过，已合并到 test 分支')
     expect($$('.av-sha code', d).map(c => c.textContent)).toEqual(['a1b2c3d', 'f0e1d2c'])
-    expect(text($('.av-facts', d))).toContain('!210')
-    expect(text($('.av-facts', d))).toContain('dev-test')
+    expect(text($('.av-chips', d))).toContain('MR !210')
+    expect(text($('.av-chips', d))).toContain('目标分支 dev-test')
+    expect(text($('.av-facts', d))).toContain('审核引用') // 次要字段留在下面的表里
   })
 
   it('审核：结论 + 意见按级别列出，带 文件:行', async () => {
@@ -328,5 +331,59 @@ describe('markdownEl 一定会返回（热修：以反引号开头又不是标�
     expect(nested.pres[0]).toBe('```\nx\n```') // 四个反引号的围栏里的三个反引号不收尾
     expect(nested.text).toContain('之后')
     expect(diff.text).toContain('+a') // ```diff 后面带说明词也认
+  })
+})
+
+describe('看内容：头部状态条', () => {
+  it('状态胶囊 + 元信息胶囊 + 常规字重的摘要正文；摘要很长时折叠，点「展开」看全、再点收起', async () => {
+    await open()
+    const long = '补丁为 1 行文案修正，已按内联 patch 完整审阅；改动仅触及共享常量，符合一致性约定；无逻辑、接口、兼容性风险。'.repeat(4)
+    env.fake.state.artifacts.find(a => a.ref === 'REQ-0031/review@v2').content = JSON.stringify({ mr: '210', sourceSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', verdict: 'pass', findings: [], summary: long })
+    const d = await look('REQ-0031/review@v2')
+    expect($('.av-top.ok', d)).toBeTruthy()
+    expect($('.av-status.ok', d).textContent).toBe('审核通过')
+    expect(text($('.av-chips', d))).toContain('MR !210')
+    const sum = $('.av-summary', d)
+    expect(sum.textContent).toBe(long)
+    expect(sum.classList.contains('clamp')).toBe(true) // 默认折成几行
+    const more = $('.av-more', d)
+    expect(more.textContent).toBe('展开')
+    more.click()
+    expect(sum.classList.contains('clamp')).toBe(false)
+    expect(more.getAttribute('aria-expanded')).toBe('true')
+    expect(more.textContent).toBe('收起')
+    more.click()
+    expect(sum.classList.contains('clamp')).toBe(true)
+  })
+
+  it('短摘要不折叠、没有「展开」；审核没有意见时写一行「没有审核意见」', async () => {
+    await open()
+    env.fake.state.artifacts.find(a => a.ref === 'REQ-0031/review@v2').content = JSON.stringify({ mr: '210', sourceSha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', verdict: 'pass', findings: [], summary: '通过，没有意见' })
+    const d = await look('REQ-0031/review@v2')
+    expect($('.av-summary', d).classList.contains('clamp')).toBe(false)
+    expect($('.av-more', d)).toBeNull()
+    expect($('.av-none', d).textContent).toBe('没有审核意见')
+    expect($('.av-findings', d)).toBeNull()
+  })
+
+  it('提交者胶囊：bot 显示名 + 多久以前；复制图标点一下复制全文，图标变对勾', async () => {
+    await open()
+    const copied = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => void copied.push(t) } })
+    const d = await look('REQ-0031/merge@v1')
+    expect(text($$('.av-chip', d).at(-1))).toMatch(/^提交者 .+ · /)
+    const btn = $$('.av-copy', d)[1] // 第二个是「合并后」的提交
+    btn.click()
+    await waitFor(() => btn.classList.contains('done'))
+    expect(copied).toEqual(['f0e1d2c3b4a5968778695a4b3c2d1e0f98765432'])
+    expect(btn.title).toBe('已复制')
+    expect($('path', btn).getAttribute('d')).toBe('M3 8.5 6.5 12 13 4.5') // 对勾
+  })
+
+  it('只有链接的文件、认不出的类型不出头部状态条（没有结论就没有状态胶囊）', async () => {
+    await open()
+    const d = await look('DOC-2b8e5d44/doc@v1')
+    expect($('.av-status', d)).toBeNull()
+    expect($('.av-top', d)).toBeNull()
   })
 })

@@ -1,4 +1,5 @@
-import { h } from '../dom.js'
+import { fmtRel, h } from '../dom.js'
+import { actorLabel } from '../labels.js'
 import { badge, button } from '../ui.js'
 import { linkEl } from './shared.js'
 
@@ -58,23 +59,63 @@ function facts(rows) {
   return h('dl', { class: 'facts av-facts' }, list.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]))
 }
 
-/** 复制：能用剪贴板就复制并提示；不能就提示手动复制。 */
+const SVG_NS = 'http://www.w3.org/2000/svg'
+/** 16×16 的线条小图标（描边跟文字色）。 */
+function icon(path, cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('class', cls)
+  const p = document.createElementNS(SVG_NS, 'path')
+  p.setAttribute('d', path)
+  p.setAttribute('fill', 'none')
+  p.setAttribute('stroke', 'currentColor')
+  p.setAttribute('stroke-width', '1.6')
+  p.setAttribute('stroke-linecap', 'round')
+  p.setAttribute('stroke-linejoin', 'round')
+  svg.append(p)
+  return svg
+}
+const COPY_ICON = 'M5.5 5.5h7v8h-7zM3.5 10.5v-8h7'
+const TICK_ICON = 'M3 8.5 6.5 12 13 4.5'
+
+/** 复制：小图标按钮（文字只给读屏）；复制成功图标变成对勾，1.5 秒后还原；不能复制就提示手动选中。 */
 export function copyButton(ctx, text, label = '复制') {
-  return button(label, {
-    title: `复制 ${text}`,
-    onclick: async () => {
-      try {
-        await navigator.clipboard.writeText(text)
-        ctx.toast?.('已复制')
-      } catch {
-        ctx.toast?.('这个浏览器不让复制，请手动选中', 'bad')
-      }
+  const ico = icon(COPY_ICON, 'av-copy-ico')
+  const btn = h('button', { type: 'button', class: 'av-copy', title: `复制 ${text}`, 'aria-label': `复制 ${text}` }, ico, h('span', { class: 'vh' }, label))
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      btn.classList.add('done')
+      ico.firstChild.setAttribute('d', TICK_ICON)
+      btn.title = '已复制'
+      ctx.toast?.('已复制')
+      setTimeout(() => {
+        btn.classList.remove('done')
+        ico.firstChild.setAttribute('d', COPY_ICON)
+        btn.title = `复制 ${text}`
+      }, 1500)
+    } catch {
+      ctx.toast?.('这个浏览器不让复制，请手动选中', 'bad')
     }
   })
+  return btn
 }
 
-/** 提交号：前 7 位（鼠标放上去是全文）+ 复制按钮。 */
-const shaCell = (ctx, v) => (v ? h('span', { class: 'av-sha' }, h('code', { title: str(v) }, shortSha(v)), ' ', copyButton(ctx, str(v))) : null)
+/** 元信息胶囊：「标签 值」一小块；值是空的就不显示。 */
+const chip = (label, value, cls = '') => (value === null || value === undefined || value === '' || value === false ? null : h('span', { class: `av-chip ${cls}`.trim() }, h('span', { class: 'av-chip-k' }, label), ' ', h('span', { class: 'av-chip-v' }, value)))
+/** 提交号胶囊：前 7 位（鼠标放上去是全文，等宽字体）+ 复制图标。 */
+const shaChip = (ctx, label, v) => (v ? h('span', { class: 'av-chip av-sha' }, h('span', { class: 'av-chip-k' }, label), ' ', h('code', { title: str(v) }, shortSha(v)), copyButton(ctx, str(v))) : null)
+const mrChip = o => chip('MR', o ? `!${str(o).replace(/^!/, '')}` : null)
+/** 谁交的、多久以前：作者是 bot 显示它的名字。 */
+function byChip(ctx, meta) {
+  if (!meta?.author) return null
+  const a = meta.author
+  const who = a.kind === 'bot' ? (ctx.botName?.(a.id) ?? a.id) : actorLabel(a)
+  return chip('提交者', meta.createdAt ? `${who} · ${fmtRel(meta.createdAt, ctx.now?.() ?? Date.now())}` : who)
+}
 
 /** 链接（只收 https，其余当文字）。item 可以是字符串或 { title, url }。 */
 export function linkItem(item) {
@@ -348,20 +389,40 @@ export function splitMr(content) {
 
 // ---------------------------------------------------------------- 按类型
 
-/** 顶部一行：结论标签 + summary。 */
-function topLine(v, summary) {
-  if (!v && !summary) return null
-  return h('div', { class: `av-top ${v?.tone ?? ''}`.trim() }, v ? badge(v.text, v.tone) : null, summary ? h('span', { class: 'av-summary' }, summary) : null)
+const STATUS_ICON = { ok: 'M3 8.5 6.5 12 13 4.5', bad: 'M4 4l8 8M12 4l-8 8', warn: 'M8 3.5v5.5M8 12v.5', muted: 'M4 8h8', info: 'M8 3.5v5.5M8 12v.5' }
+const SUMMARY_FOLD = 150 // 摘要超过这么多字，默认折成几行，点「展开」看全
+
+/** 摘要正文：常规字重；很长的折叠成 4 行，点「展开 / 收起」。 */
+function summaryEl(text) {
+  const long = [...text].length > SUMMARY_FOLD || text.split('\n').length > 4
+  const p = h('p', { class: `av-summary${long ? ' clamp' : ''}` }, text)
+  if (!long) return p
+  const more = h('button', { type: 'button', class: 'av-more', 'aria-expanded': 'false' }, '展开')
+  more.addEventListener('click', () => {
+    const open = p.classList.toggle('clamp') === false
+    more.setAttribute('aria-expanded', String(open))
+    more.textContent = open ? '收起' : '展开'
+  })
+  return h('div', { class: 'av-summary-box' }, p, more)
 }
 
-const envVersion = (o, meta) => [['工作项', meta.workItem], ['仓库', o.repo], ['环境', o.env], ['版本', o.version]]
+/**
+ * 头部状态条：左边大号状态胶囊（图标 + 结论），右边一行元信息胶囊（工作项、MR、提交……、谁交的），下面是摘要正文。
+ * chips 里的 null 会被丢掉；结论和摘要都没有、也没有胶囊就不出头部。
+ */
+function header(v, summary, chips) {
+  const list = chips.filter(Boolean)
+  if (!v && !summary && !list.length) return null
+  const status = v ? h('span', { class: `badge av-status ${v.tone}` }, icon(STATUS_ICON[v.tone] ?? STATUS_ICON.muted, 'av-status-ico'), v.text) : null
+  return h('header', { class: `av-top ${v?.tone ?? ''}`.trim() }, h('div', { class: 'av-top-row' }, status, list.length ? h('div', { class: 'av-chips' }, list) : null), summary ? summaryEl(summary) : null)
+}
 
 function renderTest(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    topLine(verdictOf('test', o), str(o.summary)),
-    facts([...envVersion(o, meta), ['提交', shaCell(ctx, o.sha)], ['疑似与本次改动无关', o.suspectUnrelated === true ? '是（失败可能不是这次改动引起的）' : null]]),
+    header(verdictOf('test', o), str(o.summary), [chip('工作项', meta.workItem), chip('仓库', o.repo), chip('环境', o.env), chip('版本', o.version), shaChip(ctx, '提交', o.sha), byChip(ctx, meta)]),
+    facts([['疑似与本次改动无关', o.suspectUnrelated === true ? '是（失败可能不是这次改动引起的）' : null]]),
     stepList(ctx, o.steps),
     plainList('已验证', o.verified),
     plainList('未验证', o.unverified),
@@ -374,8 +435,8 @@ function renderDeploy(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    topLine(verdictOf('deploy', o), fails ? str(o.reason) : ''),
-    facts([...envVersion(o, meta), ['失败类型', fails && o.failureKind ? (FAILURE_KINDS[o.failureKind] ?? str(o.failureKind)) : null], ['原因', !fails ? str(o.reason) : null], ['涉及的工作项', Array.isArray(o.workItems) ? o.workItems.join('、') : null]]),
+    header(verdictOf('deploy', o), fails ? str(o.reason) : '', [chip('工作项', meta.workItem), chip('仓库', o.repo), chip('环境', o.env), chip('版本', o.version), byChip(ctx, meta)]),
+    facts([['失败类型', fails && o.failureKind ? (FAILURE_KINDS[o.failureKind] ?? str(o.failureKind)) : null], ['原因', !fails ? str(o.reason) : null], ['涉及的工作项', Array.isArray(o.workItems) ? o.workItems.join('、') : null]]),
     o.pipelineUrl || o.logUrl ? block('链接', linkList([o.pipelineUrl ? { title: '流水线', url: o.pipelineUrl } : null, o.logUrl ? { title: '日志', url: o.logUrl } : null].filter(Boolean))) : null
   )
 }
@@ -384,8 +445,8 @@ function renderMerge(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    topLine(verdictOf('merge', o), str(o.reason)),
-    facts([['工作项', meta.workItem], ['MR', o.mr ? `!${str(o.mr).replace(/^!/, '')}` : null], ['目标分支', o.targetBranch ? h('code', null, o.targetBranch) : null], ['源提交', shaCell(ctx, o.sourceSha)], ['合并后的提交', shaCell(ctx, o.mergedSha)], ['审核引用', o.reviewRef ? h('code', null, o.reviewRef) : null], ['操作人', o.by], ['代码', o.code]])
+    header(verdictOf('merge', o), str(o.reason), [chip('工作项', meta.workItem), mrChip(o.mr), chip('目标分支', o.targetBranch ? h('code', null, o.targetBranch) : null), shaChip(ctx, '源提交', o.sourceSha), shaChip(ctx, '合并后', o.mergedSha), byChip(ctx, meta)]),
+    facts([['审核引用', o.reviewRef ? h('code', null, o.reviewRef) : null], ['操作人', o.by], ['代码', o.code]])
   )
 }
 
@@ -395,8 +456,7 @@ function renderReview(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    topLine(verdictOf('review', o), str(o.summary)),
-    facts([['工作项', meta.workItem], ['MR', o.mr ? `!${str(o.mr).replace(/^!/, '')}` : null], ['提交', shaCell(ctx, o.sourceSha)]]),
+    header(verdictOf('review', o), str(o.summary), [chip('工作项', meta.workItem), mrChip(o.mr), shaChip(ctx, '提交', o.sourceSha), byChip(ctx, meta)]),
     findings.length
       ? block(
           `审核意见（${findings.length} 条${must ? `，${must} 条必须改` : ''}）`,
@@ -408,7 +468,7 @@ function renderReview(ctx, o, meta) {
             )
           )
         )
-      : null
+      : h('p', { class: 'av-none' }, '没有审核意见')
   )
 }
 
@@ -418,7 +478,7 @@ function renderMr(ctx, content, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    facts([['工作项', meta.workItem], ['仓库', obj?.repo], ['提交', shaCell(ctx, obj?.sha || obj?.sourceSha)]]),
+    header(null, '', [chip('工作项', meta.workItem), chip('仓库', obj?.repo), shaChip(ctx, '提交', obj?.sha || obj?.sourceSha), byChip(ctx, meta)]),
     text ? h('div', { class: 'av-mr-text' }, markdownEl(text)) : null,
     listed && !patch ? block('改动的文件', h('ul', { class: 'av-files' }, listed.map(f => h('li', null, h('code', null, str(f.path || f.file || f.name)), f.additions !== undefined ? [' ', h('span', { class: 'av-add' }, `+${f.additions}`), ' ', h('span', { class: 'av-del' }, `−${f.deletions ?? 0}`)] : null)))) : null,
     patch ? block('改动和差异', diffEl(patch)) : !listed ? h('p', { class: 'muted' }, '这个 MR 的内容里没有差异（patch）。') : null
