@@ -1,6 +1,6 @@
 import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
-import { personLabel, priorityLabel, roleOptions, targetLabel } from '../labels.js'
+import { personLabel, priorityLabel, recipientStatusLabel, roleOptions, targetLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
 import { botTag } from './shared.js'
 
@@ -143,19 +143,27 @@ function composer(ctx, { presetBot, onSent }) {
 
 const STAT_TONE = { queued: 'warn', delivered: 'info', read: 'ok', expired: 'warn', dead: 'bad', skipped: 'bad' }
 
-export function statsLine(s) {
+/**
+ * 进度一行。要求已读的：收件 / 已送达（含已读）/ 已读 / 未送达。
+ * 没要求已读的：bot 领取了母舰就自动记成已送达，用不着确认，所以写「已送达（无需确认）」，不和真正点过确认的「已读」混在一起；
+ * 只有 bot 自己主动确认过的才单独算「已读」。
+ */
+export function statsLine(s, requireAck = true) {
+  const noAck = requireAck === false
   return h(
     'span',
     { class: 'stats-line' },
     `收件 ${s.recipients}`,
     ' · ',
-    `已送达 ${s.delivered}`,
-    ' · ',
-    `已读 ${s.read}`,
+    noAck ? `已送达（无需确认）${s.delivered - s.read}` : `已送达 ${s.delivered}`,
+    noAck ? (s.read > 0 ? [' · ', `已读 ${s.read}（bot 自己确认的）`] : null) : [' · ', `已读 ${s.read}`],
     ' · ',
     s.undelivered ? badge(`未送达 ${s.undelivered}`, 'warn') : '未送达 0'
   )
 }
+
+/** 一个 bot 在这次周知里的状态文字：没要求已读的，领取了就是「已送达（无需确认）」。 */
+export const recipientStatusText = (requireAck, status) => (requireAck === false && status === 'delivered' ? '已送达（无需确认）' : requireAck === false && status === 'read' ? '已读（bot 自己确认的）' : recipientStatusLabel(status))
 export { STAT_TONE }
 
 export default {
@@ -182,7 +190,7 @@ export default {
           },
           { label: '发给', render: b => targetLabel(b.target) },
           { label: '要求已读', render: b => (b.requireAck ? '要' : '不要'), cls: 'nowrap' },
-          { label: '进度', render: b => statsLine(b.stats) },
+          { label: '进度', render: b => statsLine(b.stats, b.requireAck) },
           { label: '发送', render: b => h('div', null, botTag(ctx, `admin:${b.createdBy}`), h('div', { class: 'muted small-text' }, timeEl(b.createdAt, ctx.now()))), cls: 'nowrap' }
         ],
         broadcasts,

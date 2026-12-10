@@ -94,15 +94,15 @@ describe('通知里共享空间文件的标题和来源链接', () => {
 
 describe('品牌文字', () => {
   it('默认：和以前一样（母舰公告、助手、bot）', () => {
-    expect(first(broadcastText(env0(), [bell('1', 'broadcast', { title: '周五停机', priority: 'important' })]))).toBe('📢 母舰公告（重要）：周五停机')
+    expect(first(broadcastText(env0(), [bell('1', 'broadcast', { title: '周五停机', priority: 'important', requireAck: true })]))).toBe('📢 母舰公告 · 重要 · 需要确认')
     expect(headline(env0(), bell('1', 'ask'))).toBe('❓ 丙的助手 向你的助手提了一个问题')
     expect(first(adminText({ action: 'paused' }))).toBe('⏸ 管理员暂停了本 bot 和团队的通信')
   })
 
   it('配置了产品名和叫法：公告、对话里的称呼、管理员提示都跟着换', () => {
     const brand = { name: '星河', botTerm: '小伙伴' }
-    expect(first(broadcastText(env0(brand), [bell('1', 'broadcast', { title: '周五停机' })]))).toBe('📢 星河公告：周五停机')
-    expect(first(broadcastText(env0(brand), [bell('1', 'broadcast')], { reminder: true }))).toBe('📢 提醒：这条星河公告，还没有确认已读')
+    expect(broadcastText(env0(brand), [bell('1', 'broadcast', { title: '周五停机' })]).split('\n').slice(0, 2)).toEqual(['📢 星河公告', '**周五停机**'])
+    expect(first(broadcastText(env0(brand), [bell('1', 'broadcast', { requireAck: true })], { reminder: true }))).toBe('📢 提醒 · 星河公告 · 需要确认（还没确认已读）')
     expect(headline(env0(brand), bell('1', 'ask'))).toBe('❓ 丙的助手 向你的小伙伴提了一个问题')
     expect(headline(env0(brand), bell('1', 'handoff', { workItem: 'REQ-7' }))).toBe('🤝 丙的助手 把一件事交给了你的小伙伴（REQ-7）')
     expect(first(adminText({ action: 'paused', brand }))).toBe('⏸ 管理员暂停了本小伙伴和团队的通信')
@@ -252,7 +252,7 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     await online(env)
     env.ms.ring(BOT.mother, { id: 'b1', kind: 'broadcast', from: 'admin:root', title: '周五停机' })
     await waitFor(() => env!.ds.sent.length === 1, '公告')
-    expect(first(text(env, 0))).toBe('📢 母舰公告：周五停机')
+    expect(text(env, 0).split('\n').slice(0, 2)).toEqual(['📢 母舰公告', '**周五停机**'])
     expect(env.ms.brandingRequests()).toBeGreaterThanOrEqual(1)
   })
 
@@ -262,7 +262,7 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     await online(env)
     env.ms.ring(BOT.mother, { id: 'b1', kind: 'broadcast', from: 'admin:root', title: '周五停机' })
     await waitFor(() => env!.ds.sent.length === 1, '公告')
-    expect(first(text(env, 0))).toBe('📢 星河公告：周五停机')
+    expect(text(env, 0).split('\n').slice(0, 2)).toEqual(['📢 星河公告', '**周五停机**'])
     env.ms.ring(BOT.mother, { id: 'a1', kind: 'ask', from: 'bot:dev-bob' })
     await waitFor(() => env!.ds.sent.length === 2, '任务')
     expect(first(text(env, 1))).toBe('❓ dev-bob 向你的小伙伴提了一个问题')
@@ -276,7 +276,7 @@ describe('绑定里：品牌 + 门铃带 refs', () => {
     await waitFor(() => env!.binding!.status().phase === 'online', '上线')
     env.ms.ring(BOT.mother, { id: 'b1', kind: 'broadcast', from: 'admin:root', title: '周五停机' })
     await waitFor(() => env!.ds.sent.length === 1, '公告')
-    expect(first(text(env, 0))).toBe('📢 母舰公告：周五停机')
+    expect(text(env, 0).split('\n').slice(0, 2)).toEqual(['📢 母舰公告', '**周五停机**'])
     expect(env.logs.some(l => l.ev === 'branding.failed')).toBe(true)
   })
 })

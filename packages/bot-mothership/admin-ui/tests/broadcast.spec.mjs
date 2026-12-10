@@ -134,6 +134,49 @@ describe('周知：列表和详情', () => {
     expect(second.textContent).toContain('不要')
   })
 
+  /** 没要求已读的周知：li-dev 领取了（自动记成已送达）、zhang-design 领取后自己确认过、review-1 还在排队。 */
+  const noAckCast = () => ({
+    id: 'BC-noack001', title: '查看电脑配置', body: '请各位把电脑配置发给我。', priority: 'normal', requireAck: false, target: { all: true }, createdBy: 'lilei', createdAt: new Date().toISOString(),
+    recipients: [
+      { botId: 'li-dev', status: 'delivered', messageId: 'M-na-1', skippedReason: null, attempts: 1, deliveredAt: new Date().toISOString(), ackedAt: null, lastError: null },
+      { botId: 'zhang-design', status: 'read', messageId: 'M-na-2', skippedReason: null, attempts: 1, deliveredAt: new Date().toISOString(), ackedAt: new Date().toISOString(), lastError: null },
+      { botId: 'review-1', status: 'queued', messageId: 'M-na-3', skippedReason: null, attempts: 0, deliveredAt: null, ackedAt: null, lastError: null }
+    ]
+  })
+
+  it('没要求已读的周知：列表写「已送达（无需确认）」，和 bot 自己确认的「已读」分开数；要求已读的写法不变', async () => {
+    env.fake.state.broadcasts.push(noAckCast())
+    await env.view('broadcasts')
+    await waitFor(() => rows().length === 3)
+    const noAck = rows().find(r => r.textContent.includes('查看电脑配置'))
+    expect(noAck.textContent).toContain('收件 3')
+    expect(noAck.textContent).toContain('已送达（无需确认）1')
+    expect(noAck.textContent).toContain('已读 1（bot 自己确认的）')
+    expect(noAck.textContent).toContain('未送达 1')
+    const ack = rows().find(r => r.textContent.includes('周五晚上 8 点发版'))
+    expect(ack.textContent).toContain('已送达 3')
+    expect(ack.textContent).toContain('已读 2')
+    expect(ack.textContent).not.toContain('无需确认')
+    // 没有人确认过的没要求已读的周知：不出现「已读」
+    const plain = rows().find(r => r.textContent.includes('令牌下周三到期'))
+    expect(plain.textContent).toContain('已送达（无需确认）1')
+    expect(plain.textContent).not.toContain('已读')
+  })
+
+  it('没要求已读的周知详情：领取了的 bot 状态是「已送达（无需确认）」、已读列写「无需确认」；自己确认过的才是已读', async () => {
+    env.fake.state.broadcasts.push(noAckCast())
+    await go('#/broadcast/BC-noack001', '.view-body[data-view="broadcast"]')
+    const rowOf = id => rows().find(tr => $('.bot-id', tr)?.textContent === id)
+    expect(rowOf('li-dev').textContent).toContain('已送达（无需确认）')
+    expect($$('td', rowOf('li-dev')).some(td => td.textContent === '无需确认')).toBe(true)
+    expect(rowOf('zhang-design').textContent).toContain('已读（bot 自己确认的）')
+    expect(rowOf('zhang-design').textContent).not.toContain('无需确认')
+    expect(rowOf('review-1').textContent).toContain('排队中')
+    // 要求已读的周知详情不变
+    await go('#/broadcast/BC-7a1c0001', '.view-body[data-view="broadcast"]')
+    expect(rows().find(tr => $('.bot-id', tr)?.textContent === 'review-1').textContent).not.toContain('无需确认')
+  })
+
   it('详情：每个 bot 的状态（已读 / 已送达 / 排队 / 过期）；有未送达的才有「重发」；重发要确认并写审计', async () => {
     await go('#/broadcast/BC-7a1c0001', '.view-body[data-view="broadcast"]')
     const rowOf = id => rows().find(tr => $('.bot-id', tr)?.textContent === id)
