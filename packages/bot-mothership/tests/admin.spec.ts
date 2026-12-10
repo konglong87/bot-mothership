@@ -553,7 +553,7 @@ describe('产物页：MR 和提交的链接（mrRef / mrUrl / commitUrl）', () 
     expect(await get('REQ-L002')).toMatchObject({ mrUrl: 'https://git.example.com/group/shop/merge_requests/3' })
     expect(await get('REQ-L003')).toMatchObject({ mrRef: null, mrUrl: null, commitUrl: null })
     // 配了模板
-    const put = await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: 'https://code.example.com/{repo}/merge_requests/{mrId}', commitUrlTemplate: 'https://code.example.com/{repo}/commit/{sha}' })
+    const put = await adm(rig, admin, 'PUT' as never, 'relay/repos/group/shop', { mrUrlTemplate: 'https://code.example.com/{repo}/merge_requests/{mrId}', commitUrlTemplate: 'https://code.example.com/{repo}/commit/{sha}' })
     expect(put.status).toBe(200)
     expect(await get('REQ-L001')).toMatchObject({ mrUrl: 'https://code.example.com/group/shop/merge_requests/2', commitUrl: `https://code.example.com/group/shop/commit/${sha}` })
     expect(await get('REQ-L002')).toMatchObject({ mrUrl: 'https://git.example.com/group/shop/merge_requests/3' }) // 正文自带的优先
@@ -564,9 +564,9 @@ describe('产物页：MR 和提交的链接（mrRef / mrUrl / commitUrl）', () 
     // 内容不外泄：只有链接，没有正文
     expect(JSON.stringify((await adm(rig, admin, 'GET', 'artifacts?workItem=REQ-L001')).body)).not.toContain('只写了说明')
     // 不合法的模板整个拒绝；null 清掉
-    const badTpl = await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: 'http://insecure.example.com/{repo}' })
+    const badTpl = await adm(rig, admin, 'PUT' as never, 'relay/repos/group/shop', { mrUrlTemplate: 'http://insecure.example.com/{repo}' })
     expect(badTpl.status).toBe(400)
-    expect((await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: null })).status).toBe(200)
+    expect((await adm(rig, admin, 'PUT' as never, 'relay/repos/group/shop', { mrUrlTemplate: null })).status).toBe(200)
     expect(await get('REQ-L001')).toMatchObject({ mrUrl: null })
   })
 })
