@@ -229,6 +229,21 @@ CardSource（新文件 src/cards.ts）
 - `looksLikeProd`。
 - 新增的 `cards.denyPipelineIds`：正式环境流水线的编号清单，一次填好，以后不用再动。
 - 令牌和接入点只认主机 JSON。
+- 「新流水线要人逐个确认」，见下面的 §5.3.1。这一条不依赖禁用清单，清单没填也生效。
+
+#### 5.3.1 新流水线：禁用清单没填时的默认安全做法（审定版）
+
+总控定的规矩：用户没填 `denyPipelineIds` 之前，卡**不能**把流水线编号换成别的，除非这个编号已经在主机 JSON 里，或者已经由人确认过。下面的做法不用等用户先填清单，从第一天起就生效。填了清单以后也**不放松**，只是多挡一层。
+
+1. **「已知流水线」**：relay-deploy 自己算，等于主机 `deploy.json` 里所有 `deploy.envs.*.flow.pipelineId`。这份清单只在主机上，不上报编号本身。
+2. **在线校验 D8**：卡上的流水线在不在「已知流水线」里。relay-deploy 只回答在或不在，不把主机上的编号发给母舰。
+3. **不在已知清单里 = 新流水线**。确认时，负责人必须在确认框里**把流水线编号再敲一遍**（`ackPipelineId`），和卡上的一字不差，母舰才收。光点「确认」会被拒绝（`PIPELINE_ACK_REQUIRED`）。
+   - 母舰把这次逐个确认记在这个版本上：`pipelineAck = {pipelineId, by, at}`。
+   - 审计里也记一条：`card.pipeline_ack`。
+4. **拉卡时再核对一次**：relay-deploy 拉到卡以后，本机核对。卡上的流水线不是「已知」的，并且这个版本上没有针对**同一个编号**的 `pipelineAck`，就不用这张卡，这个仓库退回主机 JSON，日志里记 `card.rejected_local`。
+5. **禁用清单**里的编号，有逐个确认也不行。本机拒绝，D2 校验也挡。
+6. **回滚**：复制旧版本内容时，连同旧版本的 `pipelineAck` 一起复制。那个编号当时已经由人确认过。
+7. **剩下的风险**：`pipelineAck` 是母舰写的，母舰本身出了问题，这一层就挡不住。不过所有入口都要经过母舰和人工确认，这和整个设计的信任边界一致。最牢靠的办法仍然是 §12 里说的：部署令牌在云效里只授权测试流水线。
 
 ### 5.4 母舰这一侧
 
@@ -320,6 +335,7 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 | D7 | relay-deploy | `verify.url` 能打开：2xx，返回 JSON，并且有 `sha` / `commit` / `version` 字段（值是什么不管） | block |
 | T1 | relay-test（只读） | `test.baseUrl` 能打开（2xx / 3xx） | block |
 | T2 | relay-test | 写了 `versionPath`：能打开，并且返回带 sha 的 JSON | block |
+| D8 | relay-deploy | 流水线在不在主机 deploy.json 的「已知流水线」里（只回答在或不在，不上报主机上的编号）。不在 = 新流水线，确认时要把编号再敲一遍（§5.3.1） | info（确认时强制） |
 | X1 | 母舰 | 某个角色的服务 3 分钟没回结果（服务不在线）：它负责的检查项都记成「未核对」 | block |
 
 在线校验**一律在主机上的 relay-bots 里做**，不在母舰里做。原因有三个：
@@ -334,30 +350,38 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 
 ## 8. 接口和权限
 
-### 8.1 管理 API（管理员令牌，后台用；写法和 `relay/repos/...` 一样，仓库名里的斜杠可以直接写，也可以写成 `%2F`）
+### 8.1 管理 API（管理员令牌，后台用）
+
+仓库名里有斜杠，所以仓库名一律放在查询参数或请求体里，不放在路径里。这样不会和 `revs/…` 这样的路径段混在一起。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/delivery-cards` | 所有仓库：生效版本、没走完的草稿、来源（卡 / 只有主机 JSON / 没配置） |
-| GET | `/delivery-cards/:repo` | 一个仓库：生效版本、草稿和校验结果、历史版本列表 |
-| GET | `/delivery-cards/:repo/revs/:rev` | 某个版本全文，加上和它的 baseRev 逐字段的差异 |
-| POST | `/delivery-cards/:repo/drafts` | `{content, baseRev?, reason?}` 建草稿 |
-| POST | `/delivery-cards/:repo/revs/:rev/recheck` | 重新校验（`failed` → `checking`） |
-| POST | `/delivery-cards/:repo/revs/:rev/confirm` | `{reason?, onBehalfOf?}` 确认生效 |
-| POST | `/delivery-cards/:repo/revs/:rev/reject` | `{reason}` 驳回 |
-| POST | `/delivery-cards/:repo/rollback` | `{toRev?, reason}` 回到上一版（不写 `toRev` 就是上一个 retired 版本） |
+| GET | `/delivery-cards` | 所有仓库：生效版本、没走完的草稿、负责人 |
+| GET | `/delivery-cards/repo?repo=` | 一个仓库：生效版本、草稿和校验结果、历史版本列表 |
+| GET | `/delivery-cards/rev?repo=&rev=` | 某个版本全文，加上和它的 baseRev 逐字段的差异 |
+| POST | `/delivery-cards/drafts` | `{repo, content, baseRev?, reason?}` 建草稿 |
+| POST | `/delivery-cards/recheck` | `{repo, rev}` 重新校验（`failed` → `checking`） |
+| POST | `/delivery-cards/confirm` | `{repo, rev, reason?, ackPipelineId?}` 确认生效。代别人确认时，理由至少 5 个字；新流水线要把 `ackPipelineId` 再敲一遍（§5.3.1） |
+| POST | `/delivery-cards/reject` | `{repo, rev, reason}` 驳回 |
+| POST | `/delivery-cards/rollback` | `{repo, toRev?, reason}` 回到上一版（不写 `toRev` 就是上一个 retired 版本） |
 | POST | `/delivery-cards/import` | `{cards: [...]}` 批量建草稿 |
 
-错误码：`CARD_CONFLICT`（409，baseRev 过时了）、`CARD_NOT_READY`（409，还没通过校验）、`CARD_BAD_CONTENT`（400，附问题清单）、`NOT_CARD_OWNER`（403）、`REASON_REQUIRED`（400）。
+错误码：
+- `CARD_CONFLICT`（409）：baseRev 过时了。
+- `CARD_NOT_READY`（409）：还没通过校验。
+- `CARD_BAD_CONTENT`（400）：附问题清单。
+- `PIPELINE_ACK_REQUIRED`（409）。
+- `REASON_REQUIRED`（400）。
+- `CARD_NOT_FOUND`（404）。
 
 ### 8.2 服务 API（服务令牌）
 
 | 方法 | 路径 | 谁能用 |
 |---|---|---|
-| GET | `/v1/service/delivery-cards` | 令牌的 roles 里有 merge / deploy / test 任何一个。返回 `{etag, cards: [{repo, rev, content}]}`，只含 active 的；支持 304 |
-| GET | `/v1/service/delivery-cards/:repo/revs/:rev` | 同上；可以读任何非草稿版本（给 `cardRev` 用） |
+| GET | `/v1/service/delivery-cards` | 令牌的 roles 里有 merge / deploy / test 任何一个。返回 `{etag, cards: [{repo, rev, content, pipelineAck?}]}`，只含 active 的；支持 `If-None-Match` → 304 |
+| GET | `/v1/service/delivery-cards/rev?repo=&rev=` | 同上；可以读任何非草稿版本（第三期给 `cardRev` 用） |
 | GET | `/v1/service/delivery-card-checks?role=deploy` | 同上，只能看自己角色的待校验任务：`[{repo, rev, content}]` |
-| POST | `/v1/service/delivery-card-checks/:repo/:rev` | 同上；`{role, items: [...]}`，只收 `checking` 状态的草稿，并且 `role` 要在令牌的 roles 里 |
+| POST | `/v1/service/delivery-card-checks` | 同上；`{repo, rev, role, items: [...]}`，只收 `checking` 状态的草稿，并且 `role` 要在令牌的 roles 里 |
 
 **不用发新令牌，也不用加新能力**：现在 relay-merge / relay-deploy / relay-test 的令牌已经带着各自的 role。`/v1/service/info` 的 `features` 里加上 `delivery-cards`。
 
@@ -607,8 +631,15 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 
 ## 15. 待总控 / 用户定的事
 
-1. **谁能确认**：建议 卡上的 `owner` → 接力设置的 `people.lead` → 管理员。试点期这三个都是用户本人。
-2. **正式流水线禁用清单**：请用户给出正式环境流水线的编号，由用户直接写进主机的 `cards.denyPipelineIds`（这是唯一一次要改主机 JSON）。编号不发在对话里，也不进仓库。
-3. **版本号**：建议母舰和 relay-bots 都升 0.9.0（有新迁移）。
-4. **钉钉按钮确认**放在第三期，要先看钉钉桥的代码；第一、二期只在钉钉发通知和链接。
-5. **交付助手**：在 bot 基座新建一个 hosted bot（编号到时候在后台定，不写进仓库），第二期做；也可以不新建，让现有的 hosted bot 直接用这三个工具。
+总控 12-10 审定：
+
+1. **谁能确认**：卡上的 `owner` → 接力设置的 `people.lead` → 管理员。**已同意。**
+2. **正式流水线禁用清单** `cards.denyPipelineIds`：**已同意**。编号由用户本人写进主机，不在对话里出现。用户填之前，按 §5.3.1 的默认安全做法执行。
+3. **版本号 0.9.0**：**已同意**。版本号在发版那一步再改，开发提交里不改。
+4. **钉钉按钮**放第三期：**已同意**。
+5. **交付助手**：第二期在 bot 基座新建一个 hosted bot。**已同意**。建 bot、改 bot 基座都要总控批时段，代码这边只提供 MCP 工具和指引。
+
+开发规矩：
+- 在本分支本地提交，不推送；全量测试通过。
+- 做完先找人独立复核，复核内容包括 §12 的六道防线逐条有测试、防泄漏扫描。
+- 复核过了再由总控批推送和发版；主机部署单独批时段。
