@@ -165,8 +165,12 @@ export default {
       h('label', { class: 'filter', for: 'board-repo' }, h('span', null, '仓库'), repoSelect),
       h('label', { class: 'filter', for: 'board-type' }, h('span', null, '类型'), typeSelect),
       h('label', { class: 'filter', for: 'board-me' }, h('span', null, '我是'), meSelect),
-      h('label', { class: 'filter board-mine', for: 'board-mine' }, mineBox, h('span', null, '只看等我处理')),
-      h('label', { class: 'filter', for: 'board-old', title: '默认只显示 7 天内结束的' }, oldBox, h('span', null, '含更早已结束的')),
+      h(
+        'div',
+        { class: 'filter-toggles' },
+        h('label', { class: 'filter-check', for: 'board-mine' }, mineBox, h('span', null, '只看等我处理')),
+        h('label', { class: 'filter-check', for: 'board-old', title: '默认只显示 7 天内结束的' }, oldBox, h('span', null, '含更早已结束的'))
+      ),
       h('div', { class: 'filter-actions' }, button('刷新', { onclick: () => reload() }))
     )
 

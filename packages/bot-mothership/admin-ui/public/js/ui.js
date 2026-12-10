@@ -98,7 +98,7 @@ export function filterBar(fields, onApply, { extra } = {}) {
 let openCount = 0
 export const isDialogOpen = () => openCount > 0
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]):not([data-sel-native]), textarea:not([disabled])'
 
 function mount(dialogEl, { onCancel }) {
   const previous = document.activeElement

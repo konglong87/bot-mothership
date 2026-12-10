@@ -3,6 +3,7 @@ import { createApi } from './api.js'
 import { append, clear, fmtClock, h } from './dom.js'
 import { navIcon } from './icons.js'
 import { personLabel, setOwnerNames, setRoleCatalog } from './labels.js'
+import { watchSelects } from './select.js'
 import { infoDialog, isDialogOpen, onPanelLoaded, openDialog, button } from './ui.js'
 import { navGroups, views } from './views/index.js'
 
@@ -18,6 +19,8 @@ const NAV_FOLDED_KEY = 'mothership-admin-nav-folded'
 export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, livePollMs = pollMs ? 3000 : 0, now = () => Date.now() }) {
   let token = null
   let overview = null
+  /** 页面上所有单选的下拉框都换成自绘的（弹窗里的也算）；原生 <select> 还在，仍然是值的来源。 */
+  const stopSelects = watchSelects(document.body)
   let current = null // { view, controller }
   let shell = null
   let pollTimer = null
@@ -460,6 +463,7 @@ export function createApp({ root, apiBase, storage, fetchImpl, pollMs = 12000, l
     },
     stop() {
       stopPolling()
+      stopSelects()
       window.removeEventListener('hashchange', onHashChange)
       document.removeEventListener('visibilitychange', onVisible)
     }
