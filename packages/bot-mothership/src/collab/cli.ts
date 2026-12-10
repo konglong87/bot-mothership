@@ -30,7 +30,10 @@ function relayBypass(c: Collab, values: { local?: boolean | undefined }, what: s
   if (values.local) return
   const enabled = repo ? !!c.config.relay.repos[repo]?.enabled : false
   if (!enabled && !RELAY_TYPES.includes(what)) return
-  throw new CollabError('USE_REST', `${what} 会触发接力，而命令行绕过母舰运行时（按注册表派 bot、后台里改的接力设置、事件流、收件箱都不生效），派单会按静态配置走，可能派错。请用服务令牌走 REST：POST /v1/service/artifacts（令牌要能写 ${RELAY_TYPES.includes(what) ? what : 'mr'}）；只在本机演练、明知后果时才加 --local`)
+  const confirming = what === '确认这份文件'
+  throw new CollabError('USE_REST', confirming
+    ? `确认开了接力的仓库的文件会触发接力，而命令行绕过母舰运行时（按注册表派 bot、后台里改的接力设置、事件流、收件箱都不生效），派单会按静态配置走，可能派错。请在管理后台「共享空间」或「看板」里点确认按钮（后台走母舰运行时）；只在本机演练、明知后果时才加 --local`
+    : `${what} 会触发接力，而命令行绕过母舰运行时（按注册表派 bot、后台里改的接力设置、事件流、收件箱都不生效），派单会按静态配置走，可能派错。请用服务令牌走 REST：POST /v1/service/artifacts（令牌要能写 ${what}）；只在本机演练、明知后果时才加 --local`)
 }
 
 export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层命令；母舰自己的命令见 bot-mothership --help）

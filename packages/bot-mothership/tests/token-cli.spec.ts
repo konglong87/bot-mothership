@@ -1,7 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { runCli } from '../src/cli.ts'
+import { ServiceTokens } from '../src/service-auth.ts'
+import { tokenFile } from '../src/token-file.ts'
+import { StoreConflictError } from '../src/store/types.ts'
 import { api, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 
@@ -108,5 +111,55 @@ describe('service token rotate：同一个名字换新令牌', () => {
     const revoked = await cli(rig, 'service', 'token', 'rotate', '--name', 'svc')
     expect(revoked.code).not.toBe(0)
     expect(revoked.text).toContain('REVOKED')
+  })
+})
+
+/** 只替换 store.admin 的几个方法，其余照旧（类实例不能直接展开）。 */
+const withAdmin = (store: object, over: Record<string, unknown>) =>
+  new Proxy(store, {
+    get: (t, k) => (k === 'admin' ? new Proxy((t as { admin: object }).admin, { get: (a, m) => (m in over ? over[m as string] : ((a as Record<string | symbol, unknown>)[m] as { bind: (x: unknown) => unknown }).bind(a)) }) : (t as Record<string | symbol, unknown>)[k])
+  })
+
+describe('数据库那一步失败时令牌文件还原（审查意见）', () => {
+  const leftovers = (dir: string) => readdirSync(dir).filter(n => n.includes('.tmp-') || n.includes('.bak-'))
+
+  it('rotate：数据库抛错（比如 SQLITE_BUSY）→ 令牌文件恢复成旧内容，旧令牌继续有效，没有备份残留', async () => {
+    const rig = await startRig()
+    const { token: old } = await rig.m.serviceTokens.create('svc', ['review'])
+    const file = join(rig.dir, 'svc.token')
+    writeFileSync(file, `${old}\n`, { mode: 0o600 })
+    const failing = new ServiceTokens(withAdmin(rig.m.store, { rotateService: async () => { throw new Error('SQLITE_BUSY: database is locked') } }) as never)
+    const tf = tokenFile(file, { overwrite: true })
+    await expect(failing.rotate('svc', { persist: t => tf.write(t), undo: () => tf.undo(), done: () => tf.done() })).rejects.toThrow('SQLITE_BUSY')
+    expect(readFileSync(file, 'utf8').trim()).toBe(old)
+    expect((await info(rig, old)).status).toBe(200)
+    expect(leftovers(rig.dir)).toEqual([])
+  })
+
+  it('rotate 成功：文件是新令牌，备份被清掉；返回 false（服务刚被吊销）也还原', async () => {
+    const rig = await startRig()
+    const { token: old } = await rig.m.serviceTokens.create('svc', ['review'])
+    const file = join(rig.dir, 'svc.token')
+    writeFileSync(file, `${old}\n`, { mode: 0o600 })
+    const tf = tokenFile(file, { overwrite: true })
+    const { token } = await rig.m.serviceTokens.rotate('svc', { persist: t => tf.write(t), undo: () => tf.undo(), done: () => tf.done() })
+    expect(readFileSync(file, 'utf8').trim()).toBe(token)
+    expect(statSync(file).mode & 0o777).toBe(0o600)
+    expect(leftovers(rig.dir)).toEqual([])
+    const gone = new ServiceTokens(withAdmin(rig.m.store, { rotateService: async () => false }) as never)
+    const tf2 = tokenFile(file, { overwrite: true })
+    await expect(gone.rotate('svc', { persist: t => tf2.write(t), undo: () => tf2.undo(), done: () => tf2.done() })).rejects.toMatchObject({ code: 'UNKNOWN_SERVICE' })
+    expect(readFileSync(file, 'utf8').trim()).toBe(token)
+    expect(leftovers(rig.dir)).toEqual([])
+  })
+
+  it('create：入库失败 → 刚写的令牌文件被删掉', async () => {
+    const rig = await startRig()
+    const file = join(rig.dir, 'new.token')
+    const failing = new ServiceTokens(withAdmin(rig.m.store, { insertService: async () => { throw new StoreConflictError('services') } }) as never)
+    const tf = tokenFile(file)
+    await expect(failing.create('fresh', ['review'], undefined, [], { persist: t => tf.write(t), undo: () => tf.undo(), done: () => tf.done() })).rejects.toMatchObject({ code: 'ALREADY_EXISTS' })
+    expect(existsSync(file)).toBe(false)
+    expect(leftovers(rig.dir)).toEqual([])
   })
 })

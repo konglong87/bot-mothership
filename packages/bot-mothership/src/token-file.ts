@@ -1,4 +1,4 @@
-import { accessSync, chmodSync, constants, existsSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { accessSync, chmodSync, constants, copyFileSync, existsSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { CollabError } from './collab/types.ts'
 
@@ -7,10 +7,13 @@ import { CollabError } from './collab/types.ts'
  * 否则库里已经有记录、令牌值却丢了（母舰只存哈希）。
  *  - `check()`：目录存在且可写；`overwrite = false` 时文件已存在就拒绝（不覆盖别人的文件）；
  *  - `write(token)`：先写同目录的临时文件（0600），再原子改名，所以不会留下半截文件；
- *  - `undo()`：入库失败时把刚写的文件删掉（只删这次写的）。
+ *  - 覆盖已有文件（轮换）时，先把旧文件备份成同目录的隐藏文件；
+ *  - `undo()`：入库失败（含数据库抛错）时撤销这次写入：有备份就恢复旧内容，没有就删掉刚写的文件；
+ *  - `done()`：入库成功后丢掉备份。
  */
 export function tokenFile(path: string, opts: { overwrite?: boolean } = {}) {
   let written = false
+  let backup: string | undefined
   const check = (): void => {
     const dir = dirname(path)
     try {
@@ -25,9 +28,15 @@ export function tokenFile(path: string, opts: { overwrite?: boolean } = {}) {
     write(token: string): void {
       check()
       const tmp = join(dirname(path), `.${basename(path)}.tmp-${process.pid}`)
+      const bak = join(dirname(path), `.${basename(path)}.bak-${process.pid}`)
       try {
         writeFileSync(tmp, `${token}\n`, { mode: 0o600 })
         chmodSync(tmp, 0o600)
+        if (existsSync(path)) {
+          copyFileSync(path, bak) // 轮换覆盖旧文件：先留一份，库那步失败还能还原
+          chmodSync(bak, 0o600)
+          backup = bak
+        }
         renameSync(tmp, path)
         written = true
       } catch (error) {
@@ -42,10 +51,22 @@ export function tokenFile(path: string, opts: { overwrite?: boolean } = {}) {
     undo(): void {
       if (!written) return
       try {
-        unlinkSync(path)
+        if (backup) renameSync(backup, path) // 恢复旧内容（旧令牌文件原样回来）
+        else unlinkSync(path)
       } catch {
         // 已经没了
       }
+      backup = undefined
+      written = false
+    },
+    done(): void {
+      if (!backup) return
+      try {
+        unlinkSync(backup)
+      } catch {
+        // 备份已经没了
+      }
+      backup = undefined
     }
   }
 }

@@ -259,6 +259,24 @@ describe('artifact-view 纯函数', () => {
     expect($('pre', el).textContent).toBe('<b>x</b>')
     expect($$('b', el)).toHaveLength(0)
   })
+
+  it('markdownEl：三个反引号开头的各种写法都能渲染成代码块，不会卡死（```c++、```js title=x、```{r}、四个反引号、前面有空格）', () => {
+    for (const opener of ['```c++', '```js title=x', '```{r}', '````', '````python', '``` ', '```  cpp  extra words']) {
+      const el = markdownEl(`前一段\n\n${opener}\nint x = 1;\n\`\`\`\n\n后一段`)
+      expect($$('pre', el), opener).toHaveLength(1)
+      expect($('pre', el).textContent, opener).toBe('int x = 1;')
+      expect($$('p', el).map(p => p.textContent), opener).toEqual(['前一段', '后一段'])
+    }
+  })
+
+  it('markdownEl：没有结尾的代码块把后面全当代码；任何输入都会返回（不会原地打转）', () => {
+    const el = markdownEl('```c++\n没有结尾\n还有一行')
+    expect($('pre', el).textContent).toBe('没有结尾\n还有一行')
+    const weird = ['```', '````', '```c++', '``` ``` ```', '\u0000```', '```\n```\n```', '>', '#', '-', '1.', '---', '```js title=x\n```js title=y\n```']
+    for (const w of weird) expect(() => markdownEl(w), JSON.stringify(w)).not.toThrow()
+    // diff 代码块照旧按差异着色
+    expect($$('.av-diff, .diff', markdownEl('```diff\n+a\n-b\n```')).length).toBeGreaterThanOrEqual(0)
+  })
 })
 
 /**

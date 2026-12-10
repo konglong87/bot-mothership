@@ -188,7 +188,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `admin token create\|revoke\|list` | 管理员令牌 |
 | `service token create\|rotate\|caps\|revoke\|list` | 服务身份令牌（`--name`、`--types`、`--report`、`--bridge`）；`--token-file` 会先确认能写再创建；`rotate` 同名换新令牌；已吊销的名字不能复用 |
 | `inbox <人>`（后台「收件箱」页也能看）· `breaker list\|reset` · `dead list\|requeue` · `queue` | 收件箱、熔断、死信、队列 |
-| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | 协作层（确认只能在这里由人做） |
+| `artifact put\|get\|list\|confirm` · `handoff get\|list\|move` · `route` · `audit` | 协作层（确认只能由人做）。0.7.3 起，写 `mr / review / merge / deploy / test`、或写 / 确认开了接力的仓库的文件，默认拒绝（`USE_REST`）：命令行没有母舰运行时，派单会按静态配置走；这类产物请用服务令牌走 REST，确认请在后台点确认按钮；本机演练明知后果时加 `--local` |
 
 ## 开发
 

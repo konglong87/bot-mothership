@@ -22,6 +22,8 @@ export function parseCaps(raw: readonly string[]): ServiceCap[] {
 export interface TokenHooks {
   persist?: (token: string) => void | Promise<void>
   undo?: () => void
+  /** 入库成功之后（丢掉备份等）。 */
+  done?: () => void
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -59,6 +61,7 @@ export class ServiceTokens {
     await hooks.persist?.(token) // 令牌文件先写好（写不进去就抛，什么都没创建），再入库
     try {
       await this.store.admin.insertService(name, unique, sha256(token), at, roles === undefined ? undefined : uniqueRoles, caps)
+      hooks.done?.()
     } catch (error) {
       hooks.undo?.()
       if (error instanceof StoreConflictError) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（已吊销的名字也不能复用；要换令牌：用 service token rotate，或者用新名字创建）`)
@@ -77,10 +80,18 @@ export class ServiceTokens {
     if (cur.revokedAt) throw new CollabError('REVOKED', `服务 ${name} 已经吊销了，不能轮换；用新名字创建一个`)
     const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
     await hooks.persist?.(token)
-    if (!(await this.store.admin.rotateService(name, sha256(token)))) {
+    let ok = false
+    try {
+      ok = await this.store.admin.rotateService(name, sha256(token))
+    } catch (error) {
+      hooks.undo?.() // 数据库抛错（比如 SQLITE_BUSY）：令牌文件恢复成旧的，旧令牌继续有效
+      throw error
+    }
+    if (!ok) {
       hooks.undo?.()
       throw new CollabError('UNKNOWN_SERVICE', `没有这个服务（或刚被吊销）：${name}`)
     }
+    hooks.done?.()
     return { service: cur, token }
   }
 

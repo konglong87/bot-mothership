@@ -314,7 +314,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           const roles = values.roles ? values.roles.split(',').map(t => t.trim()).filter(Boolean) : undefined
           const tf = values['token-file'] ? tokenFile(values['token-file']) : undefined
           tf?.check() // 令牌文件写不进去就在这里报错，什么都不创建（令牌值只在创建时有，丢了只能换名字重建）
-          const { service, token } = await services.create(name, types, roles, caps, tf ? { persist: t => tf.write(t), undo: () => tf.undo() } : {})
+          const { service, token } = await services.create(name, types, roles, caps, tf ? { persist: t => tf.write(t), undo: () => tf.undo(), done: () => tf.done() } : {})
           await audit.append('service.token.create', ctx, { service: service.name, types: service.types, roles: service.roles, caps: service.caps })
           out(`已创建服务身份 ${service.name}（可写：${service.types.join('、') || '无'}；能领交接：${service.roles.join('、') || '无'}${service.caps.length ? `；能力：${service.caps.join('、')}` : ''}）`)
           if (service.caps.includes('bridge') && (service.caps.length > 1 || service.types.length > 0)) out('提示：bridge 令牌建议只做桥这一件事（最小权限），不要同时给它别的能力或文件类型。')
@@ -334,7 +334,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           const name = need(values.name ?? rest[1], '--name')
           const tf = values['token-file'] ? tokenFile(values['token-file'], { overwrite: true }) : undefined
           tf?.check()
-          const { token } = await services.rotate(name, tf ? { persist: t => tf.write(t), undo: () => tf.undo() } : {})
+          const { token } = await services.rotate(name, tf ? { persist: t => tf.write(t), undo: () => tf.undo(), done: () => tf.done() } : {})
           await audit.append('service.token.rotate', ctx, { service: name })
           out(`服务 ${name} 已换新令牌（旧令牌立刻失效；可写类型、能领的交接、能力都没变）`)
           if (values['token-file']) out(`新令牌已写入 ${values['token-file']}（0600）。`)
