@@ -18,6 +18,15 @@ const tmp = (): string => {
   return d
 }
 
+/** 跑 git 用的环境：去掉 `git rev-parse --local-env-vars` 列出的变量（GIT_DIR、GIT_WORK_TREE、GIT_INDEX_FILE……）。不去掉的话，外面设了 GIT_DIR，测试就会往别的仓库里写提交。 */
+const cleanEnv = (): NodeJS.ProcessEnv => {
+  const env = { ...process.env }
+  for (const k of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8', cwd: tmpdir() }).split('\n').filter(Boolean)) delete env[k]
+  return env
+}
+/** 在 repo 里跑 git（只认 -C 指的目录，不受外面的 GIT_DIR 影响）。 */
+const gitAt = (repo: string) => (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8', env: cleanEnv() })
+
 describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个机制）', () => {
   it('没有环境变量、没有文件 = 空；扫描脚本以 2 退出（不会因为忘了配置就放行）', () => {
     const home = tmp()
@@ -46,7 +55,7 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
 
   it('扫待推送的提交：改动和提交说明里都查；命中只报位置，不显示命中的词', () => {
     const repo = tmp()
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    const git = gitAt(repo)
     git('init', '-q', '-b', 'main')
     writeFileSync(join(repo, 'a.txt'), 'hello\n')
     git('add', '.')
@@ -73,7 +82,7 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
 
   it('文件名命中：不打印文件名；删掉的文件、二进制内容、零宽字符和拼接写法也认得出', () => {
     const repo = tmp()
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    const git = gitAt(repo)
     git('init', '-q', '-b', 'main')
     writeFileSync(join(repo, 'zzq-word-notes.md'), 'clean\n')
     writeFileSync(join(repo, 'b.bin'), Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from('zzqword')]))
@@ -93,12 +102,13 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(main(['--history'], env, () => {}, (s: string) => hist.push(s), repo)).toBe(1)
     expect(hist.join('\n')).toContain('c.ts（删的行）') // 删掉的文件记成原来的文件名，不是 /dev/null
     expect(hist.join('\n')).toContain('改动文件的文件名（已隐藏）')
-    expect(main(['--base', base], env, () => {}, () => {}, repo)).toBe(1)
+    // 提交范围模式只看新增的：base 之后只删了 c.ts（删掉的内容本来就在基准里，不是新泄漏）
+    expect(main(['--base', base], env, () => {}, () => {}, repo)).toBe(0)
   })
 
   it('中文文件名在提交模式下也查；内容命中时，文件名本身也命中的话一起隐藏', () => {
     const repo = tmp()
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    const git = gitAt(repo)
     git('init', '-q', '-b', 'main')
     writeFileSync(join(repo, 'a.txt'), 'x\n')
     git('add', '.')
@@ -114,5 +124,95 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(text).toContain('改动文件的文件名（已隐藏）')
     expect(text).toContain('（文件名本身命中，已隐藏）（加的行）')
     expect(text).not.toContain('甲乙丙丁')
+  })
+
+  it('--range A..B：只扫这个范围（推的不是当前分支、推 tag、推到别的远端时，钩子按实际推送的范围调）', () => {
+    const repo = tmp()
+    const git = gitAt(repo)
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.txt'), 'x\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    git('checkout', '-q', '-b', 'topic')
+    writeFileSync(join(repo, 'b.txt'), 'zzq word\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'topic')
+    git('tag', 'v9')
+    git('checkout', '-q', 'main') // 当前分支是 main，要推的是 topic / tag
+    const env = { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }
+    const err: string[] = []
+    expect(main(['--range', 'main..topic'], env, () => {}, (s: string) => err.push(s), repo)).toBe(1)
+    expect(err.join('\n')).toContain('b.txt（加的行）')
+    expect(main(['--range', 'main..v9'], env, () => {}, () => {}, repo)).toBe(1)
+    expect(main(['--range', 'topic..main'], env, () => {}, () => {}, repo)).toBe(0)
+  })
+
+  it('找不到基准 / 范围写错：一句看得懂的中文报错，以 3 退出，不打调用栈', () => {
+    const repo = tmp()
+    const git = gitAt(repo)
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.txt'), 'x\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    const env = { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }
+    for (const argv of [[], ['--base', 'nope'], ['--range', 'nope..HEAD'], ['--range', 'HEAD'], ['--range']]) {
+      const err: string[] = []
+      expect(main(argv, env, () => {}, (s: string) => err.push(s), repo), argv.join(' ')).toBe(3)
+      const text = err.join('\n')
+      expect(text).toMatch(/找不到|范围要写成/)
+      expect(text).not.toMatch(/\n\s+at |Error:|fatal:/)
+    }
+  })
+
+  it('提交范围模式不把删掉的行、删掉的文件名算成命中（删公司词的提交不能被拦）；--history 照样报', () => {
+    const repo = tmp()
+    const git = gitAt(repo)
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.ts'), "const words = ['zzqword']\nkeep\n")
+    writeFileSync(join(repo, 'zzqword.txt'), 'old\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    const base = git('rev-parse', 'HEAD').trim()
+    writeFileSync(join(repo, 'a.ts'), 'keep\n')
+    git('rm', '-q', 'zzqword.txt')
+    git('add', '.')
+    git('commit', '-q', '-m', 'remove the company word list')
+    const env = { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }
+    expect(main(['--base', base], env, () => {}, () => {}, repo)).toBe(0)
+    expect(main(['--range', `${base}..HEAD`], env, () => {}, () => {}, repo)).toBe(0)
+    const hist: string[] = []
+    expect(main(['--history'], env, () => {}, (s: string) => hist.push(s), repo)).toBe(1)
+    expect(hist.join('\n')).toContain('a.ts（删的行）')
+  })
+
+  it('外面设了 GIT_DIR：测试的 git 帮手和扫描脚本都只认自己的目录，不会往别的仓库写提交、也不会扫错仓库', () => {
+    const decoy = tmp()
+    const dgit = gitAt(decoy)
+    dgit('init', '-q', '-b', 'main')
+    writeFileSync(join(decoy, 'd.txt'), 'decoy\n')
+    dgit('add', '.')
+    dgit('commit', '-q', '-m', 'decoy')
+    const saved = { GIT_DIR: process.env.GIT_DIR, GIT_WORK_TREE: process.env.GIT_WORK_TREE }
+    process.env.GIT_DIR = join(decoy, '.git')
+    process.env.GIT_WORK_TREE = decoy
+    try {
+      const repo = tmp()
+      const git = gitAt(repo)
+      git('init', '-q', '-b', 'main')
+      writeFileSync(join(repo, 'a.txt'), 'x\n')
+      git('add', '.')
+      git('commit', '-q', '-m', 'init')
+      const base = git('rev-parse', 'HEAD').trim()
+      writeFileSync(join(repo, 'b.txt'), 'zzqword\n')
+      git('add', '.')
+      git('commit', '-q', '-m', 'add')
+      expect(main(['--range', `${base}..HEAD`], { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }, () => {}, () => {}, repo)).toBe(1)
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+    expect(dgit('rev-list', '--count', 'HEAD').trim()).toBe('1') // 诱饵仓库里还是只有自己那一个提交
   })
 })
