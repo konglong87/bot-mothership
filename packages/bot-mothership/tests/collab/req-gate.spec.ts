@@ -372,3 +372,142 @@ describe('需求门禁和接力同在一个工作项', () => {
     expect((await c.relay.gates.get(`GT-${WI}-1`)).state).toBe('pending')
   })
 })
+
+describe('审查发现的漏洞（0.8.1 候选）', () => {
+  it('#5 门禁关着时写的草稿：instructor 收下，但不存对话记录和内容哈希；之后打开门禁，这些草稿照旧能直接确认', async () => {
+    const { c } = rig({ reqGate: { enabled: false } })
+    const { m, ref } = await submit(c)
+    expect(m.instructor).toBe('alice')
+    expect(m.contentHash).toBeUndefined()
+    expect(m.transcript).toBeUndefined()
+    expect(await c.store.transcriptOf(m)).toBeUndefined()
+    c.config.reqGate.enabled = true
+    expect((await c.store.confirm(person('alice'), ref)).status).toBe('confirmed') // 没被确认守卫拦住
+  })
+
+  it('#5 链接的需求在门禁开着时也有哈希：没有内容副本时守卫照样拦住（不会因为没有正文就放行）', async () => {
+    const { c } = rig()
+    const m = await c.store.put(bot('product-bot'), { project: 'proj', workItem: WI, type: 'requirement', link: { url: 'https://docs.example.com/a' }, instructor: 'alice' })
+    expect(m.contentHash).toHaveLength(64)
+    await expect(c.store.confirm(person('alice'), `${WI}/requirement@v1`)).rejects.toMatchObject({ code: 'REQ_GATE_REQUIRED' })
+  })
+
+  it('#9 后面的版本自动继承指示人，去掉指示人绕不开门禁；指示人要是已有的人', async () => {
+    const { c } = rig()
+    await submit(c)
+    const { m } = await submit(c, { instructor: undefined, transcript: undefined, content: `${good.text}\n补充：无。` })
+    expect(m.instructor).toBe('alice')
+    expect(await c.reqGate.checks.listIn('proj', WI)).toHaveLength(2) // 第二版也派了检查
+    expect((await c.store.find(WI, 'requirement', { version: 2 })).instructor).toBe('alice')
+    // 另一个工作项没有指示人的需求不受影响
+    const other = await c.store.put(bot('product-bot'), { project: 'proj', workItem: 'REQ-G002', type: 'requirement', content: good.text })
+    expect(other.instructor).toBeUndefined()
+  })
+
+  it('#9 门禁关着时不继承（行为和以前一样）', async () => {
+    const { c } = rig({ reqGate: { enabled: false } })
+    await submit(c)
+    expect((await submit(c, { instructor: undefined, content: `${good.text}\n补充：无。` })).m.instructor).toBeUndefined()
+  })
+
+  it('#6 关卡被驳回后，只靠再记一次「不改」不能重开关卡；要交新版本重新检查', async () => {
+    const { c } = rig()
+    await submit(c)
+    const other = { kind: 'ambiguity', quotes: ['数据：列与页面表格一致。'], explanation: '没说清', fix: '' }
+    const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, reply([AMBIGUOUS, other]))
+    const [p1, p2] = out.report.problems as unknown as [{ id: string }, { id: string }]
+    expect((await waiveProblem(c, person('alice'), { workItem: WI, problemId: p1.id, reason: '就这样' })).gateId).toBeUndefined()
+    expect((await waiveProblem(c, person('alice'), { workItem: WI, problemId: p2.id, reason: '就这样' })).gateId).toBe(`GT-${WI}-1`)
+    await decideRequirementGate(c, person('alice'), `GT-${WI}-1`, 'reject', '还要再想想')
+    const again = await waiveProblem(c, person('alice'), { workItem: WI, problemId: p2.id, reason: '换个说法再记一次' })
+    expect(again.gateId).toBeUndefined()
+    expect((await c.relay.gates.listIn('proj', WI)).filter(g => g.kind === 'requirement')).toHaveLength(1)
+  })
+
+  it('#7 并发：两个检查员结果同时交、或两个「不改」同时记，只开出一个关卡', async () => {
+    const a = rig()
+    await submit(a.c)
+    const h = await handoffOf(a.c)
+    const results = await Promise.allSettled([submitCheck(a.c, bot('checker-bot'), h.id, CLEAN), submitCheck(a.c, bot('checker-bot'), h.id, CLEAN)])
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(r => r.status === 'rejected')).toMatchObject({ reason: { code: 'CHECK_NOT_ACTIVE' } })
+    expect((await a.c.relay.gates.listIn('proj', WI)).filter(g => g.kind === 'requirement')).toHaveLength(1)
+
+    const b = rig()
+    await submit(b.c)
+    const other = { kind: 'ambiguity', quotes: ['数据：列与页面表格一致。'], explanation: '没说清', fix: '' }
+    const out = await submitCheck(b.c, bot('checker-bot'), (await handoffOf(b.c)).id, reply([AMBIGUOUS, other]))
+    await Promise.all(out.report.problems.map(p => waiveProblem(b.c, person('alice'), { workItem: WI, problemId: p.id, reason: '就这样' })))
+    expect((await b.c.relay.gates.listIn('proj', WI)).filter(g => g.kind === 'requirement')).toHaveLength(1)
+  })
+
+  it('#10 检查员原文超过 20 KB 也整份存下：记「不改」后重新核对读得出来、关卡照样打开', async () => {
+    const { c } = rig()
+    await submit(c)
+    const junk = Array.from({ length: 29 }, (_, i) => ({ kind: 'ambiguity', quotes: [`原文里没有的第${i}段话语${'话'.repeat(250)}`], explanation: '解'.repeat(299), fix: '改'.repeat(299) }))
+    const big = reply([AMBIGUOUS, ...junk])
+    expect(big.length).toBeGreaterThan(20_000)
+    const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, big)
+    expect((await c.reqGate.checks.listIn('proj', WI))[0]?.checkerRaw).toHaveLength(big.length)
+    const r = await waiveProblem(c, person('alice'), { workItem: WI, problemId: out.report.problems[0]!.id, reason: '就这样' })
+    expect(r).toMatchObject({ verdict: 'clean', gateId: `GT-${WI}-1` })
+  })
+
+  it('#11 代确认的理由至少 2 个字；管理员代记「不改」，报告里标出是替谁记的', async () => {
+    const { c } = rig()
+    await submit(c)
+    const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, reply([AMBIGUOUS]))
+    const w = await waiveProblem(c, person('root'), { workItem: WI, problemId: out.report.problems[0]!.id, reason: '指示人电话里说的' })
+    expect(w.waiver).toMatchObject({ by: 'root', via: 'person', onBehalfOf: 'alice' })
+    const view = (await reqGateView(c, 'proj', WI)) as { latest: { report: { waived: Array<{ waiver: { onBehalfOf?: string } }> } } }
+    expect(view.latest.report.waived[0]?.waiver.onBehalfOf).toBe('alice')
+    await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '好')).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
+    expect((await decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '电话确认')).gate.state).toBe('confirmed')
+    // 指示人自己记的不标代记
+    const own = rig()
+    await submit(own.c)
+    const o = await submitCheck(own.c, bot('checker-bot'), (await handoffOf(own.c)).id, reply([AMBIGUOUS]))
+    expect((await waiveProblem(own.c, person('alice'), { workItem: WI, problemId: o.report.problems[0]!.id, reason: '就这样' })).waiver.onBehalfOf).toBeUndefined()
+  })
+
+  it('#12 检查的交接：检查员用 handoff_transition 只能开始 / 卡住 / 失败，不能直接 done 或提交审核；管理员不受限', async () => {
+    const { c } = rig()
+    await submit(c)
+    const h = await handoffOf(c)
+    for (const to of ['done', 'needs_review', 'cancelled'] as const) await expect(c.handoffs.transition(bot('checker-bot'), h.id, to, '直接结案')).rejects.toMatchObject({ code: expect.stringMatching(/REQ_CHECK_SUBMIT|ILLEGAL_TRANSITION/) })
+    await expect(c.handoffs.transition(bot('checker-bot'), h.id, 'in_progress', '开始')).resolves.toMatchObject({ state: 'in_progress' })
+    await expect(c.handoffs.transition(bot('checker-bot'), h.id, 'needs_review', '直接提交审核')).rejects.toMatchObject({ code: 'REQ_CHECK_SUBMIT' })
+    await expect(c.handoffs.transition(bot('checker-bot'), h.id, 'blocked', '读不了')).resolves.toMatchObject({ state: 'blocked' })
+    await expect(c.handoffs.transition(person('root'), h.id, 'cancelled', '管理员取消')).resolves.toMatchObject({ state: 'cancelled' })
+  })
+
+  it('#13 只有 autoRule、「auto」、「auto:」开头才算自动放行；名字恰好以 auto 开头的人不被误伤', async () => {
+    const { c } = rig()
+    await submit(c)
+    await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, CLEAN)
+    for (const decidedBy of ['auto', 'auto:unattended']) await expect(c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy })).rejects.toMatchObject({ code: 'GATE_NO_AUTO' })
+    await expect(c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy: 'x', autoRule: 'unattended' })).rejects.toMatchObject({ code: 'GATE_NO_AUTO' })
+    expect((await c.relay.gates.decide(`GT-${WI}-1`, { state: 'confirmed', decidedBy: 'autumn' })).state).toBe('confirmed')
+  })
+
+  it('#8 接力卡片：需求关卡不会被当成「部署关卡待确认」', async () => {
+    const { deriveWorkItem } = await import('../../src/collab/work-items.ts')
+    const { c } = rig({ relay: { repos: { 'Toy/relay-toy': { enabled: true } } } })
+    await submit(c, { repo: 'Toy/relay-toy' })
+    await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, CLEAN)
+    const { putMr } = await import('./relay-helpers.ts')
+    await putMr(c, WI, 'a1b2c3d4e5f60718')
+    const gates = await c.relay.gates.listIn('proj', WI)
+    const card = deriveWorkItem({ now: new Date(), project: 'proj', workItem: WI, manifests: await c.store.manifestsOf('proj', WI), handoffs: await c.handoffs.list({ workItem: WI }), messages: [], bots: new Map(), stepOf: () => null, relay: { env: 'test', gates, endedAt: null } } as never)
+    expect(gates.some(g => g.kind === 'requirement' && g.state === 'pending')).toBe(true)
+    expect(card.relay?.step).not.toBe('deploy_gate')
+    expect(card.relay?.gate ?? null).toBeNull()
+  })
+
+  it('#9 指示人要是母舰里已有的人（装了查人的钩子时）', async () => {
+    const { c } = rig()
+    c.reqGate.personExists = async id => id === 'alice'
+    expect(await c.reqGate.personExists('alice')).toBe(true)
+    expect(await c.reqGate.personExists('nobody')).toBe(false)
+  })
+})

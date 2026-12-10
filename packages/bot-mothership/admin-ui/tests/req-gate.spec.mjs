@@ -25,6 +25,11 @@ describe('需求门禁的页面片段', () => {
     for (const s of ['有问题要处理', '清单版本 2', '人的原话 3 条（对话里核对上 2）', '人确认过的建议 1 条', '和现有功能是否冲突：未核对（没有知识库）', '引用在原文里找不到，母舰已丢弃', 'R3 没有标来源', '前后矛盾', 'P-1a2b3c4d', '只有管理员可以导出', '建议：统一权限', '要重点看（1）', '涉及个人数据', '人说过「不改」（1）', '理由：先不量化', '产品 bot product-bot 转述', '对话里没核对上']) expect(t).toContain(s)
   })
 
+  it('管理员代指示人记的「不改」：标出是谁替谁记的', () => {
+    const proxy = { ...report, waived: [{ ...report.waived[0], waiver: { ...report.waived[0].waiver, via: 'person', by: 'root', onBehalfOf: 'alice' } }] }
+    expect(text(reportBlock(proxy))).toContain('root 代 alice 记的')
+  })
+
   it('报告：没问题、已核对；没有报告', () => {
     const clean = text(reportBlock({ ...report, verdict: 'clean', program: [], problems: [], waived: [], flags: [], dropped: 0, conflictCheck: { status: 'checked', note: '' } }))
     expect(clean).toContain('没有要处理的问题')

@@ -35,6 +35,16 @@ describe('parseItems', () => {
   })
 })
 
+describe('来源写法：只认完整的「人确认过的建议」', () => {
+  const src = (raw: string) => parseItems(`R1. x。〔来源：${raw}〕`)[0]?.source
+  it('三种完整写法认', () => {
+    for (const ok of ['人确认过的建议', '人确认的建议', '确认过的建议', '人确认过的建议。']) expect(src(ok)).toEqual({ kind: 'confirmed_suggestion' })
+  })
+  it('单写「建议」、「建议（bot 加的）」、「人建议」、「bot 的建议」都是不认识的来源', () => {
+    for (const bad of ['建议', '建议（bot 加的）', '人建议', 'bot 的建议', '人确认过的建议之外的补充', '确认建议']) expect(src(bad)).toMatchObject({ kind: 'unknown' })
+  })
+})
+
 describe('checkSources', () => {
   const items = parseItems(doc)
   it('没来源、来源在对话里「人」说的话里找不到，都报；bot 说的不算人的原话', () => {

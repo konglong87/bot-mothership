@@ -25,7 +25,7 @@ export function reportBlock(r) {
     r.program?.length ? h('div', null, h('h4', null, `程序检查的问题（${r.program.length}）`), h('ul', null, r.program.map(p => h('li', null, p.text)))) : null,
     r.problems?.length ? h('div', null, h('h4', null, `检查员的问题（${r.problems.length}）`), h('ul', null, r.problems.map(p => h('li', null, badge(KIND[p.kind] ?? p.kind, 'bad'), ' ', h('code', null, p.id), quoted(p.quotes), h('div', null, p.explanation), p.fix ? h('div', { class: 'muted' }, `建议：${p.fix}`) : null)))) : null,
     r.waived?.length
-      ? h('div', { class: 'rg-waived' }, h('h4', null, `人说过「不改」（${r.waived.length}）`), h('ul', null, r.waived.map(w => h('li', null, badge(KIND[w.problem.kind] ?? w.problem.kind, 'muted'), quoted(w.problem.quotes), h('div', null, h('b', null, '理由：'), w.waiver.reason), h('div', { class: 'muted' }, `${w.waiver.via === 'bot' ? `产品 bot ${w.waiver.by} 转述` : `${w.waiver.by} 本人记的`} · ${w.waiver.at}`, w.waiver.via === 'bot' ? ` · 人的原话「${w.waiver.humanQuote ?? ''}」${w.waiver.humanQuoteVerified ? '（对话里核对上了）' : '（对话里没核对上）'}` : '')))))
+      ? h('div', { class: 'rg-waived' }, h('h4', null, `人说过「不改」（${r.waived.length}）`), h('ul', null, r.waived.map(w => h('li', null, badge(KIND[w.problem.kind] ?? w.problem.kind, 'muted'), quoted(w.problem.quotes), h('div', null, h('b', null, '理由：'), w.waiver.reason), h('div', { class: 'muted' }, `${w.waiver.via === 'bot' ? `产品 bot ${w.waiver.by} 转述` : w.waiver.onBehalfOf ? `${w.waiver.by} 代 ${w.waiver.onBehalfOf} 记的` : `${w.waiver.by} 本人记的`} · ${w.waiver.at}`, w.waiver.via === 'bot' ? ` · 人的原话「${w.waiver.humanQuote ?? ''}」${w.waiver.humanQuoteVerified ? '（对话里核对上了）' : '（对话里没核对上）'}` : '')))))
       : null
   )
 }

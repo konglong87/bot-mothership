@@ -102,6 +102,26 @@ export class ReqGateStore {
     })
   }
 
+  /** 比较后写入：检查现在是 expect 状态才改（并发时只有一个调用者改得成），否则返回 undefined。 */
+  async updateIf(id: string, expect: CheckState, patch: Partial<Omit<Check, 'id' | 'project' | 'workItem'>>): Promise<Check | undefined> {
+    const cur = await this.get(id)
+    const dir = join(this.dir(cur.project, cur.workItem), 'checks')
+    return withLock(join(dir, '.lock'), async () => {
+      const latest = await this.get(id)
+      if (latest.state !== expect) return undefined
+      const next: Check = { ...latest, ...patch, updatedAt: this.now().toISOString() }
+      await writeFileAtomic(join(dir, `${id}.json`), `${JSON.stringify(next, null, 2)}\n`)
+      return next
+    })
+  }
+
+  /** 开关卡用的锁（每次检查一把）：在锁里「先查有没有、没有才开」，并发的两个调用不会开出两个关卡。 */
+  async withGateLock<T>(project: string, workItem: string, checkId: string, fn: () => Promise<T>): Promise<T> {
+    const dir = join(this.dir(project, workItem), 'checks')
+    await mkdir(dir, { recursive: true })
+    return withLock(join(dir, `.gate-${checkId}.lock`), fn)
+  }
+
   async waivers(project: string, workItem: string): Promise<Waiver[]> {
     const raw = await readJson<unknown>(join(this.dir(project, workItem), 'waivers.json'))
     return raw ? z.array(WaiverSchema).parse(raw) : []

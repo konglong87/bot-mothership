@@ -4,7 +4,7 @@ import { checkLinks, checkScope, checkSections, DEFAULT_SECTIONS } from './struc
 import { checkSources, parseItems } from './source.ts'
 import type { TranscriptTurn } from './source.ts'
 import { QUOTE_MIN, countChars, quoteFinder, sha256, squash } from './text.ts'
-import { VerifiedProblemSchema, verifyCheckResult } from './verify.ts'
+import { MAX_PROBLEMS, VerifiedProblemSchema, verifyCheckResult } from './verify.ts'
 import type { VerifiedProblem } from './verify.ts'
 
 /** 后台可改的设置。公司特有的内容（哪些词算敏感、要哪些段落）都在这里，不写在代码里。 */
@@ -36,7 +36,11 @@ export const WaiverSchema = z.object({
   at: z.string(),
   /** bot 转述时附的人的原话，以及它在对话记录里有没有找到。 */
   humanQuote: z.string().optional(),
-  humanQuoteVerified: z.boolean().optional()
+  humanQuoteVerified: z.boolean().optional(),
+  /** 记「不改」时那一版终稿的内容哈希：同一版、或者引用的原文还在，「不改」才生效。 */
+  contentHash: z.string().optional(),
+  /** 不是指示人本人记的（管理员代记）：写明是替谁记的，报告里标出来。 */
+  onBehalfOf: z.string().optional()
 })
 export type Waiver = z.infer<typeof WaiverSchema>
 
@@ -83,11 +87,19 @@ export interface GateInput {
 
 export type GateOutcome = { ok: true; report: GateReport } | { ok: false; reason: 'unparseable' }
 
-/** 两个问题是不是同一个：编号相同，或者类别相同且引用的原文有包含关系（检查员这次引的片段可能比上次长一点短一点）。 */
+const overlaps = (a: string, b: string): boolean => squash(a).includes(squash(b)) || squash(b).includes(squash(a))
+
+/**
+ * 两个问题是不是同一个：编号相同；或者类别相同且引用**一一对应**（条数一样，每段都能配上对方的一段，配上 = 一段包含另一段，
+ * 检查员这次引的片段可能比上次长一点短一点）。只要有一段对不上就是另一个问题：A↔B 的矛盾记过「不改」，A↔C 的矛盾不能跟着跳过。
+ */
 export function sameIssue(p: Pick<VerifiedProblem, 'id' | 'kind' | 'quotes'>, w: Pick<Waiver, 'problemId' | 'kind' | 'quotes'>): boolean {
   if (p.id === w.problemId) return true
-  if (p.kind !== w.kind) return false
-  return p.quotes.some(a => w.quotes.some(b => squash(a).includes(squash(b)) || squash(b).includes(squash(a))))
+  if (p.kind !== w.kind || p.quotes.length !== w.quotes.length) return false
+  if (p.quotes.length === 1) return overlaps(p.quotes[0]!, w.quotes[0]!)
+  const [a0, a1] = p.quotes as [string, string]
+  const [b0, b1] = w.quotes as [string, string]
+  return (overlaps(a0, b0) && overlaps(a1, b1)) || (overlaps(a0, b1) && overlaps(a1, b0))
 }
 
 /**
@@ -100,18 +112,27 @@ export function runGate(input: GateInput): GateOutcome {
   const config = GateConfigSchema.parse(input.config ?? {})
   const verified = verifyCheckResult(result, input.text, { quoteMin: config.quoteMin })
   const items = parseItems(input.text)
-  const program = [
+  const program: ProgramIssue[] = [
     ...checkScope(input.text, items, { maxChars: config.maxChars, maxItems: config.maxItems }),
     ...checkSections(input.text, config.sections ?? DEFAULT_SECTIONS),
     ...checkLinks(items),
     ...checkSources(items, input.transcript, { requireTranscript: config.requireTranscript, quoteMin: config.quoteMin })
   ]
+  const contentHash = sha256(input.text)
+  const found = quoteFinder(input.text, config.quoteMin)
   const waived: GateReport['waived'] = []
-  const problems: VerifiedProblem[] = []
+  const unwaived: VerifiedProblem[] = []
   for (const p of verified.problems) {
-    const w = (input.waivers ?? []).find(x => sameIssue(p, x))
+    // 「不改」只对同一版内容、或者它说的那处原文还在的版本生效
+    const w = (input.waivers ?? []).find(x => sameIssue(p, x) && (x.contentHash === contentHash || x.quotes.every(found)))
     if (w) waived.push({ problem: p, waiver: w })
-    else problems.push(p)
+    else unwaived.push(p)
+  }
+  // 先去掉人说过「不改」的，再截断；被截掉的不会消失：加一条程序问题，结论保持 problems
+  const problems = unwaived.slice(0, MAX_PROBLEMS)
+  if (unwaived.length > problems.length) {
+    const hidden = unwaived.length - problems.length
+    program.push({ code: 'too_many_problems', items: [], detail: `${hidden}`, text: `检查员报的问题太多，这里只列了前 ${MAX_PROBLEMS} 个，还有 ${hidden} 个没有列出。先处理上面的（改，或说「不改」），再检查一次，剩下的会接着列出来；不能因为看不到就当它们不存在。` })
   }
   const flags: GateReport['flags'] = verified.flags.map(f => ({ kind: 'compliance' as const, text: `${f.explanation}${f.fix ? `（${f.fix}）` : ''}`, quotes: f.quotes }))
   const hay = squash(input.text)
@@ -126,7 +147,7 @@ export function runGate(input: GateInput): GateOutcome {
   const report: GateReport = {
     v: 1,
     ...(input.ref ? { ref: input.ref } : {}),
-    contentHash: sha256(input.text),
+    contentHash,
     checklistRevision: input.checklistRevision ?? 0,
     createdAt: (input.now ?? new Date()).toISOString(),
     verdict: program.length === 0 && problems.length === 0 ? 'clean' : 'problems',

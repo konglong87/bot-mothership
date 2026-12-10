@@ -85,6 +85,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
       transcript: TranscriptSchema.optional().describe('仅 requirement 用（需求门禁）：你和指示人写这份需求时的完整对话记录 [{speaker: "human" | "bot", text}]。终稿里标「来源：人的原话「…」」的，原话必须出现在 human 的话里，母舰会逐条核对。')
     },
     async (a, cx) => {
+      if (a.instructor && c.config.reqGate.enabled && c.reqGate.personExists && !(await c.reqGate.personExists(a.instructor))) throw new CollabError('UNKNOWN_PERSON', `指示人 ${a.instructor} 不是母舰里已有的人（人的编号 = bot 主人的编号）`)
       const m = await c.store.put(cx, a)
       // 自动开棒（配置 autoRoute.onMachineArtifact，默认关）：只有本来就能创建交接的 bot 才触发（external 没有 handoff_create）；失败只记审计，提交本身照常成功。
       // 接力仓库（relay.repos.<repo>.enabled）的 mr / review 另走接力引擎，不受这个限制

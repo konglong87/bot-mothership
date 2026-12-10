@@ -314,7 +314,7 @@ function deriveCore(input: DeriveInput): WorkItemCard {
   const mergedMerge = manifests.filter(m => m.type === 'merge' && mergeOutcomes[refOf(m)] === 'merged').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
   // 旧流程合并成功就是完成；接力仓库合并只是中间一步，要测试通过才算完成
   const isMerged = relay ? !!relay.endedAt : !!mergedMerge
-  const pendingGate = relay?.gates.filter(g => g.state === 'pending').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  const pendingGate = relay?.gates.filter(g => g.kind !== 'requirement' && g.state === 'pending').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
 
   // ---------- 交接 ----------
   // 「进行中」= 还没结束也没失败（blocked 算在内）；failed 在状态机里不是终态（可以改派），但在看板上单独算「失败」。
@@ -483,7 +483,6 @@ function deriveCore(input: DeriveInput): WorkItemCard {
     }
     // 3b. 接力：关卡等人确认
     if (pendingGate) {
-      if (pendingGate.kind === 'requirement') return make('waiting_human', `需求关卡 ${pendingGate.id} 待确认`, `需求检查已通过，等指示人 ${pendingGate.instructor ?? ''} 确认`, pendingGate.createdAt, { type: 'gate', ref: pendingGate.id, id: pendingGate.id, kind: pendingGate.kind }, 'gate')
       return make('waiting_human', `${pendingGate.kind === 'merge' ? '合并' : '部署'}关卡 ${pendingGate.id} 待确认`, `${pendingGate.kind === 'merge' ? `审核已通过，等人确认合并到 ${pendingGate.testBranch ?? '测试分支'}` : `已合并，等人确认部署到 ${pendingGate.env ?? '测试'} 环境`}（提交 ${pendingGate.sha.slice(0, 8)}）`, pendingGate.createdAt, { type: 'gate', ref: pendingGate.id, id: pendingGate.id, kind: pendingGate.kind }, 'gate')
     }
     // 3c. 接力：转人处理（超过轮数、驳回、合并不了……）

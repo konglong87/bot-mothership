@@ -32,7 +32,7 @@ export interface McpDeps {
 export const DENIED_TOOLS: Record<Trust, readonly string[]> = {
   hosted: [],
   local: [],
-  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'req_check_get', 'req_check_submit', 'ask', 'notify', 'contact_request', 'artifact_share', 'team_memory_propose']
+  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'req_check_get', 'req_check_submit', 'req_gate_waive', 'ask', 'notify', 'contact_request', 'artifact_share', 'team_memory_propose']
 }
 
 export const MAILBOX_TOOL_NAMES = ['inbox_pull', 'inbox_ack', 'inbox_nack', 'ask', 'answer', 'notify'] as const

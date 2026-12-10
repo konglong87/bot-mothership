@@ -126,7 +126,7 @@ export class GateStore {
     const dir = this.dir(project, workItem)
     return withLock(join(dir, '.lock'), async () => {
       const cur = await this.get(id)
-      if (cur.kind === 'requirement' && patch.state === 'confirmed' && (patch.autoRule || patch.decidedBy.startsWith('auto') || patch.decidedBy === 'router')) {
+      if (cur.kind === 'requirement' && patch.state === 'confirmed' && (patch.autoRule || patch.decidedBy === 'auto' || patch.decidedBy.startsWith('auto:') || patch.decidedBy === 'router')) {
         throw new CollabError('GATE_NO_AUTO', `${id} 是需求关卡：必须由指示人确认，不能自动放行`)
       }
       if (cur.state !== 'pending') throw new CollabError('GATE_NOT_PENDING', `${id} 当前是 ${cur.state}，只有待确认（pending）的关卡能确认或驳回`)

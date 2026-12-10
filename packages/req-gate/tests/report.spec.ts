@@ -80,3 +80,67 @@ describe('runGate', () => {
     expect(text).toContain('req_gate_waive')
   })
 })
+
+describe('问题太多、「不改」的范围（审查发现的漏洞）', () => {
+  const lines = Array.from({ length: 13 }, (_, i) => `补充条款第${i + 1}项：内容${i + 1}号。`)
+  const doc = `${good.text}\n${lines.join('\n')}`
+  const problem = (i: number) => ({ kind: 'ambiguity', quotes: [lines[i]!.replace('。', '')], explanation: `第${i + 1}个`, fix: '写明' })
+  const waiverOf = (p: { id: string; kind: string; quotes: string[] }, extra: Partial<Waiver> = {}): Waiver => ({ problemId: p.id, kind: p.kind as never, quotes: p.quotes, reason: '不改', by: 'alice', via: 'person', at: '2026-12-10T00:00:00Z', ...extra })
+  const run13 = (waivers: Waiver[] = []) => {
+    const out = runGate({ text: doc, transcript: good.transcript, checker: reply(lines.map((_, i) => problem(i))), waivers })
+    if (!out.ok) throw new Error('x')
+    return out.report
+  }
+
+  it('13 个问题：只列 12 个，多出的 1 个不消失——加一条 too_many_problems，结论保持 problems', () => {
+    const r = run13()
+    expect(r.problems).toHaveLength(12)
+    expect(r.program.map(p => p.code)).toEqual(['too_many_problems'])
+    expect(r.program[0]?.text).toContain('还有 1 个没有列出')
+    expect(r.verdict).toBe('problems')
+  })
+
+  it('把列出的 12 个都记「不改」：第 13 个冒出来，还是 problems；13 个都记了才 clean', () => {
+    const first = run13()
+    const second = run13(first.problems.map(p => waiverOf(p)))
+    expect(second.verdict).toBe('problems')
+    expect(second.problems).toHaveLength(1)
+    expect(second.problems[0]?.explanation).toBe('第13个')
+    expect(second.program).toEqual([])
+    expect(second.waived).toHaveLength(12)
+    const third = run13([...first.problems, ...second.problems].map(p => waiverOf(p)))
+    expect(third.verdict).toBe('clean')
+    expect(third.waived).toHaveLength(13)
+  })
+
+  it('对 A↔B 的矛盾记了「不改」，A↔C 的矛盾不会跟着跳过', () => {
+    const [a, b, c] = lines as [string, string, string]
+    const pair = (x: string, y: string) => ({ kind: 'contradiction', quotes: [x.replace('。', ''), y.replace('。', '')], explanation: '冲突', fix: '统一' })
+    const first = runGate({ text: doc, transcript: good.transcript, checker: reply([pair(a, b)]) })
+    if (!first.ok) throw new Error('x')
+    const w = waiverOf(first.report.problems[0]!)
+    const second = runGate({ text: doc, transcript: good.transcript, checker: reply([pair(a, c)]), waivers: [w] })
+    if (!second.ok) throw new Error('x')
+    expect(second.report.problems).toHaveLength(1)
+    expect(second.report.waived).toEqual([])
+    // 同一对（引用换个顺序、长短不同）仍然认得
+    const third = runGate({ text: doc, transcript: good.transcript, checker: reply([{ ...pair(b, a), quotes: [b.replace('。', ''), a] }]), waivers: [w] })
+    if (!third.ok) throw new Error('x')
+    expect(third.report.waived).toHaveLength(1)
+  })
+
+  it('「不改」只对同一版内容、或说的那处原文还在的版本生效', () => {
+    const p = { kind: 'ambiguity', quotes: [lines[0]!.replace('。', '')], explanation: 'x', fix: '' }
+    const first = runGate({ text: doc, transcript: good.transcript, checker: reply([p]) })
+    if (!first.ok) throw new Error('x')
+    // 记「不改」时说的是更长的一段原文（里面包着这次引的片段），后来那处原文被改了：不再生效
+    const wide = waiverOf(first.report.problems[0]!, { problemId: 'P-00000000', quotes: [`${lines[0]!.replace('。', '')}，一段后来被删掉的话`], contentHash: 'f'.repeat(64) })
+    const edited = runGate({ text: doc, transcript: good.transcript, checker: reply([p]), waivers: [wide] })
+    if (!edited.ok) throw new Error('x')
+    expect(edited.report.waived).toEqual([])
+    // 同一版内容（哈希相同）照样生效
+    const same = runGate({ text: doc, transcript: good.transcript, checker: reply([p]), waivers: [{ ...wide, contentHash: first.report.contentHash }] })
+    if (!same.ok) throw new Error('x')
+    expect(same.report.waived).toHaveLength(1)
+  })
+})

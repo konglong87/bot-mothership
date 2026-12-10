@@ -42,7 +42,8 @@ function parseSource(raw: string): ItemSource {
     const quote = (QUOTE_IN.exec(rest)?.[1] ?? rest).trim()
     return quote ? { kind: 'human_quote', quote } : { kind: 'human_quote_empty' }
   }
-  if (/^(?:人)?(?:确认过的)?建议|^人确认过的建议|^确认过的建议|^人确认的建议/u.test(s)) return { kind: 'confirmed_suggestion' }
+  // 只认完整写法；单写「建议」「建议（bot 加的）」都不算（bot 自己的建议没有人确认过）
+  if (/^(?:人确认过的建议|人确认的建议|确认过的建议)[。.\s]*$/u.test(s)) return { kind: 'confirmed_suggestion' }
   return { kind: 'unknown', raw: s.slice(0, 80) }
 }
 

@@ -43,10 +43,17 @@ describe('需求门禁（整机）', () => {
     expect(names).toEqual(expect.arrayContaining(['req_check_get', 'req_check_submit', 'req_gate_waive']))
     // external 的 bot 看不到检查员的工具
     const ext = (await bots(s.rig, [['ext-bot', 'requirement', 'external', 'lilei']]))['ext-bot']!
-    expect((await ext.client.listTools()).tools.map(t => t.name)).not.toContain('req_check_get')
+    const extTools = (await ext.client.listTools()).tools.map(t => t.name)
+    for (const name of ['req_check_get', 'req_check_submit', 'req_gate_waive']) expect(extTools).not.toContain(name) // #1 external 一个门禁工具都看不到
+    expect((await ext.call('req_gate_waive', { workItem: WI, problemId: 'P-00000000', reason: '不改了吧' })).isError).toBe(true)
 
+    expect((await submitReq(s, 'REQ-S009', { instructor: 'nobody-here' })).data).toMatchObject({ code: 'UNKNOWN_PERSON' }) // #9 指示人要是已有的人
     const put = await submitReq(s)
     expect(put.data.route).toMatchObject({ result: 'created', reqGate: { result: 'created' } })
+    // #12 派给检查员的消息单独写：让它用 req_check_submit 交结果，不要 handoff_transition
+    const note = (await s.b['checker-bot']!.call('inbox_pull', { waitSeconds: 5 })).data.messages.find((m: { body: string }) => m.body.includes('需求检查交接'))
+    expect(note.body).toContain('req_check_submit')
+    expect(note.body).toContain('不要用 handoff_transition')
     expect((await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.item.status).toMatchObject({ kind: 'active', label: '需求检查中' })
     // 直接确认被挡（后台、命令行都走 store.confirm）
     const direct = await adm(s.rig, s.admin, 'POST', `artifacts/${WI}/requirement/1/confirm`, {})

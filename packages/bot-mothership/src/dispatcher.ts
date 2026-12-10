@@ -59,7 +59,9 @@ export class HandoffDispatcher {
           {
             kind: 'handoff',
             to: h.assignee.kind === 'person' ? to : h.assignee.id,
-            body: `交接 ${h.id}（工作项 ${h.workItem}，第 ${h.round} 轮）已派给你。先用 handoff_get 看详情，再按交接里的文件引用工作；做完用 handoff_transition 汇报。`,
+            body: h.reqCheck
+              ? `需求检查交接 ${h.id}（工作项 ${h.workItem}）已派给你。用 req_check_get（handoffId = ${h.id}）领说明和要检查的终稿，按说明检查，把结果用 req_check_submit 交给母舰；不要用 handoff_transition 推进（母舰核对你的结果后自动结案）。`
+              : `交接 ${h.id}（工作项 ${h.workItem}，第 ${h.round} 轮）已派给你。先用 handoff_get 看详情，再按交接里的文件引用工作；做完用 handoff_transition 汇报。`,
             workItem: h.workItem,
             refs: h.artifactRefs,
             idempotencyKey: dedupeKey

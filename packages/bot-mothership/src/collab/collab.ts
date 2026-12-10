@@ -31,7 +31,7 @@ export interface Collab {
   /** 接力引擎：关卡存储 + 母舰装上的钩子（后台改的仓库设置、给人发通知）。 */
   relay: RelayHooks & { gates: GateStore }
   /** 需求门禁（collab/req-gate.ts）：检查记录、检查清单，和母舰装上的通知钩子（给人或 bot 发一条站内通知）。 */
-  reqGate: { checks: ReqGateStore; checklist: ChecklistStore; notify?: (to: { kind: 'person' | 'bot'; id: string }, text: string, workItem: string, ctx: Ctx) => Promise<void> }
+  reqGate: { checks: ReqGateStore; checklist: ChecklistStore; /** 指示人是不是一个已存在的人（母舰装上；单机用法不查）。 */ personExists?: (id: string) => Promise<boolean>; notify?: (to: { kind: 'person' | 'bot'; id: string }, text: string, workItem: string, ctx: Ctx) => Promise<void> }
   now: () => Date
 }
 
@@ -40,6 +40,7 @@ export function createCollab(config: CollabConfig, now: () => Date = () => new D
   const store = new ArtifactStore(config.root, audit, now, config.serviceWriters, config.artifacts?.linkAllowlist ?? [])
   const c: Collab = { config, audit, store, handoffs: new HandoffService(store, audit, config, now), relay: { gates: new GateStore(store, now) }, reqGate: { checks: new ReqGateStore(store, now), checklist: new ChecklistStore(config.root, now) }, now }
   store.guard = (ctx, input) => relayGuard(c, ctx, input) // 接力仓库：拒绝针对旧提交的结论；没启用接力的仓库什么都不查
+  store.reqGateOn = () => config.reqGate.enabled
   store.confirmGuard = (ctx, m) => reqGateConfirmGuard(c, ctx, m) // 需求门禁：带指示人的需求要先过关卡；没启用什么都不查
   return c
 }

@@ -141,6 +141,8 @@ export class ArtifactStore {
   guard?: PutGuard
   /** 需求门禁装上；没装 = 和以前完全一样。 */
   confirmGuard?: ConfirmGuard
+  /** 需求门禁现在开着吗（母舰装上）。关着时不存对话记录和内容哈希，之后打开也不会让关着时写的草稿被拦住。 */
+  reqGateOn?: () => boolean
   readonly root: string
   private readonly audit: AuditLog
   private readonly now: () => Date
@@ -214,9 +216,10 @@ export class ArtifactStore {
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
     if ((input.instructor !== undefined || input.transcript !== undefined) && type !== 'requirement') throw new CollabError('BAD_CONTENT', 'instructor 和 transcript（需求门禁用）只有 requirement 能带')
     if (input.instructor !== undefined && !SAFE_ID.test(input.instructor)) throw new CollabError('BAD_INPUT', 'instructor 要是人的编号（字母、数字、点、下划线、连字符）')
+    const gateOn = !!this.reqGateOn?.()
     let transcript: Manifest['transcript']
     let transcriptJson: string | undefined
-    if (input.transcript !== undefined) {
+    if (input.transcript !== undefined && gateOn) { // 门禁关着：参数收下但不存
       const parsed = TranscriptSchema.safeParse(input.transcript)
       if (!parsed.success) throw new CollabError('BAD_INPUT', `transcript 要是 [{speaker: 'human' | 'bot', text}]（1～2000 条）：${parsed.error.message}`)
       transcriptJson = JSON.stringify(parsed.data)
@@ -261,6 +264,7 @@ export class ArtifactStore {
       const parentVersion = input.parentVersion ?? (version > 1 ? version - 1 : undefined)
       const vDir = join(dir, `round-${round}`, type, `v${version}`)
       await mkdir(vDir, { recursive: true })
+      const instructor = input.instructor ?? (type === 'requirement' && gateOn ? sameType.filter(x => x.instructor).at(-1)?.instructor : undefined)
       const m: Manifest = {
         id: `${input.workItem}/${type}`,
         project: input.project,
@@ -280,8 +284,10 @@ export class ArtifactStore {
         ...(input.summary ? { summary: input.summary.trim() } : {}),
         ...(link ? { link } : {}),
         ...(snapshot ? { snapshot } : {}),
-        ...(input.instructor ? { instructor: input.instructor } : {}),
-        ...(type === 'requirement' && (content !== undefined || input.snapshot) ? { contentHash: createHash('sha256').update(content ?? input.snapshot!.content, 'utf8').digest('hex') } : {}),
+        // 带指示人的需求一直带着：同一个工作项里出现过指示人，后面的版本自动继承，不能靠去掉指示人绕开门禁
+        ...(instructor ? { instructor } : {}),
+        // 内容哈希只在门禁开着时写：有它 = 这个版本是在门禁开着时写的，确认守卫只管这样的版本
+        ...(type === 'requirement' && gateOn && (content !== undefined || input.snapshot || link) ? { contentHash: createHash('sha256').update(content ?? input.snapshot?.content ?? link!.url, 'utf8').digest('hex') } : {}),
         ...(transcript ? { transcript } : {})
       }
       if (content !== undefined) await writeFile(join(vDir, `content.${format}`), content, { encoding: 'utf8', flag: 'wx' })

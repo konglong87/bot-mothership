@@ -230,6 +230,8 @@ export class HandoffService {
     }
     const denial = this.authorize(ctx, current, to)
     if (denial) return deny('NOT_ALLOWED', denial)
+    // 需求检查的交接：检查员（bot / 服务）只能开始、卡住或失败，结果要用 req_check_submit 交（母舰核对后才结案）；人（管理员）不受限
+    if (current.reqCheck && ctx.actor.kind !== 'person' && !['in_progress', 'blocked', 'failed'].includes(to)) return deny('REQ_CHECK_SUBMIT', `需求检查的交接不能用 handoff_transition 转成 ${to}：用 req_check_get 领说明，检查完用 req_check_submit 交结果（只能转成 in_progress / blocked / failed）`)
     if (to === 'needs_review' && artifactRefs.length === 0) return deny('NO_REFS', '提交审核必须带上产出的文件引用')
     // 服务承办人交了本棒产物后直接 done（不走 needs_review / in_review），必须带上那份产物的引用；
     // failed / blocked 是「交不出产物」，只要理由，refs 可选（否则服务做不出产物时只能卡到超时）

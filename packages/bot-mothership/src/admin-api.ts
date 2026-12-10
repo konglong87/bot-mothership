@@ -829,7 +829,9 @@ export function createAdminHandler(d: AdminDeps) {
     if (is('POST', 'req-gate', '*', 'waive')) {
       const b = await body()
       if (typeof b.problemId !== 'string') throw bad('要给 problemId（检查报告里的问题编号）')
-      return { ok: true, ...(await waiveProblem(d.collab, ctx, { workItem: seg[1]!, problemId: b.problemId, reason: str(b.reason) })) }
+      const r = await waiveProblem(d.collab, ctx, { workItem: seg[1]!, problemId: b.problemId, reason: str(b.reason) })
+      audit(admin, 'req_gate.waive', { workItem: seg[1], problemId: b.problemId, reason: str(b.reason), ...(r.waiver.onBehalfOf ? { onBehalfOf: r.waiver.onBehalfOf } : {}) })
+      return { ok: true, ...r }
     }
     // 读写单个仓库：仓库名是 Codeup 路径，里面有斜杠，可以写成 relay/repos/group/example-app，也可以把斜杠编码成 %2F
     if ((method === 'GET' || method === 'PUT') && seg[0] === 'relay' && seg[1] === 'repos' && seg.length >= 3) {

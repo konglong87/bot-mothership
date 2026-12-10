@@ -28,6 +28,8 @@ export type ReqGateResult = {
 }
 
 const refOf = (m: Manifest): string => formatRef(m.workItem, m.type, m.version)
+/** 检查员交回的原文最多存这么多（和 req_check_submit 的上限一样），存全，重新核对时才不会因为截断读不出来。 */
+const MAX_RAW = 60_000
 const clip = (text: string, n = 900): string => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
 
 export const reqGateEnabled = (c: Collab): boolean => c.config.reqGate.enabled
@@ -187,7 +189,8 @@ export async function submitCheck(c: Collab, ctx: Ctx, handoffId: string, result
   const report = await buildReport(c, check, manifest, text, result)
   if (!report) throw new CollabError('BAD_RESULT', '你交回的结果读不出来。请只输出 instructions 里规定的那一个 JSON 对象（放在 ```json 代码块里），再交一次。')
   const raw = typeof result === 'string' ? result : JSON.stringify(result)
-  await c.reqGate.checks.update(check.id, { state: 'reported', reportedAt: c.now().toISOString(), checkerRaw: raw.slice(0, 20_000), report })
+  // 比较后写入：两个调用同时交，只有第一个写得进去
+  if (!(await c.reqGate.checks.updateIf(check.id, 'dispatched', { state: 'reported', reportedAt: c.now().toISOString(), checkerRaw: raw.slice(0, MAX_RAW), report }))) throw new CollabError('CHECK_NOT_ACTIVE', '这次检查刚被交过结果了，不能再交')
   await c.handoffs.force(ctx, handoffId, 'done', `检查完成：${report.verdict === 'clean' ? '没有要处理的问题' : '有问题'}`, { artifactRefs: [check.ref] }).catch(error => audit(c, ctx, 'reqgate.handoff.close.failed', { handoffId, reason: (error as Error).message }))
   await audit(c, ctx, 'reqgate.reported', { workItem: check.workItem, ref: check.ref, checkId: check.id, verdict: report.verdict, program: report.program.length, problems: report.problems.length, waived: report.waived.length, dropped: report.dropped, checker: ctx.actor.id })
   const gateId = await afterReport(c, ctx, { ...check, state: 'reported', report }, manifest, report)
@@ -208,9 +211,15 @@ async function afterReport(c: Collab, ctx: Ctx, check: Check, manifest: Manifest
   return undefined
 }
 
-async function openGate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest, report: GateReport): Promise<string> {
-  const gate = await c.relay.gates.create({ project: check.project, workItem: check.workItem, kind: 'requirement', state: 'pending', auto: false, repo: manifest.repo ?? '', mr: '', sha: check.contentHash, requirementRef: check.ref, checkId: check.id, instructor: check.instructor })
-  await c.reqGate.checks.update(check.id, { gateId: gate.id })
+async function openGate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest, report: GateReport): Promise<string | undefined> {
+  const gate = await c.reqGate.checks.withGateLock(check.project, check.workItem, check.id, async () => {
+    // 这次检查只要开过任何需求关卡（包括已驳回的）就不再开：驳回后要交新版本、重新检查；并发的两个调用也只会开出一个
+    if ((await c.relay.gates.listIn(check.project, check.workItem)).some(g => g.kind === 'requirement' && g.checkId === check.id)) return undefined
+    const g = await c.relay.gates.create({ project: check.project, workItem: check.workItem, kind: 'requirement', state: 'pending', auto: false, repo: manifest.repo ?? '', mr: '', sha: check.contentHash, requirementRef: check.ref, checkId: check.id, instructor: check.instructor })
+    await c.reqGate.checks.update(check.id, { gateId: g.id })
+    return g
+  })
+  if (!gate) return undefined
   await audit(c, ctx, 'reqgate.gate.open', { gateId: gate.id, workItem: check.workItem, ref: check.ref, checkId: check.id })
   await tell(c, ctx, { kind: 'person', id: check.instructor }, `${gate.id}：${check.ref} 检查完了，${renderSummary(report)}等你确认（后台「待处理关卡」里能看到终稿、检查报告和和上一版的差异）。`, check.workItem)
   return gate.id
@@ -242,9 +251,9 @@ export async function waiveProblem(c: Collab, ctx: Ctx, input: { workItem: strin
     const turns = (await c.store.transcriptOf(m))?.filter(t => t.speaker === 'human') ?? []
     humanQuoteVerified = turns.some(t => quoteFinder(t.text, c.config.reqGate.gate.quoteMin)(humanQuote!))
   }
-  const waiver: Waiver = { problemId: problem.id, kind: problem.kind, quotes: problem.quotes, reason, by: ctx.actor.id, via: ctx.actor.kind === 'bot' ? 'bot' : 'person', at: c.now().toISOString(), ...(humanQuote ? { humanQuote } : {}), ...(humanQuoteVerified !== undefined ? { humanQuoteVerified } : {}) }
+  const waiver: Waiver = { problemId: problem.id, kind: problem.kind, quotes: problem.quotes, reason, by: ctx.actor.id, via: ctx.actor.kind === 'bot' ? 'bot' : 'person', at: c.now().toISOString(), contentHash: check.contentHash, ...(ctx.actor.kind === 'person' && ctx.actor.id !== m.instructor ? { onBehalfOf: m.instructor } : {}), ...(humanQuote ? { humanQuote } : {}), ...(humanQuoteVerified !== undefined ? { humanQuoteVerified } : {}) }
   await c.reqGate.checks.addWaiver(project, input.workItem, waiver)
-  await audit(c, ctx, 'reqgate.waive', { workItem: input.workItem, problemId: problem.id, reason, via: waiver.via, ...(humanQuoteVerified !== undefined ? { humanQuoteVerified } : {}) })
+  await audit(c, ctx, 'reqgate.waive', { workItem: input.workItem, problemId: problem.id, reason, via: waiver.via, by: ctx.actor.id, ...(waiver.onBehalfOf ? { onBehalfOf: waiver.onBehalfOf } : {}), ...(humanQuoteVerified !== undefined ? { humanQuoteVerified } : {}) })
   const out = await reevaluate(c, ctx, check, m)
   return { waiver, ...(out ? { verdict: out.verdict, ...(out.gateId ? { gateId: out.gateId } : {}) } : {}) }
 }
@@ -255,13 +264,12 @@ async function reevaluate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest)
   const text = await gateTextOf(c.store, manifest)
   if (!text) return undefined
   const report = await buildReport(c, check, manifest, text, check.checkerRaw)
-  if (!report) return undefined
-  await c.reqGate.checks.update(check.id, { report })
-  let gateId: string | undefined
-  if (report.verdict === 'clean') {
-    const gates = (await c.relay.gates.listIn(check.project, check.workItem)).filter(g => g.kind === 'requirement' && g.checkId === check.id)
-    if (!gates.some(g => g.state === 'pending' || g.state === 'confirmed')) gateId = await openGate(c, ctx, check, manifest, report)
+  if (!report) {
+    await audit(c, ctx, 'reqgate.reevaluate.failed', { workItem: check.workItem, checkId: check.id, reason: '存下的检查员原文读不出来' })
+    return undefined
   }
+  await c.reqGate.checks.update(check.id, { report })
+  const gateId = report.verdict === 'clean' ? await openGate(c, ctx, check, manifest, report) : undefined
   return { verdict: report.verdict, ...(gateId ? { gateId } : {}) }
 }
 
@@ -269,7 +277,7 @@ async function reevaluate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest)
 
 /** 装在 store.confirm 上：带指示人的 requirement 必须有针对这份内容、已由指示人确认的关卡，否则不能确认。没启用、没有指示人的需求不受影响。 */
 export async function reqGateConfirmGuard(c: Collab, ctx: Ctx, m: Manifest): Promise<void> {
-  if (!reqGateEnabled(c) || m.type !== 'requirement' || !m.instructor) return
+  if (!reqGateEnabled(c) || m.type !== 'requirement' || !m.instructor || !m.contentHash) return // 没有内容哈希 = 门禁关着时写的草稿，不管
   const gates = await c.relay.gates.listIn(m.project, m.workItem)
   if (gates.some(g => g.kind === 'requirement' && g.state === 'confirmed' && g.requirementRef === refOf(m) && g.sha === m.contentHash)) return
   await audit(c, ctx, 'artifact.confirm.denied', { ref: refOf(m), reason: 'req_gate_required' })
@@ -294,7 +302,7 @@ export async function decideRequirementGate(c: Collab, ctx: Ctx, id: string, dec
   }
   const instructorOk = gate.instructor === ctx.actor.id
   const note = reason?.trim()
-  if (!instructorOk && !note) throw new CollabError('REASON_REQUIRED', `这个关卡的指示人是 ${gate.instructor}；你不是他，代他${decision === 'approve' ? '确认' : '驳回'}必须写明理由（会记进审计和关卡）`)
+  if (!instructorOk && [...(note ?? '')].length < 2) throw new CollabError('REASON_REQUIRED', `这个关卡的指示人是 ${gate.instructor}；你不是他，代他${decision === 'approve' ? '确认' : '驳回'}必须写明理由（至少 2 个字，会记进审计和关卡）`)
   const decided = await c.relay.gates.decide(id, { state: decision === 'approve' ? 'confirmed' : 'rejected', decidedBy: ctx.actor.id, ...(instructorOk ? (note ? { reason: note } : {}) : { reason: `代指示人 ${gate.instructor}：${note}` }) })
   await audit(c, ctx, decision === 'approve' ? 'reqgate.gate.approve' : 'reqgate.gate.reject', { gateId: id, workItem: gate.workItem, ref: gate.requirementRef, ...(note ? { reason: note } : {}), ...(instructorOk ? {} : { onBehalfOf: gate.instructor }) })
   if (decision === 'reject') {
