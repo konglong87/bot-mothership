@@ -89,15 +89,16 @@ describe('看板：筛选卡片', () => {
   it('已筛的反馈：有筛选时出现一行「显示 N / M 个」加每个条件的小标签和「清除全部」，没筛选时不占地方；点标签清掉那一项', () => {
     expect($('.bt-active').hidden).toBe(true)
     set('board-source', 'wish')
-    chip('active').click()
     const bar = $('.bt-active')
     expect(bar.hidden).toBe(false)
     expect(bar.textContent).toMatch(/显示 \d+ \/ \d+ 个/)
-    expect($$('.bt-tag', bar).map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['状态 = 进行中 ×', '来源 = 需求机器人 ×'])
-    $$('.bt-tag', bar)[1].click()
-    expect($('#board-source').value).toBe('')
-    expect($$('.bt-tag', $('.bt-active')).map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['状态 = 进行中 ×'])
+    expect($$('.bt-tag', bar).map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['来源 = 需求机器人 ×'])
     set('board-type', 'bug')
+    expect($$('.bt-tag', bar).map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['来源 = 需求机器人 ×', '类型 = Bug ×'])
+    $$('.bt-tag', bar)[0].click()
+    expect($('#board-source').value).toBe('')
+    expect($$('.bt-tag', $('.bt-active')).map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['类型 = Bug ×'])
+    set('board-source', 'wish')
     $('input[name="q"]').value = '导出'
     $('input[name="q"]').dispatchEvent(new Event('input', { bubbles: true }))
     byText('.bt-clear-all', '清除全部').click()
@@ -105,6 +106,26 @@ describe('看板：筛选卡片', () => {
     expect($('#board-type').value).toBe('')
     expect($('input[name="q"]').value).toBe('')
     expect(chip('').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('点状态按钮（等人 / 进行中……）不再出现「显示 N / M 个 + 状态 = …」那一行：只有按钮自己的选中高亮；点「全部」恢复，同样没有提示条', () => {
+    const all = cards().length
+    chip('waiting_human').click()
+    expect($('.bt-active').hidden).toBe(true)
+    expect($('.bt-active').textContent).toBe('')
+    expect($$('.bt-tag')).toHaveLength(0)
+    expect(chip('waiting_human').getAttribute('aria-pressed')).toBe('true')
+    expect(cards().length).toBeLessThan(all)
+    chip('').click()
+    expect($('.bt-active').hidden).toBe(true)
+    expect(chip('').getAttribute('aria-pressed')).toBe('true')
+    expect(chip('waiting_human').getAttribute('aria-pressed')).toBe('false')
+    expect(cards().length).toBe(all)
+    // 状态和别的筛选一起用：提示条只列别的筛选，不列状态
+    chip('active').click()
+    set('board-type', 'bug')
+    expect($$('.bt-tag').map(t => t.textContent.replace(/\s+/g, ' ').trim())).toEqual(['类型 = Bug ×'])
+    expect($('.bt-filter-toggle .bt-count').textContent).toBe('1')
   })
 
   it('搜索：有字时出现 ×，点 × 清空并回到搜索框；在搜索框里按 Esc 也清空；在页面上按 / 聚焦搜索（正在输入的地方不抢）', () => {
