@@ -168,4 +168,36 @@ describe('需求门禁（整机）', () => {
     const view = (await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.reqGate
     expect(view.latest.report.waived[0].waiver).toMatchObject({ onBehalfOf: 'wangwu' })
   })
+
+  it('自动下发：门禁开着时，MCP 说明里有提示，req_gate_guide 返回完整指引（产品 bot 和检查员各一份），external 也能读；不用装任何 Skill', async () => {
+    const s = await setup()
+    const hint = s.b['product-bot']!.client.getInstructions() ?? ''
+    for (const w of ['需求门禁已开启', 'req_gate_guide', 'instructor', 'transcript']) expect(hint).toContain(w)
+    const product = await s.b['product-bot']!.call('req_gate_guide', {})
+    expect(product.data.role).toBe('product')
+    for (const w of ['〔来源：人的原话「', 'instructor', 'transcript', 'req_gate_waive']) expect(product.data.guide).toContain(w)
+    const checker = await s.b['checker-bot']!.call('req_gate_guide', { role: 'checker' })
+    expect(checker.data.guide).toContain('req_check_submit')
+    expect(checker.data.guide).not.toContain('instructor')
+    const ext = (await bots(s.rig, [['ext-bot', 'requirement', 'external', 'lilei']]))['ext-bot']!
+    expect((await ext.call('req_gate_guide', {})).data.guide).toContain('instructor')
+  })
+
+  it('自动下发：门禁关着时没有说明、没有 req_gate_guide 工具', async () => {
+    const s = await setup(false)
+    expect(s.b['product-bot']!.client.getInstructions() ?? '').not.toContain('需求门禁')
+    expect((await s.b['product-bot']!.client.listTools()).tools.map(t => t.name)).not.toContain('req_gate_guide')
+  })
+
+  it('自动下发：检查员领说明时带做事步骤（procedure）；没带 instructor 提交时提示怎么走门禁；检查有问题的通知指向 req_gate_guide', async () => {
+    const s = await setup()
+    const noInstructor = await submitReq(s, 'REQ-S010', { instructor: undefined, transcript: undefined })
+    expect(noInstructor.data.hint).toContain('req_gate_guide')
+    await submitReq(s)
+    const { brief, done } = await check(s, reply([AMBIGUOUS]))
+    expect(brief.data.procedure).toContain('铁规则')
+    expect(done.data.verdict).toBe('problems')
+    const note = (await s.b['product-bot']!.call('inbox_pull', {})).data.messages.find((m: { body: string }) => m.body.includes('需求检查有问题'))
+    expect(note.body).toContain('req_gate_guide')
+  })
 })

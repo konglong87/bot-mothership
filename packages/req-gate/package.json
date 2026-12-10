@@ -21,6 +21,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
+    "gen:guide": "node scripts/gen-guide.mjs",
     "sync": "node scripts/sync-to-mothership.mjs",
     "sync:check": "node scripts/sync-to-mothership.mjs --check"
   },

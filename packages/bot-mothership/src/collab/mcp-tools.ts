@@ -3,14 +3,17 @@ import { z } from 'zod'
 import { listArtifacts, readArtifact, routeAfterPut } from './collab.ts'
 import type { Collab } from './collab.ts'
 import { checkBrief, submitCheck, waiveProblem } from './req-gate.ts'
-import { TranscriptSchema } from '../vendor/req-gate/index.ts'
+import { CHECKER_GUIDE, PRODUCT_BOT_GUIDE, TranscriptSchema } from '../vendor/req-gate/index.ts'
 import { ArtifactFormatSchema, ArtifactStatusSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, RefSchema, TriggerSchema, formatRef, parseRef } from './types.ts'
 import type { Ctx } from './types.ts'
 
 /** 这些工具是给 bot 用的。artifact_confirm（确认）和合并命令不在这里：它们只在命令行里，由人执行。 */
 export const BOT_TOOL_NAMES = ['artifact_put', 'artifact_get', 'artifact_list', 'handoff_create', 'handoff_transition', 'handoff_get', 'route_next'] as const
 /** 需求门禁的三个工具：只在 config.reqGate.enabled 时才注册（关着就和以前完全一样，tools/list 里没有它们）。 */
-export const REQ_GATE_TOOL_NAMES = ['req_check_get', 'req_check_submit', 'req_gate_waive'] as const
+export const REQ_GATE_TOOL_NAMES = ['req_check_get', 'req_check_submit', 'req_gate_waive', 'req_gate_guide'] as const
+
+/** 需求门禁开着时，母舰在 MCP 说明里下发给每个接入的 bot 的提示（完整指引用 req_gate_guide 读）：需求人员不用给 bot 装任何 Skill。 */
+export const REQ_GATE_INSTRUCTIONS = '【需求门禁已开启】写需求的 bot：先调 req_gate_guide 读完整指引（怎么问、每条规则标来源、怎么提交、检查出问题后怎么和指示人处理）；提交 requirement 时用 artifact_put 带上 instructor（指导你的人）和 transcript（完整对话记录），确认只能由指示人本人在后台做。需求检查员：收到检查交接后用 req_check_get 领说明、req_check_submit 交结果，做事步骤用 req_gate_guide(role="checker") 读。'
 
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] })
 
@@ -62,7 +65,7 @@ export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions
 
 /** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
 export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
-  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' })
+  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, c.config.reqGate.enabled ? { instructions: REQ_GATE_INSTRUCTIONS } : undefined)
   const { tool } = toolKit(server, actorId, opts)
 
   tool(
@@ -90,7 +93,9 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
       // 自动开棒（配置 autoRoute.onMachineArtifact，默认关）：只有本来就能创建交接的 bot 才触发（external 没有 handoff_create）；失败只记审计，提交本身照常成功。
       // 接力仓库（relay.repos.<repo>.enabled）的 mr / review 另走接力引擎，不受这个限制
       const route = await routeAfterPut(c, cx, m, { legacy: !opts.allow || opts.allow('handoff_create') })
-      return { ref: formatRef(m.workItem, m.type, m.version), manifest: m, ...(route ? { route } : {}) }
+      // 需求门禁开着、但这份需求没有指示人：提醒怎么走门禁（指引用 req_gate_guide 读）
+      const hint = route?.reqGate?.result === 'human' ? '需求门禁已开启，但这份需求没有 instructor，所以没有检查、直接转了人。要走门禁：先调 req_gate_guide 读指引，再带上 instructor 和 transcript 重新提交。' : undefined
+      return { ref: formatRef(m.workItem, m.type, m.version), manifest: m, ...(route ? { route } : {}), ...(hint ? { hint } : {}) }
     }
   )
 
@@ -174,6 +179,13 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
         const r = await submitCheck(c, cx, a.handoffId, a.result)
         return { checkId: r.checkId, verdict: r.verdict, summary: r.summary, dropped: r.report.dropped, ...(r.gateId ? { gateId: r.gateId } : {}) }
       }
+    )
+
+    tool(
+      'req_gate_guide',
+      '需求门禁的指引（母舰自动下发，不用安装任何 Skill）。role=product（默认）：写需求的 bot 怎么问、每条规则怎么标来源、怎么提交（instructor + transcript）、检查出问题后怎么和指示人处理（改 / 不改 + 理由）。role=checker：需求检查员的做事步骤和铁规则。',
+      { role: z.enum(['product', 'checker']).optional().describe('product（默认）| checker') },
+      async a => ({ role: a.role ?? 'product', guide: a.role === 'checker' ? CHECKER_GUIDE : PRODUCT_BOT_GUIDE })
     )
 
     tool(

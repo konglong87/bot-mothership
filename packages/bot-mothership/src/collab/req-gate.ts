@@ -1,4 +1,4 @@
-import { buildCheckInput, buildSystemPrompt, diffLines, quoteFinder, renderForProductBot, renderSummary, runGate } from '../vendor/req-gate/index.ts'
+import { CHECKER_GUIDE, buildCheckInput, buildSystemPrompt, diffLines, quoteFinder, renderForProductBot, renderSummary, runGate } from '../vendor/req-gate/index.ts'
 import type { GateReport, Waiver } from '../vendor/req-gate/index.ts'
 import { gateTextOf } from './artifacts.ts'
 import { confirmAndRoute } from './collab.ts'
@@ -157,12 +157,12 @@ async function checkOfHandoff(c: Collab, ctx: Ctx, handoffId: string): Promise<{
 }
 
 /** 检查员领说明：返回这次检查的系统提示词（清单 + 写死的规则）和要检查的终稿（当数据）。看不到对话记录。 */
-export async function checkBrief(c: Collab, ctx: Ctx, handoffId: string): Promise<{ handoffId: string; checkId: string; ref: string; checklistRevision: number; instructions: string; input: string; submit: string }> {
+export async function checkBrief(c: Collab, ctx: Ctx, handoffId: string): Promise<{ handoffId: string; checkId: string; ref: string; checklistRevision: number; instructions: string; input: string; submit: string; procedure: string }> {
   const { check, manifest } = await checkOfHandoff(c, ctx, handoffId)
   if (check.state !== 'dispatched') throw new CollabError('CHECK_NOT_ACTIVE', `这次检查已经是 ${check.state}（${check.note ?? '不用再做了'}）`)
   const text = await gateTextOf(c.store, manifest)
   if (!text) throw new CollabError('CHECK_NOT_ACTIVE', '没有可检查的正文')
-  return { handoffId, checkId: check.id, ref: check.ref, checklistRevision: check.checklistRevision, instructions: buildSystemPrompt(check.checklistText), input: buildCheckInput(text), submit: '按 instructions 的格式得出结果后，把你最后输出的那段 JSON 原文交给 req_check_submit。' }
+  return { handoffId, checkId: check.id, ref: check.ref, checklistRevision: check.checklistRevision, instructions: buildSystemPrompt(check.checklistText), input: buildCheckInput(text), submit: '按 instructions 的格式得出结果后，把你最后输出的那段 JSON 原文交给 req_check_submit。', procedure: CHECKER_GUIDE }
 }
 
 export interface SubmitResult {
@@ -206,7 +206,7 @@ async function buildReport(c: Collab, check: Check, manifest: Manifest, text: st
 async function afterReport(c: Collab, ctx: Ctx, check: Check, manifest: Manifest, report: GateReport): Promise<string | undefined> {
   if (report.verdict === 'clean') return openGate(c, ctx, check, manifest, report)
   const problemText = renderForProductBot(report)
-  if (manifest.author.kind === 'bot') await tell(c, ctx, { kind: 'bot', id: manifest.author.id }, `${check.ref} 的需求检查有问题，请带回和 ${check.instructor} 的对话里处理：\n${problemText}`, check.workItem)
+  if (manifest.author.kind === 'bot') await tell(c, ctx, { kind: 'bot', id: manifest.author.id }, `${check.ref} 的需求检查有问题，请带回和 ${check.instructor} 的对话里处理（怎么处理见 req_gate_guide）：\n${problemText}`, check.workItem)
   await tell(c, ctx, { kind: 'person', id: check.instructor }, `${check.ref} 的需求检查有问题（${renderSummary(report)}）已交回产品 bot，它会在和你的对话里逐条问你「改还是不改」。完整报告在后台工作项 ${check.workItem} 里。`, check.workItem)
   return undefined
 }

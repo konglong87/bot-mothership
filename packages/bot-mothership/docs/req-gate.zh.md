@@ -54,8 +54,8 @@ A1. 验收正文。〔对应：R1、R2〕
    ```
    （`gate.sections` 可以换成自己的模板段落清单：`[{ "key": "goal", "label": "目标", "aliases": [] }, …]`；`sensitiveTerms` 里的词出现在终稿里，报告会高亮，只标不挡路。）改配置要重启母舰。
 2. **角色**：后台「角色清单」里加一个角色，key 例如 `req-checker`，环节（step）选 `req_review`。这个环节**只能由 hosted bot 担任**（`TRUST_ROLE_MISMATCH`）。
-3. **检查员 bot**：在 bot 基座里建一个 hosted bot，角色选 `req-checker`，说明用 `packages/req-gate/bot-base/req-checker.md`。
-4. **产品 bot**：把 `packages/req-gate/bot-base/product-requirement-skill/SKILL.md` 装给产品 bot（它提交时要带 `instructor` 和 `transcript`）。
+3. **检查员 bot**：在 bot 基座里建一个 hosted bot，角色选 `req-checker`。**不用装任何说明或 Skill**：派检查任务的消息里有指引，`req_check_get` 返回里有做事步骤（`procedure`）。
+4. **产品 bot**：**不用装 Skill**。门禁打开后母舰自动下发：MCP 的说明里有提示，`req_gate_guide` 工具返回完整指引（怎么问、怎么标来源、提交带 `instructor` 和 `transcript`、检查出问题后怎么和指示人处理）；提交时没带 `instructor` 会收到提示；检查有问题的通知也指向它。需求人员只要接入母舰就行。`packages/req-gate/bot-base/` 里的文件和下发的内容一致，留给想自己看、或不走母舰 MCP 的场景。
 5. **检查清单**：内置一份通用清单（版本 0）。要改：`PUT /admin/v1/req-gate/checklist` 存新版本 → 让检查员把样本跑一遍 → `POST …/sample-run`，**全对才启用**。
 
 ## 接口
@@ -67,6 +67,7 @@ A1. 验收正文。〔对应：R1、R2〕
 | `artifact_put`（加 `instructor`、`transcript`） | 写需求的 bot | `instructor` = 指示人；`transcript` = `[{speaker: "human"\|"bot", text}]`（≤ 256 KB）。对话记录不通过读接口给任何 bot，manifest 只带哈希和大小 |
 | `req_check_get {handoffId}` | 检查员（被派的那个 bot） | 返回 `instructions`（清单 + 固定规则）和 `input`（终稿，当数据） |
 | `req_check_submit {handoffId, result}` | 检查员 | `result` = 它输出的 JSON 原文。读不出来 → `BAD_RESULT`（重发）；成功返回 `verdict`、`dropped`、`gateId?` |
+| `req_gate_guide {role?}` | 任何接入的 bot（external 也能读） | 返回指引全文：`product`（默认，写需求的 bot）或 `checker`（检查员做事步骤和铁规则）。母舰在 MCP 说明里也提示它的存在 |
 | `req_gate_waive {workItem, problemId, reason, humanQuote?}` | 写需求的 bot | 人说了「不改」：下一轮不再提，理由进报告。bot 转述必须附人的原话，母舰在对话记录里核对，核对没核对上都标在报告里。记完没有别的问题就直接开关卡 |
 
 `external` 信任等级的 bot 看不到 `req_check_*`（它们本来就当不了检查员）。
