@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path';
+import { VERIFIED_DS_BOT, isVerifiedDsBot } from "./apitoken.js";
 import { brandResolver } from "./branding.js";
 import { capabilityHealth, writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
@@ -363,7 +364,7 @@ export function startBinding(deps) {
         reportHealth = () => void healthJob();
         /**
          * 提示词记录：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
-         * 什么时候不读、不传：配置里关了；母舰太旧（没有接口）；
+         * 什么时候不读、不传：配置里关了；DS Bot 版本不在验证过的名单里（不读它的文件，写日志说明）；母舰太旧（没有接口）；
          * 成员在页面里关了 / 团队总开关关着（只把水位推到末尾，关着期间打的字，打开后也不补传）。
          */
         const sessionsDir = deps.sessionsDir ?? join(dirname(deps.dsHome), 'sessions');
@@ -389,6 +390,10 @@ export function startBinding(deps) {
                 return;
             if (!settings.promptLog.enabled)
                 return promptOff('config', { hint: '配置里 promptLog.enabled = false：不读会话文件，不上传' });
+            const ds = await dsBot.info();
+            const version = ds.version || (detected ??= detectVersions({ dsHome: deps.dsHome })).dsBot;
+            if (!isVerifiedDsBot(version))
+                return promptOff('ds-bot-version-unverified', { version, verified: [...VERIFIED_DS_BOT], hint: '这个 DS Bot 版本没验证过会话文件的格式：不读、不上传提示词（别的功能不受影响）' });
             const team = await promptTeamSwitch();
             if (team === undefined)
                 return promptOff('mothership-unsupported', { hint: '母舰没有提示词记录功能（/v1/me 里没有 promptLog）：不读、不上传；母舰升级后会自动恢复' });

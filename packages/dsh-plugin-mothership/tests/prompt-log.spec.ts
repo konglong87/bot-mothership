@@ -321,19 +321,38 @@ describe('绑定运行时：什么时候读、什么时候传', () => {
     expect(env.ms.prompts(BOT.mother).map(p => p.text)).toEqual(['这周的重点是迁移'])
   })
 
-  it('任何 DS Bot 版本（没在验证名单里的、版本取不到的）都照常：先记水位，之后新打的上传', async () => {
-    for (const dsVersion of ['9.9.9', '0.4.9', undefined]) {
-      env = await makeEnv(dsVersion === undefined ? {} : { dsVersion })
-      const path = writeSession(env.sessionsDir, BOT.localId, [[header(BOT.localId), typed(1, '上线前的')]])
-      const binding = await online(env)
-      await binding.tick()
-      expect(lines(env)).toContainEqual(expect.objectContaining({ ev: 'prompt-log.baseline' }))
-      appendBatch(path, [typed(2, '新打的')])
-      await binding.tick()
-      expect(env.ms.prompts(BOT.mother).map(p => p.text), String(dsVersion)).toEqual(['新打的'])
-      expect(lines(env).some(l => l.ev === 'prompt-log.off' && l.why === 'ds-bot-version-unverified')).toBe(false)
-      await env.close()
-    }
+  it('没验证过的 DS Bot 版本：不读文件、不上传，日志写明原因（只写一次）', async () => {
+    env = await makeEnv({ dsVersion: '9.9.9' })
+    const path = writeSession(env.sessionsDir, BOT.localId, [[header(BOT.localId), typed(1, 'a')]])
+    const binding = await online(env)
+    await binding.tick()
+    appendBatch(path, [typed(2, 'b')])
+    await binding.tick()
+    expect(env.ms.prompts(BOT.mother)).toEqual([])
+    expect(env.store.loadPromptCursor(BOT.local)).toBeUndefined() // 连水位都没记 = 没读
+    const off = lines(env).filter(l => l.ev === 'prompt-log.off')
+    expect(off).toHaveLength(1)
+    expect(off[0]).toMatchObject({ why: 'ds-bot-version-unverified', version: '9.9.9' })
+  })
+
+  it('版本不明（取不到）也不读', async () => {
+    env = await makeEnv()
+    writeSession(env.sessionsDir, BOT.localId, [[header(BOT.localId), typed(1, 'a')]])
+    const binding = await online(env)
+    await binding.tick()
+    expect(env.store.loadPromptCursor(BOT.local)).toBeUndefined()
+    expect(lines(env)[0]).toMatchObject({ why: 'ds-bot-version-unverified' })
+  })
+
+  it('0.4.9 在验证名单里：照常先记水位、之后新打的上传，AI 回答不上传', async () => {
+    env = await makeEnv({ dsVersion: '0.4.9' })
+    const path = writeSession(env.sessionsDir, BOT.localId, [[header(BOT.localId), typed(1, '上线前的')]])
+    const binding = await online(env)
+    await binding.tick()
+    appendBatch(path, [typed(2, '新打的'), other('assistant/message', 3, { content: [{ type: 'text', text: 'AI 答' }] })])
+    await binding.tick()
+    expect(env.ms.prompts(BOT.mother).map(p => p.text)).toEqual(['新打的'])
+    expect(lines(env).some(l => l.ev === 'prompt-log.off')).toBe(false)
   })
 
   it('配置里 promptLog.enabled = false：不读不传', async () => {

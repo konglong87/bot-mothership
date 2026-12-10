@@ -120,6 +120,7 @@ const TEXT = {
     footerVersion: (v) => `插件版本 ${v}`,
     plLabel: '同步会话日志',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
+    plUnverified: (v) => `你的 DS Bot 版本（${v || '未知'}）还没有验证过，不会开启：不读取你的对话，也不会上传。`,
     plTeamOff: '母舰管理员关闭了团队的提示词记录，现在不会上传。',
     plUnsupported: '这个母舰还不支持，现在不会上传。',
   },
@@ -224,6 +225,7 @@ const TEXT = {
     footerVersion: (v) => `Plugin version ${v}`,
     plLabel: 'Sync conversation log',
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
+    plUnverified: (v) => `Your DS Bot version (${v || 'unknown'}) has not been verified, so this stays off: your conversations are not read and nothing is uploaded.`,
     plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
     plUnsupported: 'This mothership does not support it yet; nothing is uploaded right now.',
   },
@@ -648,14 +650,14 @@ window.__ModuleLoader__.load({
         extras);
     }
 
-    /** 卡片「详情」里的一行「同步会话日志」+ 开关（默认开、不单独占一块）；正常时只有这一行，不加说明；有异常（配置关了、团队关了、母舰不支持）才在下面写一行小字。不显示上传过的内容（私密）。 */
+    /** 卡片「详情」里的一行「同步会话日志」+ 开关（默认开、不单独占一块）；正常时只有这一行，不加说明；有异常（版本没验证过、配置关了、团队关了、母舰不支持）才在下面写一行小字。不显示上传过的内容（私密）。 */
     function PromptRow({ t, status }) {
       const pl = status.promptLog;
       const [team, setTeam] = React.useState(null);
       const [enabled, setEnabled] = React.useState(pl ? pl.enabled : true);
       const [busy, setBusy] = React.useState(false);
       React.useEffect(() => { if (pl) setEnabled(pl.enabled); }, [pl && pl.enabled]);
-      const active = !!pl && pl.configEnabled;
+      const active = !!pl && pl.configEnabled && pl.dsBotVerified;
       const loadTeam = React.useCallback(async () => {
         const r = await call('prompts', undefined, '');
         setTeam(r && typeof r === 'object' ? r : null);
@@ -680,6 +682,7 @@ window.__ModuleLoader__.load({
       const unsupported = !!team && team.ok && !team.supported;
       let note;
       if (!pl.configEnabled) note = t.plConfigOff;
+      else if (!pl.dsBotVerified) note = t.plUnverified(pl.dsBotVersion);
       else if (enabled && teamOff) note = t.plTeamOff;
       else if (enabled && unsupported) note = t.plUnsupported;
       else note = ''; // 正常（开着或成员自己关了）：不加说明，一行就够

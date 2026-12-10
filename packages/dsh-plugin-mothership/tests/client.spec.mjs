@@ -786,7 +786,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     expect(container.querySelector('svg').getAttribute('width')).toBe('28')
   })
   describe('同步会话日志（卡片「详情」里的一行，平时不显示）', () => {
-    const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVersion: '0.4.5', ...over })
+    const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5', ...over })
     const connected = (pl = {}) => ({ ...CONNECTED(), promptLog: PL(pl) })
     const TEAM = { ok: true, supported: true, teamEnabled: true }
     const row = () => container.querySelector('[data-testid="prompt-log-row"]')
@@ -810,6 +810,11 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(isOn()).toBe('true')
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
       expect(visible()).not.toContain('上传到母舰')
+    })
+
+    it('「⋯」菜单是绝对定位往下弹的：列表外层面板不能 overflow（单个 bot 时菜单会被整个裁掉）', async () => {
+      expect(/\.msc-panel\s*\{[^}]*overflow/.test(source)).toBe(false)
+      expect(/\.msc-menu\s*\{[^}]*position:\s*absolute/.test(source)).toBe(true)
     })
 
     it('不显示上传过的内容（私密）：页面不去取、也没有列表', async () => {
@@ -854,14 +859,23 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(isOn()).toBe('true')
     })
 
-    it('DS Bot 版本是什么都一样：开关能点（0.4.9 上不能点的问题）', async () => {
+    it('DS Bot 版本没验证过：开关是关的且点不动，写明原因，也不去问母舰', async () => {
+      const calls = fakeRoutes({ status: () => connected({ dsBotVerified: false, dsBotVersion: '9.9.9' }), prompts: () => TEAM })
+      await render(load().registered[1].component)
+      await openDetails()
+      expect(isOn()).toBe('false')
+      expect(sw().disabled).toBe(true)
+      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('9.9.9')
+      expect(calls.some(c => c.name === 'prompts')).toBe(false)
+    })
+
+    it('0.4.9 是验证过的版本：开关默认开、能点（0.4.9 上点不动的问题）', async () => {
       const calls = fakeRoutes({ status: () => connected({ dsBotVersion: '0.4.9' }), prompts: () => TEAM, 'prompt-log': () => ({ ok: true, message: '' }) })
       await render(load().registered[1].component)
       await openDetails()
       expect(isOn()).toBe('true')
       expect(sw().disabled).toBe(false)
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
-      expect(calls.some(c => c.name === 'prompts')).toBe(true)
       await click(sw())
       expect(calls.some(c => c.name === 'prompt-log' && c.body.enabled === false)).toBe(true)
     })

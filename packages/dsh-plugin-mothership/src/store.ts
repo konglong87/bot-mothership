@@ -322,7 +322,11 @@ export class PluginStore {
   loadApproval(): PendingApproval | undefined {
     try {
       const a = readJson<Partial<PendingApproval>>(this.approvalPath())
-      return a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired' || a.status === 'delivered') ? (a as PendingApproval) : undefined
+      if (!(a && typeof a.deviceCode === 'string' && typeof a.mothershipUrl === 'string' && typeof a.localBotId === 'string' && typeof a.expiresAt === 'number' && (a.status === 'waiting' || a.status === 'denied' || a.status === 'expired' || a.status === 'delivered'))) return undefined
+      // sentProfile 是后加的、只当「已同步的基线」用：格式不对就丢掉（退回读本机），免得把错的基线写进资料同步
+      const p = a.sentProfile as Partial<ProfileSnapshot> | undefined
+      if (p !== undefined && !(p && typeof p === 'object' && typeof p.name === 'string' && p.name !== '' && typeof p.description === 'string' && typeof p.avatar === 'string')) delete a.sentProfile
+      return a as PendingApproval
     } catch {
       return undefined
     }

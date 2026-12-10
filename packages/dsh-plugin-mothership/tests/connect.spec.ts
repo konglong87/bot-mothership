@@ -411,6 +411,21 @@ describe('等审核期间改了名字（母舰后台还是旧昵称的 bug）', 
     expect(e.store.loadProfile('bot-main')).toMatchObject({ name: '主助手' }) // 不是新名字：profileJob 看到本机是新名字、记录是主助手，就会 PATCH
   })
 
+  it('待审记录里的 sentProfile 格式不对（缺字段 / 类型错 / 名字是空的 / 不是对象）：丢掉它、记录本身照旧，退回读本机，不会把错的基线写进资料同步', async () => {
+    const { e, connector } = await setup({ withToken: true })
+    await connector.apply({ mothershipUrl: e.ms.url, personName: '王小明', botId: 'bot-main' })
+    const good = e.store.loadApproval()!
+    expect(good.sentProfile).toMatchObject({ name: '主助手' })
+    for (const bad of [{ name: '主助手' }, { name: 1, description: '', avatar: '' }, { name: '', description: '', avatar: '' }, 'x', null, []]) {
+      e.store.saveApproval({ ...good, sentProfile: bad as never })
+      const loaded = e.store.loadApproval()!
+      expect(loaded.deviceCode).toBe(good.deviceCode) // 记录本身还在
+      expect(loaded.sentProfile).toBeUndefined()
+    }
+    e.store.saveApproval({ ...good, sentProfile: { name: '主助手', description: '我的主 bot', avatar: '' } })
+    expect(e.store.loadApproval()!.sentProfile).toEqual({ name: '主助手', description: '我的主 bot', avatar: '' })
+  })
+
   it('老的待审记录（没有 sentProfile）退回读本机的名字，不出错', async () => {
     const { e, connector } = await setup({ withToken: true })
     const a = { version: 1 as const, kind: 'apply' as const, mothershipUrl: e.ms.url, deviceCode: 'd', interval: 1, expiresAt: Date.now() + 600_000, submittedAt: new Date().toISOString(), localBotId: 'bot-main', localBotName: '主助手', status: 'waiting' as const }

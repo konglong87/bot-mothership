@@ -197,10 +197,10 @@ export interface ConnectStatus {
   /** 插件刚启动、还没读完状态：页面稍后再问。 */
   ready: boolean
   /**
-   * 提示词记录：configEnabled = 配置里没关；enabled = 成员自己的开关（默认开，新装和升级都一样，没动过就是开）。
-   * 两个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。不看 DS Bot 版本：只读会话文件，认不出来的一律当没有（见 prompt-log.ts）。
+   * 提示词记录：configEnabled = 配置里没关；enabled = 成员自己的开关（默认开，新装和升级都一样，没动过就是开）；dsBotVerified = 这个 DS Bot 版本验证过（没验证过就不读不传：「哪些是成员亲手打的」这套规则只对核对过的版本成立）。
+   * 三个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。
    */
-  promptLog: { configEnabled: boolean; enabled: boolean; dsBotVersion: string | null }
+  promptLog: { configEnabled: boolean; enabled: boolean; dsBotVerified: boolean; dsBotVersion: string | null }
 }
 
 /** 页面那一行要知道的团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。页面不显示、也不取上传过的内容（私密）。 */
@@ -340,7 +340,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
 
   function promptLogState(): ConnectStatus['promptLog'] {
     const version = dsBotVersion()
-    return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version }
+    return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version }
   }
 
   function status(): ConnectStatus {
