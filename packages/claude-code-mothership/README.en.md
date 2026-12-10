@@ -32,7 +32,7 @@ Requires Node 22.19+, Claude Code 2.1+, a running mothership and an admin.
    mothership-cc login --url https://your-mothership --name "Zhang San's Claude Code" --role dev
    ```
 
-   A login code is shown; ask the admin to approve it in the mothership admin page. The token is saved straight to `~/.config/mothership-cc/credentials.json` (mode 0600) and never displayed. To install the command line on its own, use `claude-code-mothership-0.8.6.tgz` from the GitHub Release (`npm i -g ./claude-code-mothership-0.8.6.tgz`; installing by name from npm is coming); the plugin also ships a copy in `bin/` (Claude Code adds it to the session PATH).
+   A login code is shown; ask the admin to approve it in the mothership admin page. The token is saved straight to `~/.config/mothership-cc/credentials.json` (mode 0600) and never displayed. To install the command line on its own, use `claude-code-mothership-0.8.7.tgz` from the GitHub Release (`npm i -g ./claude-code-mothership-0.8.7.tgz`; installing by name from npm is coming); the plugin also ships a copy in `bin/` (Claude Code adds it to the session PATH).
 
 3. Restart the Claude Code session. `mothership-cc doctor` checks login, token, mothership connectivity and whether the plugin is installed.
 

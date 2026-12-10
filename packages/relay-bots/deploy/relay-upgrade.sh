@@ -1,7 +1,7 @@
 #!/bin/bash
 # relay-bots 一键安装 / 升级 / 回滚 / 状态（和母舰的 bm-upgrade.sh 同一个思路）。需要 root。
 #   bash relay-upgrade.sh install v0.7.0     第一次装：用户、目录、程序、systemd 单元、守卫（不启动业务服务，等配置和令牌就位）
-#   bash relay-upgrade.sh upgrade v0.8.6     升级：装新版本 → 检查配置 → 切换 → 逐个重启 → 不对就自动回滚
+#   bash relay-upgrade.sh upgrade v0.8.7     升级：装新版本 → 检查配置 → 切换 → 逐个重启 → 不对就自动回滚
 #   bash relay-upgrade.sh rollback           回到上一个版本
 #   bash relay-upgrade.sh status             看状态（只读）
 #   bash relay-upgrade.sh check [--online]   检查每个角色的配置 + 令牌文件权限（只检查，不打印令牌）；--online 另外对真实云效做只读检查（读分支 / 合并请求 / 流水线运行）

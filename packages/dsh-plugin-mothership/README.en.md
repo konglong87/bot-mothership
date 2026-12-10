@@ -6,7 +6,7 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (0.8.6). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
+> Status: pilot version (0.8.7). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
 
 ## Version requirements
 
@@ -15,7 +15,7 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 | DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
 | ds-bot | **0.4.3, 0.4.5, 0.4.6, 0.4.7, 0.4.9** | the verified versions, pin them, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot. **0.4.5 needs DSH 0.2.2-rc.5 or older**: 0.4.4 / 0.4.5 fail to start on DSH 0.2.3 and above (`cannot get property "root" without inject`, DS Bot does not come up); 0.4.6 fixed that (the whole flow was tried on desktop 0.2.3-alpha.2 + 0.4.6); 0.4.7 was added to the list ahead of time and has not been tried; 0.4.9 was checked against the npm package source and a real data directory (token / Secrets / `state.json` / `state.lock` formats unchanged). Other versions work too, but the token is not created automatically, you create it yourself (see below) |
 | Node | ≥ 22.19 (24 recommended) | |
-| Mothership | `bot-mothership` from the same repository, preferably the same version (now 0.8.6) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
+| Mothership | `bot-mothership` from the same repository, preferably the same version (now 0.8.7) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
 
 ```
  member's machine                                               mothership (shared)
@@ -78,8 +78,8 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.8.6.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.8.6.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-0.8.7.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-0.8.7.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
