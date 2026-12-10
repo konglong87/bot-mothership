@@ -21,17 +21,15 @@ async function connector(o: { dsBotVersion?: string | null; config?: Record<stri
 }
 
 describe('「接入母舰」页面：提示词记录的状态和开关', () => {
-  it('默认：配置没关、成员开关开着（没存过偏好 = 新装 / 升级上来的，也是开）、版本验证过', async () => {
+  it('默认：配置没关、成员开关开着（没存过偏好 = 新装 / 升级上来的，也是开）', async () => {
     const { c } = await connector()
-    expect(c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5' })
+    expect(c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: '0.4.5' })
   })
 
-  it('DS Bot 版本没验证过 / 不明：dsBotVerified = false（页面写明不会开启）；0.4.9 是验证过的', async () => {
-    expect((await connector({ dsBotVersion: '9.9.9' })).c.status().promptLog).toMatchObject({ dsBotVerified: false, dsBotVersion: '9.9.9' })
+  it('DS Bot 版本不在验证名单里 / 不明：也一样默认开（提示词记录不看 DS Bot 版本）', async () => {
+    expect((await connector({ dsBotVersion: '9.9.9' })).c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: '9.9.9' })
     await env?.close()
-    expect((await connector({ dsBotVersion: null })).c.status().promptLog).toMatchObject({ dsBotVerified: false, dsBotVersion: null })
-    await env?.close()
-    expect((await connector({ dsBotVersion: '0.4.9' })).c.status().promptLog).toMatchObject({ dsBotVerified: true, dsBotVersion: '0.4.9' })
+    expect((await connector({ dsBotVersion: null })).c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: null })
   })
 
   it('配置里 promptLog.enabled = false：configEnabled = false', async () => {

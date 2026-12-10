@@ -199,7 +199,7 @@ export function createConnector(deps) {
     }
     function promptLogState() {
         const version = dsBotVersion();
-        return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version };
+        return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version };
     }
     function status() {
         const runtime = deps.runtimeStatus();
