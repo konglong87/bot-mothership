@@ -212,3 +212,22 @@ describe('交接服务：候选名单加上手上的活和上次被派的时间'
     expect(re.routing.at(-1)!.reason).toContain('派给 c：在线')
   })
 })
+
+describe('派给服务时也写出为什么跳过 bot（0.7.3）', () => {
+  const withService = makeConfig({ bots: { dev: [] }, services: { review: ['sbx-review'] } })
+  const pickReview = (pool: PoolBot[]) => pickAssignee(withService, 'review', 'REQ-P001', [], { review: pool } as Pools)
+
+  it('候选都被拦（停止 / 手动接单 / 预算 / 不是 hosted）：派给服务，理由里写出每个候选被拦的原因', () => {
+    const r = pickReview([pb('bb01', { hosted: true, blocked: 'manual' }), pb('bb02', { hosted: true, blocked: 'paused' }), pb('bb03', { hosted: true, blocked: 'budget' }), pb('bb04', { hosted: false })])
+    expect(r.assignee).toMatchObject({ kind: 'service', id: 'sbx-review', role: 'review' })
+    expect(r.fellBack).toBe(false)
+    expect(r.why).toBe('没有可派的 bot（候选都不能派：bb01（手动接单）、bb02（被紧急停止或隔离）、bb03（今日唤醒预算用完）、bb04（不是 hosted，不能审核）），派给服务 sbx-review')
+  })
+
+  it('根本没有候选：理由和以前一样；没配服务：转人，理由还是写候选', () => {
+    expect(pickReview([]).why).toBe('没有可派的 bot，派给服务 sbx-review')
+    const noService = pickAssignee(makeConfig({ bots: { review: [] } }), 'review', 'REQ-P001', [], { review: [pb('bb01', { hosted: true, blocked: 'manual' })] } as Pools)
+    expect(noService.fellBack).toBe(true)
+    expect(noService.why).toBe('候选都不能派：bb01（手动接单）')
+  })
+})

@@ -18,6 +18,21 @@ export interface CliIo {
   ask: (prompt: string) => Promise<string>
 }
 
+/** 触发接力的产物类型：命令行写它们会绕过母舰运行时（见 relayBypass）。 */
+const RELAY_TYPES: readonly string[] = ['mr', 'review', 'merge', 'deploy', 'test']
+
+/**
+ * 命令行的协作层是它自己的一份实例，没有母舰运行时装的钩子：按注册表派 bot（在线 / hosted / 能不能派）、后台改的接力设置、
+ * 「需要人」的事件流、收件箱通知都没有。所以写接力产物（或确认开了接力的仓库的文件）会按静态配置派单，
+ * 比如派给 config.services 里没人跑的服务，而不是在线的审核 bot。默认拒绝；明知故犯加 --local。
+ */
+function relayBypass(c: Collab, values: { local?: boolean | undefined }, what: string, repo?: string): void {
+  if (values.local) return
+  const enabled = repo ? !!c.config.relay.repos[repo]?.enabled : false
+  if (!enabled && !RELAY_TYPES.includes(what)) return
+  throw new CollabError('USE_REST', `${what} 会触发接力，而命令行绕过母舰运行时（按注册表派 bot、后台里改的接力设置、事件流、收件箱都不生效），派单会按静态配置走，可能派错。请用服务令牌走 REST：POST /v1/service/artifacts（令牌要能写 ${RELAY_TYPES.includes(what) ? what : 'mr'}）；只在本机演练、明知后果时才加 --local`)
+}
+
 export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层命令；母舰自己的命令见 bot-mothership --help）
 
 全局参数：--config <文件>  --root <共享空间目录>  --by <你的名字>
@@ -29,6 +44,7 @@ export const USAGE = `用法：bot-mothership <命令> [参数]   （协作层�
   artifact get <引用|工作项/类型> [--latest | --latest-confirmed]   读文件（默认：给引用读该版本，否则读最新已确认版本）
   artifact list [--work-item <工作项>] [--type <类型>] [--status draft|confirmed|superseded]
   artifact confirm <引用> --by <人>                                  确认一个草稿（旧的已确认版本变成 superseded）
+  （写 mr / review / merge / deploy / test、或写 / 确认开了接力的仓库的文件，会绕过母舰运行时，默认拒绝；明知故犯加 --local。正式做法是服务令牌走 REST）
   handoff get <交接编号>
   handoff list [--work-item <工作项>] [--state <状态>] [--active]
   handoff move <交接编号> <状态> --reason <理由> [--ref <文件引用>]... --by <人>   人推进一个交接（取消、关闭、改派等）
@@ -87,6 +103,7 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
       status: { type: 'string' },
       state: { type: 'string' },
       active: { type: 'boolean' },
+      local: { type: 'boolean' },
       latest: { type: 'boolean' },
       'latest-confirmed': { type: 'boolean' },
       tail: { type: 'string' },
@@ -122,6 +139,7 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
         if (!values.file === !values.link) throw new CollabError('USAGE', '内容二选一：--file（内联）或 --link（链接）')
         const content = values.file ? (values.file === '-' ? readFileSync(0, 'utf8') : readFileSync(values.file, 'utf8')) : undefined
         const ref = values['mr-id'] ? { repo: need(values['mr-repo'], '--mr-repo'), mrId: values['mr-id'], sourceSha: need(values['mr-sha'], '--mr-sha') } : undefined
+        relayBypass(c, values, type, ref?.repo ?? values.repo)
         const m = await c.store.put(ctx, {
           project: need(values.project, '--project'),
           workItem: need(values['work-item'], '--work-item'),
@@ -163,6 +181,8 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
         if (!values.by) throw new CollabError('USAGE', '确认必须用 --by 写明是谁确认的')
         const refText = need(rest[0], '<引用>')
         parseRef(refText)
+        const target = await c.store.findByRef(refText)
+        if (target) relayBypass(c, values, target.type === 'requirement' || target.type === 'design' || target.type === 'plan' ? '确认这份文件' : target.type, target.repo ?? target.ref?.repo)
         const { manifest: m, route } = await confirmAndRoute(c, ctx, refText)
         json({ ref: refText, status: m.status, confirmedBy: m.confirmedBy, ...(route ? { route } : {}) })
         return 0
