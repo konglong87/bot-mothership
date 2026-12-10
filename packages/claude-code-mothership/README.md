@@ -32,7 +32,7 @@
    mothership-cc login --url https://你的母舰地址 --name "张三的 Claude Code" --role dev
    ```
 
-   屏幕上会出现登录码，请管理员在母舰后台批准；批准后令牌直接存进 `~/.config/mothership-cc/credentials.json`（0600），不会显示。命令行 `mothership-cc` 想单独装的话，用 GitHub Release 里的 `claude-code-mothership-0.8.0.tgz`（`npm i -g ./claude-code-mothership-0.8.0.tgz`；npm 按名字安装即将提供）；插件里也自带一份（`bin/`，Claude Code 会把它加进会话的 PATH）。
+   屏幕上会出现登录码，请管理员在母舰后台批准；批准后令牌直接存进 `~/.config/mothership-cc/credentials.json`（0600），不会显示。命令行 `mothership-cc` 想单独装的话，用 GitHub Release 里的 `claude-code-mothership-0.8.1.tgz`（`npm i -g ./claude-code-mothership-0.8.1.tgz`；npm 按名字安装即将提供）；插件里也自带一份（`bin/`，Claude Code 会把它加进会话的 PATH）。
 
 3. 重开 Claude Code 会话。运行 `mothership-cc doctor` 可以一键检查登录、令牌、母舰连通、插件是否装好。
 
