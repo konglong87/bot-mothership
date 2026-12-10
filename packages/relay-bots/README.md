@@ -14,7 +14,7 @@
 - 一个进程只扮演一个角色（`role`），同时只做 1 个交接。
 - 第一期的适配器是「本机裸仓库 / 本机脚本 / 浏览器自动化」，可以在一台机器上演练整条链路（见[本机演练](#本机演练)）；也可以接云效 Codeup（合并）和 Codeup Flow（部署），见[接 Codeup](#接-codeup--codeup-flow)。
 
-目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [接 Codeup / Codeup Flow](#接-codeup--codeup-flow) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
+目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [接 Codeup / Codeup Flow](#接-codeup--codeup-flow) · [仓库交付卡](#仓库交付卡母舰-090) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
 
 ## 三个 bot 做什么
 
@@ -89,6 +89,14 @@ bot-mothership service token create --name relay-test   --types test   --roles t
 | `test.artifactsDir` | `<stateDir>/artifacts` | 截图存放目录 |
 | `test.publicBaseUrl` | — | 截图链接前缀；不写就是 `file://` 链接 |
 | `test.browser.headless` / `.executablePath` | `true` / — | 浏览器模式 / 指定本机 Chrome 或 Chromium |
+| `cards.enabled` | `true` | 从母舰读仓库交付卡（见[仓库交付卡](#仓库交付卡母舰-090)）；`false` = 只用本文件 |
+| `cards.pollMs` | `30000` | 拉卡的间隔（带 ETag，没变化时母舰只回 304） |
+| `cards.pin` | `[]` | 这些仓库强制用本文件，不管卡（应急） |
+| `cards.denyPipelineIds` | `[]` | 正式环境流水线的编号：卡上出现就不用，有人逐个确认过也不行 |
+| `deploy.commands.<名字>` | — | 交付卡能引用的部署命令（卡上只写名字，命令本身只在这里） |
+| `test.cardSpecRoot` | — | 交付卡来的仓库放 `relay-tests/` 的目录 |
+
+有了[仓库交付卡](#仓库交付卡母舰-090)，`merge.repos` / `deploy.repos` / `deploy.envs` / `test.repos` / `test.envs` 都可以空着（默认 `{}`），只留令牌、接入点这些主机才有的东西。
 
 `repos` 的键要和 MR 产物里的 `repo` 一致：真实环境写 Codeup 路径（如 `group/example-app`），演练里写裸仓库名。**环境名像正式环境**（`prod`、`production`、`online`、`live`、`release`、`main`、`master` 开头，或带 `-prod-` 这样的段）在配置里直接被拒。
 
@@ -373,6 +381,46 @@ relay-bot gate run   --config gate.json     # 持续运行
 两个适配器**只对着假的云效服务测过**（`tests/fake-yunxiao.ts`，形状照官方文档），**没有调用过真实的 Codeup / Flow**。上线演练时要特别确认：运行变量 `envs` 是否要求流水线里预先声明、`GetChangeRequest` 是否返回 `conflictCheckStatus`、合并请求列表的返回形状、默认的运行页地址、测试分支保护规则下令牌账号能否合并。
 
 线上演练用同样的场景 A～I，只对 Codeup 上的测试仓库，不碰业务仓库。
+
+## 仓库交付卡（母舰 0.9.0）
+
+接入一个新仓库，不用再登录主机改这三个文件。每个仓库的「往哪里合、怎么部署、去哪里测」写在母舰的**交付卡**里：后台「仓库交付设置」填表，或者让 bot 基座上的「交付助手」按人说的话起草。三个服务每 30 秒从母舰拉一次卡，热更新，不用重启。设计见 [docs/plans/delivery-card.md](../../docs/plans/delivery-card.md)。
+
+**卡上有什么**：测试分支、测试环境、部署方式（Flow `pipelineId` + 可选的代码源 `sourceUrl`；或者主机上登记过的命令名）、核对版本的网址、测试地址和版本路径、Codeup 仓库 ID。**卡上没有**令牌、接入点、组织 ID、命令行本身，卡的格式里也写不进去。
+
+**谁说了算**：
+
+| 情况 | 用哪个 |
+|---|---|
+| 仓库有生效的卡，卡也过了本机检查 | 卡（整份替换本文件里这个仓库的设置） |
+| 没有卡，或者卡没过本机检查 | 本文件 |
+| `cards.pin` 里的仓库 | 本文件 |
+| `cards.enabled = false` | 本文件（完全不读卡） |
+| 母舰连不上 | 上一次拉到的卡（内存里的，或者 `<stateDir>/cards.json`）；都没有就用本文件 |
+
+**卡改不掉的主机护栏**：正式分支（内置的 + `merge.protectedBranches`）、`looksLikeProd`、`cards.denyPipelineIds`、令牌和接入点。**新流水线**：卡上的流水线不在本文件 `deploy.envs.*.flow.pipelineId` 里，就要负责人在后台确认时把编号再输入一遍；没有这一步的卡，部署 bot 不用（日志 `card.rejected_local`）。
+
+**热更新**：每个交接开始时取一份配置，整个交接都用它；卡在中途改了，下一个交接才用新的。部署时还会核对：合并进的分支和卡上现在的测试分支不一样（卡在合并后改了测试分支），就不部署。
+
+**只读在线校验**：卡生效前，母舰让三个服务各做一遍只读检查并交回结果。整个过程只发 GET，不创建、不合并、不触发。
+
+| 服务 | 查什么 |
+|---|---|
+| relay-merge | 仓库读得到（M1）、测试分支存在（M2）、合并请求接口可读（M3） |
+| relay-deploy | 流水线读得到（D1）、名字不像正式环境且不在禁用清单（D2）、代码源对得上（D3）、默认分支是正式分支又没写 `sourceUrl` 就挡（D4）、「能不能运行」只读查不了只提醒（D5）、命令已登记（D6）、核对版本的网址能打开并返回提交号（D7）、是不是新流水线（D8，只说是或不是，不上报本机的编号） |
+| relay-test | 测试地址能打开（T1）、版本接口返回提交号（T2） |
+
+令牌的 roles 里有 merge / deploy / test 就能读卡、交校验结果，不用发新令牌。交校验结果只能交检查项，改不了卡的内容。
+
+**从现有配置导入**（一次性）：
+
+```bash
+relay-bot card export --config /etc/relay-bots/merge.json --config /etc/relay-bots/deploy.json --config /etc/relay-bots/test.json
+```
+
+输出是卡的 JSON 数组，粘到后台「仓库交付设置 → 从 JSON 导入」，再走校验、确认。命令只读这几份文件，不连母舰，也不读令牌。用 `--out <文件>` 写文件时权限是 0600；文件在 git 工作区里就拒绝写。**输出是真实配置：不要放进任何 git 仓库**，导入后删掉。
+
+**防泄漏**：`<stateDir>/cards.json`（拉到的卡的快照，0600）在 git 工作区里就不写，日志记 `cards.persist_failed`。仓库根目录的 `scripts/leak-check.mjs` 用本机的敏感词清单扫待推送的提交，清单在仓库外的 `~/.config/bot-mothership/deny-words.txt`；说明见脚本开头。
 
 ## 框架（所有角色共用）
 

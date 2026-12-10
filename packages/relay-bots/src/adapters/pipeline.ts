@@ -1,6 +1,8 @@
 /** 部署 bot 的适配器：本机脚本（ScriptPipeline）和云效 Flow（CodeupFlowPipeline）。 */
 export interface PipelineRequest {
   env: string
+  /** 哪个仓库（交付卡按仓库配部署方式；没有 = 只按环境找）。 */
+  repo?: string
   /** 要部署的版本（合并后的提交）。 */
   version: string
   workItems: string[]
