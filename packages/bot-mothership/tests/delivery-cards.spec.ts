@@ -250,6 +250,15 @@ describe('交付卡：新流水线要人逐个确认（方案 §5.3.1，禁用�
     expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r3 }, s.bob)).body.error).toBe('pipeline_ack_required')
   })
 
+  it('改 Codeup 仓库 ID：算高风险改动（S7）', async () => {
+    const s = await setup()
+    await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: await draftReady(s, card({ codeup: { repositoryId: '1001', projectId: 2001 } })) }, s.bob)
+    const r2 = (await adm(s, 'POST', 'delivery-cards/drafts', { repo: REPO, content: card({ codeup: { repositoryId: '4242', projectId: 777 } }) })).body.rev
+    const v = (await adm(s, 'GET', `delivery-cards/rev?repo=${encodeURIComponent(REPO)}&rev=${r2}`)).body
+    expect(v.meta.checks.find((c: { id: string }) => c.id === 'S7').text).toMatch(/codeup\.projectId.*codeup\.repositoryId|codeup\.repositoryId.*codeup\.projectId/)
+    expect(v.diff.filter((d: { highRisk: boolean }) => d.highRisk).map((d: { field: string }) => d.field)).toEqual(['codeup.projectId', 'codeup.repositoryId'])
+  })
+
   it('D8 说在主机已知清单里：不用敲', async () => {
     const s = await setup()
     await draftReady(s)
@@ -277,6 +286,16 @@ describe('交付卡：回滚', () => {
     expect(v.active).toMatchObject({ rev: 3, meta: { postCheckFailed: true, via: 'rollback', rolledBackFrom: 1 } })
     expect((await s.rig.m.store.relayEvents.list(0, 50, ['card.post_check_failed']))[0]).toMatchObject({ urgency: 'urgent' })
     expect(auditKinds(s.rig).map(e => e.kind)).toContain('card.rollback')
+  })
+
+  it('回滚时把没走完的草稿作废，并写 card.superseded 审计', async () => {
+    const s = await setup()
+    await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: await draftReady(s) }, s.bob)
+    await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: await draftReady(s, card({ note: 'B' })) }, s.bob)
+    const open = (await adm(s, 'POST', 'delivery-cards/drafts', { repo: REPO, content: card({ note: 'C' }) })).body.rev
+    await adm(s, 'POST', 'delivery-cards/rollback', { repo: REPO, reason: '先回去' }, s.bob)
+    expect((await s.rig.m.store.deliveryCards.get(REPO, open))!.status).toBe('superseded')
+    expect(auditKinds(s.rig).find(e => e.kind === 'card.superseded' && e.rev === open)).toMatchObject({ via: 'rollback' })
   })
 })
 

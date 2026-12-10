@@ -108,13 +108,33 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(hist.join('\n')).toContain('改动文件的文件名（已隐藏）')
     expect(main(['--base', base], env, () => {}, () => {}, repo)).toBe(1)
   })
+
+  it('中文文件名在提交模式下也查；内容命中时，文件名本身也命中的话一起隐藏', () => {
+    const repo = tmp()
+    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'a.txt'), 'x\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    const base = git('rev-parse', 'HEAD').trim()
+    writeFileSync(join(repo, '笔记甲乙丙丁.md'), 'clean\n')
+    writeFileSync(join(repo, '记录甲乙丙丁.md'), '甲乙丙丁\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'add')
+    const err: string[] = []
+    expect(main(['--base', base], { HOME: tmp(), LEAK_DENY_WORDS: '甲乙丙丁' }, () => {}, (s: string) => err.push(s), repo)).toBe(1)
+    const text = err.join('\n')
+    expect(text).toContain('改动文件的文件名（已隐藏）')
+    expect(text).toContain('（文件名本身命中，已隐藏）（加的行）')
+    expect(text).not.toContain('甲乙丙丁')
+  })
 })
 
 describe('防泄漏：交付卡相关文件里只用假数据（公开检查，不需要知道真实值）', () => {
   /** 本分支改过的文件（和 origin/main 比；拿不到 origin/main 就只用下面的固定清单）。 */
   const changed = (() => {
     try {
-      return execFileSync('git', ['-C', ROOT, 'diff', '--name-only', '--diff-filter=AM', 'origin/main...HEAD'], { encoding: 'utf8' }).split('\n').filter(f => f && !/\.(png|jpe?g|webp|gif|ico|tgz|zip|lock|yaml)$/.test(f) && !f.endsWith('pnpm-lock.yaml'))
+      return execFileSync('git', ['-C', ROOT, 'diff', '--name-only', '--diff-filter=AMR', 'origin/main...HEAD'], { encoding: 'utf8' }).split('\n').filter(f => f && !/\.(png|jpe?g|webp|gif|ico|tgz|zip|lock|yaml)$/.test(f) && !f.endsWith('pnpm-lock.yaml'))
     } catch {
       return []
     }
@@ -141,7 +161,7 @@ describe('防泄漏：交付卡相关文件里只用假数据（公开检查，�
   const mask = (v: string) => `${v.slice(0, 2)}…（${[...v].length} 个字符）`
   const FAKE_IDS = new Set(['123456', '123457', '123458', '777', '1001', '2001', '4242', 'org123', 'org-x', '<云效组织 ID>'])
   /** 允许的主机：保留的示例域名（RFC 2606）、本机、云效公开的产品域名（不是公司的）。 */
-const OK_HOST = /(^|\.)(example(\.(com|org|net))?|invalid|localhost)$|^127\.0\.0\.1$|^::1$|^(codeup\.aliyun\.com|flow\.aliyun\.com|openapi-rdc\.aliyuncs\.com|www\.w3\.org|mothership)$|[${}]/
+const OK_HOST = /(^|\.)(example(\.(com|org|net))?|invalid|localhost)$|^127\.0\.0\.1$|^::1$|^(codeup\.aliyun\.com|flow\.aliyun\.com|openapi-rdc\.aliyuncs\.com|www\.w3\.org|mothership)$|^\$\{[A-Za-z]+\}$/
 
   it.each(FILES)('%s', file => {
     let text: string

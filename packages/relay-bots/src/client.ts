@@ -210,6 +210,12 @@ export class ServiceClient {
     return { status: 'ok', etag: res.headers.get('etag') ?? (typeof json.etag === 'string' ? json.etag : ''), cards: json.cards }
   }
 
+  /** 母舰支持哪些服务接口（GET /v1/service/info 的 features）。 */
+  async serviceFeatures(): Promise<string[]> {
+    const json = (await this.call('GET', '/v1/service/info')) as { features?: unknown } | undefined
+    return Array.isArray(json?.features) ? json!.features.filter((f): f is string => typeof f === 'string') : []
+  }
+
   /** 交付卡：领本角色的只读校验任务。 */
   async cardCheckJobs(role: string): Promise<Array<{ repo: string; rev: number; content: unknown }>> {
     const json = (await this.call('GET', `/v1/service/delivery-card-checks?role=${encodeURIComponent(role)}`)) as { jobs?: unknown } | undefined

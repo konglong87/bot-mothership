@@ -139,6 +139,7 @@ async function checkFlow(config: RelayConfig, c: DeliveryCardContent, yx: Yunxia
 
   // 代码源：从最近一次运行里读（和 check --online 一样的办法）
   let sources: Array<{ repo: string; branch?: string }> | undefined
+  let readError: string | undefined
   try {
     const list = await yx.request<unknown>('GET', `${base}/runs`, { query: { perPage: 1, page: 1 } })
     const arr = Array.isArray(list) ? list : Array.isArray((list as { items?: unknown })?.items) ? (list as { items: unknown[] }).items : []
@@ -148,10 +149,13 @@ async function checkFlow(config: RelayConfig, c: DeliveryCardContent, yx: Yunxia
       sources = (run.sources ?? []).flatMap(s => (s.data?.repo ? [{ repo: s.data.repo, ...(s.data.branch ? { branch: s.data.branch } : {}) }] : []))
     }
   } catch (e) {
-    items.push({ id: 'D3', level: 'warn', ok: false, text: `读流水线代码源失败：${why(e)}` })
+    readError = why(e)
   }
   const norm = (u: string): string => u.replace(/\.git$/, '').replace(/\/+$/, '').toLowerCase()
-  if (flow.sourceUrl) {
+  if (readError) {
+    // 读运行记录出错：核对不了代码源，一律挡路（sourceUrl 写错时，运行时切分支会悄悄不生效）
+    items.push({ id: 'D3', level: 'block', ok: false, text: `读流水线代码源失败，没法核对 sourceUrl：${readError}` })
+  } else if (flow.sourceUrl) {
     if (!sources || sources.length === 0) items.push({ id: 'D3', level: 'warn', ok: false, text: '流水线没有历史运行，没法核对代码源地址：第一次真跑时请看分支切对了没有' })
     else items.push(sources.some(s => norm(s.repo) === norm(flow.sourceUrl!)) ? { id: 'D3', level: 'block', ok: true, text: '代码源地址在流水线的代码源里' } : { id: 'D3', level: 'block', ok: false, text: `代码源地址不在流水线的代码源里（流水线的代码源：${sources.map(s => s.repo).join('；')}）` })
   } else {

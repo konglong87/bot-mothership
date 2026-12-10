@@ -25,6 +25,7 @@ export function exportCards(configs: RelayConfig[]): { cards: Array<Record<strin
       const urls = Object.entries(e.flow.branches ?? {})
       const source = urls.length === 1 ? urls[0]![0] : undefined
       if (urls.length > 1) warnings.push(`${repo}：流水线配了 ${urls.length} 个代码源，sourceUrl 要在后台选一个`)
+      if (urls.length === 0) warnings.push(`${repo}：流水线没有配 flow.branches，卡上没有 sourceUrl：Flow 部署必须写，导入后在后台补上（不然校验会挡）`)
       card.deploy = { kind: 'flow', pipelineId: e.flow.pipelineId, ...(source ? { sourceUrl: source } : {}), ...(e.flow.versionVar ? { versionVar: e.flow.versionVar } : {}), ...(e.flow.timeoutMs && e.flow.timeoutMs >= 60_000 ? { timeoutMs: Math.min(e.flow.timeoutMs, 3_600_000) } : {}) }
     } else if (e?.command && env) {
       card.deploy = { kind: 'command', name: env }

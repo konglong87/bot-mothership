@@ -66,7 +66,7 @@ export function parseCards(raw: unknown[], log?: Log): CardEntry[] {
 }
 
 export interface CardSourceOptions {
-  client: Pick<ServiceClient, 'getCards'>
+  client: Pick<ServiceClient, 'getCards'> & Partial<Pick<ServiceClient, 'serviceFeatures'>>
   /** 快照文件（stateDir/cards.json）。 */
   file: string
   log: Log
@@ -120,6 +120,17 @@ export class CardSource {
       return 'error'
     }
     if (r.status === 'unsupported') {
+      // 404 不一定是旧母舰（升级重启时代理也可能短暂回 404）：问一下母舰的 features，确实没有交付卡才退回主机 JSON；问不到或者有 = 当作出错，继续用快照
+      let features: string[] | undefined
+      try {
+        features = await this.o.client.serviceFeatures?.()
+      } catch {
+        features = undefined
+      }
+      if (!features || features.includes('delivery-cards')) {
+        this.o.log({ ev: 'cards.error', error: '交付卡接口回 404，但母舰可能只是在重启：继续用上一份', keep: this.snap.cards.length })
+        return 'error'
+      }
       this.unsupportedUntil = this.now() + (this.o.reprobeMs ?? 10 * 60_000)
       this.o.log({ ev: 'cards.unsupported', note: '母舰没有交付卡接口（旧版本，或者正在重启）：只用本机配置，10 分钟后再试' })
       return 'unsupported'

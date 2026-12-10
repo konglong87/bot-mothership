@@ -76,6 +76,8 @@ export async function runCli(args: string[], io: { out: (s: string) => void; err
         const eff = applyCards(config, snap, log)
         built = { etag: snap.etag, handler: buildHandler(eff.config, dir, { client, eff }) }
         if (cards) log({ ev: 'cards.applied', used: eff.used, rejected: eff.rejected.map(r => `${r.repo}@r${r.rev}`) })
+        const repos = Object.keys((eff.config[config.role] as { repos?: Record<string, unknown> } | undefined)?.repos ?? {})
+        if (repos.length === 0) log({ ev: 'cards.no_repos', note: `本服务现在一个仓库都没有配置（本机 ${config.role} 段的 repos 是空的，也没有能用的交付卡）：检查配置，或者等母舰上的卡生效` })
       }
       return built.handler
     }

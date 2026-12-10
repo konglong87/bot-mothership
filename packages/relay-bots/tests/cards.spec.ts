@@ -156,7 +156,21 @@ describe('拉卡：轮询、快照文件、兜底（方案 §5.1–5.2）', () =
     const s = stub()
     const clock = { ms: 0 }
     let checks = 0
-    const src = new CardSource({ client: s.client, file: join(dir, 'c.json'), log: collectLog().log, now: () => clock.ms, afterPoll: async () => void checks++ })
+    let features = ['report', 'delivery-cards']
+    const client = { ...s.client, serviceFeatures: async () => features }
+    // 404 但母舰说有交付卡接口（正在重启）：当出错处理，继续用快照
+    const keep = new CardSource({ client, file: join(dir, 'k.json'), log: collectLog().log })
+    await keep.refresh()
+    s.set(async () => ({ status: 'unsupported' }))
+    expect(await keep.refresh()).toBe('error')
+    expect(keep.current().cards).toHaveLength(1)
+    // features 也问不到：同样当出错
+    const noInfo = new CardSource({ client: { ...s.client, serviceFeatures: async () => { throw new Error('502') } }, file: join(dir, 'n.json'), log: collectLog().log })
+    expect(await noInfo.refresh()).toBe('error')
+    s.set(async () => ({ status: 'ok', etag: '"e1"', cards: [{ repo: 'acme/demo-app', rev: 1, content: content() }] }))
+    features = ['report'] // 真是旧母舰
+    s.calls.length = 0
+    const src = new CardSource({ client, file: join(dir, 'c.json'), log: collectLog().log, now: () => clock.ms, afterPoll: async () => void checks++ })
     await src.refresh()
     expect(src.current().cards).toHaveLength(1)
     s.set(async () => ({ status: 'unsupported' }))
@@ -291,6 +305,11 @@ describe('只读在线校验（方案 §7）', () => {
     expect(byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: { kind: 'flow', pipelineId: '777', sourceUrl: 'https://codeup.example.com/acme/c.git' } }), { dir })).D3!.ok).toBe(false)
   })
 
+  it('写了 sourceUrl、但读运行记录出错：D3 挡（核对不了，切分支可能悄悄不生效）', async () => {
+    y.override.push(r => (r.method === 'GET' && r.path === flow ? { body: { name: 'acme 测试' } } : r.method === 'GET' && r.path === `${flow}/runs` ? { status: 500, body: { errorCode: 'Internal', errorMessage: 'boom' } } : undefined))
+    expect(byId(await checkCard(deployConfig(), card({ verify: undefined }), { dir })).D3).toMatchObject({ ok: false, level: 'block', text: expect.stringContaining('读流水线代码源失败') })
+  })
+
   it('令牌无效 → D1 挡并说明；核对版本的网址打不开 / 没有提交号 → D7 挡', async () => {
     writeFileSync(join(dir, 'cp.token'), 'pt-wrong-token-000000\n', { mode: 0o600 })
     web.routes['/version'] = { status: 200, body: { ok: true } }
@@ -350,6 +369,12 @@ describe('relay-bot card export', () => {
     expect(JSON.stringify(cards)).not.toMatch(/token|org-x|organizationId/)
   })
 
+  it('流水线没配 flow.branches：导出的卡没有 sourceUrl，给出提醒', () => {
+    const [m, d, t] = host()
+    const noBranches = cfg({ role: 'deploy', deploy: { ...d!.deploy!, envs: { 'acme-test': { flow: { pipelineId: '123456' } } } } })
+    expect(exportCards([m!, noBranches, t!]).warnings.join('\n')).toContain('没有配 flow.branches')
+  })
+
   it('--out 指到 git 工作区里：拒绝写', async () => {
     const d = tmp('relay-export-')
     mkdirSync(join(d, 'repo', '.git'), { recursive: true })
@@ -382,10 +407,10 @@ describe('部署 bot 按卡部署（整机，假母舰）', () => {
   })
   afterEach(() => m.close())
 
-  async function run(targetBranch: string) {
+  async function run(targetBranch: string, hostEnvs: Record<string, unknown> = {}) {
     const dir = tmp('relay-carddeploy-')
     const seen = join(dir, 'seen.txt')
-    const config = cfg({ role: 'deploy', stateDir: join(dir, 'state'), deploy: { repos: {}, envs: {}, commands: { 'demo-deploy': { command: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(seen)}, process.env.RELAY_ENV + '|' + process.env.RELAY_VERSION)`] } } } })
+    const config = cfg({ role: 'deploy', stateDir: join(dir, 'state'), deploy: { repos: {}, envs: hostEnvs, commands: { 'demo-deploy': { command: [process.execPath, '-e', `require('fs').writeFileSync(${JSON.stringify(seen)}, process.env.RELAY_ENV + '|' + process.env.RELAY_VERSION)`] } } } })
     const eff = applyCards(config, snap(entry({ repo: 'toy', deploy: { kind: 'command', name: 'demo-deploy' }, verify: undefined })))
     expect(eff.rejected).toEqual([])
     mrArtifact(m, { sha: SHA })
@@ -400,6 +425,11 @@ describe('部署 bot 按卡部署（整机，假母舰）', () => {
     const { out, seen } = await run('dev-test')
     expect(out).toMatchObject({ verdict: 'ok', env: 'acme-test', version: MERGED })
     expect(readFileSync(seen, 'utf8')).toBe(`acme-test|${MERGED}`)
+  })
+
+  it('卡上没写 verify：不核对版本，不退回主机同名环境的 verify（那个地址打不开，用了就会失败）', async () => {
+    const { out } = await run('dev-test', { 'acme-test': { command: ['true'], verify: { url: 'http://127.0.0.1:1/version', waitMs: 0 } } })
+    expect(out).toMatchObject({ verdict: 'ok' })
   })
 
   it('合并进的分支和卡上现在的测试分支不一样（卡在合并之后改了）：不部署', async () => {
