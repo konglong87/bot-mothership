@@ -87,7 +87,7 @@ async function noteInstructorChange(c: Collab, ctx: Ctx, m: Manifest): Promise<v
   const before = (await c.store.manifestsOf(m.project, m.workItem)).filter(x => x.type === 'requirement' && x.version < m.version && x.instructor).at(-1)?.instructor
   if (!before || before === m.instructor) return
   await audit(c, ctx, 'reqgate.instructor.changed', { workItem: m.workItem, ref: refOf(m), from: before, to: m.instructor, by: `${ctx.actor.kind}:${ctx.actor.id}` })
-  await tell(c, ctx, { kind: 'person', id: before }, `${refOf(m)} 的指示人从你换成了 ${m.instructor}（由 ${ctx.actor.kind}:${ctx.actor.id} 提交）。如果不是你的意思，请到后台处理，关卡会发给新的指示人。`, m.workItem)
+  await tell(c, ctx, { kind: 'person', id: before }, `${refOf(m)} 的指示人从你换成了 ${m.instructor}（由 ${ctx.actor.kind}:${ctx.actor.id} 提交）。如果不是你的意思，你已经不是这份需求的指示人了，可能没有后台权限，请联系管理员处理；关卡会发给新的指示人。`, m.workItem)
 }
 
 /** 新版本到了：旧版本的检查、待确认的关卡作废，已确认的旧版本也作废（需求改了，旧的确认不再算）。 */
@@ -95,7 +95,8 @@ async function supersedeOlder(c: Collab, ctx: Ctx, m: Manifest): Promise<void> {
   const why = `需求已更新到 v${m.version}`
   for (const check of await c.reqGate.checks.listIn(m.project, m.workItem)) {
     if (check.version >= m.version || check.state === 'superseded') continue
-    await c.reqGate.checks.update(check.id, { state: 'superseded', note: why })
+    // 和开关卡用同一把锁：正在开关卡的那次检查先开完（下面会把它作废），开关卡的在锁里再读一次状态，看到已作废就不开
+    await c.reqGate.checks.withGateLock(m.project, m.workItem, check.id, () => c.reqGate.checks.update(check.id, { state: 'superseded', note: why }))
     if (check.handoffId) {
       try {
         await c.handoffs.force(ctx, check.handoffId, 'cancelled', `${why}，这次检查作废`)
@@ -225,6 +226,8 @@ async function afterReport(c: Collab, ctx: Ctx, check: Check, manifest: Manifest
 
 /** 锁里做：这次检查只要开过任何需求关卡（包括已驳回的）就不再开；没开过才开。调用者必须已经拿着这次检查的 withGateLock。 */
 async function createGateLocked(c: Collab, check: Check, manifest: Manifest): Promise<Gate | undefined> {
+  // 锁里再读一次检查状态：新版本到达的瞬间这次检查可能刚被作废，不能给旧版本开出待确认的关卡
+  if ((await c.reqGate.checks.get(check.id)).state === 'superseded') return undefined
   if ((await c.relay.gates.listIn(check.project, check.workItem)).some(g => g.kind === 'requirement' && g.checkId === check.id)) return undefined
   const g = await c.relay.gates.create({ project: check.project, workItem: check.workItem, kind: 'requirement', state: 'pending', auto: false, repo: manifest.repo ?? '', mr: '', sha: check.contentHash, requirementRef: check.ref, checkId: check.id, instructor: check.instructor })
   await c.reqGate.checks.update(check.id, { gateId: g.id })

@@ -3,6 +3,21 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHECKER_GUIDE, PRODUCT_BOT_GUIDE } from '../src/index.ts'
 
+// 敏感词检查用仓库根目录的 scripts/leak-check.mjs（词表只在本机：~/.config/bot-mothership/deny-words.txt，或 LEAK_DENY_WORDS 等环境变量）；
+// 读不到脚本或词表是空的，真词表那条测试就跳过
+type Leak = { loadDenyWords: (env?: NodeJS.ProcessEnv, home?: string) => string[]; matcher: (words: string[]) => (line: string) => number; scanText: (text: string, match: (line: string) => number) => number[] }
+const leak = await (async (): Promise<Leak | undefined> => {
+  try {
+    // @ts-expect-error 仓库根目录下的普通 JS 脚本，没有类型声明
+    return (await import('../../../scripts/leak-check.mjs')) as Leak
+  } catch {
+    return undefined
+  }
+})()
+/** 这几段文字里命中词表的行号（只给行号，不给词）。 */
+const leakLines = (texts: string[], words: string[]): number[][] => texts.map(t => leak!.scanText(t, leak!.matcher(words)))
+const REAL_WORDS = leak?.loadDenyWords() ?? []
+
 describe('下发给 bot 的指引', () => {
   it('src/guide-text.ts 和 bot-base 里的说明一致（改了说明要运行 pnpm gen:guide）', () => {
     expect(() => execFileSync('node', [join(import.meta.dirname, '..', 'scripts', 'gen-guide.mjs'), '--check'], { stdio: 'pipe' })).not.toThrow()
@@ -17,6 +32,15 @@ describe('下发给 bot 的指引', () => {
     for (const s of ['req_check_get', 'req_check_submit', '一字不差', 'not_checked', '不执行']) expect(CHECKER_GUIDE).toContain(s)
     expect(CHECKER_GUIDE).not.toContain('清单在哪改')
     expect(CHECKER_GUIDE).not.toContain('sample-run')
+  })
+
+  it.skipIf(!leak)('敏感词检查是管用的（假词表）：下发文本里写了词会被抓到，拆开拼写也抓；干净的不报', () => {
+    expect(leakLines(['一切正常', `前面\n又是 'ac' + 'me' 的内部说明`], ['acme'])).toEqual([[], [2]])
+    expect(leakLines([PRODUCT_BOT_GUIDE, CHECKER_GUIDE], ['acme', '示例公司'])).toEqual([[], []])
+  })
+
+  it.skipIf(!leak || REAL_WORDS.length === 0)('下发给 bot 的指引里没有公司词（词表来自本机，读不到就跳过；失败只报行号，不显示词）', () => {
+    expect(leakLines([PRODUCT_BOT_GUIDE, CHECKER_GUIDE], REAL_WORDS)).toEqual([[], []])
   })
 
   it('#5 external 接入的产品 bot 记不了「不改」：指引里写明请指示人在后台自己记', () => {

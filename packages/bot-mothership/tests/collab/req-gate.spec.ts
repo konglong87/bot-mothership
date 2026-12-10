@@ -453,7 +453,7 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     expect(r).toMatchObject({ verdict: 'clean', gateId: `GT-${WI}-1` })
   })
 
-  it('#11 代确认的理由至少 2 个字；管理员代记「不改」，报告里标出是替谁记的', async () => {
+  it('#11 代确认的理由至少 5 个字；管理员代记「不改」，报告里标出是替谁记的', async () => {
     const { c } = rig()
     await submit(c)
     const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, reply([AMBIGUOUS]))
@@ -558,6 +558,7 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     await submit(c, { instructor: 'bob', content: `${good.text}\n补充二：无。` })
     expect((await c.audit.read()).find(e => e.kind === 'reqgate.instructor.changed')).toMatchObject({ workItem: WI, from: 'alice', to: 'bob' })
     expect(notes.find(n => n.to === 'person:alice')?.text).toContain('指示人从你换成了 bob')
+    expect(notes.find(n => n.to === 'person:alice')?.text).toContain('请联系管理员处理') // 他已经不是指示人了，可能没有后台权限
   })
 
   it('#6 代确认的理由至少 5 个字，并要写清楚是怎么联系上指示人的；指示人本人不受这条限制', async () => {
@@ -567,5 +568,25 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '电话确认')).rejects.toMatchObject({ code: 'REASON_REQUIRED', message: expect.stringContaining('电话') })
     await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'reject', '不行')).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
     expect((await decideRequirementGate(c, person('alice'), `GT-${WI}-1`, 'approve')).gate.state).toBe('confirmed') // 指示人本人：理由可不填
+  })
+
+  it('#5 新版本到达的瞬间，正在开关卡的旧版本检查不会留下待确认的关卡（开关卡慢了 80 ms，新版本 20 ms 后到）', async () => {
+    const { c } = rig()
+    await submit(c)
+    const h = await handoffOf(c)
+    const real = c.relay.gates.listIn.bind(c.relay.gates)
+    c.relay.gates.listIn = async (project, workItem) => {
+      const list = await real(project, workItem)
+      await new Promise(r => setTimeout(r, 80))
+      return list
+    }
+    const finishing = submitCheck(c, bot('checker-bot'), h.id, CLEAN) // 旧版本的检查结果正好交上来，开始开关卡
+    await new Promise(r => setTimeout(r, 20))
+    await submit(c, { content: `${good.text}\n补充说明：无。` }) // 新版本到了：作废旧检查、旧关卡
+    await finishing.catch(() => undefined)
+    c.relay.gates.listIn = real
+    const pending = (await real('proj', WI)).filter(g => g.kind === 'requirement' && g.state === 'pending' && g.requirementRef === `${WI}/requirement@v1`)
+    expect(pending).toEqual([]) // 旧版本不能留着待确认的关卡
+    expect((await c.reqGate.checks.listIn('proj', WI))[0]?.state).toBe('superseded')
   })
 })
