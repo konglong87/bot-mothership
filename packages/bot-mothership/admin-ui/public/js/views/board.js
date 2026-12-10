@@ -7,6 +7,26 @@ import { confirmArtifactDialog } from './artifacts.js'
 import { openGateFromCard } from './gates.js'
 import { workItemBlock } from './req-gate.js'
 
+const SVG_NS = 'http://www.w3.org/2000/svg'
+/** 16×16 的线条小图标（描边跟文字色）。 */
+function icon(path, cls) {
+  const svg = document.createElementNS(SVG_NS, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('class', cls)
+  const p = document.createElementNS(SVG_NS, 'path')
+  p.setAttribute('d', path)
+  p.setAttribute('fill', 'none')
+  p.setAttribute('stroke', 'currentColor')
+  p.setAttribute('stroke-width', '1.6')
+  p.setAttribute('stroke-linecap', 'round')
+  p.setAttribute('stroke-linejoin', 'round')
+  svg.append(p)
+  return svg
+}
+
 /** 完成列默认只显示最近这么多张，其余折叠。 */
 const DONE_LIMIT = 10
 /** 详情时间线默认显示最近这么多条，其余折叠。 */
@@ -22,6 +42,9 @@ function parseRef(ref) {
 
 const kindOf = it => it.status?.kind
 const byUpdated = (a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? ''))
+/** 列内排序：要人处理的在前（等人 → 卡住），然后进行中、等澄清，最后完成、失败、已取消；同一状态里最近有动静的在前。 */
+const KIND_RANK = { waiting_human: 0, stuck: 1, active: 2, clarifying: 3, done: 4, failed: 5, cancelled: 6 }
+const byKindThenUpdated = (a, b) => (KIND_RANK[kindOf(a)] ?? 9) - (KIND_RANK[kindOf(b)] ?? 9) || byUpdated(a, b)
 
 /** 工作项详情（弹窗）：接力的工作项顶部是实况图，下面是原来的时间线等；弹窗开着时每 3 秒刷新一次（页面看不见时不刷）。看板和「接力实况」页共用。 */
 export async function showWorkItemDetail(ctx, it) {
@@ -143,37 +166,108 @@ export default {
     let me = ''
     let onlyMine = false
     let showOldFinished = false
+    /** 已取消的卡默认不显示（和进行中的混在一起看不清）；打开「显示已取消」或点状态按钮「已取消」才出现。 */
+    let showCancelled = false
     /** 窄屏下每一列是否折叠：用户点过的按用户的；没点过的，空列和完成列默认折叠。宽屏不折叠。 */
     const collapsed = new Map()
     let reload = () => {}
 
-    // ---------- 顶部：搜索、承办 bot、状态筛选条 ----------
-    const search = h('input', { id: 'board-q', name: 'q', type: 'text', placeholder: '标题或编号', autocomplete: 'off' })
+    // ---------- 顶部：一张筛选卡片（搜索 + 筛选胶囊 + 视图选项 + 刷新；已筛反馈；状态按钮） ----------
+    const search = h('input', { id: 'board-q', name: 'q', type: 'text', placeholder: '搜索标题或编号（按 / 聚焦）', autocomplete: 'off', 'aria-label': '搜索标题或编号' })
     const botSelect = h('select', { id: 'board-bot', name: 'bot' }, h('option', { value: '' }, '全部'))
     const sourceSelect = h('select', { id: 'board-source', name: 'source' }, h('option', { value: '' }, '全部'), ...['auto-fix', 'wish', 'team'].map(v => h('option', { value: v }, sourceLabel(v))), h('option', { value: 'none' }, '母舰内'))
     const repoSelect = h('select', { id: 'board-repo', name: 'repo' }, h('option', { value: '' }, '全部'))
     const typeSelect = h('select', { id: 'board-type', name: 'type' }, h('option', { value: '' }, '全部'), h('option', { value: 'bug' }, 'Bug'), h('option', { value: 'requirement' }, '需求'))
     const meSelect = h('select', { id: 'board-me', name: 'me' }, h('option', { value: '' }, '（选一个人）'))
-    const mineBox = h('input', { id: 'board-mine', name: 'mine', type: 'checkbox' })
+    const mineBox = h('input', { id: 'board-mine', name: 'mine', type: 'checkbox', class: 'vh' })
     const oldBox = h('input', { id: 'board-old', name: 'old', type: 'checkbox' })
+    const cancelledBox = h('input', { id: 'board-cancelled', name: 'cancelled', type: 'checkbox' })
     const chips = h('div', { class: 'board-chips', role: 'group', 'aria-label': '按状态筛选' })
     const boardHost = h('div', { class: 'results' })
-    const toolbar = h(
-      'div',
-      { class: 'filter-bar board-toolbar' },
-      h('label', { class: 'filter', for: 'board-q' }, h('span', null, '搜索'), search),
-      h('label', { class: 'filter', for: 'board-bot' }, h('span', null, '承办 bot'), botSelect),
-      h('label', { class: 'filter', for: 'board-source' }, h('span', null, '来源'), sourceSelect),
-      h('label', { class: 'filter', for: 'board-repo' }, h('span', null, '仓库'), repoSelect),
-      h('label', { class: 'filter', for: 'board-type' }, h('span', null, '类型'), typeSelect),
-      h('label', { class: 'filter', for: 'board-me' }, h('span', null, '我是'), meSelect),
+    let loadedAt = 0
+
+    const setSelect = (select, value) => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    /** 筛选胶囊：标题写在胶囊里（「来源：全部 ▾」），选了值变主色浅底，带 × 一点清掉。 */
+    const pills = []
+    function pill(title, select, get, { clearable = true } = {}) {
+      const x = clearable ? h('button', { type: 'button', class: 'bt-pill-x', title: '清除', 'aria-label': `清除「${title}」`, onclick: e => {
+        e.preventDefault()
+        setSelect(select, '')
+      } }, '×') : null
+      const el = h('label', { class: 'bt-pill', for: select.id }, h('span', { class: 'bt-pill-title' }, title), select, x)
+      pills.push({ el, get })
+      return el
+    }
+    const mePill = pill('我是', meSelect, () => '', { clearable: false })
+    const mineToggle = h('label', { class: 'bt-pill bt-toggle', for: 'board-mine', title: '只看等你处理的工作项' }, mineBox, icon('M3 8.5 6.5 12 13 4.5', 'bt-toggle-tick'), h('span', null, '等我处理'))
+
+    const clearSearch = h('button', { type: 'button', class: 'bt-search-x', title: '清空搜索', 'aria-label': '清空搜索', hidden: true, onclick: () => {
+      search.value = ''
+      query = ''
+      repaint()
+      search.focus()
+    } }, '×')
+    const searchBox = h('div', { class: 'bt-search' }, icon('M7 12.5a5.5 5.5 0 1 1 0-11 5.5 5.5 0 0 1 0 11Zm4 0 3.5 3', 'bt-search-ico'), search, clearSearch)
+
+    // 视图选项：次要开关收进小弹层，按钮上显示选中了几个
+    const viewCount = h('span', { class: 'bt-count', hidden: true })
+    const viewPop = h('div', { class: 'bt-pop', hidden: true, role: 'group', 'aria-label': '视图选项' },
+      h('label', { class: 'bt-opt', for: 'board-cancelled', title: '默认不显示已取消的' }, cancelledBox, h('span', null, '显示已取消')),
+      h('label', { class: 'bt-opt', for: 'board-old', title: '默认只显示 7 天内结束的' }, oldBox, h('span', null, '含更早已结束的')))
+    const viewBtn = h('button', { type: 'button', class: 'btn small bt-view', 'aria-haspopup': 'true', 'aria-expanded': 'false' }, '视图', viewCount, icon('M3.5 6 8 10.5 12.5 6', 'bt-chev'))
+    const onViewDown = e => {
+      if (!viewWrap.contains(e.target)) closeView()
+    }
+    const onViewKey = e => {
+      if (e.key === 'Escape') {
+        closeView()
+        viewBtn.focus()
+      }
+    }
+    function closeView() {
+      viewPop.hidden = true
+      viewBtn.setAttribute('aria-expanded', 'false')
+      document.removeEventListener('mousedown', onViewDown, true)
+      document.removeEventListener('keydown', onViewKey)
+    }
+    viewBtn.addEventListener('click', () => {
+      if (!viewPop.hidden) return closeView()
+      viewPop.hidden = false
+      viewBtn.setAttribute('aria-expanded', 'true')
+      document.addEventListener('mousedown', onViewDown, true)
+      document.addEventListener('keydown', onViewKey)
+    })
+    const viewWrap = h('div', { class: 'bt-view-wrap' }, viewBtn, viewPop)
+
+    const refreshBtn = h('button', { type: 'button', class: 'btn small bt-refresh', title: '刷新', onclick: () => reload() }, icon('M13.5 8a5.5 5.5 0 1 1-1.7-4M13.5 2.5v3h-3', 'bt-refresh-ico'), h('span', { class: 'vh' }, '刷新'))
+    refreshBtn.addEventListener('pointerenter', () => {
+      refreshBtn.title = loadedAt ? `刷新（${Math.max(0, Math.round((ctx.now() - loadedAt) / 1000))} 秒前更新）` : '刷新'
+    })
+
+    // 窄屏：筛选收进「筛选（n）」按钮，点开是纵向的一整块
+    const filterCount = h('span', { class: 'bt-count', hidden: true })
+    const filterToggle = h('button', { type: 'button', class: 'btn small bt-filter-toggle', 'aria-expanded': 'false', onclick: () => {
+      const open = bar.classList.toggle('bt-open')
+      filterToggle.setAttribute('aria-expanded', String(open))
+    } }, '筛选', filterCount)
+    const activeBar = h('div', { class: 'bt-active', hidden: true, role: 'status' })
+
+    const bar = h(
+      'section',
+      { class: 'board-bar', 'aria-label': '筛选和状态' },
       h(
         'div',
-        { class: 'filter-toggles' },
-        h('label', { class: 'filter-check', for: 'board-mine' }, mineBox, h('span', null, '只看等我处理')),
-        h('label', { class: 'filter-check', for: 'board-old', title: '默认只显示 7 天内结束的' }, oldBox, h('span', null, '含更早已结束的'))
+        { class: 'bt-row' },
+        searchBox,
+        filterToggle,
+        h('div', { class: 'bt-filters' }, pill('承办 bot', botSelect, () => botFilter), pill('来源', sourceSelect, () => sourceFilter), pill('仓库', repoSelect, () => repoFilter), pill('类型', typeSelect, () => kindFilterWork), h('div', { class: 'bt-me' }, mineToggle, mePill)),
+        h('div', { class: 'bt-tools' }, viewWrap, refreshBtn)
       ),
-      h('div', { class: 'filter-actions' }, button('刷新', { onclick: () => reload() }))
+      activeBar,
+      chips
     )
 
     const matchesQuery = it => {
@@ -183,7 +277,9 @@ export default {
     const matchesBot = it => !botFilter || it.assignee?.id === botFilter
     const matchesWork = it => (!sourceFilter || (sourceFilter === 'none' ? !it.source : it.source === sourceFilter)) && (!repoFilter || it.repo === repoFilter) && (!kindFilterWork || it.kind === kindFilterWork) && (!onlyMine || (me && it.waitingOn?.includes(me)))
     /** 搜索、承办 bot、来源、仓库、类型、「等我处理」筛过的一批；状态筛选条上的数字按这一批算，再按状态筛出要显示的。 */
-    const scoped = () => items.filter(it => matchesQuery(it) && matchesBot(it) && matchesWork(it))
+    const scopedAll = () => items.filter(it => matchesQuery(it) && matchesBot(it) && matchesWork(it))
+    const hidesCancelled = () => !showCancelled && status !== 'cancelled'
+    const scoped = () => scopedAll().filter(it => !(hidesCancelled() && kindOf(it) === 'cancelled'))
     const visible = () => scoped().filter(it => !status || kindOf(it) === status)
     const filtering = () => Boolean(status || botFilter || query.trim() || sourceFilter || repoFilter || kindFilterWork || onlyMine)
 
@@ -196,6 +292,7 @@ export default {
       if (!me && people.length === 1) me = people[0]
       meSelect.replaceChildren(h('option', { value: '' }, '（选一个人）'), ...people.map(p => h('option', { value: p }, personLabel(p))))
       meSelect.value = me
+      mePill.hidden = people.length <= 1 // 只有一个人时自动选中，不用再显示「我是」
     }
 
     function syncBotOptions() {
@@ -207,8 +304,8 @@ export default {
     }
 
     function paintChips() {
-      const base = scoped()
-      const count = kind => (kind ? base.filter(it => kindOf(it) === kind).length : base.length)
+      const base = scopedAll() // 「已取消」按钮上的数字始终是真实数量，哪怕现在没显示
+      const count = kind => (kind ? base.filter(it => kindOf(it) === kind).length : scoped().length)
       const chip = (kind, label) => h('button', { type: 'button', class: 'board-chip', 'data-status': kind, 'aria-pressed': String(status === kind), onclick: () => setStatus(kind) }, label, ' ', h('span', { class: 'board-chip-count' }, count(kind)))
       clear(chips).append(chip('', '全部'), ...BOARD_KINDS.map(k => chip(k, boardKindFilterLabel(k))))
     }
@@ -277,8 +374,8 @@ export default {
         el.classList.toggle('collapsed', now)
         e.currentTarget.setAttribute('aria-expanded', String(!now))
         collapsed.set(stage, now)
-      } }, h('span', { class: 'bc-col-name' }, boardStageLabel(stage)), h('span', { class: 'board-count', title: filtering() ? `符合筛选 ${list.length} 张，共 ${total} 张` : undefined }, list.length))
-      return h('section', { class: `board-col${isCollapsed ? ' collapsed' : ''}`, 'data-stage': stage }, h('h2', { class: 'board-col-head' }, toggle), body)
+      } }, h('span', { class: 'bc-col-no', 'aria-hidden': 'true' }, String(BOARD_STAGES.indexOf(stage) + 1)), h('span', { class: 'bc-col-name' }, boardStageLabel(stage)), h('span', { class: 'board-count', title: filtering() ? `符合筛选 ${list.length} 张，共 ${total} 张` : undefined }, list.length))
+      return h('section', { class: `board-col${isCollapsed ? ' collapsed' : ''}${list.length === 0 ? ' is-empty' : ''}`, 'data-stage': stage }, h('h2', { class: 'board-col-head' }, toggle), body)
     }
 
     function buildBoard() {
@@ -291,12 +388,61 @@ export default {
         'div',
         null,
         unknown ? h('p', { class: 'muted small-text' }, `有 ${unknown} 张卡片的阶段这个页面不认识（接口版本比页面新？），没有显示；选「全部」以外的状态也不会出现。`) : null,
-        h('div', { class: 'board' }, BOARD_STAGES.map(stage => column(stage, known.filter(it => it.stage === stage).sort(byUpdated), all.filter(it => it.stage === stage).length)))
+        h('div', { class: 'board' }, BOARD_STAGES.map(stage => column(stage, known.filter(it => it.stage === stage).sort(byKindThenUpdated), all.filter(it => it.stage === stage).length)))
+      )
+    }
+
+    /** 现在筛了什么：每个有值的筛选 + 怎么清掉它；给「已筛」那一行和「筛选（n）」按钮用。 */
+    function activeFilters() {
+      const list = []
+      const unmine = () => {
+        mineBox.checked = false
+        onlyMine = false
+        repaint()
+      }
+      if (query.trim()) list.push(['搜索', query.trim(), () => clearSearch.click()])
+      if (status) list.push(['状态', boardKindFilterLabel(status), () => setStatus('')])
+      if (botFilter) list.push(['承办', ctx.botName(botFilter), () => setSelect(botSelect, '')])
+      if (sourceFilter) list.push(['来源', sourceFilter === 'none' ? '母舰内' : sourceLabel(sourceFilter), () => setSelect(sourceSelect, '')])
+      if (repoFilter) list.push(['仓库', repoFilter, () => setSelect(repoSelect, '')])
+      if (kindFilterWork) list.push(['类型', kindFilterWork === 'bug' ? 'Bug' : '需求', () => setSelect(typeSelect, '')])
+      if (onlyMine) list.push(['只看', '等我处理', unmine])
+      return list
+    }
+    function clearAll() {
+      for (const select of [botSelect, sourceSelect, repoSelect, typeSelect]) select.value = ''
+      botFilter = sourceFilter = repoFilter = kindFilterWork = status = ''
+      search.value = ''
+      query = ''
+      mineBox.checked = false
+      onlyMine = false
+      repaint()
+    }
+    /** 筛选卡片的动态部分：胶囊的选中态、搜索框的 ×、「视图」和「筛选」按钮上的数、已筛那一行。 */
+    function paintBar() {
+      for (const { el, get } of pills) el.classList.toggle('active', Boolean(get()))
+      mineToggle.classList.toggle('active', onlyMine)
+      clearSearch.hidden = search.value === ''
+      const view = Number(showCancelled) + Number(showOldFinished)
+      viewCount.hidden = view === 0
+      viewCount.textContent = String(view)
+      viewBtn.classList.toggle('on', view > 0)
+      const list = activeFilters()
+      const n = list.filter(([k]) => k !== '状态' && k !== '搜索').length
+      filterCount.hidden = n === 0
+      filterCount.textContent = String(n)
+      activeBar.hidden = list.length === 0 || !loaded
+      if (activeBar.hidden) return
+      clear(activeBar).append(
+        h('span', { class: 'bt-active-count' }, `显示 ${visible().length} / ${scoped().length} 个`),
+        ...list.map(([k, v, fn]) => h('button', { type: 'button', class: 'bt-tag', title: '点一下清除这一项', 'aria-label': `清除${k}：${v}`, onclick: fn }, `${k} = ${v}`, h('span', { 'aria-hidden': 'true' }, ' ×'))),
+        h('button', { type: 'button', class: 'bt-clear-all', onclick: clearAll }, '清除全部')
       )
     }
 
     function repaint() {
       paintChips()
+      paintBar()
       if (!loaded) return
       clear(boardHost).append(buildBoard())
     }
@@ -329,22 +475,50 @@ export default {
       onlyMine = mineBox.checked
       repaint()
     })
+    cancelledBox.addEventListener('change', () => {
+      showCancelled = cancelledBox.checked
+      repaint()
+    })
     oldBox.addEventListener('change', () => {
       showOldFinished = oldBox.checked
+      paintBar()
       reload()
     })
+    // 键盘：在页面上按 / 聚焦搜索；搜索框里按 Esc 清空
+    search.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && search.value) {
+        e.preventDefault()
+        clearSearch.click()
+      }
+    })
+    const onSlash = e => {
+      if (!host.isConnected) return document.removeEventListener('keydown', onSlash) // 页面换掉了就自己拆掉
+      const t = e.target
+      if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable], .overlay')) return
+      e.preventDefault()
+      search.focus()
+    }
+    document.addEventListener('keydown', onSlash)
 
     reload = asyncPanel(boardHost, async () => {
-      const r = await ctx.api.get(`work-items?limit=500${showOldFinished ? '&finished=1' : ''}`)
-      items = Array.isArray(r.items) ? r.items : []
-      loaded = true
-      syncBotOptions()
-      syncWorkOptions()
-      paintChips()
-      return buildBoard()
+      refreshBtn.classList.add('spinning')
+      try {
+        const r = await ctx.api.get(`work-items?limit=500${showOldFinished ? '&finished=1' : ''}`)
+        items = Array.isArray(r.items) ? r.items : []
+        loaded = true
+        loadedAt = ctx.now()
+        syncBotOptions()
+        syncWorkOptions()
+        paintChips()
+        paintBar()
+        return buildBoard()
+      } finally {
+        refreshBtn.classList.remove('spinning')
+      }
     })
     paintChips()
-    host.append(toolbar, chips, boardHost)
+    paintBar()
+    host.append(bar, boardHost)
     return { refresh: opts => reload(opts) }
   }
 }

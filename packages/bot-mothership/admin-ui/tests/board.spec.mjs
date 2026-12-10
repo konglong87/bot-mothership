@@ -48,13 +48,17 @@ describe('看板：页面和导航', () => {
   it('九列：接单 / 需求 / 设计 / 开发 / 审核 / 合并部署 / 测试 / 完成 / 已上线，列头带计数；没有拖拽', async () => {
     await open()
     expect($$('.board-col').map(c => $('.bc-col-name', c).textContent)).toEqual(['接单', '需求', '设计', '开发', '审核', '合并部署', '测试', '完成', '已上线'])
-    expect(['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'].map(count)).toEqual(['3', '4', '5', '2', '0', '0', '12'])
+    expect(['requirement', 'design', 'dev', 'review', 'merge_deploy', 'test', 'done'].map(count)).toEqual(['2', '4', '5', '2', '0', '0', '12']) // 需求列 3 张里有 1 张已取消，默认不显示
     expect($$('[draggable="true"]')).toHaveLength(0)
     expect(document.body.innerHTML).not.toMatch(/draggable|dragstart/)
   })
 
   it('每种状态都有卡片，左侧色条靠 kind-* 类：进行中 / 等人 / 等澄清 / 卡住 / 完成 / 失败 / 已取消', async () => {
     await open()
+    expect(new Set(cards().map(c => c.dataset.kind)).has('cancelled')).toBe(false) // 已取消的默认不显示
+    const box = $('#board-cancelled')
+    box.checked = true
+    box.dispatchEvent(new Event('change', { bubbles: true }))
     const kinds = new Set(cards().map(c => c.dataset.kind))
     expect([...kinds].sort()).toEqual(['active', 'cancelled', 'clarifying', 'done', 'failed', 'stuck', 'waiting_human'])
     for (const k of kinds) expect($$(`.board-card.kind-${k}`).length).toBeGreaterThan(0)
@@ -118,7 +122,7 @@ describe('看板：搜索和筛选', () => {
   it('状态筛选条：全部 / 进行中 / 等人 / 等澄清 / 卡住 / 完成 / 失败 / 已取消，各带数量', async () => {
     await open()
     expect($$('.board-chip').map(c => c.firstChild.textContent.trim())).toEqual(['全部', '进行中', '等人', '等澄清', '卡住', '完成', '失败', '已取消'])
-    expect(['', 'active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled'].map(chipCount)).toEqual(['26', '4', '4', '1', '3', '12', '1', '1'])
+    expect(['', 'active', 'waiting_human', 'clarifying', 'stuck', 'done', 'failed', 'cancelled'].map(chipCount)).toEqual(['25', '4', '4', '1', '3', '12', '1', '1']) // 「全部」不含默认隐藏的已取消；「已取消」按钮上始终是真实数量
     expect(pressed()).toEqual([''])
   })
 
@@ -130,7 +134,7 @@ describe('看板：搜索和筛选', () => {
     expect(['requirement', 'design', 'dev', 'review', 'done'].map(count)).toEqual(['1', '1', '1', '1', '0'])
     expect($('.board-empty', col('done')).textContent).toBe('没有符合筛选的卡片')
     chip('').click()
-    expect(cards()).toHaveLength(24) // 完成列默认只显示 10 张
+    expect(cards()).toHaveLength(23) // 完成列默认只显示 10 张；已取消的默认不显示
     expect(count('done')).toBe('12')
   })
 
@@ -139,7 +143,7 @@ describe('看板：搜索和筛选', () => {
     type($('input[name="q"]'), 'req-0013')
     expect(ids()).toEqual(['REQ-0013'])
     type($('input[name="q"]'), '导出')
-    expect(ids().sort()).toEqual(['REQ-0011', 'REQ-0012', 'REQ-0018', 'REQ-0021', 'REQ-0102'])
+    expect(ids().sort()).toEqual(['REQ-0011', 'REQ-0012', 'REQ-0018', 'REQ-0102']) // REQ-0021 已取消，默认不显示
     type($('input[name="q"]'), '没有这个东西')
     expect(cards()).toHaveLength(0)
     expect($$('.board-empty')).toHaveLength(9)
