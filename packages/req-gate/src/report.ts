@@ -87,7 +87,12 @@ export interface GateInput {
 
 export type GateOutcome = { ok: true; report: GateReport } | { ok: false; reason: 'unparseable' }
 
-const overlaps = (a: string, b: string): boolean => squash(a).includes(squash(b)) || squash(b).includes(squash(a))
+/** 一段包含另一段，而且两段长度相近（短的至少是长的一半）：4 个字的「不改」盖不住后面一大段话里的另一个问题。 */
+const overlaps = (a: string, b: string): boolean => {
+  const [x, y] = [squash(a), squash(b)]
+  const [short, long] = [...x].length <= [...y].length ? [x, y] : [y, x]
+  return long.includes(short) && [...short].length * 2 >= [...long].length
+}
 
 /**
  * 两个问题是不是同一个：编号相同；或者类别相同且引用**一一对应**（条数一样，每段都能配上对方的一段，配上 = 一段包含另一段，

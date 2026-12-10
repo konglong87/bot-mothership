@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { routeAfterPut } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
 import { BOT_TOOL_NAMES, SnapshotShape, createMcpServer, toolKit } from './collab/mcp-tools.ts'
 import { CollabError, formatRef } from './collab/types.ts'
@@ -164,7 +165,9 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
           failed.push({ to: target, code: error.code, message: error.message })
         }
       }
-      return { ref, manifest: m, sent, failed }
+      // 分享的是需求：和 artifact_put 一样走需求门禁（派检查、作废旧版本的检查和关卡）；门禁没开返回 undefined
+      const route = m.type === 'requirement' ? await routeAfterPut(deps.collab, cx, m, { legacy: false }) : undefined
+      return { ref, manifest: m, sent, failed, ...(route ? { route } : {}) }
     }
   )
 

@@ -462,7 +462,7 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     const view = (await reqGateView(c, 'proj', WI)) as { latest: { report: { waived: Array<{ waiver: { onBehalfOf?: string } }> } } }
     expect(view.latest.report.waived[0]?.waiver.onBehalfOf).toBe('alice')
     await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '好')).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
-    expect((await decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '电话确认')).gate.state).toBe('confirmed')
+    expect((await decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '电话里确认过的')).gate.state).toBe('confirmed')
     // 指示人自己记的不标代记
     const own = rig()
     await submit(own.c)
@@ -502,5 +502,72 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     expect(gates.some(g => g.kind === 'requirement' && g.state === 'pending')).toBe(true)
     expect(card.relay?.step).not.toBe('deploy_gate')
     expect(card.relay?.gate ?? null).toBeNull()
+  })
+
+  it('#2 两个「不改」同时记、关卡查询变慢（listIn 延时 30 ms 强制交错）：只开出一个关卡', async () => {
+    const { c } = rig()
+    await submit(c)
+    const other = { kind: 'ambiguity', quotes: ['数据：列与页面表格一致。'], explanation: '没说清', fix: '' }
+    const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, reply([AMBIGUOUS, other]))
+    // 两个「不改」都先写好，这样两次重算都算出 clean，同时去开关卡
+    for (const p of out.report.problems) await c.reqGate.checks.addWaiver('proj', WI, { problemId: p.id, kind: p.kind, quotes: p.quotes, reason: '就这样', by: 'alice', via: 'person', at: '2026-12-10T00:00:00Z' })
+    const real = c.relay.gates.listIn.bind(c.relay.gates)
+    c.relay.gates.listIn = async (project, workItem) => {
+      const list = await real(project, workItem)
+      await new Promise(r => setTimeout(r, 30))
+      return list
+    }
+    await Promise.all(out.report.problems.map(p => waiveProblem(c, person('alice'), { workItem: WI, problemId: p.id, reason: '就这样，再记一次' })))
+    c.relay.gates.listIn = real
+    expect((await real('proj', WI)).filter(g => g.kind === 'requirement')).toHaveLength(1)
+  })
+
+  it('#3 两次并发重算：较早那次算出的旧报告不会盖掉新报告（关卡开着，报告就必须是 clean）', async () => {
+    const { c } = rig()
+    await submit(c)
+    const other = { kind: 'ambiguity', quotes: ['数据：列与页面表格一致。'], explanation: '没说清', fix: '' }
+    const out = await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, reply([AMBIGUOUS, other]))
+    const [p1, p2] = out.report.problems as unknown as [{ id: string }, { id: string }]
+    // 第一次读「不改」清单读到的是旧的，之后才慢慢返回；这期间第二个「不改」写进去并算出 clean
+    const real = c.reqGate.checks.waivers.bind(c.reqGate.checks)
+    let first = true
+    c.reqGate.checks.waivers = async (project, workItem) => {
+      const list = await real(project, workItem)
+      if (first) {
+        first = false
+        await new Promise(r => setTimeout(r, 120))
+      }
+      return list
+    }
+    await Promise.all([waiveProblem(c, person('alice'), { workItem: WI, problemId: p1.id, reason: '就这样' }), (async () => {
+      await new Promise(r => setTimeout(r, 30))
+      return waiveProblem(c, person('alice'), { workItem: WI, problemId: p2.id, reason: '也这样' })
+    })()])
+    c.reqGate.checks.waivers = real
+    const gates = (await c.relay.gates.listIn('proj', WI)).filter(g => g.kind === 'requirement')
+    const check = (await c.reqGate.checks.listIn('proj', WI))[0]!
+    expect(gates).toHaveLength(1)
+    expect(check.report?.verdict).toBe('clean') // 关卡开着，报告不能还写着「有问题」
+    expect(check.report?.waived).toHaveLength(2)
+  })
+
+  it('#4 指示人换了：写审计 reqgate.instructor.changed，并通知原来的指示人；没换不通知', async () => {
+    const { c, notes } = rig()
+    await submit(c)
+    await submit(c, { instructor: 'alice', content: `${good.text}\n补充一：无。` })
+    expect((await c.audit.read()).some(e => e.kind === 'reqgate.instructor.changed')).toBe(false)
+    notes.length = 0
+    await submit(c, { instructor: 'bob', content: `${good.text}\n补充二：无。` })
+    expect((await c.audit.read()).find(e => e.kind === 'reqgate.instructor.changed')).toMatchObject({ workItem: WI, from: 'alice', to: 'bob' })
+    expect(notes.find(n => n.to === 'person:alice')?.text).toContain('指示人从你换成了 bob')
+  })
+
+  it('#6 代确认的理由至少 5 个字，并要写清楚是怎么联系上指示人的；指示人本人不受这条限制', async () => {
+    const { c } = rig()
+    await submit(c)
+    await submitCheck(c, bot('checker-bot'), (await handoffOf(c)).id, CLEAN)
+    await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'approve', '电话确认')).rejects.toMatchObject({ code: 'REASON_REQUIRED', message: expect.stringContaining('电话') })
+    await expect(decideRequirementGate(c, person('root'), `GT-${WI}-1`, 'reject', '不行')).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
+    expect((await decideRequirementGate(c, person('alice'), `GT-${WI}-1`, 'approve')).gate.state).toBe('confirmed') // 指示人本人：理由可不填
   })
 })

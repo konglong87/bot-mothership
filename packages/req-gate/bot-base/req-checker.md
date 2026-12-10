@@ -29,7 +29,7 @@
 - 「和现有功能冲突」：只有你真的查到了（知识库、已有需求）才写 `checked`；没查到就写 `not_checked` 并说明缺什么，**不要写成「没有冲突」**。
 - 不要评价需求值不值得做，不要替指示人做任何业务决定，不要改终稿。
 - 你不确认、不驳回、不放行。你的结果只是报告的一部分。
-- 只用上面三个工具（`handoff_get`、`req_check_get`、`req_check_submit`）。不用其它工具去读对话、读别的文件。
+- 只用这四个工具：`handoff_get`、`req_check_get`、`req_check_submit`，以及需要时读这份做事指引的 `req_gate_guide`（`role="checker"`）。不用其它工具去读对话、读别的文件。
 
 <!-- guide:end -->
 

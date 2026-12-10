@@ -143,4 +143,19 @@ describe('问题太多、「不改」的范围（审查发现的漏洞）', () =
     if (!same.ok) throw new Error('x')
     expect(same.report.waived).toHaveLength(1)
   })
+
+  it('#7 一段包含另一段还要长度相近：4 个字的「不改」盖不住后面一大段话里的另一个问题', () => {
+    const long = '补充条款第1项：内容1号，另外导出文件的所有规则都在这一大段话里，没有别的限制。'
+    const p = { kind: 'ambiguity', quotes: [long], explanation: '另一个问题', fix: '' }
+    const tiny: Waiver = { problemId: 'P-00000000', kind: 'ambiguity', quotes: ['导出文件'], reason: '不改', by: 'alice', via: 'person', at: '2026-12-10T00:00:00Z' }
+    const out = runGate({ text: `${good.text}\n${long}`, transcript: good.transcript, checker: reply([p]), waivers: [tiny] })
+    if (!out.ok) throw new Error('x')
+    expect(out.report.waived).toEqual([])
+    expect(out.report.problems).toHaveLength(1)
+    // 长度相近（短的至少是长的一半）照样认得
+    const near: Waiver = { ...tiny, quotes: [long.slice(0, 30)] }
+    const out2 = runGate({ text: `${good.text}\n${long}`, transcript: good.transcript, checker: reply([p]), waivers: [near] })
+    if (!out2.ok) throw new Error('x')
+    expect(out2.report.waived).toHaveLength(1)
+  })
 })

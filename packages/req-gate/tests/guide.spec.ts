@@ -2,9 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHECKER_GUIDE, PRODUCT_BOT_GUIDE } from '../src/index.ts'
+import { loadForbiddenWords } from './forbidden-words.ts'
 
-// 公司内部的词（运行时拼出来，免得词表本身出现在仓库里）
-const COMPANY_WORDS = ['hu' + 'yu', '患' + '者', '许' + '愿', 'auto' + '-fix', '钉' + '钉']
+// 公司内部的词表不进仓库：从环境变量 REQ_GATE_FORBIDDEN_WORDS 或本机文件读（见 forbidden-words.ts），读不到就跳过那条测试
+const FORBIDDEN = loadForbiddenWords()
 
 describe('下发给 bot 的指引', () => {
   it('src/guide-text.ts 和 bot-base 里的说明一致（改了说明要运行 pnpm gen:guide）', () => {
@@ -22,7 +23,21 @@ describe('下发给 bot 的指引', () => {
     expect(CHECKER_GUIDE).not.toContain('sample-run')
   })
 
-  it('不带公司专用词', () => {
-    for (const text of [PRODUCT_BOT_GUIDE, CHECKER_GUIDE]) expect(text).not.toMatch(new RegExp(COMPANY_WORDS.join('|'), 'iu'))
+  it.skipIf(FORBIDDEN.length === 0)('不带公司专用词（词表来自本机）', () => {
+    for (const text of [PRODUCT_BOT_GUIDE, CHECKER_GUIDE]) for (const w of FORBIDDEN) expect(text.toLowerCase()).not.toContain(w.toLowerCase())
+  })
+
+  it('#5 external 接入的产品 bot 记不了「不改」：指引里写明请指示人在后台自己记', () => {
+    for (const w of ['external', 'req_gate_waive', '请指示人自己在后台记「不改」']) expect(PRODUCT_BOT_GUIDE).toContain(w)
+  })
+
+  it('#7 检查员指引里的工具说法统一：四个工具，含 req_gate_guide；不再说「只用上面三个工具」', () => {
+    expect(CHECKER_GUIDE).toContain('只用这四个工具')
+    for (const t of ['handoff_get', 'req_check_get', 'req_check_submit', 'req_gate_guide']) expect(CHECKER_GUIDE).toContain(t)
+    expect(CHECKER_GUIDE).not.toContain('只用上面三个工具')
+  })
+
+  it('#7 产品 bot 指引写明 too_many_problems 怎么消掉', () => {
+    for (const w of ['too_many_problems', '自己消失', '重新检查']) expect(PRODUCT_BOT_GUIDE).toContain(w)
   })
 })

@@ -58,4 +58,26 @@ describe('需求门禁的页面片段', () => {
     const t = text(workItemBlock({ checks: [{ version: 1, state: 'superseded', verdict: 'problems' }, { version: 2, state: 'no_checker', verdict: null }], latest: { state: 'no_checker', note: '现在没有能派的检查员', report: null }, gates: [{ id: 'GT-REQ-1-1', state: 'pending' }] }))
     for (const s of ['需求检查', 'v1 已作废（有问题） → v2 没有检查员', '现在没有能派的检查员', 'GT-REQ-1-1 待指示人确认']) expect(t).toContain(s)
   })
+
+  it('#5 后台能记「不改」：最新报告有问题时，每个问题旁边有按钮，点了把这个问题交给处理函数；没问题、或没给处理函数就没有按钮', () => {
+    const d = { checks: [{ version: 1, state: 'reported', verdict: 'problems' }], latest: { state: 'reported', note: null, report: { ...report, program: [], waived: [], flags: [] } }, gates: [] }
+    const seen = []
+    const el = workItemBlock(d, { onWaive: p => seen.push(p.id) })
+    const buttons = [...el.querySelectorAll('button')].filter(b => b.textContent.includes('不改'))
+    expect(buttons).toHaveLength(1)
+    buttons[0].click()
+    expect(seen).toEqual(['P-1a2b3c4d'])
+    expect([...workItemBlock(d).querySelectorAll('button')]).toHaveLength(0)
+    const clean = { ...d, latest: { ...d.latest, report: { ...d.latest.report, verdict: 'clean', problems: [] } } }
+    expect([...workItemBlock(clean, { onWaive: () => {} }).querySelectorAll('button')]).toHaveLength(0)
+  })
+
+  it('#6 确认需求关卡的弹窗提示：不是指示人就要写至少 5 个字的理由，写清怎么联系上他的', async () => {
+    const { approveGate } = await import('../public/js/views/gates.js')
+    let opts
+    await approveGate({ openDialog: async o => { opts = o; return null }, api: {}, toast() {}, refreshOverview() {} }, { id: 'GT-X-1', kind: 'requirement', instructor: 'alice', requirementRef: 'X/requirement@v1' })
+    expect(opts.fields[0].hint).toContain('至少 5 个字')
+    expect(opts.fields[0].hint).toContain('怎么联系上他')
+    expect(opts.fields[0].hint).toContain('alice')
+  })
 })

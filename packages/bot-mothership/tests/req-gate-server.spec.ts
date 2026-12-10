@@ -200,4 +200,24 @@ describe('需求门禁（整机）', () => {
     const note = (await s.b['product-bot']!.call('inbox_pull', {})).data.messages.find((m: { body: string }) => m.body.includes('需求检查有问题'))
     expect(note.body).toContain('req_gate_guide')
   })
+
+  it('#4 artifact_share 分享需求新版本也走门禁：派检查、作废旧版本的检查', async () => {
+    const s = await setup()
+    await submitReq(s)
+    const shared = await s.b['product-bot']!.call('artifact_share', { to: ['person:lilei'], link: { url: 'https://docs.example.com/req' }, snapshot: { content: good.text.replace('xlsx', 'xls') }, type: 'requirement', workItem: WI, project: 'demo' })
+    expect(shared.isError).toBe(false)
+    expect(shared.data.route).toMatchObject({ result: 'created', reqGate: { result: 'created' } })
+    const detail = (await adm(s.rig, s.admin, 'GET', `work-items/${WI}`)).body.reqGate
+    expect(detail.checks.map((c: { version: number; state: string }) => `v${c.version}:${c.state}`)).toEqual(['v1:superseded', 'v2:dispatched'])
+  })
+
+  it('#7 检查员消息里提到的工具，指引里都有（说法统一）', async () => {
+    const s = await setup()
+    await submitReq(s)
+    const note = (await s.b['checker-bot']!.call('inbox_pull', { waitSeconds: 5 })).data.messages.find((m: { body: string }) => m.body.includes('需求检查交接'))
+    const guide = (await s.b['checker-bot']!.call('req_gate_guide', { role: 'checker' })).data.guide as string
+    const tools = [...new Set((note.body as string).match(/(?:req_|handoff_)[a-z_]+/gu) ?? [])].filter(t => t !== 'handoff_transition') // handoff_transition 是「不要用」的
+    expect(tools).toEqual(expect.arrayContaining(['req_check_get', 'req_check_submit', 'req_gate_guide']))
+    for (const t of tools) expect(guide, t).toContain(t)
+  })
 })

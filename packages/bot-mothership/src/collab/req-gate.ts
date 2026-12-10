@@ -69,6 +69,7 @@ export async function reqGateAfterPut(c: Collab, ctx: Ctx, m: Manifest): Promise
       await tell(c, ctx, { kind: 'person', id: person }, `${refOf(m)} 没有指示人（不是在人的指导下写的），需求门禁不检查，直接转给你：请自己读一遍再决定要不要确认。`, m.workItem)
       return { result: 'human', reason: '没有指示人：不开关卡，直接转人' }
     }
+    await noteInstructorChange(c, ctx, m)
     await supersedeOlder(c, ctx, m)
     return await dispatchCheck(c, ctx, m)
   } catch (error) {
@@ -76,6 +77,17 @@ export async function reqGateAfterPut(c: Collab, ctx: Ctx, m: Manifest): Promise
     await audit(c, ctx, 'reqgate.failed', { workItem: m.workItem, ref: refOf(m), reason, ...(error instanceof CollabError ? { code: error.code } : {}) })
     return { result: 'blocked', reason }
   }
+}
+
+/**
+ * 指示人变了（后来的版本写了另一个指示人）：写审计，并通知原来的指示人——换指示人不能悄悄发生。
+ * 选的做法：允许换，但留痕、通知原指示人（不是「只有管理员能改」）；新指示人要是母舰里已有的人（写入时已查）。
+ */
+async function noteInstructorChange(c: Collab, ctx: Ctx, m: Manifest): Promise<void> {
+  const before = (await c.store.manifestsOf(m.project, m.workItem)).filter(x => x.type === 'requirement' && x.version < m.version && x.instructor).at(-1)?.instructor
+  if (!before || before === m.instructor) return
+  await audit(c, ctx, 'reqgate.instructor.changed', { workItem: m.workItem, ref: refOf(m), from: before, to: m.instructor, by: `${ctx.actor.kind}:${ctx.actor.id}` })
+  await tell(c, ctx, { kind: 'person', id: before }, `${refOf(m)} 的指示人从你换成了 ${m.instructor}（由 ${ctx.actor.kind}:${ctx.actor.id} 提交）。如果不是你的意思，请到后台处理，关卡会发给新的指示人。`, m.workItem)
 }
 
 /** 新版本到了：旧版本的检查、待确认的关卡作废，已确认的旧版本也作废（需求改了，旧的确认不再算）。 */
@@ -211,17 +223,25 @@ async function afterReport(c: Collab, ctx: Ctx, check: Check, manifest: Manifest
   return undefined
 }
 
-async function openGate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest, report: GateReport): Promise<string | undefined> {
-  const gate = await c.reqGate.checks.withGateLock(check.project, check.workItem, check.id, async () => {
-    // 这次检查只要开过任何需求关卡（包括已驳回的）就不再开：驳回后要交新版本、重新检查；并发的两个调用也只会开出一个
-    if ((await c.relay.gates.listIn(check.project, check.workItem)).some(g => g.kind === 'requirement' && g.checkId === check.id)) return undefined
-    const g = await c.relay.gates.create({ project: check.project, workItem: check.workItem, kind: 'requirement', state: 'pending', auto: false, repo: manifest.repo ?? '', mr: '', sha: check.contentHash, requirementRef: check.ref, checkId: check.id, instructor: check.instructor })
-    await c.reqGate.checks.update(check.id, { gateId: g.id })
-    return g
-  })
-  if (!gate) return undefined
+/** 锁里做：这次检查只要开过任何需求关卡（包括已驳回的）就不再开；没开过才开。调用者必须已经拿着这次检查的 withGateLock。 */
+async function createGateLocked(c: Collab, check: Check, manifest: Manifest): Promise<Gate | undefined> {
+  if ((await c.relay.gates.listIn(check.project, check.workItem)).some(g => g.kind === 'requirement' && g.checkId === check.id)) return undefined
+  const g = await c.relay.gates.create({ project: check.project, workItem: check.workItem, kind: 'requirement', state: 'pending', auto: false, repo: manifest.repo ?? '', mr: '', sha: check.contentHash, requirementRef: check.ref, checkId: check.id, instructor: check.instructor })
+  await c.reqGate.checks.update(check.id, { gateId: g.id })
+  return g
+}
+
+/** 关卡开了之后的审计和通知（锁外做）。 */
+async function announceGate(c: Collab, ctx: Ctx, check: Check, gate: Gate, report: GateReport): Promise<void> {
   await audit(c, ctx, 'reqgate.gate.open', { gateId: gate.id, workItem: check.workItem, ref: check.ref, checkId: check.id })
   await tell(c, ctx, { kind: 'person', id: check.instructor }, `${gate.id}：${check.ref} 检查完了，${renderSummary(report)}等你确认（后台「待处理关卡」里能看到终稿、检查报告和和上一版的差异）。`, check.workItem)
+}
+
+async function openGate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest, report: GateReport): Promise<string | undefined> {
+  // 并发的两个调用也只会开出一个关卡（锁里「先查有没有、没有才开」）
+  const gate = await c.reqGate.checks.withGateLock(check.project, check.workItem, check.id, () => createGateLocked(c, check, manifest))
+  if (!gate) return undefined
+  await announceGate(c, ctx, check, gate, report)
   return gate.id
 }
 
@@ -259,18 +279,26 @@ export async function waiveProblem(c: Collab, ctx: Ctx, input: { workItem: strin
 }
 
 /** 用存着的检查员原文、现在的「不改」清单重新核对一遍报告；变成没有要处理的问题就开关卡。 */
-async function reevaluate(c: Collab, ctx: Ctx, check: Check, manifest: Manifest): Promise<{ verdict: 'clean' | 'problems'; gateId?: string } | undefined> {
-  if (check.state !== 'reported' || !check.checkerRaw) return undefined
+async function reevaluate(c: Collab, ctx: Ctx, check0: Check, manifest: Manifest): Promise<{ verdict: 'clean' | 'problems'; gateId?: string } | undefined> {
+  if (check0.state !== 'reported' || !check0.checkerRaw) return undefined
   const text = await gateTextOf(c.store, manifest)
   if (!text) return undefined
-  const report = await buildReport(c, check, manifest, text, check.checkerRaw)
-  if (!report) {
-    await audit(c, ctx, 'reqgate.reevaluate.failed', { workItem: check.workItem, checkId: check.id, reason: '存下的检查员原文读不出来' })
-    return undefined
-  }
-  await c.reqGate.checks.update(check.id, { report })
-  const gateId = report.verdict === 'clean' ? await openGate(c, ctx, check, manifest, report) : undefined
-  return { verdict: report.verdict, ...(gateId ? { gateId } : {}) }
+  // 「重新算报告 → 写报告 → 开关卡」整个在这次检查的锁里做，并在锁里重读检查记录和「不改」清单：
+  // 并发的两次重算排队，较早那次算出的旧报告不会盖掉后面算出的新报告（不会出现关卡开着、报告却还写着「有问题」）
+  const done = await c.reqGate.checks.withGateLock(check0.project, check0.workItem, check0.id, async () => {
+    const check = await c.reqGate.checks.get(check0.id)
+    if (check.state !== 'reported' || !check.checkerRaw) return undefined
+    const report = await buildReport(c, check, manifest, text, check.checkerRaw)
+    if (!report) {
+      await audit(c, ctx, 'reqgate.reevaluate.failed', { workItem: check.workItem, checkId: check.id, reason: '存下的检查员原文读不出来' })
+      return undefined
+    }
+    await c.reqGate.checks.update(check.id, { report })
+    return { check, report, gate: report.verdict === 'clean' ? await createGateLocked(c, check, manifest) : undefined }
+  })
+  if (!done) return undefined
+  if (done.gate) await announceGate(c, ctx, done.check, done.gate, done.report)
+  return { verdict: done.report.verdict, ...(done.gate ? { gateId: done.gate.id } : {}) }
 }
 
 // ---------- 确认 ----------
@@ -302,7 +330,7 @@ export async function decideRequirementGate(c: Collab, ctx: Ctx, id: string, dec
   }
   const instructorOk = gate.instructor === ctx.actor.id
   const note = reason?.trim()
-  if (!instructorOk && [...(note ?? '')].length < 2) throw new CollabError('REASON_REQUIRED', `这个关卡的指示人是 ${gate.instructor}；你不是他，代他${decision === 'approve' ? '确认' : '驳回'}必须写明理由（至少 2 个字，会记进审计和关卡）`)
+  if (!instructorOk && [...(note ?? '')].length < 5) throw new CollabError('REASON_REQUIRED', `这个关卡的指示人是 ${gate.instructor}；你不是他，代他${decision === 'approve' ? '确认' : '驳回'}必须写明理由：至少 5 个字，并写清楚是怎么联系上指示人的（电话、会议、当面……），会记进审计和关卡`)
   const decided = await c.relay.gates.decide(id, { state: decision === 'approve' ? 'confirmed' : 'rejected', decidedBy: ctx.actor.id, ...(instructorOk ? (note ? { reason: note } : {}) : { reason: `代指示人 ${gate.instructor}：${note}` }) })
   await audit(c, ctx, decision === 'approve' ? 'reqgate.gate.approve' : 'reqgate.gate.reject', { gateId: id, workItem: gate.workItem, ref: gate.requirementRef, ...(note ? { reason: note } : {}), ...(instructorOk ? {} : { onBehalfOf: gate.instructor }) })
   if (decision === 'reject') {

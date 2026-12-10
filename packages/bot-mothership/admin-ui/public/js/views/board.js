@@ -1,6 +1,6 @@
 import { append, clear, h, timeAbs, timeEl } from '../dom.js'
 import { BOARD_KINDS, relayStepLabel, clientKindLabel, BOARD_STAGES, actorLabel, artifactTypeLabel, boardBadgeLabel, boardKindFallbackReason, boardKindFilterLabel, boardStageLabel, boardWaitHint, handoffStateLabel, reportStageLabel, personLabel, reportStateLabel, roleLabel, sourceLabel, timelineKindLabel } from '../labels.js'
-import { runAction } from '../actions.js'
+import { reasonField, runAction } from '../actions.js'
 import { relayGraphBlock, startLivePoll } from '../relay-graph.js'
 import { asyncPanel, badge, button, emptyState } from '../ui.js'
 import { confirmArtifactDialog } from './artifacts.js'
@@ -96,7 +96,7 @@ function detailContent(ctx, x, d) {
     'div',
     { class: 'board-detail' },
     d.relayGraph ? relayGraphBlock(d.relayGraph) : null,
-    workItemBlock(d.reqGate),
+    workItemBlock(d.reqGate, { onWaive: async p => { if (await runAction(ctx, { title: `记「不改」${p.id}`, intro: '指示人说这条问题不改：写一句理由，下一轮检查不再提它，理由会写进检查报告（并记下是谁记的）。要是除此之外没有别的问题了，关卡会直接打开。', fields: [reasonField({ required: true, label: '不改的理由' })], confirmLabel: '记下', path: `req-gate/${encodeURIComponent(x.workItem)}/waive`, buildBody: v => ({ problemId: p.id, reason: v.reason }), success: `${p.id} 已记「不改」` })) ctx.toast('已记下，重新打开详情可以看到最新报告') } }),
     h(
       'dl',
       { class: 'facts' },

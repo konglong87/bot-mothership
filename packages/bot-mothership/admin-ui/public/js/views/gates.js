@@ -26,7 +26,7 @@ const viewRequirementGate = async (ctx, g) => {
 
 /** 确认关卡（理由可不填）。返回 Promise：做完 = 对象，取消 = null。 */
 export const approveGate = (ctx, g) =>
-  runAction(ctx, { title: `确认 ${g.id}`, intro: introOf(g), content: g.reqGate ? gateContent(g) : undefined, fields: [reasonField()], confirmLabel: '确认，继续往下走', path: `gates/${encodeURIComponent(g.id)}/approve`, buildBody: reasonBody, success: r => (r.next?.result === 'queued' ? `${g.id} 已确认；测试环境被占用，部署排队` : `${g.id} 已确认，已派下一棒`) })
+  runAction(ctx, { title: `确认 ${g.id}`, intro: introOf(g), content: g.reqGate ? gateContent(g) : undefined, fields: [reasonField(g.kind === 'requirement' ? { hint: `如果你不是指示人 ${g.instructor ?? ''}，代他确认必须写理由：至少 5 个字，写清楚是怎么联系上他的（电话、会议、当面……）。` } : {})], confirmLabel: '确认，继续往下走', path: `gates/${encodeURIComponent(g.id)}/approve`, buildBody: reasonBody, success: r => (r.next?.result === 'queued' ? `${g.id} 已确认；测试环境被占用，部署排队` : `${g.id} 已确认，已派下一棒`) })
 
 /** 驳回关卡：必须写理由。 */
 export const rejectGate = (ctx, g) =>
