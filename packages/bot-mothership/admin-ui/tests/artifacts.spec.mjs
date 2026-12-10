@@ -35,7 +35,9 @@ describe('共享空间：文件卡片', () => {
     expect(badges('BUG-3454/plan@v1')).toEqual(['方案', '待确认'])
     expect(badges('REQ-0008/design@v1')).toEqual(['设计', '已确认'])
     expect(badges('REQ-0008/requirement@v1')).toEqual(['需求', '旧版本'])
-    expect(badges('REQ-0008/mr@v1')).toEqual(['MR', '机器产物']) // 机器产出，不用确认，不叫草稿（9.7 ⑧）
+    expect(badges('REQ-0008/mr@v1')).toEqual(['MR']) // 机器产出，不用确认，不叫草稿（9.7 ⑧）；「机器产物」改成作者旁边的小图标
+    expect($('.ac-author .machine-icon', cardOf('REQ-0008/mr@v1')).getAttribute('title')).toContain('机器产物')
+    expect($('.machine-icon', cardOf('REQ-0008/design@v1'))).toBeNull()
     expect(badges('DOC-7f3a9c01/doc@v1')).toEqual(['资料', '资料 · 无需确认'])
   })
 
@@ -88,17 +90,17 @@ describe('共享空间：文件卡片', () => {
     expect($('.ac-meta a, .ac-meta .badge', cardOf('REQ-0008/mr@v1'))).toBeNull()
   })
 
-  it('确认信息、编号、工作项、创建时间在卡片底部；类型筛选里有「资料」', async () => {
+  it('确认信息、编号、工作项、创建时间在卡片底部；类型按钮里有「资料」和数量，点一下只留这一类', async () => {
     await open()
     expect(text(cardOf('REQ-0008/design@v1'))).toContain('由 lilei 确认')
     expect(text($('.ac-foot', cardOf('DOC-7f3a9c01/doc@v1')))).toContain('DOC-7f3a9c01')
-    expect($$('select[name="type"] option').map(o => o.textContent)).toEqual(expect.arrayContaining(['资料', '方案']))
-    const sel = $('select[name="type"]')
-    sel.value = 'doc'
-    sel.dispatchEvent(new Event('change'))
-    $('.filter-bar button[type="submit"]').click()
+    const chips = $$('.type-chip').map(b => text(b))
+    expect(chips[0]).toBe('全部10')
+    expect(chips).toEqual(expect.arrayContaining(['资料2', '方案1']))
+    $('.type-chip[data-type="doc"]').click()
     await waitFor(() => cards().length === 2)
     expect(cards().every(c => text(c).includes('资料'))).toBe(true)
+    expect($('.type-chip[data-type="doc"]').getAttribute('aria-pressed')).toBe('true')
   })
 
   it('没有符合条件的文件：空状态和引导', async () => {

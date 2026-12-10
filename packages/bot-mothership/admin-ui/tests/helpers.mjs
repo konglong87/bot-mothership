@@ -58,7 +58,7 @@ function ensureLocalStorage() {
  * botsView：名录页的视图（座位 / 列表）。默认 'list'——除了 seats.spec 以外的测试都是在看表格和表格里的按钮；
  * 传 null 就不预设，页面按真实默认（座位）走。
  */
-export async function startEnv({ fake: fakeOptions, app: appOptions, botsView = 'list' } = {}) {
+export async function startEnv({ fake: fakeOptions, app: appOptions, botsView = 'list', artifactsView = 'cards' } = {}) {
   const fake = await startFakeAdmin(fakeOptions)
   document.body.replaceChildren()
   document.body.append(Object.assign(document.createElement('div'), { id: 'app' }))
@@ -66,6 +66,7 @@ export async function startEnv({ fake: fakeOptions, app: appOptions, botsView = 
   ensureLocalStorage()
   window.localStorage.clear()
   if (botsView) window.localStorage.setItem('mothership-admin-bots-view', botsView)
+  if (artifactsView) window.localStorage.setItem('mothership-admin-artifacts-view', artifactsView)
   location.hash = ''
   const app = createApp({ root: document.getElementById('app'), apiBase: `${fake.url}/admin/v1/`, fetchImpl: nodeFetch, pollMs: 0, ...appOptions })
   const env = {

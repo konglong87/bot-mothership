@@ -786,3 +786,61 @@ export function buildRelayInbox(nowMs) {
     mk(5, 'lilei', 'system', null, '熔断：bot:li-dev 和 bot:zhang-design 在 REQ-0009 上互发超过 20 条消息，已暂停往来，等人处理。', 83 * MIN, true)
   ]
 }
+
+/**
+ * 共享空间「看内容」的示例：一个接力工作项（REQ-0031）从资料到测试的整条链，各种结论、截图、MR 差异；
+ * 另有一个只有旧版本被取代的工作项。只在 `startFakeAdmin({ artifactsDemo: true })`（命令行 `--artifacts`）时才加，默认的示例数据和测试不受影响。
+ * 截图 att:att_demo0001 对应假接口里的 `GET /attachments/att_demo0001`。
+ */
+export function buildArtifactsDemo(nowMs) {
+  const at = minutes => new Date(nowMs - minutes * MIN).toISOString() // 这里的 ago 都是「几分钟前」
+  const mk = (workItem, type, version, status, author, ago, content, extra = {}) => ({
+    ref: `${workItem}/${type}@v${version}`, project: 'pilot', workItem, type, version, round: 1, status, format: type === 'doc' || type === 'mr' ? 'md' : 'json',
+    author, createdAt: at(ago), confirmedBy: null, confirmedAt: null, supersededBy: null, parentVersion: version > 1 ? version - 1 : null, summary: null, link: null,
+    sha256: `${workItem}${type}${version}`.padEnd(64, 'a').slice(0, 64).replace(/[^0-9a-f]/g, 'b'), content, ...extra
+  })
+  const W = 'REQ-0031'
+  const li = { kind: 'bot', id: 'li-dev' }
+  const rv = { kind: 'bot', id: 'review-1' }
+  const sv = (id) => ({ kind: 'service', id })
+  const sha = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+  const diff = [
+    'diff --git a/src/export.ts b/src/export.ts',
+    'index 3f2a1b0..9c8d7e6 100644',
+    '--- a/src/export.ts',
+    '+++ b/src/export.ts',
+    '@@ -10,6 +10,9 @@ export function exportReport(rows) {',
+    '   const header = columns.map(c => c.title)',
+    '-  return toCsv(header, rows)',
+    '+  const body = rows.filter(r => !r.hidden)',
+    '+  if (body.length === 0) return toCsv(header, [])',
+    '+  return toCsv(header, body)',
+    ' }',
+    'diff --git a/tests/export.spec.ts b/tests/export.spec.ts',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/tests/export.spec.ts',
+    '@@ -0,0 +1,4 @@',
+    "+import { exportReport } from '../src/export'",
+    "+it('空数据只有表头', () => {",
+    "+  expect(exportReport([])).toBe('日期,血氧\\n')",
+    '+})'
+  ].join('\n')
+  return [
+    mk(W, 'doc', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 300, '# 导出功能说明\n\n## 范围\n\n- 导出 **最近 30 天** 的数据\n- 空数据也要能导出（只有表头）\n\n参见 [设计稿](https://docs.example.com/design/export)。\n\n```\nexportReport(rows)\n```', { summary: '导出功能说明：范围和验收标准。' }),
+    mk(W, 'mr', 1, 'superseded', li, 200, '# MR !210\n\n第一版：导出 CSV。', { summary: 'MR !210 导出 CSV（第一版）', supersededBy: 2 }),
+    mk(W, 'mr', 2, 'draft', li, 150, `# MR !210 导出 CSV\n\n空数据也能导出，补了单测。\n\n\`\`\`diff\n${diff}\n\`\`\``, { summary: 'MR !210 空数据也能导出，补了单测' }),
+    mk(W, 'review', 1, 'superseded', rv, 140, JSON.stringify({ mr: '210', sourceSha: '1111111222222233333334444444555555566666', verdict: 'changes', findings: [{ level: 'must', file: 'src/export.ts', line: 12, text: '空数组时会抛异常' }, { level: 'suggest', text: '可以把过滤抽成函数' }], summary: '有 1 处必须改' }), { summary: '有 1 处必须改', supersededBy: 2 }),
+    mk(W, 'review', 2, 'draft', rv, 120, JSON.stringify({ mr: '210', sourceSha: sha, verdict: 'pass', findings: [{ level: 'suggest', file: 'tests/export.spec.ts', line: 3, text: '再补一个负数的用例' }], summary: '通过，1 条建议' }), { summary: '通过，1 条建议' }),
+    mk(W, 'merge', 1, 'draft', sv('merge-svc'), 100, JSON.stringify({ outcome: 'merged', reason: '审核通过，已合并到 test 分支', mr: '210', by: 'merge-svc', targetBranch: 'dev-test', sourceSha: sha, mergedSha: 'f0e1d2c3b4a5968778695a4b3c2d1e0f98765432', reviewRef: `${W}/review@v2` }), { summary: '已合并到 dev-test' }),
+    mk(W, 'deploy', 1, 'superseded', sv('deploy-svc'), 90, JSON.stringify({ verdict: 'failed', env: 'test', version: '1.4.1', failureKind: 'build', reason: '构建失败：缺少依赖 csv-stringify', pipelineUrl: 'https://ci.example.com/pipelines/881' }), { summary: '构建失败', supersededBy: 2 }),
+    mk(W, 'deploy', 2, 'draft', sv('deploy-svc'), 70, JSON.stringify({ verdict: 'ok', env: 'test', version: '1.4.2', workItems: [W], pipelineUrl: 'https://ci.example.com/pipelines/884', logUrl: 'https://ci.example.com/logs/884' }), { summary: '部署到 test 成功（1.4.2）' }),
+    mk(W, 'test', 1, 'draft', sv('test-bot'), 40, JSON.stringify({
+      verdict: 'fail', env: 'test', version: '1.4.2', sha, summary: '导出后的文件表头不对，2 步失败',
+      verified: ['登录', '打开报告页'], unverified: ['导出 PDF'],
+      steps: [{ name: '登录', ok: true }, { name: '打开报告页', ok: true, detail: '趋势图加载 1.2 秒' }, { name: '点击导出 CSV', ok: false, detail: '下载的文件第一行是乱码', screenshot: 'att:att_demo0001' }, { name: '检查文件表头', ok: false, detail: '期望「日期,血氧」，实际「date,spo2」' }],
+      links: [{ title: '测试录像', url: 'https://ci.example.com/e2e/runs/77' }, 'https://ci.example.com/e2e/runs/77/report'], suspectUnrelated: false
+    }), { summary: '导出后的文件表头不对，2 步失败' }),
+    mk('REQ-0040', 'requirement', 1, 'confirmed', { kind: 'bot', id: 'wang-req' }, 600, '# 需求\n\n夜间模式。', { confirmedBy: 'lilei', confirmedAt: at(590), summary: '夜间模式' })
+  ]
+}

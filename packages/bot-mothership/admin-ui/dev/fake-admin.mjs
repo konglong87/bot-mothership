@@ -2,9 +2,10 @@
  * 假管理接口：按 `API.md` 实现 `/admin/v1/*`，带示例数据，同时把 `public/` 挂在 `/admin/`。
  * 用来在浏览器里把每个页面和操作走通，也给自动化检查当后端。数据都在内存里，重启就还原。
  *
- *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--view-free] [--branding '{"name":"星河","color":"#7a5cc9"}']
+ *   node dev/fake-admin.mjs [--port 18701] [--token <管理员令牌>] [--admin <管理员名字>] [--no-approver] [--seats] [--applications] [--relay] [--artifacts] [--view-free] [--branding '{"name":"星河","color":"#7a5cc9"}']
  *   --seats：多造 14 个 bot（共 21 个，各种状态、5 个以上角色），看「座位」视图用
  *   --applications：多造几条「加入申请」和一条多人邀请，看「待批准」页和邀请列表用
+ *   --artifacts：多造一条接力链路的共享空间文件（资料、MR 差异、审核、合并、部署、带截图的测试结论），看「看内容」卡片和列表的分组用
  *   --view-free：打开「测试期：看正文免填理由」（真母舰默认就是打开的；假接口默认关，免得老测试的理由弹窗对不上）
  *   --relay：多造接力仓库的工作项、待确认的关卡、接力设置和「接力实况」的示例链路（顺向、打回再顺向、排队、转人），看「接力实况」页和工作项详情里的实况图用
  *
@@ -12,15 +13,56 @@
  */
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { deflateSync } from 'node:zlib'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addSeatDemoBots, buildApplyDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildRelayInbox, buildSampleState, buildWorkItems } from './fake-data.mjs'
+import { addSeatDemoBots, buildApplyDemo, buildArtifactsDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildRelayInbox, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const LEGACY_ROLES = { requirement: '需求', design: '设计', dev: '开发' }
 const TRUSTS = ['hosted', 'local', 'external']
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.json': 'application/json; charset=utf-8' }
+
+/** 示例截图（320×200 的纯色 PNG，上面一条红色「报错」横条），假接口的 GET /attachments/<id> 返回它。 */
+function demoPng() {
+  const w = 320
+  const h = 200
+  const raw = Buffer.alloc((w * 3 + 1) * h)
+  for (let y = 0; y < h; y++) {
+    const row = y * (w * 3 + 1)
+    for (let x = 0; x < w; x++) {
+      const bar = y > 70 && y < 110 && x > 30 && x < 290
+      raw[row + 1 + x * 3] = bar ? 220 : 236
+      raw[row + 2 + x * 3] = bar ? 70 : 240
+      raw[row + 3 + x * 3] = bar ? 60 : 246
+    }
+  }
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  const crc = buf => {
+    let c = 0xffffffff
+    for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc(body), body.length + 4)
+    return out
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(w, 0)
+  head.writeUInt32BE(h, 4)
+  head[8] = 8
+  head[9] = 2
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))])
+}
 
 class ApiError extends Error {
   constructor(status, error, message) {
@@ -42,6 +84,7 @@ export async function startFakeAdmin(options = {}) {
   const now = options.now ?? (() => new Date())
   const state = buildSampleState(now().getTime())
   if (options.seats) addSeatDemoBots(state, now().getTime())
+  if (options.artifactsDemo) state.artifacts.push(...buildArtifactsDemo(now().getTime()))
   const applyDemo = options.applications ? buildApplyDemo(now().getTime()) : null
   if (applyDemo) state.devices.push(...applyDemo.devices)
   const tokenHash = hash(token)
@@ -660,7 +703,7 @@ export async function startFakeAdmin(options = {}) {
   // ---------- 文件（共享空间）、bot 详情、对话（方案 16.5） ----------
   const NEED_CONFIRM = ['requirement', 'design', 'plan']
   const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
-  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
+  const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
   // ---------- 设置：限流与熔断（和母舰一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [
     ['breaker.windowMinutes', 'breaker', '熔断窗口', '分钟', 1, 1440, 10],
@@ -1380,6 +1423,10 @@ export async function startFakeAdmin(options = {}) {
         return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母舰出错了' })
       }
       const path = url.pathname.slice('/admin/v1'.length)
+      if (req.method === 'GET' && path === '/attachments/att_demo0001') {
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store', ...securityHeaders })
+        return void res.end(demoPng())
+      }
       for (const r of routes) {
         if (r.method !== req.method) continue
         const match = r.re.exec(path)
@@ -1429,6 +1476,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     token: arg('token') ?? process.env.FAKE_ADMIN_TOKEN,
     admin: arg('admin'),
     seats: process.argv.includes('--seats'),
+    artifactsDemo: process.argv.includes('--artifacts'),
     applications: process.argv.includes('--applications'),
     relay: process.argv.includes('--relay'),
     viewReasonOptional: process.argv.includes('--view-free'),

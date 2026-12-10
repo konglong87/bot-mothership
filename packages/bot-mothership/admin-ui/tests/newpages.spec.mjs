@@ -29,12 +29,9 @@ describe('共享空间（产物页）', () => {
     expect(rows().find(tr => tr.textContent.includes('REQ-0008/requirement@v1')).textContent).toContain('旧版本')
     expect(rows().find(tr => tr.textContent.includes('plan@v1')).textContent).toContain('待确认') // 方案的草稿 = 待确认
     expect(pageText()).not.toContain('设计稿 v1')
-    const sel = $('select[name="type"]')
-    sel.value = 'requirement'
-    sel.dispatchEvent(new Event('change'))
-    $('.filter-bar button[type="submit"]').click()
+    $('.type-chip[data-type="requirement"]').click() // 类型按钮：在页面里筛，不再另外请求
     await waitFor(() => rows().length === 3)
-    expect(env.fake.requests.filter(r => r.path.includes('/artifacts')).at(-1).path).toContain('type=requirement')
+    expect(rows().every(tr => tr.textContent.includes('需求'))).toBe(true)
   })
 
   it('详情：版本历史和相关审计；看内容要理由，写审计，审计里没有内容', async () => {

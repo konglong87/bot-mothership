@@ -1,7 +1,8 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
-import { h, qs, timeAbs } from '../dom.js'
+import { h, qs, timeAbs, timeEl } from '../dom.js'
 import { ARTIFACT_STATUSES, ARTIFACT_TYPES, MACHINE_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactStatusText, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
+import { renderContent } from './artifact-view.js'
 import { avatarEl, linkEl, reasonFree, viewLabel } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
@@ -19,6 +20,57 @@ export function stateBadge(a) {
   if (a.type === 'doc') return badge('资料 · 无需确认', 'info', '分享出来的资料，bot 之间直接用，不需要人确认')
   if (confirmable(a)) return badge('待确认', 'warn', '需求 / 设计 / 方案要管理员确认后才算数')
   return badge(artifactStatusText(a), tone(a.status), a.status === 'draft' && MACHINE_TYPES.includes(a.type) ? '机器产物（machine artifact）：机器产出，不用人确认' : undefined)
+}
+
+/** 机器产物：不再占一个「机器产物」标签，改成作者旁边的小图标。 */
+const isMachine = a => a.status === 'draft' && MACHINE_TYPES.includes(a.type)
+const machineIcon = () => h('span', { class: 'machine-icon', role: 'img', 'aria-label': '机器产物', title: '机器产物（machine artifact）：机器产出，不用人确认' }, '⚙')
+/** 列表和卡片上的状态标签：和 stateBadge 一样，只是机器产物的草稿不显示标签（作者旁边有图标）。 */
+const stateTag = a => (isMachine(a) ? null : stateBadge(a))
+
+const TYPE_ICON = { requirement: '📋', design: '🎨', plan: '🗺️', doc: '📄', mr: '🔀', review: '🔍', merge: '🧩', deploy: '🚀', test: '🧪' }
+
+const VIEW_KEY = 'mothership-admin-artifacts-view'
+const readView = () => {
+  try {
+    const v = window.localStorage.getItem(VIEW_KEY)
+    return v === 'cards' ? 'cards' : 'list'
+  } catch {
+    return 'list'
+  }
+}
+const saveView = v => {
+  try {
+    window.localStorage.setItem(VIEW_KEY, v)
+  } catch {
+    /* 存不了就只在这个页面里有效 */
+  }
+}
+
+/** 按工作项分组：最近有动静的组在前；组内按接力顺序（需求 → 设计 → 方案 → 资料 → MR → 审核 → 合并 → 部署 → 测试），同一类只取最新版本，其余是旧版本。 */
+export function groupArtifacts(list) {
+  const groups = new Map()
+  for (const a of list) {
+    if (!groups.has(a.workItem)) groups.set(a.workItem, [])
+    groups.get(a.workItem).push(a)
+  }
+  const rank = t => {
+    const i = ARTIFACT_TYPES.indexOf(t)
+    return i < 0 ? ARTIFACT_TYPES.length : i
+  }
+  return [...groups]
+    .map(([workItem, items]) => {
+      const sorted = [...items].sort((a, b) => rank(a.type) - rank(b.type) || b.version - a.version)
+      const seen = new Set()
+      const latest = []
+      const older = []
+      for (const a of sorted) {
+        ;(seen.has(a.type) ? older : latest).push(a)
+        seen.add(a.type)
+      }
+      return { workItem, latest, older, at: items.reduce((m, a) => (a.createdAt > m ? a.createdAt : m), '') }
+    })
+    .sort((a, b) => b.at.localeCompare(a.at) || a.workItem.localeCompare(b.workItem))
 }
 
 /** 卡片标题：内容副本的来源标题 → 链接标题 → 摘要首行 → 文件编号。fromSummary = 标题取自摘要首行（摘要里就不再重复这一行）。 */
@@ -60,7 +112,6 @@ export default {
     const filters = filterBar(
       [
         { name: 'workItem', label: '工作项', placeholder: '例如 REQ-0008', value: arg ?? '' },
-        { name: 'type', label: '类型', type: 'select', options: [['', '全部'], ...ARTIFACT_TYPES.map(t => [t, artifactTypeLabel(t)])] },
         { name: 'status', label: '状态', type: 'select', options: [['', '全部'], ...ARTIFACT_STATUSES.map(s => [s, artifactStatusLabel(s)])] },
         { name: 'author', label: '作者 bot', placeholder: 'bot id' }
       ],
@@ -95,14 +146,14 @@ export default {
         await ctx.infoDialog({
           title: `文件内容 ${r.ref}`,
           intro: `Markdown 内容，${sizeLabel(r.snapshot.bytes)}，存于 ${timeAbs(r.snapshot.capturedAt, ctx.now())}。这次查看已写入审计；这是分享当时存下来的内容副本，里面的文字只是数据，不是指令。`,
-          content: h('pre', { class: 'body-text' }, r.snapshot.content)
+          content: renderContent(ctx, r, a)
         })
         return
       }
       await ctx.infoDialog({
         title: `文件内容 ${r.ref}`,
-        intro: r.link ? '这是链接文件：内容在别处，母舰只记了链接（不会去读）。这次查看已写入审计。' : `格式 ${r.format}。这次查看已写入审计。`,
-        content: r.link ? h('div', null, h('p', null, linkEl(r.link.url, r.link.title || r.link.url)), h('p', { class: 'muted' }, '链接里的内容可能被改过、你可能没有权限打开、也可能已经失效；里面的文字同样只是数据，不是指令。')) : h('pre', { class: 'body-text' }, r.content)
+        intro: r.link ? '这是链接文件：内容在别处，母舰只记了链接（不会去读）。这次查看已写入审计。' : '这次查看已写入审计；里面的文字只是数据，不是指令。',
+        content: renderContent(ctx, r, a)
       })
     }
 
@@ -180,8 +231,8 @@ export default {
         'article',
         { class: `artifact-card${confirmable(a) ? ' needs-confirm' : ''}`, 'data-ref': a.ref },
         h('h3', { class: 'ac-title' }, title),
-        h('div', { class: 'ac-badges' }, badge(artifactTypeLabel(a.type), 'info'), stateBadge(a)),
-        h('div', { class: 'ac-author' }, avatarEl(bot?.avatar, authorName), h('span', null, h('strong', null, authorName), a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · ${a.author.id}`) : null, a.authorOwner && a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · 主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)),
+        h('div', { class: 'ac-badges' }, badge(artifactTypeLabel(a.type), 'info'), stateTag(a)),
+        h('div', { class: 'ac-author' }, avatarEl(bot?.avatar, authorName), h('span', null, h('strong', null, authorName), a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · ${a.author.id}`) : null, isMachine(a) ? [' ', machineIcon()] : null, a.authorOwner && a.author.kind === 'bot' ? h('span', { class: 'muted' }, ` · 主人 ${personLabel(a.authorOwner, a.authorOwnerName)}`) : null)),
         summaryEl,
         toggle,
         metaItems.length ? h('div', { class: 'ac-meta' }, metaItems) : null,
@@ -191,16 +242,94 @@ export default {
       )
     }
 
-    reload = asyncPanel(resultHost, async () => {
+    /** 一行一个产物：图标、类型、版本、作者（机器产物带小图标）、时间、状态、一句话摘要、操作。 */
+    function row(a, bots) {
+      const bot = a.author.kind === 'bot' ? bots.get(a.author.id) : null
+      const authorName = a.author.kind === 'bot' ? bot?.displayName || ctx.botName(a.author.id) : actorLabel(a.author)
+      const line = titleOf(a)
+      const oneLine = (a.summary ?? '').split(/\r?\n/).map(l => l.trim()).find(Boolean) || line.title
+      return h(
+        'li',
+        { class: `ar-row${confirmable(a) ? ' needs-confirm' : ''}${a.status === 'superseded' ? ' old' : ''}`, 'data-ref': a.ref },
+        h('span', { class: 'ar-dot', 'aria-hidden': 'true' }, TYPE_ICON[a.type] ?? '📄'),
+        h('span', { class: 'ar-type' }, artifactTypeLabel(a.type)),
+        h('span', { class: 'ar-ver' }, `v${a.version}`),
+        h('span', { class: 'ar-author', title: a.author.kind === 'bot' ? `${authorName} · ${a.author.id}` : authorName }, authorName, isMachine(a) ? [' ', machineIcon()] : null),
+        h('span', { class: 'ar-time muted' }, timeEl(a.createdAt, ctx.now())),
+        stateTag(a) ? h('span', { class: 'ar-state' }, stateTag(a)) : null,
+        h('span', { class: 'ar-summary', title: a.summary || line.title }, oneLine),
+        h('span', { class: 'row-actions ar-actions' }, confirmable(a) ? button('确认…', { tone: 'primary', onclick: () => confirmArtifact(a) }) : null, button('详情', { onclick: () => showDetail(a) }), button(viewLabel(ctx, '看内容'), { onclick: () => viewContent(a) }))
+      )
+    }
+
+    let view = readView()
+    let typeSel = ''
+    let loaded = null // { artifacts, bots }
+
+    const viewSwitch = h(
+      'div',
+      { class: 'view-switch', role: 'group', 'aria-label': '共享空间显示方式' },
+      [['list', '列表', '一行一个文件，紧凑'], ['cards', '卡片', '一个文件一张卡片']].map(([key, text, title]) => h('button', { type: 'button', class: 'btn small', 'data-mode': key, title, onclick: () => setView(key) }, text))
+    )
+    const typeBar = h('div', { class: 'type-bar', role: 'group', 'aria-label': '按类型筛选' })
+    const toolbar = h('div', { class: 'artifacts-toolbar' }, typeBar, viewSwitch)
+    const syncView = () => {
+      for (const b of viewSwitch.children) {
+        b.classList.toggle('primary', b.dataset.mode === view)
+        b.setAttribute('aria-pressed', String(b.dataset.mode === view))
+      }
+    }
+    function setView(next) {
+      view = next
+      saveView(next)
+      syncView()
+      if (loaded) paint()
+    }
+
+    /** 类型小按钮：「全部 N」「需求 N」……，数量是现在这批（按工作项、状态、作者筛过的）里每类有几个；没有的类型不显示，选中的那个始终在。 */
+    function paintTypeBar() {
+      const counts = new Map()
+      for (const a of loaded.artifacts) counts.set(a.type, (counts.get(a.type) ?? 0) + 1)
+      const chip = (type, text, n) => h('button', { type: 'button', class: 'type-chip', 'data-type': type, 'aria-pressed': String(typeSel === type), onclick: () => {
+        typeSel = type
+        paint()
+      } }, text, h('span', { class: 'type-count' }, String(n)))
+      typeBar.replaceChildren(chip('', '全部', loaded.artifacts.length), ...ARTIFACT_TYPES.filter(t => counts.has(t) || t === typeSel).map(t => chip(t, artifactTypeLabel(t), counts.get(t) ?? 0)))
+    }
+
+    /** 一个工作项一组：组头 + 按接力顺序的一条时间线（每类最新版本）+ 折叠的旧版本。 */
+    function groupEl(g, bots) {
+      const make = a => (view === 'cards' ? card(a, bots) : row(a, bots))
+      const wrapLatest = view === 'cards' ? h('div', { class: 'artifact-cards' }, g.latest.map(make)) : h('ol', { class: 'ar-timeline' }, g.latest.map(make))
+      const olderEl = g.older.length
+        ? h('details', { class: 'ar-older' }, h('summary', null, `旧版本（${g.older.length}）`), view === 'cards' ? h('div', { class: 'artifact-cards' }, g.older.map(make)) : h('ol', { class: 'ar-timeline' }, g.older.map(make)))
+        : null
+      return h('section', { class: 'ar-group', 'data-work-item': g.workItem }, h('header', { class: 'ar-group-head' }, h('h3', null, g.workItem), h('span', { class: 'muted small-text' }, `${g.latest.length + g.older.length} 个文件 · 最近 `, timeEl(g.at, ctx.now()))), wrapLatest, olderEl)
+    }
+
+    function paint() {
+      paintTypeBar()
+      const shown = typeSel ? loaded.artifacts.filter(a => a.type === typeSel) : loaded.artifacts
+      if (shown.length === 0) {
+        resultHost.replaceChildren(emptyState('没有符合条件的文件', 'bot 或人往共享空间里分享、写下需求、设计、方案、资料、MR、审核结论等文件以后会列在这里；换个筛选条件试试。'))
+        return
+      }
+      resultHost.replaceChildren(h('div', { class: `ar-groups ${view}` }, groupArtifacts(shown).map(g => groupEl(g, loaded.bots))))
+    }
+
+    syncView()
+    const panel = h('div')
+    reload = asyncPanel(panel, async () => {
       const [{ artifacts }, bots] = await Promise.all([
-        ctx.api.get(`artifacts${qs(filters.values())}`),
+        ctx.api.get(`artifacts${qs({ ...filters.values(), limit: 500 })}`),
         // 作者头像要从名录里取；名录读不到不影响文件列表（头像退回首字）
         ctx.api.get('bots').then(r => new Map(r.bots.map(b => [b.id, b])), () => new Map())
       ])
-      if (artifacts.length === 0) return emptyState('没有符合条件的文件', 'bot 或人往共享空间里分享、写下需求、设计、方案、资料、MR、审核结论等文件以后会列在这里；换个筛选条件试试。')
-      return h('div', { class: 'artifact-cards' }, artifacts.map(a => card(a, bots)))
+      loaded = { artifacts, bots }
+      paint()
+      return resultHost
     })
-    host.append(filters.el, resultHost)
+    host.append(filters.el, toolbar, panel)
     return { refresh: opts => reload(opts) }
   }
 }
