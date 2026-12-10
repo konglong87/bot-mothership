@@ -610,7 +610,7 @@ describe('迁移 v14', () => {
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(19)
+      expect(MIGRATIONS.at(-1)!.version).toBe(20)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -649,5 +649,35 @@ describe('命令行：群邀请、拒绝理由、配置', () => {
     expect(denied.code).toBe(0)
     expect((await poll(rig, r.body.deviceCode)).body).toMatchObject({ reason: '不是我们组的' })
     expect((await run('invite', 'create', '--role', 'dev')).code).not.toBe(0) // 一次性邀请还是要 --owner
+  })
+})
+
+describe('迁移 v20（团队记忆适用范围）', () => {
+  it('从 v19 的老库升上来：老条目和老提议原样保留、范围是 null（全队），能写进范围；新表 bot_repo_overrides 可用', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'r26-mig20-'))
+    try {
+      const path = join(dir, 'old.db')
+      const db = new DatabaseSync(path)
+      for (const m of MIGRATIONS.filter(x => x.version <= 19)) {
+        db.exec(m.sql)
+        db.exec(`PRAGMA user_version = ${m.version}`)
+      }
+      db.prepare("INSERT INTO team_memory_entries (space, op, entry_key, topic, text, author, approved_by, proposal_id, via, at) VALUES ('team', 'add', 'TM-1', '规范', '老条目', 'person:lilei', 'person:lilei', 'TMP-old', 'li-dev', '2026-01-01T00:00:00.000Z')").run()
+      db.prepare("INSERT INTO team_memory_proposals (id, space, op, entry_key, topic, text, author, source_kind, via, status, created_at) VALUES ('TMP-pend', 'team', 'add', NULL, '规范', '老提议', 'bot:li-dev', 'bot', 'li-dev', 'pending', '2026-01-02T00:00:00.000Z')").run()
+      db.close()
+      const store = new SqliteStore(path)
+      expect((await store.teamMemory.entriesSince('team', 0, 10)).map(e => [e.key, e.text, e.scope])).toEqual([['TM-1', '老条目', null]])
+      expect(await store.teamMemory.getProposal('TMP-pend')).toMatchObject({ text: '老提议', scope: null })
+      const next = await store.teamMemory.appendEntry({ space: 'team', op: 'add', key: null, topic: 't', text: '新的', by: 'person:a', approvedBy: 'person:a', proposalId: 'TMP-new', via: 'li-dev', at: '2026-01-03T00:00:00.000Z', scope: { repos: ['g/a'] } })
+      expect((await store.teamMemory.latestEntry('team', next.key))?.scope).toEqual({ repos: ['g/a'] })
+      await store.botRepos.set({ botId: 'li-dev', repo: 'g/a', mode: 'add', by: 'lilei', at: '2026-01-03T00:00:00.000Z' })
+      expect(await store.botRepos.list('li-dev')).toHaveLength(1)
+      await store.close()
+      const check = new DatabaseSync(path)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(20)
+      check.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

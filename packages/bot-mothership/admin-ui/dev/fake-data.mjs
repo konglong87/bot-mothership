@@ -196,21 +196,21 @@ export function buildSampleState(nowMs) {
 
   // ---------- 团队记忆 ----------
   const entries = [
-    { seq: 1, op: 'add', key: 'TM-1', topic: '提交规范', text: '提交信息用中文，第一行不超过 72 个字，说明改了什么、为什么。', by: 'person:lilei', approvedBy: 'lilei', at: at(8 * 24 * HOUR), proposalId: 'TMP-a1', via: 'li-dev' },
-    { seq: 2, op: 'add', key: 'TM-2', topic: '设计稿命名', text: '设计稿按「工作项-页面-版本」命名，例如 REQ-0008-设置页-v1。', by: 'bot:zhang-design', approvedBy: 'lilei', at: at(6 * 24 * HOUR), proposalId: 'TMP-a2', via: 'zhang-design' },
-    { seq: 3, op: 'add', key: 'TM-3', topic: '评审标准', text: '评审只看正确性和安全，风格问题记在评论里，不阻塞。', by: 'person:lilei', approvedBy: 'lilei', at: at(5 * 24 * HOUR), proposalId: 'TMP-a3', via: 'review-1' },
-    { seq: 4, op: 'add', key: 'TM-4', topic: '临时约定', text: '本周五之前所有 MR 先发给李雷看。', by: 'bot:li-dev', approvedBy: 'lilei', at: at(4 * 24 * HOUR), proposalId: 'TMP-a4', via: 'li-dev' },
-    { seq: 5, op: 'replace', key: 'TM-3', topic: '评审标准', text: '评审只看正确性、安全和测试；风格问题记在评论里，不阻塞合并。', by: 'bot:review-1', approvedBy: 'lilei', at: at(2 * 24 * HOUR), proposalId: 'TMP-a5', via: 'review-1' },
-    { seq: 6, op: 'remove', key: 'TM-4', topic: '临时约定', text: '', by: 'bot:li-dev', approvedBy: 'lilei', at: at(1 * 24 * HOUR), proposalId: 'TMP-a6', via: 'li-dev' }
+    { seq: 1, op: 'add', key: 'TM-1', topic: '提交规范', text: '提交信息用中文，第一行不超过 72 个字，说明改了什么、为什么。', by: 'person:lilei', approvedBy: 'lilei', at: at(8 * 24 * HOUR), proposalId: 'TMP-a1', via: 'li-dev', scope: null },
+    { seq: 2, op: 'add', key: 'TM-2', topic: '设计稿命名', text: '设计稿按「工作项-页面-版本」命名，例如 REQ-0008-设置页-v1。', by: 'bot:zhang-design', approvedBy: 'lilei', at: at(6 * 24 * HOUR), proposalId: 'TMP-a2', via: 'zhang-design', scope: { roles: ['ui-design'] } },
+    { seq: 3, op: 'add', key: 'TM-3', topic: '评审标准', text: '评审只看正确性和安全，风格问题记在评论里，不阻塞。', by: 'person:lilei', approvedBy: 'lilei', at: at(5 * 24 * HOUR), proposalId: 'TMP-a3', via: 'review-1', scope: null },
+    { seq: 4, op: 'add', key: 'TM-4', topic: '临时约定', text: '本周五之前所有 MR 先发给李雷看。', by: 'bot:li-dev', approvedBy: 'lilei', at: at(4 * 24 * HOUR), proposalId: 'TMP-a4', via: 'li-dev', scope: { tags: ['backend'] } },
+    { seq: 5, op: 'replace', key: 'TM-3', topic: '评审标准', text: '评审只看正确性、安全和测试；风格问题记在评论里，不阻塞合并。', by: 'bot:review-1', approvedBy: 'lilei', at: at(2 * 24 * HOUR), proposalId: 'TMP-a5', via: 'review-1', scope: { repos: ['Toy/relay-toy', 'Toy/web-admin'], roles: ['review'] } },
+    { seq: 6, op: 'remove', key: 'TM-4', topic: '临时约定', text: '', by: 'bot:li-dev', approvedBy: 'lilei', at: at(1 * 24 * HOUR), proposalId: 'TMP-a6', via: 'li-dev', scope: { tags: ['backend'] } }
   ]
   const proposal = (id, op, key, topic, text, by, via, status, createdAt, extra = {}) => ({
     id, space: 'team', op, key, topic, text, by, sourceKind: by.startsWith('person:') ? 'person' : 'bot', via, status,
-    reason: null, createdAt, decidedBy: null, decidedAt: null, seq: null, ...extra
+    reason: null, createdAt, decidedBy: null, decidedAt: null, seq: null, scope: null, ...extra
   })
   const proposals = [
-    proposal('TMP-b1', 'add', null, '发版前检查', '发版前先跑一遍验收脚本，并在群里说一声。', 'bot:li-dev', 'li-dev', 'pending', at(40 * MIN)),
-    proposal('TMP-b2', 'replace', 'TM-2', '设计稿命名', '设计稿按「工作项-页面-版本-日期」命名，例如 REQ-0008-设置页-v1-1201。', 'bot:zhang-design', 'zhang-design', 'pending', at(25 * MIN)),
-    proposal('TMP-b3', 'remove', 'TM-1', '提交规范', '', 'bot:li-dev', 'li-dev', 'pending', at(10 * MIN)),
+    proposal('TMP-b1', 'add', null, '发版前检查', '发版前先跑一遍验收脚本，并在群里说一声。', 'bot:li-dev', 'li-dev', 'pending', at(40 * MIN), { scope: { repos: ['Toy/web-admin'] } }),
+    proposal('TMP-b2', 'replace', 'TM-2', '设计稿命名', '设计稿按「工作项-页面-版本-日期」命名，例如 REQ-0008-设置页-v1-1201。', 'bot:zhang-design', 'zhang-design', 'pending', at(25 * MIN), { scope: { roles: ['ui-design'] } }),
+    proposal('TMP-b3', 'remove', 'TM-1', '提交规范', '', 'bot:li-dev', 'li-dev', 'pending', at(10 * MIN), { scope: null }),
     proposal('TMP-b4', 'add', null, '联调环境', null, 'bot:zhang-design', 'zhang-design', 'rejected', at(6 * HOUR), { reason: 'LOOKS_SECRET', decidedBy: 'mothership', decidedAt: at(6 * HOUR) }),
     proposal('TMP-a6', 'remove', 'TM-4', '临时约定', '', 'bot:li-dev', 'li-dev', 'applied', at(1 * 24 * HOUR + HOUR), { decidedBy: 'lilei', decidedAt: at(1 * 24 * HOUR), seq: 6 })
   ]

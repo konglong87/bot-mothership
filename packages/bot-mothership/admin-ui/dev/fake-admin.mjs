@@ -175,11 +175,26 @@ export async function startFakeAdmin(options = {}) {
       wantBotExists: e.wantBotId ? state.bots.some(b => b.id === e.wantBotId && b.status !== 'revoked') : false
     }
   }
+  /** 同母舰：整理范围（去重、排序、空 = null），不合法 400。 */
+  const parseScope = raw => {
+    if (raw === undefined || raw === null) return null
+    if (typeof raw !== 'object' || Array.isArray(raw)) throw bad('scope 要是对象：{ repos?, tags?, roles? }')
+    const out = {}
+    for (const [k, re] of [['repos', /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/], ['tags', /^[a-z0-9][a-z0-9_-]{0,19}$/], ['roles', /^[A-Za-z0-9_-]{1,64}$/]]) {
+      const v = raw[k]
+      if (v === undefined || v === null) continue
+      if (!Array.isArray(v) || v.length > 10 || v.some(x => typeof x !== 'string' || !re.test(x) || x.includes('..'))) throw bad(`scope.${k} 不合法`)
+      if (k === 'roles' && v.some(x => !roleKnown(x))) throw bad(`scope.roles 里有不认识的角色`)
+      if (v.length) out[k] = [...new Set(v)].sort()
+    }
+    for (const k of Object.keys(raw)) if (!['repos', 'tags', 'roles'].includes(k)) throw bad(`scope 里不认识的项：${k}`)
+    return Object.keys(out).length ? out : null
+  }
   const currentEntries = () => {
     const map = new Map()
     for (const e of [...state.entries].sort((a, b) => a.seq - b.seq)) {
       if (e.op === 'remove') map.delete(e.key)
-      else map.set(e.key, { key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, seq: e.seq, at: e.at })
+      else map.set(e.key, { key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, seq: e.seq, at: e.at, scope: e.scope ?? null })
     }
     return [...map.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true }))
   }
@@ -192,6 +207,15 @@ export async function startFakeAdmin(options = {}) {
     return new Date(d.getFullYear(), d.getMonth(), d.getDate()).toISOString()
   }
   const killView = () => ({ global: state.kill.global, owners: state.kill.owners.map(o => ({ ...o, targetName: nameOf(o.target) })), bots: [...state.kill.bots] })
+  /** 假的「自动推」：从交接里取这个 bot 做过的仓库（假数据里交接没带仓库，就用看板卡片的 repo）。 */
+  const botReposView = id => {
+    const auto = []
+    for (const c of workItems()) if (c.repo && c.assignee?.id === id && !auto.some(a => a.repo === c.repo)) auto.push({ repo: c.repo, lastAt: c.updatedAt, active: c.stage !== 'done' && c.stage !== 'live' })
+    const manual = state.botRepos[id] ?? {}
+    const added = Object.keys(manual).filter(r => manual[r] === 'add').sort()
+    const excluded = Object.keys(manual).filter(r => manual[r] === 'exclude').sort()
+    return { auto, added, excluded, effective: [...new Set([...auto.map(a => a.repo), ...added])].filter(r => !excluded.includes(r)).sort() }
+  }
   const botOrThrow = id => state.bots.find(b => b.id === id) ?? (() => { throw notFound(`没有这个 bot：${id}`) })()
   const reasonOf = body => (typeof body?.reason === 'string' && body.reason.trim() ? { reason: body.reason.trim() } : {})
 
@@ -203,6 +227,7 @@ export async function startFakeAdmin(options = {}) {
     { id: 'GT-REQ-0030-1', project: 'pilot', workItem: 'REQ-0030', kind: 'merge', state: 'pending', auto: false, repo: 'Toy/relay-toy', mr: '!204', sha: 'a1b2c3d4e5f60718', reviewRef: 'REQ-0030/review@v1', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 4 * 60_000), updatedAt: iso(now().getTime() - 4 * 60_000) },
     { id: 'GT-REQ-0031-2', project: 'pilot', workItem: 'REQ-0031', kind: 'deploy', state: 'confirmed', auto: true, repo: 'Toy/relay-toy', mr: '!205', sha: 'f6e5d4c3b2a10987', mergeRef: 'REQ-0031/merge@v2', mergedSha: 'c0ffee1234567890', env: 'test', testBranch: 'dev-test', createdAt: iso(now().getTime() - 30 * 60_000), decidedAt: iso(now().getTime() - 30 * 60_000), decidedBy: 'auto', updatedAt: iso(now().getTime() - 30 * 60_000) }
   ]
+  state.botRepos = { 'li-dev': { 'Toy/web-admin': 'add' } }
   state.relayRepos = !options.relay ? {} : { 'Toy/relay-toy': { enabled: true, testBranch: 'dev-test', env: 'test', gates: { merge: 'human', deploy: 'auto' }, rounds: { test: 3 }, source: 'config' } }
   // 接力实况图：顺向（REQ-0030、0032）、打回再顺向（REQ-0031）、排队（0033）、3 轮后转人（0034）；测试可以直接改 state.relayGraphs 看图跟着变
   state.relayGraphs = !options.relay ? [] : buildRelayGraphs(now().getTime())
@@ -620,18 +645,31 @@ export async function startFakeAdmin(options = {}) {
       } else if (!currentEntries().some(e => e.key === p.key)) {
         throw conflict(`要${p.op === 'replace' ? '改' : '删'}的条目 ${p.key} 已经不存在了`)
       }
-      state.entries.push({ seq, op: p.op, key, topic: p.topic ?? '', text: p.op === 'remove' ? '' : p.text ?? '', by: p.by, approvedBy: adminName, at: iso(), proposalId: p.id, via: p.via })
+      const scope = p.op === 'remove' ? (currentEntries().find(e => e.key === key)?.scope ?? null) : body && 'scope' in body ? parseScope(body.scope) : (p.scope ?? null)
+      state.entries.push({ seq, op: p.op, key, topic: p.topic ?? '', text: p.op === 'remove' ? '' : p.text ?? '', by: p.by, approvedBy: adminName, at: iso(), proposalId: p.id, via: p.via, scope })
+      if (p.op !== 'remove') p.scope = scope
       p.status = 'applied'
       p.seq = seq
       p.key = key
     }
     p.decidedBy = adminName
     p.decidedAt = iso()
-    writeAudit(`admin.memory.${action}`, { proposalId: p.id, op: p.op, key: p.key, ...(action === 'reject' ? { reason: p.reason } : reasonOf({ reason: body?.note })) })
+    writeAudit(`admin.memory.${action}`, { proposalId: p.id, op: p.op, key: p.key, ...(action === 'approve' ? { scope: p.scope ?? null } : {}), ...(action === 'reject' ? { reason: p.reason } : reasonOf({ reason: body?.note })) })
     return { ok: true, proposal: proposalView(p) }
   }
   route('POST', '/memory/proposals/:id/approve', ({ params, body }) => decide(params.id, 'approve', body))
   route('POST', '/memory/proposals/:id/reject', ({ params, body }) => decide(params.id, 'reject', body))
+  route('PATCH', '/memory/entries/:key', ({ params, body }) => {
+    if (!approvers.includes(adminName)) throw new ApiError(403, 'not_approver', '你不在团队记忆审批人名单里，不能改范围')
+    if (!body || !('scope' in body)) throw bad('要带 scope：{ repos?, tags?, roles? }；null 或 {} = 全队')
+    const cur = currentEntries().find(e => e.key === params.key)
+    if (!cur) throw conflict(`${params.key} 不存在或已经被删除`)
+    const scope = parseScope(body.scope)
+    const seq = Math.max(0, ...state.entries.map(e => e.seq)) + 1
+    state.entries.push({ seq, op: 'replace', key: cur.key, topic: cur.topic, text: cur.text, by: `person:${adminName}`, approvedBy: adminName, at: iso(), proposalId: `TMP-s${seq}`, via: 'admin', scope })
+    writeAudit('admin.memory.scope', { key: cur.key, before: cur.scope ?? null, scope, seq })
+    return { ok: true, entry: { key: cur.key, seq, scope } }
+  })
   route('GET', '/memory/team', () => ({ current: currentEntries(), history: [...state.entries].sort((a, b) => b.seq - a.seq).slice(0, 200) }))
 
   route('GET', '/messages', ({ query }) => {
@@ -1148,7 +1186,8 @@ export async function startFakeAdmin(options = {}) {
     if (p.env !== undefined && /^(prod|production|prd|live|release|online)$/i.test(String(p.env))) throw bad('生产环境永远不在接力链路里，请填测试环境的名字')
     const next = { ...cur, ...p, gates: { ...cur.gates, ...(p.gates ?? {}) }, rounds: { ...cur.rounds, ...(p.rounds ?? {}) }, source: 'admin' }
     if (next.rounds.review === null) delete next.rounds.review
-    for (const k of ['mrUrlTemplate', 'commitUrlTemplate']) if (next[k] === null) delete next[k]
+    for (const k of ['mrUrlTemplate', 'commitUrlTemplate', 'tags']) if (next[k] === null) delete next[k]
+    if (next.tags && (!Array.isArray(next.tags) || next.tags.length > 10 || next.tags.some(t => !/^[a-z0-9][a-z0-9_-]{0,19}$/.test(t)))) throw bad('设置不合法：tags：标签只含小写字母、数字、下划线、连字符，最长 20')
     state.relayRepos[body.repo] = next
     state.relayUpdatedAt = iso()
     writeAudit('admin.relay.update', { repo: body.repo, after: next, ...(body.reason ? { reason: body.reason } : {}) })
@@ -1281,6 +1320,7 @@ export async function startFakeAdmin(options = {}) {
     const mine = state.messages.filter(m => m.sender === b.id || m.recipient === b.id)
     return {
       bot: v,
+      repos: botReposView(b.id),
       token: { createdAt: b.createdAt, expiresAt: b.expiresAt, status: v.status === 'active' && b.status === 'disabled' ? 'disabled' : b.status, revokedAt: b.status === 'revoked' ? b.createdAt : null, disabledAt: b.status === 'disabled' ? iso() : null },
       presence: {
         online: v.online, connectedSince: open?.from ?? null, lastDisconnectAt: [...sessions].reverse().find(s => s.to)?.to ?? null,
@@ -1288,6 +1328,16 @@ export async function startFakeAdmin(options = {}) {
       },
       stats: { sent: mine.filter(m => m.sender === b.id).length, received: mine.filter(m => m.recipient === b.id).length, dead: mine.filter(m => m.status === 'dead').length }
     }
+  })
+  route('PUT', '/bots/:id/repos', ({ params, body }) => {
+    const b = botOrThrow(params.id)
+    if (typeof body?.repo !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(body.repo) || body.repo.includes('..')) throw bad('repo 要写仓库名（例如 group/example-app）')
+    if (body.mode !== null && body.mode !== 'add' && body.mode !== 'exclude') throw bad('mode 要是 add / exclude，或 null（去掉手动设置）')
+    const mine = (state.botRepos[b.id] ??= {})
+    if (body.mode === null) delete mine[body.repo]
+    else mine[body.repo] = body.mode
+    writeAudit('admin.bot.repos', { bot: b.id, repo: body.repo, mode: body.mode })
+    return { ok: true, repos: botReposView(b.id) }
   })
   route('GET', '/bots/:id/activity', ({ params, query }) => {
     const id = botOrThrow(params.id).id
@@ -1468,7 +1518,7 @@ export async function startFakeAdmin(options = {}) {
         if (r.method !== req.method) continue
         const match = r.re.exec(path)
         if (!match) continue
-        const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE' ? await readBody(req) : undefined
+        const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT' || req.method === 'DELETE' ? await readBody(req) : undefined
         if (body !== undefined) logged.body = JSON.stringify(body) // 测试里看「发出去的请求体是什么」
         const out = r.handler({ params: match.groups ?? {}, query: url.searchParams, body })
         return out && typeof out === 'object' && '__created' in out ? sendJson(res, 201, out.__created) : sendJson(res, 200, out)

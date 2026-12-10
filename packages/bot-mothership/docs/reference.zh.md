@@ -77,14 +77,14 @@
 | `GET /v1/inbox/status?ids=a,b`（1～50 个消息 id） | Bearer | 这些消息（只限发给自己的）现在还要不要提醒：`{ messages: [{ id, status, open }] }`，`open: true` = 还没人领取（pending），或领取超时没确认；已确认、正被领取处理、死信、过期、撤回都是 `false`。别人的、不存在的 id 不出现。插件放进成员对话之前问一次，避免提醒已经确认过的消息 |
 | `GET /v1/inbox/summary?limit=10` | Bearer | **收件箱摘要（只看不领）**：`{ unread, items: [{ id, kind, from: { id, displayName }, preview, createdAt, wakeable, workItem?, handoffId? }] }`。`wakeable`：母舰此刻会不会为这条消息响门铃（`false` = 手动接单的交接 / 今天的唤醒预算用完 / 勿扰；管理员公告和系统消息永远是 `true`），判断和门铃是同一处代码（`Mailbox.bellVerdict`），客户端在门铃连不上、退回轮询摘要时，应照它决定要不要自动开干，`false` 的只提示、交给主人决定；`workItem` 有就带；`handoffId` 只有交接消息带，方便续接同一个会话；老客户端不认识这些字段忽略即可。`items` 从新到旧、`limit` 1～50（默认 10），`preview` ≤ 80 字（换行折成空格，超出截断并以 `…` 结尾，含 `…` 共 80 字；周知的前面带标题）。**和 `inbox_pull` 同一套可见规则**：勿扰中只算管理员公告和系统消息、被屏蔽的发件人发送时就被拒绝、处理中（已领取没超时）的不算、过期的不算；不改任何消息状态、不写投递审计。`unread` 最多数到 500。被紧急停止的 bot 返回 `{ unread: 0, items: [], paused: true }`。给 Claude Code 接入包的会话开头提示、状态栏用 |
 | `POST /v1/me/wakes` | Bearer | **唤醒结果上报**：body `{ event: "started" \| "done" \| "failed" \| "waiting_approval" \| "idle", messageIds?: string[≤20], handoffId?: string, detail?: string≤500 字 }`（不认识的字段忽略）→ `{ ok: true, workItems: [...] }`。校验、**每个 bot 每分钟最多 30 次**（超了 429 `rate_limited`），写审计 `wake.reported`；`messageIds`（只认发给自己的）和 `handoffId`（只认派给自己的）里查到的工作项会写进审计，**后台「看板」工作项详情的时间线显示这些事件**（类型「唤醒上报」，如「等待批准：要确认设计」）。只记录，不改消息状态、不计入每天唤醒预算 |
-| `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆 |
-| `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议 |
+| `GET /v1/memory/team?after=&limit=&space=team` | Bearer（hosted / local） | 按 seq 拉已生效的团队记忆；**按调用者过滤**（全队的 + 适用范围命中它的），响应带 `scopeEpoch` |
+| `POST /v1/memory/team/proposals` | Bearer（hosted / local），可带 `Idempotency-Key` | 提交团队记忆提议（可带 `scope`：适用范围） |
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
 | 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带文件引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是内容副本的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的文件不出现），不含正文。重连补推的门铃一样带。周知不带 |
 | `GET /v1/public/info` | 无 | 公开信息：`{ name, roles: [{ key, label }], applyEnabled, promptLog, version }`，只有这五项，没有 bot 和人（`promptLog` = 提示词记录的团队总开关） |
 | `POST /v1/invites/redeem` | 无 | 兑换邀请：200 令牌；多人邀请带 `personName`；要审核的返回 202 `{ deviceCode, interval, expiresIn }`，插件按设备码轮询 |
 | `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
-| 门铃 `event: memory`，`data: {"space":"team","seq":N}` | （`/v1/push` 上） | 有新条目生效；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
+| 门铃 `event: memory`，`data: {"space":"team","seq":N,"rescope":true?}` | （`/v1/push` 上） | 有新条目生效，或 bot 的适用范围变了（带 `rescope: true`，`seq` 不变）；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |
 
 错误一律 `{ "error": "<snake_case>", "message": "…" }`：400 `bad_request` / `unsupported_space`、401 `unauthorized`、403 `forbidden`（external 碰团队记忆）、409 `idempotency_conflict` / `token_superseded`、413、429 `rate_limited` / `quota_exceeded`。
 
@@ -122,7 +122,7 @@
 ### 客户端类型和团队记忆提议工具（给 Claude Code 接入包用）
 
 - **客户端类型 `clientKind`**：`POST /v1/device/start` 可带 `clientKind: "ds-bot" | "claude-code" | "codex" | "other"`，缺省 `ds-bot`（老插件不用改；值不在这四个里 → 400）。管理员批准时写进 bot 记录（`bots.client_kind`，迁移 v16，老数据都是 `ds-bot`）；同一个 bot 换了客户端重新登录，以最近一次自报的为准。只用来标出来：名录（`clientKind` 字段）、后台 bot 列表 / 座位卡 / 详情、待批准列表、看板承办人旁边都会显示，**不影响任何权限**。审计 `device.start` 里也有。
-- **MCP 工具 `team_memory_propose { text, topic? }`**（external 没有）：提议一条团队记忆，**一律按「bot 写的提议」处理**（来源 `bot:<id>`，不能冒充人）：进后台「待批准」，管理员批准后才对全队生效。规则和 `POST /v1/memory/team/proposals` 完全一样（正文 ≤ 500 字、主题 ≤ 60 字、像密钥的拒绝、每个 bot 每 24 小时最多 50 条）。返回 `{ proposalId, status: "pending", message }`；被规则拒绝返回 `{ proposalId, status: "rejected", reason, message }`（`TEXT_TOO_LONG` / `TOPIC_TOO_LONG` / `LOOKS_SECRET`，不存正文）；超额是工具错误 `QUOTA_EXCEEDED`。批准结果用 `proposalId` 查：`GET /v1/memory/team/proposals?ids=`。
+- **MCP 工具 `team_memory_propose { text, topic?, scope? }`**（external 没有）：提议一条团队记忆，**一律按「bot 写的提议」处理**（来源 `bot:<id>`，不能冒充人）：进后台「待批准」，管理员批准后才对全队生效。规则和 `POST /v1/memory/team/proposals` 完全一样（正文 ≤ 500 字、主题 ≤ 60 字、像密钥的拒绝、每个 bot 每 24 小时最多 50 条）。返回 `{ proposalId, status: "pending", message }`；被规则拒绝返回 `{ proposalId, status: "rejected", reason, message }`（`TEXT_TOO_LONG` / `TOPIC_TOO_LONG` / `LOOKS_SECRET`，不存正文）；超额是工具错误 `QUOTA_EXCEEDED`。批准结果用 `proposalId` 查：`GET /v1/memory/team/proposals?ids=`。
 
 ### 接入资料和角色（18.4）
 
@@ -207,9 +207,9 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 | `source.kind = bot` | `pending`，等「团队记忆审批人」在命令行批准；`by` 永远是令牌对应的 bot（`source.id` 填别人的没用） |
 | 令牌是 external | 403，读也不行（团队记忆是内部的） |
 
-`POST /v1/memory/team/proposals` 请求：`{ space: "team", op, key?, topic?, text?, source: { kind, id }, localRef? }`，可带 `Idempotency-Key` 头。`add` 不带 `key`（编号 `TM-<seq>` 由母舰分配）；`replace / remove` 要带 `key`，`replace` 不填 `topic` 就沿用原来的。响应 `{ proposalId, status: applied | pending | rejected, key, seq?, reason?, duplicate? }`：
+`POST /v1/memory/team/proposals` 请求：`{ space: "team", op, key?, topic?, text?, scope?, source: { kind, id }, localRef? }`，可带 `Idempotency-Key` 头。`scope`（只增，见下面「适用范围」）不给就按默认处理。`add` 不带 `key`（编号 `TM-<seq>` 由母舰分配）；`replace / remove` 要带 `key`，`replace` 不填 `topic` 就沿用原来的。响应 `{ proposalId, status: applied | pending | rejected, key, seq?, reason?, duplicate? }`：
 
-- **规则在母舰执行**，违反的不是 4xx 而是 `200 { status: "rejected", reason }`（永久性的，客户端不要重试）：`TEXT_TOO_LONG`（正文 > 500 字）、`TOPIC_TOO_LONG`（> 60 字）、`LOOKS_SECRET`（复用个人记忆同步的密钥扫描；**被拒绝的不存正文**，数据库和审计里都没有）、`KEY_NOT_FOUND`（要改 / 删的编号不存在或已删）。
+- **规则在母舰执行**，违反的不是 4xx 而是 `200 { status: "rejected", reason }`（永久性的，客户端不要重试）：`TEXT_TOO_LONG`（正文 > 500 字）、`TOPIC_TOO_LONG`（> 60 字）、`LOOKS_SECRET`（复用个人记忆同步的密钥扫描；**被拒绝的不存正文**，数据库和审计里都没有）、`KEY_NOT_FOUND`（要改 / 删的编号不存在或已删）、`BAD_SCOPE`（`scope` 不合法：不认识的项、不是数组、超过 10 项、仓库名带 `..`、标签不是 `[a-z0-9_-]{1,20}`、角色不在角色清单里）。
 - 每个 bot 每 24 小时最多 50 条提议（被规则拒绝的也算，不然可以刷），超了 → 429 `quota_exceeded`（暂时性的，明天再来）。
 - **幂等**：同一个 bot 同一个 `Idempotency-Key`、同样的内容重复提交 → 返回第一次的结果（`duplicate: true`，状态是最新的，不占提议数、不重复生效）；同键不同内容 → 409；键按 bot 隔离。
 - 格式错误（缺 `text`、`add` 带 `key`、`replace` 不带 `key`、非法的 op / source、控制字符、不认识的 `space`）→ 400，不占提议数。
@@ -217,7 +217,15 @@ MCP 工具 `contact_request { to, text(≤100 字) }`（`to` 只能是 bot id）
 
 **提议结果查询**（集成验收补的，只增不改）：`GET /v1/memory/team/proposals?ids=<逗号分隔，1～50 个>` → `{ proposals: [{ proposalId, op, key, status: pending | applied | rejected, reason, seq, decidedBy, decidedAt }] }`。只返回 `via` = 令牌对应 bot 自己的提议，别人的、不存在的编号直接不出现（探不出来）；被拒绝的不带正文；external 403；没带 / 太多 / 不合规的 `ids` 400。为什么要有它：被审批人拒绝的提议不会进入 `entries`，提议方（插件）没有别的办法知道，本机那条会留着和母舰不一致；插件按自己记着的 `proposalId` 查，无状态，重启 / 离线 / 门铃丢了都能补。
 
-`GET /v1/memory/team?after=<seq>&limit=200&space=team` → `{ entries: [{ seq, op, key, topic, text, by, approvedBy, at, proposalId, via }], next }`；`next` 是最后一条的 `seq`（没有新条目就是 `after`），下次当 `after` 用；`limit` 最大 500。`remove` 的 `text` 是空串，`topic` 沿用原来的。`proposalId` 让提议方把「我刚提交的」和「母舰下发的」对上（别重复写进本机）。拉的人按 seq 回放就得到当前状态。`space` 现在只认 `team`，字段留给以后的角色记忆。
+`GET /v1/memory/team?after=<seq>&limit=200&space=team` → `{ entries: [{ seq, op, key, topic, text, by, approvedBy, at, proposalId, via, scope? }], next, scopeEpoch }`；`scope?` 和 `scopeEpoch` 是后加的（只增，见下面「适用范围」）；`next` 是最后一条的 `seq`（没有新条目就是 `after`），下次当 `after` 用；`limit` 最大 500。`remove` 的 `text` 是空串，`topic` 沿用原来的。`proposalId` 让提议方把「我刚提交的」和「母舰下发的」对上（别重复写进本机）。拉的人按 seq 回放就得到当前状态。`space` 现在只认 `team`，字段留给以后的角色记忆。
+
+**适用范围 `scope`**（团队记忆按「谁用得上」分发，只增不改）：每条记忆可以带 `scope: { repos?, tags?, roles? }`——`repos` 仓库名、`tags` 仓库的「端」标签（`backend / web / app / client` 等，在后台「接力设置」里给仓库加）、`roles` 角色 key，每类最多 10 个；**没有 `scope`（或三项都空）= 全队**，旧条目全是这样，行为不变。匹配：同一类里取「或」，不同类之间取「并且」；`repos` 和 `tags` 合起来算「仓库维度」（命中任一个仓库、或命中带任一标签的仓库就算命中），它和 `roles` 之间取「并且」；没填的一类不限制。
+- **提议时**：`scope` 不给——`add` 且来源是 bot：这个 bot 现在有进行中的交接（仓库见下）就默认 `{ repos: [那个仓库] }`，没有（纯聊天）就是全队；人写的默认全队；`replace` 沿用原来的范围。`scope: null` 或 `{}` = 显式全队。不合法 → `200 { status: "rejected", reason: "BAD_SCOPE" }`（不存正文）。MCP 工具 `team_memory_propose` 同样多一个可选 `scope`。
+- **bot 的仓库集合**：自动推（近 90 天交接对应的仓库：接力记录、工作项文件、来源系统上报）+ 管理员手动加 − 管理员手动排除（`bot_repo_overrides` 表，迁移 v20；后台 bot 详情的「负责的仓库」，`PUT /admin/v1/bots/:id/repos { repo, mode: "add" | "exclude" | null }`，写审计 `admin.bot.repos`）。
+- **下发按 bot 过滤**：`GET /v1/memory/team` 只返回全队的和范围命中这个 bot 的条目（角色取自名录；仓库集合如上；标签按带该标签的仓库展开）；`next` 是这次扫到的最后一个 `seq`（被过滤掉的也算扫过，不会卡住分页）。`remove` 沿用被删条目的范围；`replace` 把范围改窄以后，原来适用、现在不适用的 bot 会收到一条**合成的 `remove`**（同 `seq`，`text` 空串）好撤掉本机那条；改宽以后，新适用的 bot 收到这条 `replace`（本机没有它就当新增）。
+- **`scopeEpoch`**：这个 bot 现在「角色 + 仓库集合 + 这些仓库的标签」的摘要，客户端当不透明字符串存。**变了就是范围变了**（bot 接了新仓库、管理员排除 / 加了仓库、给仓库加了标签）：以前不适用的旧条目现在可能适用，增量拉不到——客户端要用 `after=0` 整份重拉，并撤掉不再适用的本机条目。范围变化时门铃 `event: memory` 会再响一次，`data` 多一项 `rescope: true`（`seq` 不变），让客户端马上重拉；老客户端不认识就当没有，仍然按增量工作。
+- **同步进本机的文字前缀**：DS Bot 的团队记忆没有范围概念，不能控制它什么时候想起哪条，所以客户端同步进本机时在条目文字前面加一行「【适用：仓库 xxx / 端 backend / 角色 dev】」（全队的不加）。母舰存的原文不变，前缀由客户端加。
+- **改范围**：审批人批准时可以改（`POST /admin/v1/memory/proposals/:id/approve` 请求里多一个可选 `scope`；给 `null` = 全队），批准后也可以改（`PATCH /admin/v1/memory/entries/:key { scope }`，等于一次 `replace`，产生新 `seq`），写审计 `admin.memory.scope`（只记范围，不记正文）。
 
 **审批**（命令行，只有配置里的审批人能批）：`memory proposals / approve <id> / reject <id> [--reason]`。批准 → 进入条目、响门铃；批准或拒绝后用系统通知告诉**提议 bot 的主人**（进他的收件箱：`inbox <人>`）。命令行是另一个进程，所以服务每 5 秒扫一遍有没有比上次通知更新的条目，补响门铃（HTTP 提交的人写条目是马上响）。`--by` 是自报的名字，只在本机可信的前提下算数；面板（第 5 步）接绿洲登录以后才有真正的身份。
 

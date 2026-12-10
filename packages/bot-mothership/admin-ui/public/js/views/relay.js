@@ -1,4 +1,5 @@
 import { fmtTime, h } from '../dom.js'
+import { tagsInput } from '../scope.js'
 import { asyncPanel, badge, button, section } from '../ui.js'
 
 const ENVS_NOT_PROD = /^(prod|production|prd|live|release|online)$/i
@@ -24,6 +25,7 @@ function repoCard(ctx, r, reload) {
   const timeoutSec = h('input', { id: id('routedTimeoutSec'), name: 'routedTimeoutSec', type: 'number', min: 1, step: 1, value: r.routedTimeoutSec ?? '', placeholder: '不填 = 全局超时' })
   const mrTpl = h('input', { id: id('mrUrlTemplate'), name: 'mrUrlTemplate', type: 'text', value: r.mrUrlTemplate ?? '', autocomplete: 'off', placeholder: 'https://…/{repo}/merge_requests/{mrId}' })
   const commitTpl = h('input', { id: id('commitUrlTemplate'), name: 'commitUrlTemplate', type: 'text', value: r.commitUrlTemplate ?? '', autocomplete: 'off', placeholder: 'https://…/{repo}/commit/{sha}' })
+  const tags = tagsInput(r.tags ?? [], `tags-${r.repo}`)
   const reason = h('input', { id: id('reason'), name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '例如：先在测试仓库试跑' })
 
   async function save() {
@@ -41,7 +43,7 @@ function repoCard(ctx, r, reload) {
     if (mt && !/^https:\/\/\S+$/.test(mt)) return void (error.textContent = 'MR 链接模板要以 https:// 开头，不能有空格')
     if (ct && !/^https:\/\/\S+$/.test(ct)) return void (error.textContent = '提交链接模板要以 https:// 开头，不能有空格')
     try {
-      await ctx.api.patch('settings/relay', { repo: r.repo, settings: { mrUrlTemplate: mt || null, commitUrlTemplate: ct || null, routedTimeoutSec: ts, enabled: enabled.checked, testBranch: testBranch.value.trim(), env: env.value.trim(), gates: { merge: gateMerge.value, deploy: gateDeploy.value }, rounds: { review: rr, test: rt } }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+      await ctx.api.patch('settings/relay', { repo: r.repo, settings: { tags: tags.values().length ? tags.values() : null, mrUrlTemplate: mt || null, commitUrlTemplate: ct || null, routedTimeoutSec: ts, enabled: enabled.checked, testBranch: testBranch.value.trim(), env: env.value.trim(), gates: { merge: gateMerge.value, deploy: gateDeploy.value }, rounds: { review: rr, test: rt } }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
       ctx.toast(`${r.repo} 已保存，马上生效`)
       reload({ silent: true })
     } catch (e) {
@@ -67,6 +69,7 @@ function repoCard(ctx, r, reload) {
       field('gateDeploy', '部署关卡', gateDeploy, '合并之后、部署之前'),
       field('roundsReview', '审核最多退回几轮', roundsReview, '超了交给人'),
       field('roundsTest', '测试最多退回几轮', roundsTest, '第 N 次失败转人，默认 3'),
+      h('div', { class: 'relay-field relay-tags' }, h('span', { class: 'relay-field-label' }, '端标签'), tags.el, h('span', { class: 'relay-field-hint' }, '这个仓库是哪一端（后端 / Web / App / 客户端……，也可以自己写）。团队记忆的适用范围可以按「端」选，给仓库加标签以后相关记忆自动同步给做这个仓库的 bot')),
       field('mrUrlTemplate', 'MR 链接模板', mrTpl, '后台把 MR 号变成可点的链接用：{repo} 是仓库名、{mrId} 是 MR 号。例：https://codeup.example.com/{repo}/merge_requests/{mrId}。不填 = 只显示 MR 号'),
       field('commitUrlTemplate', '提交链接模板', commitTpl, '{repo} 仓库名、{sha} 提交。例：https://codeup.example.com/{repo}/commit/{sha}。母舰不访问这些链接'),
       field('routedTimeoutSec', '交接超时（秒）', timeoutSec, '没人领取 / 没做完多久算超时；超时扫描每 5 秒一次，所以精度约 5 秒（填 1 秒也要等下一次扫描）')

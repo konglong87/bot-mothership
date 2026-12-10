@@ -5,6 +5,7 @@ import { asyncPanel, badge, button, dataTable, emptyState, section } from '../ui
 import { healthCell, openForceOfflineDialog, tokenCell } from './bots.js'
 import { openKillDialog } from './kill.js'
 import { openRenamePersonDialog } from './people.js'
+import { repoOther } from '../scope.js'
 import { avatarEl, viewLabel, viewMessageBody } from './shared.js'
 
 /** 管理员直接改 bot 的角色：从角色清单里选，理由可不填；写审计 admin.bot.role_changed，通知这个 bot 的主人。 */
@@ -87,6 +88,49 @@ function openDispatchDialog(ctx, bot, dispatch) {
   })
 }
 
+/** 「负责的仓库」：自动推的（近 90 天交接对应的仓库，灰）、手动加的、手动排除的；团队记忆按它决定哪些 bot 收到哪些条目。 */
+function reposSection(ctx, bot, repos, reload) {
+  const id = encodeURIComponent(bot.id)
+  const call = async (repo, mode, ok) => {
+    try {
+      await ctx.api.put(`bots/${id}/repos`, { repo, mode })
+      ctx.toast(ok)
+      reload({ silent: true })
+    } catch (e) {
+      ctx.toast(e.message, 'bad')
+    }
+  }
+  const row = (repo, cls, note, ...actions) => h('li', { class: `bot-repo ${cls}`, 'data-repo': repo }, h('code', null, repo), note ? h('small', { class: 'muted' }, note) : null, ...actions)
+  const input = h('input', { type: 'text', name: 'bot-repo', autocomplete: 'off', placeholder: repoOther.placeholder, 'aria-label': '加一个仓库' })
+  const error = h('p', { class: 'form-error', role: 'alert' })
+  const add = () => {
+    const v = input.value.trim()
+    if (!v) return
+    const bad = repoOther.check(v)
+    if (bad) return void (error.textContent = bad)
+    error.textContent = ''
+    input.value = ''
+    void call(v, 'add', `已给 ${bot.id} 加上仓库 ${v}`)
+  }
+  input.addEventListener('keydown', e => e.key === 'Enter' && (e.preventDefault(), add()))
+  const excluded = new Set(repos.excluded)
+  const added = new Set(repos.added)
+  return section(
+    '负责的仓库',
+    { intro: '团队记忆里限了仓库（或仓库的「端」）的条目，只同步给适用这个仓库的 bot。自动推的来自它近 90 天的交接和工作项；不对的可以排除，没推出来的可以手动加。改了马上生效，各 bot 会重新同步。' },
+    h('p', { class: 'bot-repos-now' }, h('span', { class: 'muted' }, '现在适用：'), repos.effective.length ? repos.effective.map(r => h('code', { class: 'bot-repo-now' }, r)) : h('span', { class: 'muted' }, '还没有（只收到全队的和只限角色的记忆）')),
+    h(
+      'ul',
+      { class: 'bot-repos' },
+      repos.auto.filter(a => !excluded.has(a.repo)).map(a => row(a.repo, 'auto', `自动 · ${a.active ? '有进行中的交接' : `最近 ${fmtTime(a.lastAt)}`}`, button('排除', { onclick: () => call(a.repo, 'exclude', `已排除 ${a.repo}`) }))),
+      repos.added.filter(r => !repos.auto.some(a => a.repo === r)).map(r => row(r, 'added', '手动加的', button('去掉', { onclick: () => call(r, null, `已去掉 ${r}`) }))),
+      repos.excluded.map(r => row(r, 'excluded', added.has(r) ? '手动加的，又被排除' : '已排除（不适用）', button('恢复', { onclick: () => call(r, null, `已恢复 ${r}`) })))
+    ),
+    h('div', { class: 'bot-repo-add' }, input, button('加一个仓库', { onclick: add })),
+    error
+  )
+}
+
 const typeTone = t => (t.startsWith('presence') ? 'info' : t.startsWith('admin') ? 'warn' : t.startsWith('message.rejected') ? 'bad' : 'muted')
 
 export default {
@@ -148,6 +192,7 @@ export default {
             h('dt', null, '消息'), h('dd', null, `发出 ${d.stats.sent} · 收到 ${d.stats.received}${d.stats.dead ? ` · 死信 ${d.stats.dead}` : ''}`)
           )
         ),
+        d.repos ? reposSection(ctx, b, d.repos, reloadAll) : null,
         section(
           '自动接单与唤醒预算',
           { actions: b.status === 'revoked' ? null : button('改…', { onclick: async () => (await openDispatchDialog(ctx, b, dispatch)) && reloadAll({ silent: true }) }), intro: '母舰只按角色派交接、按门铃；bot 在成员自己电脑上干活。手动接单的 bot 不会被门铃唤醒；超出每天唤醒上限后当天也不再按门铃，消息都留在收件箱里。主人也可以让 bot 自己改接单方式（只改档位，预算只有管理员能改）。' },

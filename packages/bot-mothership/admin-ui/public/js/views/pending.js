@@ -2,6 +2,7 @@ import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
 import { TRUSTS, authorLabel, clientKindLabel, deviceStatusLabel, opLabel, personLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, setOwnerName, trustLabel } from '../labels.js'
 import { asyncPanel, badge, button, emptyState, section } from '../ui.js'
+import { loadScopeOptions, scopeChips, scopeEditor } from '../scope.js'
 import { avatarEl } from './shared.js'
 
 const statusTone = s => ({ pending: 'warn', approved: 'ok', applied: 'ok', denied: 'bad', rejected: 'bad', expired: 'muted' })[s] ?? 'muted'
@@ -189,6 +190,9 @@ export default {
       return h('div', { class: 'diff' }, h('div', null, h('p', { class: 'muted' }, '改动前'), h('pre', { class: 'memory-text old' }, p.current?.text ?? '（条目已经不存在）')), h('div', null, h('p', { class: 'muted' }, '改动后'), h('pre', { class: 'memory-text new' }, p.text ?? '')))
     }
 
+    /** 提议的适用范围一行：bot 没写范围时母舰按它当时做的仓库默认（没有仓库上下文 = 全队）。 */
+    const scopeLine = p => (p.op === 'remove' || p.status === 'rejected' ? null : h('p', { class: 'scope-line' }, h('span', { class: 'muted' }, '适用范围 '), scopeChips(p.scope)))
+
     function proposalCard(p) {
       const isPending = p.status === 'pending'
       const summary = h('div', null, h('p', null, badge(opLabel(p.op), p.op === 'remove' ? 'bad' : 'info'), ' ', h('strong', null, p.topic || '（无主题）'), p.key ? h('span', { class: 'muted' }, ` · ${p.key}`) : null), proposalBody(p))
@@ -197,6 +201,7 @@ export default {
         { class: 'card item' },
         h('div', { class: 'item-head' }, h('code', null, p.id), badge(proposalStatusLabel(p.status), statusTone(p.status)), h('span', { class: 'muted' }, `提议人 ${authorLabel(p.by)}${p.via && p.via !== p.by.replace(/^\w+:/, '') ? `（经 ${p.via}）` : ''} · `), timeEl(p.createdAt, ctx.now())),
         summary,
+        scopeLine(p),
         p.decidedBy ? h('p', { class: 'muted' }, `处理：${p.decidedBy} · `, timeEl(p.decidedAt, ctx.now()), p.reason ? ` · 理由：${p.reason}` : '') : null,
         isPending
           ? h(
@@ -207,7 +212,10 @@ export default {
                 disabled: !canApprove(),
                 title: canApprove() ? undefined : noApproverHint,
                 onclick: async () => {
-                  const done = await runAction(ctx, { title: `批准团队记忆提议 ${p.id}`, intro: '批准后进入团队记忆，所有成员的 bot 会同步到这一条。', content: h('div', { class: 'dialog-summary' }, summary.cloneNode(true)), fields: [reasonField({ label: '备注' })], confirmLabel: '批准', path: `memory/proposals/${encodeURIComponent(p.id)}/approve`, buildBody: v => (v.reason ? { note: v.reason } : {}), success: '已批准，记忆已生效' })
+                  // 能改的只有「适用范围」：删除没有范围；其余的批准前可以改范围（不改就用提议里的）
+                  const editor = p.op === 'remove' ? null : scopeEditor({ value: p.scope ?? null, options: await loadScopeOptions(ctx) })
+                  const content = h('div', { class: 'dialog-summary' }, summary.cloneNode(true), editor ? h('h3', { class: 'scope-title' }, '适用范围（可以改了再批准）') : null, editor?.el ?? null)
+                  const done = await runAction(ctx, { title: `批准团队记忆提议 ${p.id}`, intro: editor ? '批准后进入团队记忆，只有适用范围里的 bot 会同步到这一条。' : '批准后这一条从团队记忆里删掉，已经同步到它的 bot 会撤掉。', content, fields: [reasonField({ label: '备注' })], confirmLabel: '批准', path: `memory/proposals/${encodeURIComponent(p.id)}/approve`, buildBody: v => ({ ...(editor ? { scope: editor.value() } : {}), ...(v.reason ? { note: v.reason } : {}) }), success: '已批准，记忆已生效' })
                   if (done) refreshAll()
                 }
               }),

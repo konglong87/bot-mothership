@@ -109,6 +109,8 @@
 
 ### 收发设置（管理员覆盖）
 
+`GET /admin/v1/bots/:id` 的返回多一项 `repos: { auto: [{ repo, lastAt, active }], added: [], excluded: [], effective: [] }`：这个 bot 适用哪些仓库——自动推的（近 90 天交接对应的仓库）+ 手动加的 − 手动排除的 = `effective`，团队记忆按它过滤下发。`PUT /admin/v1/bots/:id/repos`，请求 `{ "repo": "group/example-app", "mode": "add" | "exclude" | null }`（`null` = 去掉手动设置，回到自动）→ `{ "ok": true, "repos": <同上> }`；仓库名不合法 / mode 不对 400，没有这个 bot 404；写审计 `admin.bot.repos`。
+
 `GET /admin/v1/bots/:id/settings` → 设置对象；`PATCH /admin/v1/bots/:id/settings`，请求是要改的项（可以再带 `reason`，写审计 `admin.bot.settings`）→ `{ "ok": true, "settings": <改后的完整设置> }`。
 
 ```json
@@ -278,14 +280,17 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "by": "bot:li-dev", "sourceKind": "bot", "via": "li-dev",
   "status": "pending", "reason": null,
   "createdAt": "…", "decidedBy": null, "decidedAt": null, "seq": null,
+  "scope": { "repos": ["group/example-app"] },
   "current": { "topic": "提交规范", "text": "旧的正文……" }
 }] }
 ```
 
+- `scope`：适用范围 `{ repos?, tags?, roles? }`，`null` = 全队（只增）。bot 没写范围时母舰按它当时做的仓库默认，没有仓库上下文就是全队。
+
 - `current` 只有 `replace / remove` 才有：现在生效的那一条，页面拿它做「改动前 / 改动后」对照。
 - 被规则拒绝的提议（像密钥）没有正文（`text: null`）。
 
-`POST /admin/v1/memory/proposals/:id/approve`（可带 `{ "note" }`）→ `{ "ok": true, "proposal": <同上> }`
+`POST /admin/v1/memory/proposals/:id/approve`（可带 `{ "note", "scope" }`；`scope` 是批准时改范围，不给 = 用提议里的，`null` = 全队；不合法 → 400 `bad_request`）→ `{ "ok": true, "proposal": <同上> }`
 `POST /admin/v1/memory/proposals/:id/reject`，请求 `{ "reason": "…" }`（必填）→ 同上。
 
 不在审批人名单里 → `403 not_approver`；提议已经处理过 → 409 `conflict`。
@@ -296,10 +301,14 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ```json
 {
-  "current": [{ "key": "TM-1", "topic": "…", "text": "…", "by": "person:lilei", "approvedBy": "lilei", "seq": 1, "at": "…" }],
-  "history": [{ "seq": 4, "op": "replace", "key": "TM-3", "topic": "…", "text": "…", "by": "bot:li-dev", "approvedBy": "lilei", "at": "…", "proposalId": "TMP-…", "via": "li-dev" }]
+  "current": [{ "key": "TM-1", "topic": "…", "text": "…", "by": "person:lilei", "approvedBy": "lilei", "seq": 1, "at": "…", "scope": null }],
+  "history": [{ "seq": 4, "op": "replace", "key": "TM-3", "topic": "…", "text": "…", "by": "bot:li-dev", "approvedBy": "lilei", "at": "…", "proposalId": "TMP-…", "via": "li-dev", "scope": { "tags": ["backend"], "roles": ["dev"] } }]
 }
 ```
+
+`scope` 是适用范围：`null` = 全队，否则 `{ repos?, tags?, roles? }`（仓库名、仓库的「端」标签、角色 key；同类取「或」，类和类之间取「并且」）。
+
+`PATCH /admin/v1/memory/entries/:key`，请求 `{ "scope": { … } | null }`（必须带 `scope`；`null` / `{}` = 全队）→ `{ "ok": true, "entry": { key, seq, scope } }`。等于对这一条做一次 `replace`（正文、主题不变，产生新 `seq`），写审计 `admin.memory.scope`（前后范围，不含正文）。只有审批人能改（`403 not_approver`）；不存在或已删除 → 409 `conflict`；范围不合法（含不在角色清单里的角色）→ 400。
 
 `current` 是回放日志后现在生效的条目（`remove` 掉的不在），按 `key` 排；`history` 是完整变更日志，从新到旧，最多 200 条。
 
@@ -355,7 +364,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - 工作项卡片 `artifacts` 里，机器产物（`mr / review / merge / deploy / test`）的草稿显示成「机器产物」（machine artifact），不再叫「草稿」；接口里的 `status` 仍是 `draft`。需求 / 设计 / 方案的草稿仍是「待确认」。
 
 - `GET /admin/v1/work-items/:id` 另带 `gate`（当前待确认的关卡，没有 = `null`）和 `gates`（这个工作项的全部关卡）。
-- `GET /admin/v1/settings/relay` → `{ repos: [{ repo, enabled, testBranch, env, gates: { merge, deploy }, rounds: { review?, test }, source: "config" | "admin" }], timeoutMinutes, updatedAt, updatedBy }`。
+- `GET /admin/v1/settings/relay` → `{ repos: [{ repo, enabled, testBranch, env, gates: { merge, deploy }, rounds: { review?, test }, tags?, source: "config" | "admin" }], timeoutMinutes, updatedAt, updatedBy }`。`tags?`是仓库的「端」标签（`[a-z0-9_-]{1,20}`，最多 10 个，`PATCH` 里给 `null` 清空），团队记忆的适用范围可以按标签选；改标签会让各 bot 重新同步团队记忆。
 - `PATCH /admin/v1/settings/relay` `{ repo, settings, reason? }`：`settings` 里给了哪项改哪项（`gates`、`rounds` 逐项合并；`rounds.review: null` = 回到 `maxReviewRounds`）；没有这个仓库就新建（`enabled` 默认 `false`）。不合法（`env` 填了 prod / production…、枚举不对、轮数小于 1、不认识的键）→ 400。→ `{ ok, repo }`，写审计 `admin.relay.update`（带前后值）。
 - `POST /admin/v1/settings/relay/reset` `{ repo, reason? }`：删掉后台改的、回到配置文件里的值；后台没改过 → 404。→ `{ ok, repos, ... }`，写审计 `admin.relay.reset`。
 

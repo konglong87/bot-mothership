@@ -2254,6 +2254,7 @@ h1.brand-title {
 .relay-field-hint {
   font-size: 12px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 .relay-field input[type='text'],
 .relay-field input[type='number'],
@@ -4447,5 +4448,245 @@ select:disabled {
   }
   .board-card .bc-id {
     padding-right: 96px;
+  }
+}
+
+/* ---------- 团队记忆的适用范围：小标签、勾选方块、编辑器、bot 的仓库 ---------- */
+.scope-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+.scope-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: nowrap;
+  background: var(--code-bg);
+  color: var(--text);
+}
+.scope-chip i {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--muted);
+}
+.scope-chip.global {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.scope-chip.repo {
+  background: var(--info-bg);
+  color: var(--info);
+}
+.scope-chip.repo i,
+.scope-chip.tag i,
+.scope-chip.role i {
+  color: inherit;
+  opacity: 0.75;
+}
+.scope-chip.tag {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.scope-chip.role {
+  background: var(--code-bg);
+  color: var(--text);
+}
+.scope-line {
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+.scope-title {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+.panel-actions-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.chip-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+}
+.chip-check {
+  display: inline-flex;
+  cursor: pointer;
+}
+.chip-check input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.chip-check span {
+  display: inline-block;
+  padding: 3px 11px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  line-height: 20px;
+  background: var(--surface);
+  color: var(--text);
+  user-select: none;
+}
+.chip-check:hover span {
+  border-color: var(--primary);
+}
+.chip-check input:checked + span {
+  background: var(--info-bg);
+  border-color: var(--primary);
+  color: var(--info);
+  font-weight: 600;
+}
+.chip-check input:focus-visible + span {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.chip-error {
+  margin: 4px 0 0;
+  color: var(--bad);
+  font-size: 13px;
+}
+.chip-error:empty {
+  display: none;
+}
+.chip-add {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.chip-add-input {
+  box-sizing: border-box;
+  width: 200px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.relay-tags {
+  grid-column: 1 / -1;
+}
+
+.scope-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.scope-global {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+.scope-global span {
+  display: flex;
+  flex-direction: column;
+}
+.scope-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.scope-group {
+  margin: 0;
+  padding: 8px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.scope-group legend {
+  padding: 0 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.scope-group legend small {
+  margin-left: 8px;
+  font-weight: 400;
+}
+.scope-and {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1;
+}
+.scope-help {
+  margin: 0;
+}
+
+.bot-repos {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bot-repo {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.bot-repo.auto {
+  background: var(--code-bg);
+}
+.bot-repo.excluded code {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.bot-repo .btn {
+  margin-left: auto;
+}
+.bot-repos-now {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+}
+.bot-repo-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.bot-repo-add input {
+  box-sizing: border-box;
+  width: 280px;
+  max-width: 100%;
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+@media (max-width: 640px) {
+  .chip-add-input,
+  .bot-repo-add input {
+    width: 100%;
+    min-width: 0;
+  }
+  .bot-repo .btn {
+    margin-left: 0;
   }
 }

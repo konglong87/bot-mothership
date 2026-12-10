@@ -146,11 +146,16 @@ export function describeAdminContract(vt, name, factory) {
           expect(['add', 'replace', 'remove']).toContain(p.op)
           expect(['pending', 'applied', 'rejected']).toContain(p.status)
           expect(typeof p.by).toBe('string')
+          expect(isNullOr(p.scope, v => typeof v === 'object' && !Array.isArray(v))).toBe(true) // 适用范围：null = 全队，否则 { repos?, tags?, roles? }
         }
         const team = await ok('GET', 'memory/team')
         expect(Array.isArray(team.current)).toBe(true)
         expect(Array.isArray(team.history)).toBe(true)
-        for (const e of team.current) expect(e).toMatchObject({ key: expect.any(String), topic: expect.any(String), text: expect.any(String) })
+        for (const e of team.current) {
+          expect(e).toMatchObject({ key: expect.any(String), topic: expect.any(String), text: expect.any(String) })
+          expect(isNullOr(e.scope, v => typeof v === 'object' && !Array.isArray(v))).toBe(true)
+        }
+        for (const e of team.history) expect(isNullOr(e.scope, v => typeof v === 'object' && !Array.isArray(v))).toBe(true)
       })
 
       it('messages：只有元数据，没有正文；limit 和翻页管用', async () => {
@@ -659,6 +664,19 @@ export function describeAdminContract(vt, name, factory) {
         for (const x of d.presence.daily) expect(x).toMatchObject({ date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), activeSeconds: expect.any(Number) })
         for (const s of d.presence.sessions) expect(s).toMatchObject({ instance: expect.any(String), from: expect.any(String), seconds: expect.any(Number) })
         expect(d.stats).toMatchObject({ sent: expect.any(Number), received: expect.any(Number), dead: expect.any(Number) })
+        // 负责的仓库：自动推的 + 手动加 / 排除；PUT 加一个再去掉，回到原样
+        expect(d.repos).toMatchObject({ auto: expect.any(Array), added: expect.any(Array), excluded: expect.any(Array), effective: expect.any(Array) })
+        const reposPath = `bots/${encodeURIComponent(bots[0].id)}/repos`
+        const added = await ok('PUT', reposPath, { repo: 'contract/probe-repo', mode: 'add' })
+        expect(added.repos.added).toContain('contract/probe-repo')
+        expect(added.repos.effective).toContain('contract/probe-repo')
+        const excluded = await ok('PUT', reposPath, { repo: 'contract/probe-repo', mode: 'exclude' })
+        expect(excluded.repos.effective).not.toContain('contract/probe-repo')
+        const removed = await ok('PUT', reposPath, { repo: 'contract/probe-repo', mode: null })
+        expect([...removed.repos.added, ...removed.repos.excluded]).not.toContain('contract/probe-repo')
+        expectError(await call('PUT', reposPath, { body: { repo: '../x', mode: 'add' } }), 400, 'bad_request')
+        expectError(await call('PUT', reposPath, { body: { repo: 'g/a', mode: 'maybe' } }), 400, 'bad_request')
+        expectError(await call('PUT', 'bots/no-such-bot/repos', { body: { repo: 'g/a', mode: 'add' } }), 404, 'not_found')
         expectError(await call('GET', 'bots/no-such-bot'), 404, 'not_found')
         expectError(await call('GET', 'bots/no-such-bot/activity'), 404, 'not_found')
       })
