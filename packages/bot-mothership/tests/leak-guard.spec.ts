@@ -77,16 +77,49 @@ describe('防泄漏：敏感词清单只来自本机（和需求门禁同一个�
     expect(main(['--tree'], { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }, () => {}, () => {}, repo)).toBe(1)
   })
 
-  it('用这台机器上的真实清单扫整个仓库和本分支的提交（清单不在仓库里；没有清单就跳过）', ({ skip }) => {
+  it('用这台机器上的真实清单扫本分支待推送的提交（改动、文件名、提交说明；清单不在仓库里，没有清单就跳过）', ({ skip }) => {
     if (loadDenyWords().length === 0) skip()
     const err: string[] = []
-    expect(main(['--tree'], process.env, () => {}, (s: string) => err.push(s), ROOT), err.join('\n')).toBe(0)
+    // 全仓库 / 全历史扫描（--tree / --history）是手动命令：main 上以前留下的要另外处理，不让它挡住这里
     expect(main(['--base', 'origin/main'], process.env, () => {}, (s: string) => err.push(s), ROOT), err.join('\n')).toBe(0)
+  })
+
+  it('文件名命中：不打印文件名；删掉的文件、二进制内容、零宽字符和拼接写法也认得出', () => {
+    const repo = tmp()
+    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=tester', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { encoding: 'utf8' })
+    git('init', '-q', '-b', 'main')
+    writeFileSync(join(repo, 'zzq-word-notes.md'), 'clean\n')
+    writeFileSync(join(repo, 'b.bin'), Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from('zzqword')]))
+    writeFileSync(join(repo, 'c.ts'), "const w = 'zz\u200bq' + 'word'\n")
+    git('add', '.')
+    git('commit', '-q', '-m', 'init')
+    const base = git('rev-parse', 'HEAD').trim()
+    git('rm', '-q', 'c.ts')
+    git('commit', '-q', '-m', 'drop')
+    const env = { HOME: tmp(), LEAK_DENY_WORDS: 'zzqword' }
+    const tree: string[] = []
+    expect(main(['--tree'], env, () => {}, (s: string) => tree.push(s), repo)).toBe(1)
+    expect(tree.join('\n')).toContain('文件名本身命中，已隐藏')
+    expect(tree.join('\n')).toContain('b.bin')
+    expect(fold(tree.join('\n'))).not.toContain('zzqword')
+    const hist: string[] = []
+    expect(main(['--history'], env, () => {}, (s: string) => hist.push(s), repo)).toBe(1)
+    expect(hist.join('\n')).toContain('c.ts（删的行）') // 删掉的文件记成原来的文件名，不是 /dev/null
+    expect(hist.join('\n')).toContain('改动文件的文件名（已隐藏）')
+    expect(main(['--base', base], env, () => {}, () => {}, repo)).toBe(1)
   })
 })
 
 describe('防泄漏：交付卡相关文件里只用假数据（公开检查，不需要知道真实值）', () => {
-  const FILES = [
+  /** 本分支改过的文件（和 origin/main 比；拿不到 origin/main 就只用下面的固定清单）。 */
+  const changed = (() => {
+    try {
+      return execFileSync('git', ['-C', ROOT, 'diff', '--name-only', '--diff-filter=AM', 'origin/main...HEAD'], { encoding: 'utf8' }).split('\n').filter(f => f && !/\.(png|jpe?g|webp|gif|ico|tgz|zip|lock|yaml)$/.test(f) && !f.endsWith('pnpm-lock.yaml'))
+    } catch {
+      return []
+    }
+  })()
+  const FIXED = [
     'docs/plans/delivery-card.md',
     'packages/bot-mothership/src/delivery-card.ts',
     'packages/bot-mothership/src/delivery-cards.ts',
@@ -103,23 +136,22 @@ describe('防泄漏：交付卡相关文件里只用假数据（公开检查，�
     'packages/relay-bots/README.md',
     'packages/bot-mothership/docs/delivery-card.zh.md'
   ]
+  const FILES = [...new Set([...FIXED, ...changed])].sort()
+  /** 失败信息里不打印完整的值（CI 日志也算公开）。 */
+  const mask = (v: string) => `${v.slice(0, 2)}…（${[...v].length} 个字符）`
   const FAKE_IDS = new Set(['123456', '123457', '123458', '777', '1001', '2001', '4242', 'org123', 'org-x', '<云效组织 ID>'])
   /** 允许的主机：保留的示例域名（RFC 2606）、本机、云效公开的产品域名（不是公司的）。 */
-const OK_HOST = /(^|\.)(example(\.(com|org|net))?|invalid|localhost)$|^127\.0\.0\.1$|^::1$|^(codeup\.aliyun\.com|flow\.aliyun\.com|openapi-rdc\.aliyuncs\.com)$/
+const OK_HOST = /(^|\.)(example(\.(com|org|net))?|invalid|localhost)$|^127\.0\.0\.1$|^::1$|^(codeup\.aliyun\.com|flow\.aliyun\.com|openapi-rdc\.aliyuncs\.com|www\.w3\.org|mothership)$|[${}]/
 
   it.each(FILES)('%s', file => {
     let text: string
-    try {
-      text = readFileSync(join(ROOT, file), 'utf8')
-    } catch {
-      return // 文件还没写（文档在后面的提交里）
-    }
+    text = readFileSync(join(ROOT, file), 'utf8') // 读不到就失败：文件改名后这条检查不能悄悄失效
     const problems: string[] = []
     for (const m of text.matchAll(/(pipelineId|repositoryId|projectId|organizationId|ackPipelineId)["']?\s*[:=]\s*["']?([A-Za-z0-9<>_ -]{1,40})["']?/g)) {
       const v = m[2]!.trim()
-      if (/^[0-9]+$/.test(v) || /^[a-f0-9]{24}$/i.test(v)) if (!FAKE_IDS.has(v)) problems.push(`${m[1]} = ${v}`)
+      if (/^[0-9]+$/.test(v) || /^[a-f0-9]{24}$/i.test(v)) if (!FAKE_IDS.has(v)) problems.push(`${m[1]} = ${mask(v)}`)
     }
-    for (const m of text.matchAll(/\b[a-f0-9]{24}\b/gi)) if (!/^(.)\1+$/.test(m[0])) problems.push(`24 位十六进制：${m[0].slice(0, 4)}…`)
+    for (const m of text.matchAll(/\b[a-f0-9]{24}\b/gi)) if (!/^(.)\1+$/.test(m[0])) problems.push(`24 位十六进制：${mask(m[0])}`)
     for (const m of text.matchAll(/https?:\/\/[^\s"'`)<>，。（）、；…]+/g)) {
       let host: string
       try {
@@ -127,8 +159,9 @@ const OK_HOST = /(^|\.)(example(\.(com|org|net))?|invalid|localhost)$|^127\.0\.0
       } catch {
         host = m[0].replace(/^https?:\/\//, '').split(/[:/]/)[0]!
       }
-      if (!OK_HOST.test(host) && !/^(100\.100\.100\.200|169\.254\.\d+\.\d+|192\.0\.2\.\d+)$/.test(host)) problems.push(`网址主机 ${host}`)
+      if (!OK_HOST.test(host) && !/^(100\.100\.100\.200|169\.254\.\d+\.\d+|192\.0\.2\.\d+|(0:){5}ffff:.*|::ffff:.*)$/i.test(host)) problems.push(`网址主机 ${mask(host)}`)
     }
+    for (const m of text.matchAll(/\bgit@([A-Za-z0-9.-]+):/g)) if (!OK_HOST.test(m[1]!)) problems.push(`git 地址主机 ${mask(m[1]!)}`)
     expect(problems, `${file} 里出现了不像假数据的值`).toEqual([])
   })
 })

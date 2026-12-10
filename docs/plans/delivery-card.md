@@ -652,3 +652,29 @@ bot：r1 校验结果：✓ 流水线可读，名字是「acme 测试环境」�
 - relay-bots：`src/cards.ts`（拉卡、快照、合成配置、每个交接一份 handler）、`src/card-checks.ts`（只读在线校验）、`src/card-export.ts` + `relay-bot card export`；配置新增 `cards`、`deploy.commands`、`test.cardSpecRoot`；README「仓库交付卡」一节。
 - 防泄漏：`scripts/leak-check.mjs`、`packages/bot-mothership/tests/leak-guard.spec.ts`、`.gitignore`。
 - 和方案的出入：D3 不自动补 `sourceUrl`（服务交结果改不了卡的内容）；`card.applied` 审计和心跳带版本号放到第三期；第一期没做 `card.rejected_input` 审计（静态检查不过的草稿不入库，也不记审计）。
+
+### 16.1 独立复核后的修改（12-10）
+
+1. **负责人看当前生效版本**：确认人 = 当前生效版本上的 `owner` → 接力设置的 `people.lead` → 管理员。草稿里写的 `owner` 不算数，否则起草的人把自己写成负责人就能绕过代确认的理由。改 `owner` 算高风险改动，要现在的负责人确认。`owner` 要是母舰里已有的人；bot 填 `owner` 也要附人的原话。
+2. **Flow 部署必须写 `sourceUrl`**：最近一次运行用的分支不一定是流水线的默认分支，读不准，所以没写 `sourceUrl` 一律挡路（D3，默认分支看起来是正式分支时报 D4）；部署服务拉卡时也不用没写 `sourceUrl` 的 Flow 卡。读不到运行记录时同样挡路。
+3. **D2 禁用清单的在线校验**有了能变红的测试（断言 `ok: false, level: block`）。
+4. **母舰回 404**：不再永久停拉。之后 10 分钟内只用主机 JSON（快照文件留着），也不领校验任务；到点再试，恢复了就接着用卡。
+5. **防 SSRF**：静态检查拦截 IPv4 映射的 IPv6 地址（`[::ffff:…]`）；relay-bots 请求卡里的网址之前先解析 DNS，解析到元数据地址、链路本地地址或映射地址就不请求。
+6. **高风险字段**加上 `codeup.repositoryId`、`codeup.projectId`、`owner`。
+7. **卡上没写 `verify`** = 这个仓库部署后不核对版本，不再退回主机同名环境的 `verify`（整份替换）。
+8. **回滚作废草稿**补写 `card.superseded` 审计。
+9. **防泄漏脚本**：
+   - 文件名也扫；文件名本身命中时，连文件名一起隐藏。
+   - 删掉的文件记原来的文件名。
+   - 去掉零宽字符、软连字符、引号、加号、逗号、冒号以后再比，所以 `'xx' + 'yy'` 这种拼接写法也认得出。
+   - 二进制文件按文字比；合并提交按第一个父提交算改动。
+10. **公开检查**：
+    - 文件清单改为「固定清单 + 本分支所有改动的文件」。
+    - 文件读不到就失败。
+    - 也查 `git@主机:` 这种地址。
+    - 失败信息只显示前两个字符和长度。
+11. **已知的、不在本次范围的**：
+    - `scripts/leak-check.mjs --tree` 在 main 上原有的 `packages/req-gate/tests/guide.spec.ts:7` 报 1 处。那里用拼接写法放了公司词，需求门禁 0.8.2 的分支已经改成读本机词表。
+    - `--history` 在已经公开的 6 个旧提交里报命中，另外本地分支 `dev-claude/live-sandbox` 上的 1 个提交也有命中。
+
+    这几处要总控另外决定怎么处理。

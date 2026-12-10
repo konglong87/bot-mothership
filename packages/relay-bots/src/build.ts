@@ -58,7 +58,7 @@ export function buildHandler(config: RelayConfig, dir: string, deps: { client?: 
         }
       }
       const verify = Object.fromEntries(Object.entries(d.envs).flatMap(([env, e]) => (e.verify ? [[env, e.verify]] : [])))
-      const verifyByRepo = Object.fromEntries(Object.entries(byRepo).flatMap(([repo, b]) => (b.verify ? [[repo, b.verify]] : [])))
+      const verifyByRepo = Object.fromEntries(Object.entries(byRepo).map(([repo, b]) => [repo, b.verify]))
       const testBranches = deps.eff?.testBranches ?? {}
       return deployRole({ pipeline, repos: d.repos, lockDir: join(state, 'locks'), ...(Object.keys(verify).length > 0 ? { verify } : {}), ...(Object.keys(verifyByRepo).length > 0 ? { verifyByRepo } : {}), ...(Object.keys(testBranches).length > 0 ? { testBranches } : {}), ...(d.lockWaitMs !== undefined ? { lockWaitMs: d.lockWaitMs } : {}) })
     }

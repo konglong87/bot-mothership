@@ -328,7 +328,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const relayHub = new RelayHub({ store, collab, audit, now, mailbox, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
   await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
-  const deliveryCards = new DeliveryCards({ store, collab, audit, now, events: relayHub })
+  const deliveryCards = new DeliveryCards({ store, collab, audit, now, events: relayHub, personExists: async id => !!(await store.people.get(id)) })
   collab.relay.cards = () => deliveryCards.activeBranches() // 生效卡上的测试分支 / 环境盖过接力设置
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))

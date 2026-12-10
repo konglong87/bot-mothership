@@ -58,7 +58,7 @@ describe('交付卡：静态检查（S1–S4，不入库）', () => {
     expect(checkCardStatic(card({ env: e })).problems.map(p => p.id)).toContain('S3')
   })
   it('网址带用户名密码、指向元数据地址、不是 http(s)：拒收（S4）', () => {
-    for (const url of ['https://u:p@test.example.com/version', 'http://100.100.100.200/latest', 'http://169.254.169.254/x', 'ftp://test.example.com/v']) expect(checkCardStatic(card({ verify: { url } })).problems.map(p => p.id)).toContain('S4')
+    for (const url of ['https://u:p@test.example.com/version', 'http://100.100.100.200/latest', 'http://169.254.169.254/x', 'http://[::ffff:169.254.169.254]/x', 'http://[::ffff:100.100.100.200]/', 'http://[0:0:0:0:0:ffff:a9fe:a9fe]/', 'ftp://test.example.com/v']) expect(checkCardStatic(card({ verify: { url } })).problems.map(p => p.id)).toContain('S4')
     expect(checkCardStatic(card({ deploy: { kind: 'flow', pipelineId: '123456', sourceUrl: 'https://u:p@codeup.example.com/acme/demo-app.git' } })).problems.map(p => p.id)).toContain('S4')
   })
   it('像令牌的值、多余的字段（token、organizationId、baseUrl 接入点、命令行）：拒收（S1）', () => {
@@ -177,10 +177,25 @@ describe('交付卡：谁能做什么', () => {
     expect(auditKinds(s.rig).find(e => e.kind === 'card.confirm')).toMatchObject({ by: 'alice', onBehalfOf: 'bob' })
   })
 
-  it('卡上写了 owner 就以它为准（优先于接力设置的 lead）', async () => {
+  it('负责人看「当前生效版本」：草稿里把自己写成 owner 绕不过代确认；生效后 owner 才算数；改 owner 是高风险改动；owner 要是已有的人', async () => {
     const s = await setup()
-    await draftReady(s, card({ owner: 'alice' }))
-    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: 1 })).body.ok).toBe(true) // alice 本人
+    await s.rig.m.store.people.insert({ id: 'alice', displayName: 'alice', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' })
+    await s.rig.m.store.people.insert({ id: 'bob', displayName: 'bob', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' })
+    expect((await adm(s, 'POST', 'delivery-cards/drafts', { repo: REPO, content: card({ owner: 'nobody' }) })).body.problems[0]).toMatchObject({ field: 'owner' })
+    const r1 = await draftReady(s, card({ owner: 'alice' }))
+    // 接力设置的 lead 是 bob：alice 在草稿里写自己是 owner，确认时照样算代确认
+    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r1 })).body.error).toBe('reason_required')
+    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r1, reason: '负责人在钉钉里说可以' })).body.ok).toBe(true)
+    expect((await adm(s, 'GET', `delivery-cards/repo?repo=${encodeURIComponent(REPO)}`)).body.owner).toBe('alice')
+    // 生效后 alice 是负责人：她确认下一版算本人确认；bob 反而要写理由
+    const r3 = await draftReady(s, card({ owner: 'alice', note: '改备注' }))
+    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r3 }, s.bob)).body.error).toBe('reason_required')
+    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r3 })).body.ok).toBe(true)
+    // 把 owner 换成 bob：高风险改动，要现在的负责人 alice 确认（bob 自己确认 = 代确认）
+    const r4 = (await adm(s, 'POST', 'delivery-cards/drafts', { repo: REPO, content: card({ owner: 'bob' }) })).body.rev
+    await passAll(s, r4)
+    expect((await adm(s, 'GET', `delivery-cards/rev?repo=${encodeURIComponent(REPO)}&rev=${r4}`)).body.meta.checks.find((c: { id: string }) => c.id === 'S7').text).toContain('owner：alice → bob')
+    expect((await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: r4 }, s.bob)).body.error).toBe('reason_required')
   })
 
   it('服务令牌：没有 merge / deploy / test 角色读不了；只能交自己角色的结果；只能交 checking 的；交一次之后再交是重放，不改结果', async () => {
@@ -306,6 +321,7 @@ describe('交付卡：交付助手（MCP，第二期）', () => {
     expect(noSource.data).toMatchObject({ error: 'ASK_HUMAN', questions: [expect.objectContaining({ field: 'env' })] })
     expect((await call({ sources: { ...sources, env: '环境叫 acme-prod-x' } })).data.questions[0].field).toBe('env')
     expect((await call({ content: card({ env: 'acme-test9' }) })).data.questions[0].question).toContain('可能理解错了')
+    expect((await call({ content: card({ owner: 'alice' }) })).data.questions[0].field).toBe('owner') // 负责人也要人说过，bot 不能自己填
     const { verify: _v, ...noVerify } = card()
     const { 'verify.url': _u, ...noVerifySources } = sources
     expect((await call({ content: noVerify, sources: noVerifySources })).data.questions[0].field).toBe('verify')

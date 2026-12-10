@@ -163,6 +163,7 @@ describe('表单', () => {
     expect($('[data-error="env"]').textContent).toContain('正式环境')
     expect($('[data-error="test.baseUrl"]').textContent).toContain('http(s)')
     expect(posted('/drafts')).toHaveLength(0)
+    expect(checkForm({ repo: 'a/b', testBranch: 'dev-test', env: 'acme-test', kind: 'flow', pipelineId: '123456', sourceUrl: '', baseUrl: 'https://test.example.com' })['deploy.sourceUrl']).toContain('代码源地址')
     expect(checkForm({ repo: 'a/b', testBranch: 'release/1.0', env: 'acme-test', kind: 'command', commandName: 'deploy-demo', baseUrl: 'https://test.example.com' }).testBranch).toContain('正式分支')
   })
 
@@ -173,10 +174,11 @@ describe('表单', () => {
     fill('testBranch', 'dev-test')
     fill('env', 'acme-test')
     fill('pipelineId', '123456')
+    fill('sourceUrl', 'https://codeup.example.com/acme/new-app.git')
     fill('baseUrl', 'https://test.example.com')
     submit()
     await waitFor(() => posted('/drafts').length === 1)
-    expect(JSON.parse(posted('/drafts')[0].body)).toEqual({ repo: 'acme/new-app', content: { repo: 'acme/new-app', testBranch: 'dev-test', env: 'acme-test', deploy: { kind: 'flow', pipelineId: '123456' }, test: { baseUrl: 'https://test.example.com' } } })
+    expect(JSON.parse(posted('/drafts')[0].body)).toEqual({ repo: 'acme/new-app', content: { repo: 'acme/new-app', testBranch: 'dev-test', env: 'acme-test', deploy: { kind: 'flow', pipelineId: '123456', sourceUrl: 'https://codeup.example.com/acme/new-app.git' }, test: { baseUrl: 'https://test.example.com' } } })
     await waitFor(() => $('.dc-repo[data-repo="acme/new-app"]'))
   })
 
@@ -204,6 +206,7 @@ describe('表单', () => {
     fill('testBranch', 'dev-test')
     fill('env', 'acme-test')
     fill('pipelineId', '123456')
+    fill('sourceUrl', 'https://codeup.example.com/acme/new-app.git')
     fill('baseUrl', 'http://169.254.169.254/') // 浏览器端只看是不是 http(s)，这种地址由服务端拦
     fill('note', '见 https://test.example.com/?token=abc')
     submit()

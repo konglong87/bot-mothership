@@ -71,19 +71,25 @@ export interface CardSourceOptions {
   file: string
   log: Log
   pollMs?: number
-  /** 每次轮询之后做的事（领校验任务）。 */
+  /** 每次轮询之后做的事（领校验任务）。母舰是旧版时不做。 */
   afterPoll?: () => Promise<void>
+  /** 判定为旧母舰后多久再试（默认 10 分钟）。 */
+  reprobeMs?: number
+  now?: () => number
 }
 
 export class CardSource {
   private snap: CardSnapshot = { etag: null, cards: [] }
   private readonly o: CardSourceOptions
   private timer: NodeJS.Timeout | undefined
-  private unsupported = false
+  /** 母舰回 404（旧版本，或者升级重启时代理短暂 404）：这段时间里只用主机 JSON、不领校验任务，到点再试一次。 */
+  private unsupportedUntil = 0
+  private readonly now: () => number
   private running: Promise<unknown> | undefined
 
   constructor(o: CardSourceOptions) {
     this.o = o
+    this.now = o.now ?? Date.now
     try {
       const saved = JSON.parse(readFileSync(o.file, 'utf8')) as { etag?: unknown; cards?: unknown }
       if (Array.isArray(saved.cards)) this.snap = { etag: typeof saved.etag === 'string' ? saved.etag : null, cards: parseCards(saved.cards, o.log) }
@@ -93,13 +99,19 @@ export class CardSource {
     }
   }
 
+  /** 现在用的卡。判定为旧母舰的那段时间里是空的（= 只用主机 JSON），快照文件留着。 */
   current(): CardSnapshot {
-    return this.snap
+    return this.unsupportedUntil > this.now() ? { etag: 'unsupported', cards: [] } : this.snap
   }
 
-  /** 拉一次。母舰出错 = 保持上一份（error）；旧母舰 = unsupported（以后不再拉）。 */
+  /** 母舰是不是旧版（没有交付卡接口）。 */
+  unsupported(): boolean {
+    return this.unsupportedUntil > this.now()
+  }
+
+  /** 拉一次。母舰出错 = 保持上一份（error）；404 = unsupported：只用主机 JSON，10 分钟后再试。 */
   async refresh(): Promise<'changed' | 'same' | 'error' | 'unsupported'> {
-    if (this.unsupported) return 'unsupported'
+    if (this.unsupported()) return 'unsupported'
     let r
     try {
       r = await this.o.client.getCards(this.snap.etag ?? undefined)
@@ -108,9 +120,13 @@ export class CardSource {
       return 'error'
     }
     if (r.status === 'unsupported') {
-      this.unsupported = true
-      this.o.log({ ev: 'cards.unsupported', note: '母舰没有交付卡接口（旧版本）：只用本机配置' })
+      this.unsupportedUntil = this.now() + (this.o.reprobeMs ?? 10 * 60_000)
+      this.o.log({ ev: 'cards.unsupported', note: '母舰没有交付卡接口（旧版本，或者正在重启）：只用本机配置，10 分钟后再试' })
       return 'unsupported'
+    }
+    if (this.unsupportedUntil) {
+      this.unsupportedUntil = 0
+      this.o.log({ ev: 'cards.supported_again' })
     }
     if (r.status === 'same') return 'same'
     const cards = parseCards(r.cards, this.o.log)
@@ -125,7 +141,7 @@ export class CardSource {
   }
 
   private async tick(): Promise<void> {
-    await this.refresh()
+    if ((await this.refresh()) === 'unsupported') return
     if (this.o.afterPoll) await this.o.afterPoll().catch(error => this.o.log({ ev: 'cards.check_error', error: oneLine((error as Error).message, 200) }))
   }
 
@@ -154,7 +170,7 @@ export const hostPipelineIds = (config: RelayConfig): Set<string> => new Set(Obj
 export interface Effective {
   config: RelayConfig
   /** 部署：仓库 → 用哪个流水线 / 命令、怎么核对。 */
-  deployByRepo: Record<string, { flow?: NonNullable<NonNullable<RelayConfig['deploy']>['envs'][string]['flow']>; command?: DeployCommandConfig; verify?: { url: string; waitMs?: number } }>
+  deployByRepo: Record<string, { flow?: NonNullable<NonNullable<RelayConfig['deploy']>['envs'][string]['flow']>; command?: DeployCommandConfig; verify: { url: string; waitMs?: number } | null }>
   /** 测试：仓库 → 地址。 */
   testByRepo: Record<string, { baseUrl: string; versionPath?: string }>
   /** 仓库 → 测试分支（部署时核对合并产物）。 */
@@ -175,6 +191,7 @@ export function localCardProblem(config: RelayConfig, card: CardEntry): string |
   if (config.role === 'deploy') {
     if (c.deploy.kind === 'flow') {
       if (!config.deploy?.codeup) return '卡用 Flow 流水线部署，但本机 deploy.json 没有 codeup 段（令牌、接入点）'
+      if (!c.deploy.sourceUrl) return 'Flow 部署的卡要写 sourceUrl（运行时把它切到测试分支）；没写就会跑流水线的默认分支'
       if (config.cards.denyPipelineIds.includes(c.deploy.pipelineId)) return `流水线 ${c.deploy.pipelineId} 在本机的正式流水线禁用清单里`
       if (!hostPipelineIds(config).has(c.deploy.pipelineId) && card.pipelineAck?.pipelineId !== c.deploy.pipelineId) return `流水线 ${c.deploy.pipelineId} 不在本机 deploy.json 已知的流水线里，也没有人逐个确认过（方案 §5.3.1）`
     } else if (!config.deploy?.commands[c.deploy.name]) return `部署命令 ${c.deploy.name} 没有在本机 deploy.json 的 deploy.commands 里登记`
@@ -206,7 +223,8 @@ export function applyCards(config: RelayConfig, snap: CardSnapshot, log?: Log): 
       deploy.repos[c.repo] = { env: c.env }
       eff.deployByRepo[c.repo] = {
         ...(c.deploy.kind === 'flow' ? { flow: { pipelineId: c.deploy.pipelineId, ...(c.deploy.versionVar ? { versionVar: c.deploy.versionVar } : {}), ...(c.deploy.timeoutMs ? { timeoutMs: c.deploy.timeoutMs } : {}), ...(c.deploy.sourceUrl ? { branches: { [c.deploy.sourceUrl]: c.testBranch } } : {}) } } : { command: deploy.commands[c.deploy.name]! }),
-        ...(c.verify ? { verify: { url: c.verify.url, ...(c.verify.waitMs !== undefined ? { waitMs: c.verify.waitMs } : {}) } } : {})
+        // 卡上没写 verify = 这个仓库不核对版本（整份替换，不退回主机同名环境的 verify）
+        verify: c.verify ? { url: c.verify.url, ...(c.verify.waitMs !== undefined ? { waitMs: c.verify.waitMs } : {}) } : null
       }
       eff.testBranches[c.repo] = c.testBranch
     }

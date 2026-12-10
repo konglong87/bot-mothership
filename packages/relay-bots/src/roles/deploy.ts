@@ -23,7 +23,7 @@ export interface DeployRoleOptions {
    */
   verify?: Record<string, { url: string; waitMs?: number; pollMs?: number }>
   /** 交付卡：按仓库的核对设置（优先于按环境的 verify）。 */
-  verifyByRepo?: Record<string, { url: string; waitMs?: number; pollMs?: number }>
+  verifyByRepo?: Record<string, { url: string; waitMs?: number; pollMs?: number } | null>
   /** 交付卡：仓库 → 测试分支。合并产物的 targetBranch 和它不一样 = 卡在合并之后改了测试分支，不部署。 */
   testBranches?: Record<string, string>
   fetch?: typeof fetch
@@ -90,7 +90,7 @@ export function deployRole(o: DeployRoleOptions): RoleHandler {
       }
       const links = { ...(result.pipelineUrl ? { pipelineUrl: result.pipelineUrl } : {}), ...(result.logUrl ? { logUrl: result.logUrl } : {}) }
       if (result.ok) {
-        const v = o.verifyByRepo?.[mr.repo] ?? o.verify?.[envName]
+        const v = o.verifyByRepo && mr.repo in o.verifyByRepo ? o.verifyByRepo[mr.repo] : o.verify?.[envName] // 交付卡的仓库只看卡（null = 不核对）
         if (v) {
           const deadline = Date.now() + (v.waitMs ?? 120_000)
           let last = await probeVersion(v.url, version, { ...(o.fetch ? { fetch: o.fetch } : {}), signal: ctx.signal })

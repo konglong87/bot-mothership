@@ -24,12 +24,12 @@ export const CARD_GUIDE = `# 仓库交付卡：交付助手的做法
 - testBranch：测试分支，例如 dev-test（不能是 main、master、release 这类正式分支）
 - env：测试环境名，例如 acme-test（不能像正式环境：prod、production、live……）
 - deploy：二选一
-  - { "kind": "flow", "pipelineId": "123456", "sourceUrl": "https://codeup.example.com/acme/demo-app.git"（可选） }
+  - { "kind": "flow", "pipelineId": "123456", "sourceUrl": "https://codeup.example.com/acme/demo-app.git" }（sourceUrl 必填：流水线里要切到测试分支的那个代码源）
   - { "kind": "command", "name": "demo-deploy" }（只能填主机上登记过的命令名）
 - verify：{ "url": "https://test.example.com/version" }（部署后核对版本的网址，可选，但不写也要问过人）
 - test：{ "baseUrl": "https://test.example.com", "versionPath": "/version"（可选） }
 - codeup：{ "repositoryId": "1001", "projectId": 2001 }（可选，人给了才写）
-- owner：负责人（确认这张卡的人，可选）
+- owner：负责人（确认这张卡的人，可选；要人说过才写，同样附原话。换负责人要现在的负责人确认）
 - note：备注（可选）
 
 ## 每个值都要附人的原话
@@ -39,11 +39,11 @@ delivery_card_draft 要带：
 - sources：每个关键字段对应的人的原话（从 humanText 里**逐字摘抄**，至少 4 个字），并且这个值要逐字出现在原话里
 
 例子：
-人说：「acme/demo-app 测试分支 dev-test，环境叫 acme-test，流水线用 123456，测试地址 https://test.example.com，部署完看 https://test.example.com/version」
+人说：「acme/demo-app 测试分支 dev-test，环境叫 acme-test，流水线用 123456，代码源 https://codeup.example.com/acme/demo-app.git，测试地址 https://test.example.com，部署完看 https://test.example.com/version」
 sources：
-{ "testBranch": "测试分支 dev-test", "env": "环境叫 acme-test", "deploy.pipelineId": "流水线用 123456", "test.baseUrl": "测试地址 https://test.example.com", "verify.url": "部署完看 https://test.example.com/version" }
+{ "testBranch": "测试分支 dev-test", "env": "环境叫 acme-test", "deploy.pipelineId": "流水线用 123456", "deploy.sourceUrl": "代码源 https://codeup.example.com/acme/demo-app.git", "test.baseUrl": "测试地址 https://test.example.com", "verify.url": "部署完看 https://test.example.com/version" }
 
-关键字段：testBranch、env、deploy.pipelineId / deploy.name / deploy.sourceUrl、verify.url、test.baseUrl、test.versionPath、codeup.repositoryId、codeup.projectId。
+关键字段：testBranch、env、deploy.pipelineId / deploy.name / deploy.sourceUrl、verify.url、test.baseUrl、test.versionPath、codeup.repositoryId、codeup.projectId、owner。
 没写 verify 时，要问人「要不要核对版本」，把人说「不用核对」的原话放在 sources.verify。
 
 ## 遇到 ASK_HUMAN

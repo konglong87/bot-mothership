@@ -23,11 +23,12 @@ import { ServiceClient } from '../src/client.ts'
 import { createBot } from '../src/framework.ts'
 
 // 例子全部是假数据
+const SRC = 'https://codeup.example.com/acme/demo-app.git'
 const content = (over: Record<string, unknown> = {}) => ({
   repo: 'acme/demo-app',
   testBranch: 'dev-test',
   env: 'acme-test',
-  deploy: { kind: 'flow', pipelineId: '123456' },
+  deploy: { kind: 'flow', pipelineId: '123456', sourceUrl: SRC },
   verify: { url: 'https://test.example.com/version' },
   test: { baseUrl: 'https://test.example.com' },
   ...over
@@ -74,18 +75,20 @@ describe('合成生效配置：卡和主机 JSON 谁说了算（方案 §5.3）'
   })
 
   it('防线：主机禁用清单 denyPipelineIds 里的流水线，有人逐个确认过也不用', () => {
-    const e = applyCards(deployCfg({}, { denyPipelineIds: ['123457'] }), snap(entry({ deploy: { kind: 'flow', pipelineId: '123457' } }, 2, { pipelineAck: { pipelineId: '123457', by: 'bob', at: 'x' } })))
+    const e = applyCards(deployCfg({}, { denyPipelineIds: ['123457'] }), snap(entry({ deploy: { kind: 'flow', pipelineId: '123457', sourceUrl: SRC } }, 2, { pipelineAck: { pipelineId: '123457', by: 'bob', at: 'x' } })))
     expect(e.rejected[0]!.why).toContain('禁用清单')
     expect(e.config.deploy!.repos['acme/demo-app']).toEqual({ env: 'old-env' })
   })
 
   it('默认安全做法（§5.3.1）：新流水线没有人逐个确认 = 不用；确认的编号对不上也不用；主机已知的流水线不用确认', () => {
-    const fresh = entry({ deploy: { kind: 'flow', pipelineId: '123457' } })
+    const fresh = entry({ deploy: { kind: 'flow', pipelineId: '123457', sourceUrl: SRC } })
     expect(applyCards(deployCfg(), snap(fresh)).rejected[0]!.why).toContain('没有人逐个确认')
     expect(applyCards(deployCfg(), snap({ ...fresh, pipelineAck: { pipelineId: '123458', by: 'bob', at: 'x' } })).rejected).toHaveLength(1)
     const acked = applyCards(deployCfg(), snap({ ...fresh, pipelineAck: { pipelineId: '123457', by: 'bob', at: 'x' } }))
     expect(acked.rejected).toEqual([])
-    expect(acked.deployByRepo['acme/demo-app']!.flow).toEqual({ pipelineId: '123457' })
+    expect(acked.deployByRepo['acme/demo-app']!.flow).toEqual({ pipelineId: '123457', branches: { [SRC]: 'dev-test' } })
+    // Flow 没写 sourceUrl：本机就不用（不切分支会跑流水线的默认分支）
+    expect(applyCards(deployCfg(), snap(entry({ deploy: { kind: 'flow', pipelineId: '123456' } }))).rejected[0]!.why).toContain('sourceUrl')
     expect(applyCards(deployCfg(), snap(entry())).rejected).toEqual([]) // 123456 在主机 deploy.json 里
   })
 
@@ -96,6 +99,11 @@ describe('合成生效配置：卡和主机 JSON 谁说了算（方案 §5.3）'
     expect(e.testBranches).toEqual({ 'acme/demo-app': 'dev-test' })
     expect(applyCards(deployCfg({ commands: { 'demo-deploy': { command: ['true'] } } }), snap(entry({ deploy: { kind: 'command', name: 'demo-deploy' } }))).deployByRepo['acme/demo-app']!.command).toEqual({ command: ['true'] })
     expect(applyCards(deployCfg(), snap(entry({ deploy: { kind: 'command', name: 'nope' } }))).rejected[0]!.why).toContain('没有在本机')
+  })
+
+  it('卡上没写 verify = 这个仓库不核对版本（不退回主机同名环境的 verify）', () => {
+    const c = deployCfg({ envs: { 'old-env': { flow: { pipelineId: '123456' } }, 'acme-test': { flow: { pipelineId: '123456' }, verify: { url: 'https://host-only.example.com/version' } } } })
+    expect(applyCards(c, snap(entry({ verify: undefined }))).deployByRepo['acme/demo-app']!.verify).toBeNull()
   })
 
   it('纯 git 合并：卡里没有仓库地址，主机 merge.json 里也没有 → 不用这张卡', () => {
@@ -144,13 +152,25 @@ describe('拉卡：轮询、快照文件、兜底（方案 §5.1–5.2）', () =
     expect(again.current()).toMatchObject({ etag: '"e1"', cards: [{ repo: 'acme/demo-app', rev: 1 }] })
   })
 
-  it('旧母舰（404）：以后不再拉，只用本机配置', async () => {
+  it('母舰回 404（旧版本或者正在重启）：这段时间只用主机 JSON（快照文件留着）、不领校验任务；10 分钟后再试，恢复了就接着用卡', async () => {
     const s = stub()
+    const clock = { ms: 0 }
+    let checks = 0
+    const src = new CardSource({ client: s.client, file: join(dir, 'c.json'), log: collectLog().log, now: () => clock.ms, afterPoll: async () => void checks++ })
+    await src.refresh()
+    expect(src.current().cards).toHaveLength(1)
     s.set(async () => ({ status: 'unsupported' }))
-    const src = new CardSource({ client: s.client, file: join(dir, 'c.json'), log: collectLog().log })
     expect(await src.refresh()).toBe('unsupported')
+    expect(src.current().cards).toEqual([]) // 只用主机 JSON
+    expect(existsSync(join(dir, 'c.json'))).toBe(true)
     expect(await src.refresh()).toBe('unsupported')
-    expect(s.calls).toHaveLength(1)
+    expect(s.calls).toHaveLength(2) // 10 分钟内不再问
+    await (src as unknown as { tick(): Promise<void> }).tick()
+    expect(checks).toBe(0) // 也不领校验任务
+    clock.ms += 10 * 60_000 + 1
+    s.set(async () => ({ status: 'ok', etag: '"e3"', cards: [{ repo: 'acme/demo-app', rev: 2, content: content() }] }))
+    expect(await src.refresh()).toBe('changed')
+    expect(src.current().cards.map(c => c.rev)).toEqual([2])
   })
 
   it('格式不对 / 过不了静态检查的卡丢掉，别的照用', async () => {
@@ -225,7 +245,7 @@ describe('只读在线校验（方案 §7）', () => {
   const deployConfig = (extra: Record<string, unknown> = {}) => cfg({ role: 'deploy', deploy: { codeup: yxCodeup(), repos: {}, envs: {} }, ...extra })
   const pipeline = (name: string, sources: Array<{ repo: string; branch: string }>) =>
     y.override.push(r => (r.method === 'GET' && r.path === flow ? { body: { name } } : r.method === 'GET' && r.path === `${flow}/runs` ? { body: [{ pipelineRunId: 31 }] } : r.method === 'GET' && r.path === `${flow}/runs/31` ? { body: { status: 'SUCCESS', sources: sources.map(s => ({ data: s })) } } : undefined))
-  const card = (over: Record<string, unknown> = {}) => content({ repo: REPO, deploy: { kind: 'flow', pipelineId: '777' }, verify: { url: `${web.url}/version` }, test: { baseUrl: web.url, versionPath: '/version' }, ...over })
+  const card = (over: Record<string, unknown> = {}) => content({ repo: REPO, deploy: { kind: 'flow', pipelineId: '777', sourceUrl: SRC }, verify: { url: `${web.url}/version` }, test: { baseUrl: web.url, versionPath: '/version' }, ...over })
   const byId = (items: Array<{ id: string; ok: boolean; level: string; text: string }>) => Object.fromEntries(items.map(i => [i.id, i]))
 
   it('部署：顺利时 D1/D2/D3/D7 过，D5 是提醒，D8 说是新流水线；全程只发 GET', async () => {
@@ -248,17 +268,24 @@ describe('只读在线校验（方案 §7）', () => {
 
   it('防线：主机禁用清单 → D2 挡；主机已知的流水线 → D8 过', async () => {
     pipeline('acme 测试', [{ repo: 'https://codeup.example.com/acme/demo-app.git', branch: 'dev-test' }])
-    expect(byId(await checkCard(deployConfig({ cards: { denyPipelineIds: ['777'] } }), card({ verify: undefined }), { dir })).D2!.text).toContain('禁用清单')
+    expect(byId(await checkCard(deployConfig({ cards: { denyPipelineIds: ['777'] } }), card({ verify: undefined }), { dir })).D2).toMatchObject({ ok: false, level: 'block', text: expect.stringContaining('在本机的正式流水线禁用清单里') })
     const known = cfg({ role: 'deploy', deploy: { codeup: yxCodeup(), repos: {}, envs: { 'acme-test': { flow: { pipelineId: '777' } } } } })
     expect(byId(await checkCard(known, card({ verify: undefined }), { dir })).D8!.ok).toBe(true)
   })
 
-  it('防线：代码源默认分支是正式分支、卡上又没写 sourceUrl → D4 挡；两个代码源 → D3 挡并列出来；sourceUrl 不在代码源里 → D3 挡', async () => {
+  const noSrc = { kind: 'flow', pipelineId: '777' }
+  it('防线：代码源默认分支是正式分支、卡上又没写 sourceUrl → D4 挡；没写 sourceUrl 一律挡（最近一次运行的分支不一定是默认分支），并列出代码源；读不到运行记录也挡；sourceUrl 不在代码源里 → D3 挡', async () => {
     pipeline('acme 测试', [{ repo: 'https://codeup.example.com/acme/demo-app.git', branch: 'master' }])
-    expect(byId(await checkCard(deployConfig(), card({ verify: undefined }), { dir })).D4).toMatchObject({ ok: false, level: 'block' })
+    expect(byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: noSrc }), { dir })).D4).toMatchObject({ ok: false, level: 'block' })
+    y.override.length = 0
+    pipeline('acme 测试', [{ repo: 'https://codeup.example.com/acme/demo-app.git', branch: 'dev-test' }]) // 最近一次是切过分支的运行：照样要写 sourceUrl
+    expect(byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: noSrc }), { dir })).D3).toMatchObject({ ok: false, level: 'block' })
+    y.override.length = 0
+    y.override.push(r => (r.method === 'GET' && r.path === flow ? { body: { name: 'acme 测试' } } : r.method === 'GET' && r.path === `${flow}/runs` ? { body: [] } : undefined)) // 没有历史运行
+    expect(byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: noSrc }), { dir })).D3).toMatchObject({ ok: false, level: 'block' })
     y.override.length = 0
     pipeline('acme 测试', [{ repo: 'https://codeup.example.com/acme/a.git', branch: 'dev-test' }, { repo: 'https://codeup.example.com/acme/b.git', branch: 'dev-test' }])
-    const two = byId(await checkCard(deployConfig(), card({ verify: undefined }), { dir })).D3!
+    const two = byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: noSrc }), { dir })).D3!
     expect(two.ok).toBe(false)
     expect(two.text).toContain('acme/b.git')
     expect(byId(await checkCard(deployConfig(), card({ verify: undefined, deploy: { kind: 'flow', pipelineId: '777', sourceUrl: 'https://codeup.example.com/acme/c.git' } }), { dir })).D3!.ok).toBe(false)
@@ -288,6 +315,16 @@ describe('只读在线校验（方案 §7）', () => {
     expect(items.T1!.ok && items.T2!.ok).toBe(true)
     web.routes['/version'] = { status: 500, body: {} }
     expect(byId(await checkCard(tc, card(), { dir })).T2!.ok).toBe(false)
+  })
+
+  it('防 SSRF：卡里的域名解析到元数据 / 链路本地 / IPv4 映射地址，不去请求', async () => {
+    let fetched = 0
+    const f = (async () => (fetched++, new Response('{}'))) as unknown as typeof fetch
+    for (const ip of ['169.254.169.254', '100.100.100.200', '::ffff:a9fe:a9fe']) {
+      const items = byId(await checkCard(cfg({ role: 'test', test: {} }), card({ test: { baseUrl: 'https://test.example.com' } }), { dir, fetch: f, lookup: async () => [ip] }))
+      expect(items.T1).toMatchObject({ ok: false, text: expect.stringContaining('元数据或链路本地') })
+    }
+    expect(fetched).toBe(0)
   })
 
   it('runCardChecks：领任务、逐个交结果；校验出错的那张交「本机出错」', async () => {

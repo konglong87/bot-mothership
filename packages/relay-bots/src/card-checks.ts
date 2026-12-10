@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from 'node:dns/promises'
+import { isIP } from 'node:net'
 import { CodeupGitHost } from './adapters/codeup-git-host.ts'
 import { LocalGitHost } from './adapters/local-git-host.ts'
 import { versionFromBody } from './adapters/version-probe.ts'
@@ -22,7 +24,18 @@ export const nameLooksProd = (name: string): boolean => looksLikeProd(name) || n
 
 const why = (e: unknown): string => (e instanceof YunxiaoError ? `${e.status ?? '网络'}${e.code ? ` ${e.code}` : ''}：${oneLine(e.message, 120)}${e.isAuth ? '（令牌无效或权限不够）' : ''}` : oneLine((e as Error).message, 120))
 
-async function getJson(url: string, f: typeof fetch): Promise<{ status: number; json?: unknown }> {
+/** 解析出的地址是云服务器元数据 / 链路本地 / IPv4 映射的 IPv6：不去请求（卡里的域名可以指向这些地址，静态检查拦不住）。 */
+const BLOCKED_IP = (ip: string): boolean => /^169\.254\./.test(ip) || ip === '100.100.100.200' || /^fe80:/i.test(ip) || /^::ffff:/i.test(ip)
+export async function assertSafeHost(url: string, lookup: (host: string) => Promise<string[]> = defaultLookup): Promise<void> {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, '')
+  const ips = isIP(host) ? [host] : await lookup(host)
+  const bad = ips.find(BLOCKED_IP)
+  if (bad) throw new Error(`${host} 解析到元数据或链路本地地址，不请求`)
+}
+const defaultLookup = async (host: string): Promise<string[]> => (await dnsLookup(host, { all: true })).map(a => a.address)
+
+async function getJson(url: string, f: typeof fetch, lookup?: (host: string) => Promise<string[]>): Promise<{ status: number; json?: unknown }> {
+  await assertSafeHost(url, lookup)
   const res = await f(url, { redirect: 'manual', signal: AbortSignal.timeout(10_000), headers: { accept: 'application/json' } })
   const text = await res.text().catch(() => '')
   let json: unknown
@@ -37,6 +50,8 @@ async function getJson(url: string, f: typeof fetch): Promise<{ status: number; 
 export interface CheckDeps {
   dir: string
   fetch?: typeof fetch
+  /** DNS 解析（测试里换掉）。 */
+  lookup?: (host: string) => Promise<string[]>
 }
 
 export async function checkCard(config: RelayConfig, content: unknown, deps: CheckDeps): Promise<Item[]> {
@@ -48,8 +63,8 @@ export async function checkCard(config: RelayConfig, content: unknown, deps: Che
   const yx = codeup ? new YunxiaoClient({ ...(codeup.baseUrl ? { baseUrl: codeup.baseUrl } : {}), ...(codeup.timeoutMs ? { timeoutMs: codeup.timeoutMs } : {}), ...(deps.fetch ? { fetch: deps.fetch } : {}), token: () => readCodeupToken(codeup, deps.dir) }) : undefined
 
   if (config.role === 'merge') await checkMerge(config, c, yx, deps, items)
-  if (config.role === 'deploy') await checkDeploy(config, c, yx, f, items)
-  if (config.role === 'test') await checkTest(c, f, items)
+  if (config.role === 'deploy') await checkDeploy(config, c, yx, f, items, deps.lookup)
+  if (config.role === 'test') await checkTest(c, f, items, deps.lookup)
   return items
 }
 
@@ -84,7 +99,7 @@ async function checkMerge(config: RelayConfig, c: DeliveryCardContent, yx: Yunxi
   }
 }
 
-async function checkDeploy(config: RelayConfig, c: DeliveryCardContent, yx: YunxiaoClient | undefined, f: typeof fetch, items: Item[]): Promise<void> {
+async function checkDeploy(config: RelayConfig, c: DeliveryCardContent, yx: YunxiaoClient | undefined, f: typeof fetch, items: Item[], lookup?: (host: string) => Promise<string[]>): Promise<void> {
   const d = config.deploy!
   if (c.deploy.kind === 'command') {
     items.push(d.commands[c.deploy.name] ? { id: 'D6', level: 'block', ok: true, text: `部署命令 ${c.deploy.name} 在本机登记过` } : { id: 'D6', level: 'block', ok: false, text: `部署命令 ${c.deploy.name} 没有在本机 deploy.json 的 deploy.commands 里登记` })
@@ -93,7 +108,7 @@ async function checkDeploy(config: RelayConfig, c: DeliveryCardContent, yx: Yunx
   } else await checkFlow(config, c, yx, items)
   if (c.verify) {
     try {
-      const r = await getJson(c.verify.url, f)
+      const r = await getJson(c.verify.url, f, lookup)
       items.push(r.status >= 200 && r.status < 300 && versionFromBody(r.json) ? { id: 'D7', level: 'block', ok: true, text: '核对版本的网址能打开，返回了提交号' } : { id: 'D7', level: 'block', ok: false, text: `核对版本的网址返回 HTTP ${r.status}${r.status < 300 ? '，但没有 {"sha"|"commit"|"version": "<提交号>"}' : ''}` })
     } catch (e) {
       items.push({ id: 'D7', level: 'block', ok: false, text: `核对版本的网址打不开：${oneLine((e as Error).message, 100)}` })
@@ -139,29 +154,27 @@ async function checkFlow(config: RelayConfig, c: DeliveryCardContent, yx: Yunxia
   if (flow.sourceUrl) {
     if (!sources || sources.length === 0) items.push({ id: 'D3', level: 'warn', ok: false, text: '流水线没有历史运行，没法核对代码源地址：第一次真跑时请看分支切对了没有' })
     else items.push(sources.some(s => norm(s.repo) === norm(flow.sourceUrl!)) ? { id: 'D3', level: 'block', ok: true, text: '代码源地址在流水线的代码源里' } : { id: 'D3', level: 'block', ok: false, text: `代码源地址不在流水线的代码源里（流水线的代码源：${sources.map(s => s.repo).join('；')}）` })
-  } else if (sources && sources.length > 0) {
-    const protectedDefault = sources.find(s => s.branch && isProtectedBranch(s.branch, config.merge?.protectedBranches ?? []))
-    if (protectedDefault) items.push({ id: 'D4', level: 'block', ok: false, text: `流水线代码源 ${protectedDefault.repo} 的默认分支是正式分支 ${protectedDefault.branch}，卡上又没写 sourceUrl（运行时不切分支，会部署正式分支）：请在卡上写 sourceUrl` })
-    else if (sources.length === 1 && sources[0]!.branch === c.testBranch) items.push({ id: 'D3', level: 'block', ok: true, text: `流水线只有一个代码源，默认分支就是 ${c.testBranch}` })
-    else items.push({ id: 'D3', level: 'block', ok: false, text: `卡上没写 sourceUrl，流水线的代码源是：${sources.map(s => `${s.repo}（默认分支 ${s.branch ?? '?'}）`).join('；')}。请让人选一个写进 sourceUrl，运行时把它切到 ${c.testBranch}` })
   } else {
-    items.push({ id: 'D3', level: 'warn', ok: false, text: '读不到流水线的代码源（没有历史运行）：没写 sourceUrl 时会用流水线默认分支，第一次真跑时请核对' })
+    // 没写 sourceUrl = 运行时不切分支，跑的是流水线的默认分支。最近一次运行用的分支不一定是默认分支（以前可能是运行时切过的），读不准，所以一律挡路，要人写明。
+    const list = sources && sources.length ? `流水线的代码源：${sources.map(s => s.repo).join('；')}。` : ''
+    const prot = sources?.find(s => s.branch && isProtectedBranch(s.branch, config.merge?.protectedBranches ?? []))
+    items.push({ id: prot ? 'D4' : 'D3', level: 'block', ok: false, text: `Flow 部署要在卡上写 sourceUrl（运行时把这个代码源切到 ${c.testBranch}；不写就会跑流水线的默认分支，可能是正式分支）。${list}请让人选一个写进 sourceUrl` })
   }
   items.push({ id: 'D5', level: 'warn', ok: false, text: '令牌能不能运行这条流水线：只读检查做不到（触发就是真跑），第一次真跑时才知道' })
   const known = hostPipelineIds(config).has(flow.pipelineId)
   items.push({ id: 'D8', level: 'info', ok: known, text: known ? '流水线在本机 deploy.json 已知的流水线里' : '这是新流水线（不在本机 deploy.json 已知的流水线里）：确认时要把流水线编号再输入一遍' })
 }
 
-async function checkTest(c: DeliveryCardContent, f: typeof fetch, items: Item[]): Promise<void> {
+async function checkTest(c: DeliveryCardContent, f: typeof fetch, items: Item[], lookup?: (host: string) => Promise<string[]>): Promise<void> {
   try {
-    const r = await getJson(c.test.baseUrl, f)
+    const r = await getJson(c.test.baseUrl, f, lookup)
     items.push(r.status >= 200 && r.status < 400 ? { id: 'T1', level: 'block', ok: true, text: `测试地址能打开（HTTP ${r.status}）` } : { id: 'T1', level: 'block', ok: false, text: `测试地址返回 HTTP ${r.status}` })
   } catch (e) {
     items.push({ id: 'T1', level: 'block', ok: false, text: `测试地址打不开：${oneLine((e as Error).message, 100)}` })
   }
   if (c.test.versionPath) {
     try {
-      const r = await getJson(new URL(c.test.versionPath, c.test.baseUrl).toString(), f)
+      const r = await getJson(new URL(c.test.versionPath, c.test.baseUrl).toString(), f, lookup)
       items.push(r.status >= 200 && r.status < 300 && versionFromBody(r.json) ? { id: 'T2', level: 'block', ok: true, text: '测试环境的版本接口返回了提交号' } : { id: 'T2', level: 'block', ok: false, text: `测试环境的版本接口返回 HTTP ${r.status}，没有提交号` })
     } catch (e) {
       items.push({ id: 'T2', level: 'block', ok: false, text: `测试环境的版本接口打不开：${oneLine((e as Error).message, 100)}` })

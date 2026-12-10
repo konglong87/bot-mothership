@@ -65,7 +65,8 @@ export interface CardProblem {
 }
 
 /** 不允许出现的地址：云服务器元数据地址、链路本地地址。 */
-const BLOCKED_HOSTS = [/^100\.100\.100\.200$/, /^169\.254\./, /^\[?fe80:/i, /^metadata(\.|$)/i]
+/** IPv4 映射的 IPv6 地址（[::ffff:…]）一律不收：URL 会把它规整成十六进制，拦不住里面的元数据地址。 */
+const BLOCKED_HOSTS = [/^100\.100\.100\.200$/, /^169\.254\./, /^\[?fe80:/i, /^\[?::ffff:/i, /^\[?0*:0*:0*:0*:0*:ffff:/i, /^metadata(\.|$)/i]
 
 /** 值看起来像令牌 / 密钥：令牌前缀、URL 里的密钥参数。 */
 export function looksLikeSecret(value: string): boolean {
@@ -140,7 +141,7 @@ export function diffCards(before: unknown, after: unknown): Array<{ field: strin
 }
 
 /** 改了这些字段 = 高风险改动（S7），确认页上标红。 */
-export const HIGH_RISK_FIELDS = ['testBranch', 'env', 'deploy.kind', 'deploy.pipelineId', 'deploy.name', 'deploy.sourceUrl'] as const
+export const HIGH_RISK_FIELDS = ['testBranch', 'env', 'deploy.kind', 'deploy.pipelineId', 'deploy.name', 'deploy.sourceUrl', 'codeup.repositoryId', 'codeup.projectId', 'owner'] as const
 
 /** 校验项：relay-bots 交回来的格式（母舰也用它记自己的检查）。 */
 export const CardCheckItemSchema = z.strictObject({

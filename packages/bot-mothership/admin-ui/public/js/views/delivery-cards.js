@@ -63,6 +63,7 @@ export function checkForm(v) {
   else if (looksLikeProd(v.env)) p.env = `${v.env} 看起来是正式环境，接力链路不碰正式环境`
   if (v.kind === 'flow') {
     if (!/^\d{1,20}$/.test(v.pipelineId)) p['deploy.pipelineId'] = '流水线编号是数字'
+    if (v.kind === 'flow' && !v.sourceUrl) p['deploy.sourceUrl'] = 'Flow 部署要写代码源地址：运行时把它切到测试分支，不写就会跑流水线的默认分支'
     if (v.sourceUrl && !/^(ssh:\/\/|git@)/.test(v.sourceUrl) && !isHttp(v.sourceUrl)) p['deploy.sourceUrl'] = '代码源地址要写 https 或 ssh 仓库地址'
     if (v.timeoutMs && !intIn(v.timeoutMs, 60_000, 3_600_000)) p['deploy.timeoutMs'] = '超时要是 60000～3600000 之间的整数（毫秒），或留空'
   } else if (!SAFE_ID.test(v.commandName)) p['deploy.name'] = '命令名只能用字母、数字、. _ -'
@@ -133,7 +134,7 @@ function diffBlock(open, active) {
     { class: 'dc-diff-wrap' },
     open.baseRev && active && open.baseRev !== active.rev ? h('p', { class: 'dc-alert', role: 'alert' }, `这份草稿是在 r${open.baseRev} 上改的，现在生效的是 r${active.rev}：确认会被拒绝，请在最新的版本上重新改。`) : null,
     open.diff.length
-      ? h('table', { class: 'data dc-diff' }, h('thead', null, h('tr', null, h('th', null, '字段'), h('th', null, baseLabel), h('th', null, `r${open.rev}（草稿）`))), h('tbody', null, open.diff.map(d => h('tr', { class: d.highRisk ? 'dc-risk' : '', 'data-field': d.field }, h('td', null, label(d.field)), h('td', { class: 'dc-before' }, show(d.field, d.before)), h('td', { class: 'dc-after' }, show(d.field, d.after), d.highRisk ? [' ', badge('高风险改动', 'bad', '测试分支、环境、部署方式、流水线、代码源地址变了：确认前请逐项核对')] : null)))))
+      ? h('table', { class: 'data dc-diff' }, h('thead', null, h('tr', null, h('th', null, '字段'), h('th', null, baseLabel), h('th', null, `r${open.rev}（草稿）`))), h('tbody', null, open.diff.map(d => h('tr', { class: d.highRisk ? 'dc-risk' : '', 'data-field': d.field }, h('td', null, label(d.field)), h('td', { class: 'dc-before' }, show(d.field, d.before)), h('td', { class: 'dc-after' }, show(d.field, d.after), d.highRisk ? [' ', badge('高风险改动', 'bad', '测试分支、环境、部署方式、流水线、代码源地址、仓库 ID 或负责人变了：确认前请逐项核对')] : null)))))
       : h('p', { class: 'muted' }, '和生效版本一字不差')
   )
 }
@@ -155,7 +156,7 @@ function cardForm(ctx, { base, baseRev, onDone, onCancel }) {
     testBranch: text('testBranch', c.testBranch, { placeholder: '例如 dev-test' }),
     env: text('env', c.env, { placeholder: '例如 acme-test' }),
     pipelineId: text('pipelineId', c.deploy?.kind === 'flow' ? c.deploy.pipelineId : '', { placeholder: '例如 123456' }),
-    sourceUrl: text('sourceUrl', c.deploy?.kind === 'flow' ? c.deploy.sourceUrl : '', { placeholder: '可不填' }),
+    sourceUrl: text('sourceUrl', c.deploy?.kind === 'flow' ? c.deploy.sourceUrl : '', { placeholder: '例如 https://codeup.example.com/acme/demo-app.git' }),
     timeoutMs: text('timeoutMs', c.deploy?.kind === 'flow' ? c.deploy.timeoutMs : '', { placeholder: '可不填' }),
     commandName: text('commandName', c.deploy?.kind === 'command' ? c.deploy.name : '', { placeholder: '主机上登记过的命令名' }),
     verifyUrl: text('verifyUrl', c.verify?.url, { placeholder: '例如 https://test.example.com/version（可不填）' }),
@@ -177,7 +178,7 @@ function cardForm(ctx, { base, baseRev, onDone, onCancel }) {
     errs[key] = h('span', { class: 'dc-field-error', 'data-error': key, role: 'alert' })
     return h('div', { class: 'relay-field', 'data-field': key }, h('label', { class: 'relay-field-label', for: input.id }, name), input, hint ? h('span', { class: 'relay-field-hint' }, hint) : null, errs[key])
   }
-  const flowFields = [field('deploy.pipelineId', '流水线编号', inputs.pipelineId, '云效 Flow 流水线的数字编号；新流水线确认时要再输入一遍'), field('deploy.sourceUrl', '代码源地址（可空）', inputs.sourceUrl), field('deploy.timeoutMs', '部署超时（毫秒，可空）', inputs.timeoutMs)]
+  const flowFields = [field('deploy.pipelineId', '流水线编号', inputs.pipelineId, '云效 Flow 流水线的数字编号；新流水线确认时要再输入一遍'), field('deploy.sourceUrl', '代码源地址', inputs.sourceUrl, '流水线里要切到测试分支的那个代码源'), field('deploy.timeoutMs', '部署超时（毫秒，可空）', inputs.timeoutMs)]
   const cmdFields = [field('deploy.name', '主机命令名', inputs.commandName, '只写名字，命令本身登记在主机上')]
   const sync = () => {
     for (const el of flowFields) el.hidden = kind() !== 'flow'

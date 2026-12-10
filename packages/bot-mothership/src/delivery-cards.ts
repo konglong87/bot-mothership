@@ -52,6 +52,8 @@ export interface DeliveryCardsDeps {
   now: () => Date
   /** 「需要人」的事件（钉钉桥）。没装就只写审计。 */
   events?: CardEventSink
+  /** 负责人要是母舰里已有的人。没装就不查。 */
+  personExists?: (id: string) => Promise<boolean>
 }
 
 export class DeliveryCards {
@@ -88,9 +90,13 @@ export class DeliveryCards {
     return this.activeCache
   }
 
-  /** 负责人：卡上的 owner → 接力设置的 people.lead → 没有（只有管理员能确认，算本人确认）。 */
-  async ownerOf(repo: string, content: DeliveryCardContent): Promise<string | undefined> {
-    return content.owner ?? (await relayRepos(this.d.collab))[repo]?.people?.lead
+  /**
+   * 负责人：**当前生效版本**上的 owner → 接力设置的 people.lead → 没有（只有管理员能确认，算本人确认）。
+   * 不看草稿里写的 owner：否则谁起草谁就能把自己写成负责人、绕过代确认的理由。草稿改 owner 算高风险改动，要原负责人确认（或代确认写理由）。
+   */
+  async ownerOf(repo: string): Promise<string | undefined> {
+    const active = (await this.d.store.deliveryCards.listRepo(repo)).find(r => r.status === 'active')
+    return (active?.content as DeliveryCardContent | undefined)?.owner ?? (await relayRepos(this.d.collab))[repo]?.people?.lead
   }
 
   async list(): Promise<{ repos: Array<Record<string, unknown>> }> {
@@ -100,8 +106,7 @@ export class DeliveryCards {
       const rows = await this.d.store.deliveryCards.listRepo(repo)
       const active = rows.find(r => r.status === 'active')
       const open = rows.find(r => OPEN.includes(r.status))
-      const content = (active ?? open ?? rows[0])!.content as DeliveryCardContent
-      out.push({ repo, active: active ? this.brief(active) : null, open: open ? this.brief(open) : null, owner: (await this.ownerOf(repo, content)) ?? null })
+      out.push({ repo, active: active ? this.brief(active) : null, open: open ? this.brief(open) : null, owner: (await this.ownerOf(repo)) ?? null })
     }
     return { repos: out }
   }
@@ -119,7 +124,7 @@ export class DeliveryCards {
     const open = rows.find(r => OPEN.includes(r.status))
     return {
       repo,
-      owner: (await this.ownerOf(repo, (active ?? open ?? rows[0])!.content as DeliveryCardContent)) ?? null,
+      owner: (await this.ownerOf(repo)) ?? null,
       active: active ? await this.full(active) : null,
       open: open ? await this.full(open) : null,
       history: rows.map(r => this.brief(r))
@@ -158,6 +163,7 @@ export class DeliveryCards {
     const { content, problems } = checkCardStatic(input.content)
     if (!content) throw cardBad(problems)
     if (content.repo !== repo) throw cardBad([{ id: 'S1', field: 'repo', text: `卡里的 repo（${content.repo}）和要改的仓库 ${repo} 不一致` }])
+    if (content.owner && this.d.personExists && !(await this.d.personExists(content.owner))) throw cardBad([{ id: 'S1', field: 'owner', text: `负责人 ${content.owner} 不是母舰里已有的人` }])
     const rows = await this.d.store.deliveryCards.listRepo(repo)
     const active = rows.find(r => r.status === 'active')
     const baseRev = input.baseRev === undefined || input.baseRev === null ? (active?.rev ?? null) : input.baseRev
@@ -265,7 +271,7 @@ export class DeliveryCards {
 
   private async emit(type: 'card.pending' | 'card.post_check_failed', row: DeliveryCardRow, text: string, m: CardMeta): Promise<void> {
     if (!this.d.events) return
-    const person = (await this.ownerOf(row.repo, row.content as DeliveryCardContent)) ?? ''
+    const person = (await this.ownerOf(row.repo)) ?? ''
     try {
       await this.d.events.cardEvent({ type, repo: row.repo, rev: row.rev, person, text, detail: { repo: row.repo, rev: row.rev, blocked: m.checks.filter(c => c.level === 'block' && !c.ok).map(c => ({ id: c.id, text: c.text })) } })
     } catch {
@@ -307,8 +313,8 @@ export class DeliveryCards {
   }
 
   /** 谁在确认：本人（负责人自己，或者没有负责人时的管理员）还是代人确认（理由至少 5 个字）。 */
-  private async decider(repo: string, content: DeliveryCardContent, admin: string, reasonRaw: unknown): Promise<CardMeta['decided']> {
-    const owner = await this.ownerOf(repo, content)
+  private async decider(repo: string, admin: string, reasonRaw: unknown): Promise<CardMeta['decided']> {
+    const owner = await this.ownerOf(repo)
     const reason = typeof reasonRaw === 'string' ? reasonRaw.trim().slice(0, 300) : ''
     const at = this.iso()
     if (owner && owner !== admin) {
@@ -326,7 +332,7 @@ export class DeliveryCards {
     const rows = await this.d.store.deliveryCards.listRepo(row.repo)
     const active = rows.find(r => r.status === 'active')
     if ((active?.rev ?? null) !== row.baseRev) throw err('CARD_CONFLICT', `r${row.rev} 是在 r${String(row.baseRev)} 上改的，但现在生效的是 ${active ? `r${active.rev}` : '（没有）'}：请在最新的版本上重新改`)
-    const decided = await this.decider(row.repo, content, admin, input.reason)
+    const decided = await this.decider(row.repo, admin, input.reason)
     const m = this.meta(row)
     let pipelineAck = m.pipelineAck
     let acked = false
@@ -379,16 +385,17 @@ export class DeliveryCards {
     const target = input.toRev === undefined || input.toRev === null ? rows.find(r => r.status === 'retired') : rows.find(r => r.rev === input.toRev)
     if (!target || target.status !== 'retired') throw err('CARD_NOT_FOUND', input.toRev ? `r${String(input.toRev)} 不是以前生效过的版本，不能回滚到它` : `仓库 ${repo} 没有以前生效过的版本`)
     const content = target.content as DeliveryCardContent
-    const decided = await this.decider(repo, content, admin, input.reason)
+    const decided = await this.decider(repo, admin, input.reason)
     if (chars(decided?.reason ?? '') < 2) throw err('REASON_REQUIRED', '回滚要写理由（至少 2 个字）')
     const at = decided!.at
     const tm = this.meta(target)
     const meta: CardMeta = { author: { kind: 'admin', id: admin }, via: 'rollback', reason: decided!.reason!, rolledBackFrom: target.rev, checks: [], check: { startedAt: at, done: {}, pending: true, post: true }, decided, ...(tm.pipelineAck ? { pipelineAck: tm.pipelineAck } : {}) }
     let created: DeliveryCardRow
+    let supersededByRollback: number | undefined
     try {
       created = await this.d.store.transaction(async tx => {
         const open = (await tx.deliveryCards.listRepo(repo)).find(r => OPEN.includes(r.status))
-        if (open) await tx.deliveryCards.update(repo, open.rev, open.status, { status: 'superseded', updatedAt: at })
+        if (open && (await tx.deliveryCards.update(repo, open.rev, open.status, { status: 'superseded', updatedAt: at }))) supersededByRollback = open.rev
         if (!(await tx.deliveryCards.update(repo, active.rev, 'active', { status: 'retired', updatedAt: at }))) throw err('CARD_CONFLICT', '生效版本刚刚变了，请刷新')
         return tx.deliveryCards.insert({ repo, status: 'active', baseRev: active.rev, content, meta: meta as unknown as Record<string, unknown>, createdAt: at, updatedAt: at })
       })
@@ -397,6 +404,7 @@ export class DeliveryCards {
       throw error
     }
     this.activeCache = undefined
+    if (supersededByRollback) await this.d.audit.append('card.superseded', ctx, { repo, rev: supersededByRollback, by: created.rev, via: 'rollback' })
     await this.d.audit.append('card.rollback', ctx, { repo, rev: created.rev, from: target.rev, retired: active.rev, by: admin, ...(decided?.onBehalfOf ? { onBehalfOf: decided.onBehalfOf } : {}), reason: decided!.reason })
     return { ok: true, repo, rev: created.rev, from: target.rev }
   }
@@ -467,6 +475,7 @@ export class DeliveryCards {
       ['test.baseUrl', content.test.baseUrl],
       ['test.versionPath', content.test.versionPath],
       ['codeup.repositoryId', content.codeup?.repositoryId],
+      ['owner', content.owner],
       ['codeup.projectId', content.codeup?.projectId === undefined ? undefined : String(content.codeup.projectId)]
     ]
     for (const [field, value] of flat) {
