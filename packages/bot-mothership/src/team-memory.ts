@@ -6,6 +6,9 @@ import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
 import { looksSecret } from './journal-store.ts'
 import type { Mailbox } from './mailbox.ts'
+import { ScopeError, parseScope, scopeMatches } from './memory-scope.ts'
+import type { BotScopeContext, MemoryScope } from './memory-scope.ts'
+import type { BotRepos } from './bot-repos.ts'
 import { MEMORY_OPS } from './model.ts'
 import type { BotRow, ProposalStatus, TeamEntry, TeamProposalRow } from './model.ts'
 import type { Registry } from './registry.ts'
@@ -33,7 +36,7 @@ export interface ProposeResult {
   /** 条目编号：replace / remove 就是原编号，add 生效后才有（待审批时是 null）。 */
   key: string | null
   seq?: number
-  /** 被规则拒绝的原因：TEXT_TOO_LONG | TOPIC_TOO_LONG | LOOKS_SECRET | KEY_NOT_FOUND。 */
+  /** 被规则拒绝的原因：TEXT_TOO_LONG | TOPIC_TOO_LONG | LOOKS_SECRET | KEY_NOT_FOUND | BAD_SCOPE。 */
   reason?: string
   /** 同一个 Idempotency-Key 重复提交，返回的是第一次存下的结果。 */
   duplicate?: true
@@ -50,6 +53,8 @@ export interface EntryView {
   at: string
   proposalId: string
   via: string
+  /** 适用范围；没有这一项 = 全队。 */
+  scope?: MemoryScope
 }
 
 /** 一次最多查几条提议的结果。 */
@@ -76,10 +81,12 @@ const ProposalSchema = z.object({
   topic: z.string().trim().min(1).max(200).refine(noControl, '不能包含控制字符').optional(),
   text: z.string().refine(noControl, '不能包含控制字符').optional(),
   source: z.object({ kind: z.enum(['person', 'bot']), id: z.string().max(64).regex(SAFE_ID) }),
-  localRef: z.string().max(200).optional()
+  localRef: z.string().max(200).optional(),
+  /** 适用范围 { repos?, tags?, roles? }；不给 = add 按 bot 当前的仓库上下文取默认（没有就全队）、replace 沿用原来的；给 null 或 {} = 全队。 */
+  scope: z.unknown().optional()
 })
 
-const view = (e: TeamEntry): EntryView => ({ seq: e.seq, op: e.op, key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, at: e.at, proposalId: e.proposalId, via: e.via })
+const view = (e: TeamEntry): EntryView => ({ seq: e.seq, op: e.op, key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, at: e.at, proposalId: e.proposalId, via: e.via, ...(e.scope ? { scope: e.scope } : {}) })
 
 /**
  * 团队记忆：母舰保存「已生效」的团队记忆，按 seq 递增下发；各成员的插件把它同步进本机 DS Bot 的团队记忆。
@@ -96,15 +103,17 @@ export class TeamMemory {
   private readonly mailbox: Mailbox
   private readonly approvers: string[]
   private readonly now: () => Date
+  private readonly botRepos: BotRepos | undefined
   private readonly announced = new Map<string, number>()
 
-  constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, mailbox: Mailbox, opts: { approvers?: string[]; limits?: Partial<TeamMemoryLimits> } = {}, now: () => Date = () => new Date()) {
+  constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, mailbox: Mailbox, opts: { approvers?: string[]; limits?: Partial<TeamMemoryLimits>; botRepos?: BotRepos } = {}, now: () => Date = () => new Date()) {
     this.store = store
     this.registry = registry
     this.audit = audit
     this.mailbox = mailbox
     this.approvers = opts.approvers ?? []
     this.limits = { ...DEFAULT_TEAM_MEMORY_LIMITS, ...opts.limits }
+    this.botRepos = opts.botRepos
     this.now = now
   }
 
@@ -125,13 +134,51 @@ export class TeamMemory {
     return space ?? 'team'
   }
 
-  async entries(bot: BotRow, q: { space?: string | undefined; after?: number | undefined; limit?: number | undefined }): Promise<{ entries: EntryView[]; next: number }> {
+  /** 这个 bot 的过滤上下文：角色 + 仓库集合 + 仓库标签；没装仓库服务（单元测试）就只认角色。 */
+  private async contextOf(bot: BotRow): Promise<BotScopeContext & { epoch: string }> {
+    if (this.botRepos) return this.botRepos.context(bot)
+    return { role: bot.role, repos: new Set(), repoTags: new Map(), epoch: sha8(bot.role) }
+  }
+
+  /**
+   * 按 bot 过滤的下发：只给全队的和范围命中这个 bot 的条目。
+   *  - remove 条目沿用被删条目的范围；
+   *  - replace 把范围改窄以后，原来适用、现在不适用的 bot 收到一条合成的 remove（同 seq），好把本机那条撤掉；
+   *  - scopeEpoch：这个 bot 现在的「角色 + 仓库集合 + 仓库标签」摘要，变了客户端就整份重拉（after=0），并撤掉不再适用的。
+   */
+  async entries(bot: BotRow, q: { space?: string | undefined; after?: number | undefined; limit?: number | undefined }): Promise<{ entries: EntryView[]; next: number; scopeEpoch: string }> {
     if (bot.trust === 'external') return this.notInternal(bot, 'read')
     const space = this.checkSpace(q.space)
     const after = q.after ?? 0
     const limit = Math.min(Math.max(q.limit ?? this.limits.defaultPageSize, 1), this.limits.maxPageSize)
-    const found = await this.store.teamMemory.entriesSince(space, after, limit)
-    return { entries: found.map(view), next: found.length ? found[found.length - 1]!.seq : after }
+    const ctx = await this.contextOf(bot)
+    const out: EntryView[] = []
+    let cursor = after
+    while (out.length < limit) {
+      const page = await this.store.teamMemory.entriesSince(space, cursor, limit)
+      for (const e of page) {
+        cursor = e.seq
+        if (scopeMatches(e.scope, ctx)) out.push(view(e))
+        else if (e.op === 'replace') {
+          const before = await this.store.teamMemory.previousEntry(space, e.key, e.seq)
+          if (before && before.op !== 'remove' && scopeMatches(before.scope, ctx)) out.push({ ...view(e), op: 'remove', text: '' })
+        }
+        if (out.length >= limit) break
+      }
+      if (page.length < limit) break
+    }
+    return { entries: out, next: cursor, scopeEpoch: ctx.epoch }
+  }
+
+  /** 一个 bot 的角色目录里有没有这些角色（范围里的角色必须是清单里的 key）。 */
+  private async checkScope(raw: unknown): Promise<MemoryScope | null> {
+    const scope = parseScope(raw)
+    if (scope?.roles) {
+      const unknown: string[] = []
+      for (const r of scope.roles) if (!(await this.registry.roles.has(r))) unknown.push(r)
+      if (unknown.length) throw new ScopeError(`scope.roles 里有不认识的角色：${unknown.join('、')}`)
+    }
+    return scope
   }
 
   // ---------- 提议的结果（提议方查）----------
@@ -167,10 +214,27 @@ export class TeamMemory {
     const by = input.source.kind === 'bot' ? `bot:${bot.id}` : `person:${input.source.id}`
     const text = input.op === 'remove' ? null : input.text!.trim()
     const topic = input.topic ?? null
-    const requestHash = createHash('sha256').update(JSON.stringify([space, input.op, input.key ?? null, topic, text, input.source.kind, input.source.id, input.localRef ?? null])).digest('hex')
+    const requestHash = createHash('sha256').update(JSON.stringify([space, input.op, input.key ?? null, topic, text, input.source.kind, input.source.id, input.localRef ?? null, ...(input.scope === undefined ? [] : [input.scope])])).digest('hex')
     const nowMs = this.now().getTime()
     const nowIso = new Date(nowMs).toISOString()
     const autoApply = input.source.kind === 'person' // external 上面已经挡掉了
+
+    // 范围先在事务外算好（要读角色清单、bot 的仓库，事务里不能用 store 本身的仓库）
+    let explicit: MemoryScope | null | undefined
+    let badScope = false
+    if (input.op !== 'remove' && input.scope !== undefined) {
+      try {
+        explicit = await this.checkScope(input.scope)
+      } catch (error) {
+        if (!(error instanceof ScopeError)) throw error
+        badScope = true
+      }
+    }
+    let fallback: MemoryScope | null = null
+    if (input.op === 'add' && input.scope === undefined && input.source.kind === 'bot') {
+      const repo = (await this.botRepos?.currentRepo(bot.id)) ?? null
+      fallback = repo ? { repos: [repo] } : null
+    }
 
     const outcome = await this.store.transaction(async tx => {
       if (idempotencyKey) {
@@ -187,7 +251,13 @@ export class TeamMemory {
       if (!reason && topic && [...topic].length > this.limits.maxTopicChars) reason = 'TOPIC_TOO_LONG'
       if (!reason && text && [...text].length > this.limits.maxTextChars) reason = 'TEXT_TOO_LONG'
       if (!reason && looksSecret(`${topic ?? ''}\n${text ?? ''}`)) reason = 'LOOKS_SECRET'
-
+      let scope: MemoryScope | null = null
+      if (!reason && input.op !== 'remove') {
+        if (badScope) reason = 'BAD_SCOPE'
+        else if (explicit !== undefined) scope = explicit
+        else if (input.op === 'replace') scope = (await tx.teamMemory.latestEntry(space, input.key!))?.scope ?? null
+        else scope = fallback
+      }
       const row: TeamProposalRow = {
         id: `TMP-${randomUUID().slice(0, 8)}`,
         space,
@@ -206,7 +276,8 @@ export class TeamMemory {
         createdAt: nowIso,
         decidedBy: reason ? 'mothership' : null,
         decidedAt: reason ? nowIso : null,
-        seq: null
+        seq: null,
+        scope
       }
       await tx.teamMemory.insertProposal(row)
       if (reason || !autoApply) return { kind: 'stored', row, entry: undefined } as const
@@ -219,7 +290,7 @@ export class TeamMemory {
     const row = outcome.row
     const result: ProposeResult = { proposalId: row.id, status: row.status, key: row.key, ...(row.seq !== null ? { seq: row.seq } : {}), ...(row.reason ? { reason: row.reason } : {}), ...(outcome.kind === 'duplicate' ? { duplicate: true as const } : {}) }
     if (outcome.kind === 'duplicate') return result
-    void this.audit.append('memory.propose', ctx, { proposal: row.id, op: row.op, key: row.key, via: bot.id, by, status: row.status, reason: row.reason, localRef: row.localRef, textChars: text ? [...text].length : 0, textSha: text ? sha8(text) : null })
+    void this.audit.append('memory.propose', ctx, { proposal: row.id, op: row.op, key: row.key, via: bot.id, by, status: row.status, reason: row.reason, localRef: row.localRef, scope: row.scope, textChars: text ? [...text].length : 0, textSha: text ? sha8(text) : null })
     if (outcome.entry) {
       // 「人写的」是插件按本机记忆日志自报的，母舰没法核实；自动生效的单独记一种事件（memory.apply 只留给审批人批准的），以后好查
       void this.audit.append('memory.apply.self_declared', ctx, { proposal: row.id, seq: outcome.entry.seq, key: outcome.entry.key, declaredPerson: input.source.id, via: bot.id, trust: bot.trust, by, localRef: row.localRef })
@@ -229,7 +300,7 @@ export class TeamMemory {
   }
 
   /** 在事务里把一条提议变成生效的条目（追加条目 + 把提议改成 applied）。replace / remove 的目标不在了就报 KEY_NOT_FOUND。 */
-  private async applyIn(tx: Tx, p: TeamProposalRow, approvedBy: string, decidedBy: string, nowIso: string): Promise<TeamEntry> {
+  private async applyIn(tx: Tx, p: TeamProposalRow, approvedBy: string, decidedBy: string, nowIso: string, scopeOverride?: MemoryScope | null): Promise<TeamEntry> {
     const latest = p.op === 'add' ? undefined : await tx.teamMemory.latestEntry(p.space, p.key!)
     if (p.op !== 'add' && (!latest || latest.op === 'remove')) throw new CollabError('KEY_NOT_FOUND', `${p.key} 已经不存在（可能被别的提议删掉了），这条提议没法生效，请拒绝它`)
     const entry = await tx.teamMemory.appendEntry({
@@ -242,9 +313,10 @@ export class TeamMemory {
       approvedBy,
       proposalId: p.id,
       via: p.via,
-      at: nowIso
+      at: nowIso,
+      scope: p.op === 'remove' ? (latest?.scope ?? null) : scopeOverride !== undefined ? scopeOverride : p.scope
     })
-    await tx.teamMemory.updateProposal(p.id, { status: 'applied', key: entry.key, seq: entry.seq, decidedBy, decidedAt: nowIso })
+    await tx.teamMemory.updateProposal(p.id, { status: 'applied', key: entry.key, seq: entry.seq, decidedBy, decidedAt: nowIso, ...(p.op !== 'remove' ? { scope: entry.scope } : {}) })
     return entry
   }
 
@@ -260,20 +332,53 @@ export class TeamMemory {
     return this.store.teamMemory.listProposals(status === 'all' ? ['pending', 'applied', 'rejected'] : [status], limit)
   }
 
-  async approve(id: string, by: string, ctx: Ctx): Promise<{ proposal: TeamProposalRow; entry: TeamEntry }> {
+  /** scope：不给 = 用提议里的；给了（null / {} = 全队）= 批准时改范围。 */
+  async approve(id: string, by: string, ctx: Ctx, scope?: unknown): Promise<{ proposal: TeamProposalRow; entry: TeamEntry }> {
     await this.mustBeApprover(by, 'approve', ctx)
+    let override: MemoryScope | null | undefined
+    try {
+      override = scope === undefined ? undefined : await this.checkScope(scope)
+    } catch (error) {
+      if (error instanceof ScopeError) throw new CollabError('BAD_SCOPE', error.message)
+      throw error
+    }
     const nowIso = this.now().toISOString()
     const done = await this.store.transaction(async tx => {
       const p = await tx.teamMemory.getProposal(id)
       if (!p) throw new CollabError('UNKNOWN_PROPOSAL', `没有这条提议：${id}`)
       if (p.status !== 'pending') throw new CollabError('NOT_PENDING', `${id} 已经是 ${p.status}，不能再批准`)
-      const entry = await this.applyIn(tx, p, `person:${by}`, by, nowIso)
-      return { proposal: { ...p, status: 'applied' as const, key: entry.key, seq: entry.seq, decidedBy: by, decidedAt: nowIso }, entry }
+      const entry = await this.applyIn(tx, p, `person:${by}`, by, nowIso, override)
+      return { proposal: { ...p, status: 'applied' as const, key: entry.key, seq: entry.seq, decidedBy: by, decidedAt: nowIso, scope: p.op === 'remove' ? p.scope : entry.scope }, entry }
     })
-    void this.audit.append('memory.apply', ctx, { proposal: id, seq: done.entry.seq, key: done.entry.key, by: done.proposal.by, approvedBy: `person:${by}` })
+    void this.audit.append('memory.apply', ctx, { proposal: id, seq: done.entry.seq, key: done.entry.key, by: done.proposal.by, approvedBy: `person:${by}`, scope: done.entry.scope, ...(scope !== undefined ? { scopeChangedByApprover: true } : {}) })
     await this.tellOwner(done.proposal, `已由 ${by} 批准，已进入团队记忆（序号 ${done.entry.seq}，编号 ${done.entry.key}）`, ctx)
     await this.announce()
     return done
+  }
+
+  /** 管理员改一条已生效记忆的范围：等于一次 replace（正文、主题不变，产生新 seq）。 */
+  async setScope(key: string, scope: unknown, by: string, ctx: Ctx, space = 'team'): Promise<TeamEntry> {
+    await this.mustBeApprover(by, 'set-scope', ctx)
+    let parsed: MemoryScope | null
+    try {
+      parsed = await this.checkScope(scope)
+    } catch (error) {
+      if (error instanceof ScopeError) throw new CollabError('BAD_SCOPE', error.message)
+      throw error
+    }
+    const nowIso = this.now().toISOString()
+    let before: MemoryScope | null = null
+    const entry = await this.store.transaction(async tx => {
+      const latest = await tx.teamMemory.latestEntry(space, key)
+      if (!latest || latest.op === 'remove') throw new CollabError('KEY_NOT_FOUND', `${key} 不存在或已经被删除`)
+      before = latest.scope
+      const row: TeamProposalRow = { id: `TMP-${randomUUID().slice(0, 8)}`, space, op: 'replace', key, topic: latest.topic, text: latest.text, by: `person:${by}`, sourceKind: 'person', via: latest.via, localRef: null, idempotencyKey: null, requestHash: null, status: 'pending', reason: null, createdAt: nowIso, decidedBy: null, decidedAt: null, seq: null, scope: parsed }
+      await tx.teamMemory.insertProposal(row)
+      return this.applyIn(tx, row, `person:${by}`, by, nowIso, parsed)
+    })
+    void this.audit.append('admin.memory.scope', ctx, { admin: by, key, before, scope: parsed, seq: entry.seq })
+    await this.announce()
+    return entry
   }
 
   async reject(id: string, by: string, reason: string | undefined, ctx: Ctx): Promise<TeamProposalRow> {
@@ -304,6 +409,11 @@ export class TeamMemory {
   /** 启动时记下现有的最大 seq，之后只为更新的条目响铃（插件上线时自己会先拉一遍，不靠这个）。 */
   async initAnnounce(): Promise<void> {
     for (const space of MEMORY_SPACES) this.announced.set(space, await this.store.teamMemory.maxSeq(space))
+  }
+
+  /** 范围变了（bot 的仓库集合、仓库的「端」标签）：条目没变，但各 bot 该收到哪些变了。同一个 seq 再响一次，带 rescope，让客户端马上重拉并对一下 scopeEpoch。 */
+  async rescope(): Promise<void> {
+    for (const space of MEMORY_SPACES) this.events.emit('memory', { space, seq: await this.store.teamMemory.maxSeq(space), rescope: true })
   }
 
   /** 有比上次通知更新的条目就响一次（带最新 seq，多条合并成一次）。HTTP 提议生效后马上调；服务的后台扫描也调，这样命令行批准的（另一个进程）也能响。 */

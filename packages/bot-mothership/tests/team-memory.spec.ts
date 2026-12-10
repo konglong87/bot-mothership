@@ -33,7 +33,8 @@ describe('团队记忆：人写的直接生效', () => {
     expect(got.status).toBe(200)
     expect(got.body).toEqual({
       entries: [{ seq: 1, op: 'add', key: 'TM-1', topic: '规范', text: '提交前先跑 pnpm test', by: 'person:lilei', approvedBy: 'person:lilei', at: new Date(rig.clock.ms).toISOString(), proposalId: r.body.proposalId, via: 'li-dev' }],
-      next: 1
+      next: 1,
+      scopeEpoch: expect.any(String)
     })
     const audit = await rig.m.audit.read()
     expect(audit.filter(e => e.kind.startsWith('memory.')).map(e => e.kind)).toEqual(['memory.propose', 'memory.apply.self_declared']) // 自报为 person 的自动生效单独一种事件
@@ -65,7 +66,7 @@ describe('团队记忆：bot 写的要人批准', () => {
     const { rig, a } = await rig2()
     const r = await propose(rig, a, byBot('li-dev', '部署前要先通知 QA'))
     expect(r.body).toEqual({ proposalId: expect.stringMatching(/^TMP-/), status: 'pending', key: null })
-    expect((await entries(rig, a)).body).toEqual({ entries: [], next: 0 })
+    expect((await entries(rig, a)).body).toEqual({ entries: [], next: 0, scopeEpoch: expect.any(String) })
     expect((await rig.m.teamMemory.list()).map(p => p.id)).toEqual([r.body.proposalId])
 
     const done = await rig.m.teamMemory.approve(r.body.proposalId, 'lilei', admin)
@@ -269,8 +270,8 @@ describe('团队记忆：拉取', () => {
     const p3 = (await entries(rig, a, `?after=${p2.next}&limit=2&space=team`)).body
     expect(p3).toMatchObject({ next: 5 })
     expect(p3.entries).toHaveLength(1)
-    expect((await entries(rig, a, '?after=5')).body).toEqual({ entries: [], next: 5 })
-    expect((await entries(rig, a, '?after=99')).body).toEqual({ entries: [], next: 99 })
+    expect((await entries(rig, a, '?after=5')).body).toEqual({ entries: [], next: 5, scopeEpoch: expect.any(String) })
+    expect((await entries(rig, a, '?after=99')).body).toEqual({ entries: [], next: 99, scopeEpoch: expect.any(String) })
     for (const bad of ['?after=-1', '?after=abc', '?after=1.5', '?limit=0', '?limit=x']) expect((await entries(rig, a, bad)).status, bad).toBe(400)
     expect((await entries(rig, a, '?space=role:dev')).status).toBe(400)
     expect((await entries(rig, a, '?limit=100000')).status).toBe(200) // 超大的 limit 被收窄到上限，不报错

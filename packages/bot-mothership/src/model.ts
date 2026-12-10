@@ -1,3 +1,4 @@
+import type { MemoryScope } from './memory-scope.ts'
 /**
  * 母舰的领域类型：存储层（store/）、服务层（registry / mailbox / journal-store）和 HTTP / MCP 层共用，
  * 本身不依赖任何数据库。
@@ -333,6 +334,8 @@ export interface TeamProposalRow {
   decidedBy: string | null
   decidedAt: string | null
   seq: number | null
+  /** 适用范围（见 memory-scope.ts）；null = 全队。 */
+  scope: MemoryScope | null
 }
 
 export interface TeamEntry {
@@ -346,6 +349,17 @@ export interface TeamEntry {
   approvedBy: string
   proposalId: string
   via: string
+  at: string
+  /** 适用范围；null = 全队（旧条目都是）。 */
+  scope: MemoryScope | null
+}
+
+/** bot 的仓库：管理员手动加的（add）或手动排除的（exclude），和自动推的合成它适用的仓库集合。 */
+export interface BotRepoOverride {
+  botId: string
+  repo: string
+  mode: 'add' | 'exclude'
+  by: string
   at: string
 }
 

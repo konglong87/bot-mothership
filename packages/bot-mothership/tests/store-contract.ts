@@ -117,6 +117,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     decidedBy: null,
     decidedAt: null,
     seq: null,
+    scope: null,
     ...over
   })
 
@@ -698,6 +699,53 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
           return tx.teamMemory.appendEntry({ space: 'team', op: 'add', key: null, topic: 't', text: 'x', by: 'person:a', approvedBy: 'person:a', proposalId: p.id, via: 'bot-a', at: at(0) })
         })
         expect(await s.teamMemory.latestEntry('team', kept.key)).toBeDefined()
+      })
+    )
+
+    it(
+      'teamMemory.范围：条目和提议的 scope 原样存取（null = 全队）；updateProposal 能改 scope；previousEntry 取这个编号在某个 seq 之前最近的一条',
+      withStore(async s => {
+        const entry = (over: Record<string, unknown>) => ({ space: 'team', op: 'add' as const, key: null, topic: '规范', text: '甲', by: 'person:lilei', approvedBy: 'person:lilei', proposalId: `TMP-${(pn += 1)}`, via: 'bot-a', at: at(0), ...over })
+        const p = proposal({ scope: { repos: ['g/a'], roles: ['dev'] } })
+        await s.teamMemory.insertProposal(p)
+        expect((await s.teamMemory.getProposal(p.id))?.scope).toEqual({ repos: ['g/a'], roles: ['dev'] })
+        await s.teamMemory.updateProposal(p.id, { scope: null })
+        expect((await s.teamMemory.getProposal(p.id))?.scope).toBeNull()
+        await s.teamMemory.updateProposal(p.id, { scope: { tags: ['web'] } })
+        expect((await s.teamMemory.getProposal(p.id))?.scope).toEqual({ tags: ['web'] })
+
+        const one = await s.teamMemory.appendEntry(entry({ scope: { repos: ['g/a'] } }))
+        expect(one.scope).toEqual({ repos: ['g/a'] })
+        const two = await s.teamMemory.appendEntry(entry({ op: 'replace', key: one.key, text: '甲（改）' })) // 没给 scope = 全队
+        expect(two.scope).toBeNull()
+        expect((await s.teamMemory.entriesSince('team', 0, 10)).map(e => e.scope)).toEqual([{ repos: ['g/a'] }, null])
+        expect((await s.teamMemory.latestEntry('team', one.key))?.scope).toBeNull()
+        expect((await s.teamMemory.previousEntry('team', one.key, two.seq))?.scope).toEqual({ repos: ['g/a'] })
+        expect(await s.teamMemory.previousEntry('team', one.key, one.seq)).toBeUndefined()
+        expect(await s.teamMemory.previousEntry('role:dev', one.key, two.seq)).toBeUndefined()
+      })
+    )
+
+    it(
+      'botRepos：手动加 / 排除，同 bot 同仓库覆盖；按 bot 列、列全部；去掉；回滚的事务里改动不留',
+      withStore(async s => {
+        const row = (over: Record<string, unknown> = {}) => ({ botId: 'bot-a', repo: 'g/app', mode: 'add' as const, by: 'lilei', at: at(0), ...over })
+        await s.botRepos.set(row())
+        await s.botRepos.set(row({ repo: 'g/web', mode: 'exclude' }))
+        await s.botRepos.set(row({ botId: 'bot-b' }))
+        expect((await s.botRepos.list('bot-a')).map(r => [r.repo, r.mode])).toEqual([['g/app', 'add'], ['g/web', 'exclude']])
+        expect((await s.botRepos.list()).map(r => r.botId)).toEqual(['bot-a', 'bot-a', 'bot-b'])
+        await s.botRepos.set(row({ mode: 'exclude', by: 'wang', at: at(5) })) // 覆盖
+        expect((await s.botRepos.list('bot-a'))[0]).toEqual(row({ mode: 'exclude', by: 'wang', at: at(5) }))
+        expect(await s.botRepos.remove('bot-a', 'g/app')).toBe(true)
+        expect(await s.botRepos.remove('bot-a', 'g/app')).toBe(false)
+        await expect(
+          s.transaction(async tx => {
+            await tx.botRepos.set(row({ botId: 'bot-c' }))
+            throw new Error('回滚')
+          })
+        ).rejects.toThrow('回滚')
+        expect(await s.botRepos.list('bot-c')).toEqual([])
       })
     )
 

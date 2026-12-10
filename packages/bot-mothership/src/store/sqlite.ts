@@ -1,10 +1,12 @@
+import { scopeFromJson, scopeToJson } from '../memory-scope.ts'
+import type { MemoryScope } from '../memory-scope.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, BotRepoRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -560,6 +562,22 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       );
       CREATE INDEX idx_relay_events_at ON relay_events (at);
       CREATE INDEX idx_relay_events_item ON relay_events (work_item, seq);
+    `
+  },
+  {
+    // 团队记忆的适用范围（scope，JSON，空 = 全队）和 bot 的仓库手动配置。
+    version: 20,
+    sql: `
+      ALTER TABLE team_memory_proposals ADD COLUMN scope_json TEXT;
+      ALTER TABLE team_memory_entries ADD COLUMN scope_json TEXT;
+      CREATE TABLE bot_repo_overrides (
+        bot_id TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        mode TEXT NOT NULL,
+        by TEXT NOT NULL,
+        at TEXT NOT NULL,
+        PRIMARY KEY (bot_id, repo)
+      );
     `
   }
 ]
@@ -1789,7 +1807,8 @@ const PROPOSAL_COLUMNS: Record<keyof Omit<TeamProposalRow, 'id'>, string> = {
   createdAt: 'created_at',
   decidedBy: 'decided_by',
   decidedAt: 'decided_at',
-  seq: 'seq'
+  seq: 'seq',
+  scope: 'scope_json'
 }
 
 const toProposal = (r: Record<string, string | number | null>): TeamProposalRow =>
@@ -1811,11 +1830,12 @@ const toProposal = (r: Record<string, string | number | null>): TeamProposalRow 
     createdAt: r.created_at,
     decidedBy: r.decided_by,
     decidedAt: r.decided_at,
-    seq: r.seq === null ? null : Number(r.seq)
+    seq: r.seq === null ? null : Number(r.seq),
+    scope: scopeFromJson(r.scope_json as string | null)
   }) as TeamProposalRow
 
 const toEntry = (r: Record<string, string | number | null>): TeamEntry =>
-  ({ seq: Number(r.seq), space: r.space, op: r.op, key: r.entry_key, topic: r.topic, text: r.text, by: r.author, approvedBy: r.approved_by, proposalId: r.proposal_id, via: r.via, at: r.at }) as TeamEntry
+  ({ seq: Number(r.seq), space: r.space, op: r.op, key: r.entry_key, topic: r.topic, text: r.text, by: r.author, approvedBy: r.approved_by, proposalId: r.proposal_id, via: r.via, at: r.at, scope: scopeFromJson(r.scope_json as string | null) }) as TeamEntry
 
 class SqliteTeamMemory implements TeamMemoryRepo {
   private readonly db: DatabaseSync
@@ -1829,10 +1849,10 @@ class SqliteTeamMemory implements TeamMemoryRepo {
       try {
         this.db
           .prepare(
-            `INSERT INTO team_memory_proposals (id, space, op, entry_key, topic, text, author, source_kind, via, local_ref, idempotency_key, request_hash, status, reason, created_at, decided_by, decided_at, seq)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            `INSERT INTO team_memory_proposals (id, space, op, entry_key, topic, text, author, source_kind, via, local_ref, idempotency_key, request_hash, status, reason, created_at, decided_by, decided_at, seq, scope_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .run(p.id, p.space, p.op, p.key, p.topic, p.text, p.by, p.sourceKind, p.via, p.localRef, p.idempotencyKey, p.requestHash, p.status, p.reason, p.createdAt, p.decidedBy, p.decidedAt, p.seq)
+          .run(p.id, p.space, p.op, p.key, p.topic, p.text, p.by, p.sourceKind, p.via, p.localRef, p.idempotencyKey, p.requestHash, p.status, p.reason, p.createdAt, p.decidedBy, p.decidedAt, p.seq, scopeToJson(p.scope))
       } catch (error) {
         if (isUnique(error)) throw new StoreConflictError('team_memory_proposals')
         throw error
@@ -1853,7 +1873,7 @@ class SqliteTeamMemory implements TeamMemoryRepo {
   }
   updateProposal(id: string, patch: Partial<Omit<TeamProposalRow, 'id'>>): Promise<void> {
     return this.wrap(() => {
-      const entries = Object.entries(patch) as Array<[keyof typeof PROPOSAL_COLUMNS, string | number | null]>
+      const entries = (Object.entries(patch) as Array<[keyof typeof PROPOSAL_COLUMNS, unknown]>).map(([k, v]) => [k, k === 'scope' ? scopeToJson(v as MemoryScope | null) : v] as [keyof typeof PROPOSAL_COLUMNS, string | number | null])
       if (entries.length === 0) return
       for (const [key] of entries) if (!(key in PROPOSAL_COLUMNS)) throw new Error(`不能更新的字段：${String(key)}`)
       this.db.prepare(`UPDATE team_memory_proposals SET ${entries.map(([k]) => `${PROPOSAL_COLUMNS[k]} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([, v]) => v), id)
@@ -1872,12 +1892,12 @@ class SqliteTeamMemory implements TeamMemoryRepo {
       // 先用占位编号插入，拿到自己的 seq 以后，add 的编号就是 TM-<seq>
       const placeholder = e.key ?? `pending-${e.proposalId}`
       const r = this.db
-        .prepare('INSERT INTO team_memory_entries (space, op, entry_key, topic, text, author, approved_by, proposal_id, via, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(e.space, e.op, placeholder, e.topic, e.text, e.by, e.approvedBy, e.proposalId, e.via, e.at)
+        .prepare('INSERT INTO team_memory_entries (space, op, entry_key, topic, text, author, approved_by, proposal_id, via, at, scope_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(e.space, e.op, placeholder, e.topic, e.text, e.by, e.approvedBy, e.proposalId, e.via, e.at, scopeToJson(e.scope ?? null))
       const seq = Number(r.lastInsertRowid)
       const key = e.key ?? `TM-${seq}`
       if (!e.key) this.db.prepare('UPDATE team_memory_entries SET entry_key = ? WHERE seq = ?').run(key, seq)
-      return { ...e, seq, key }
+      return { ...e, scope: e.scope ?? null, seq, key }
     })
   }
   entriesSince(space: string, after: number, limit: number): Promise<TeamEntry[]> {
@@ -1891,6 +1911,35 @@ class SqliteTeamMemory implements TeamMemoryRepo {
   }
   maxSeq(space: string): Promise<number> {
     return this.wrap(() => Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS n FROM team_memory_entries WHERE space = ?').get(space) as { n: number }).n))
+  }
+  previousEntry(space: string, key: string, beforeSeq: number): Promise<TeamEntry | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM team_memory_entries WHERE space = ? AND entry_key = ? AND seq < ? ORDER BY seq DESC LIMIT 1').get(space, key, beforeSeq) as Record<string, string | number | null> | undefined
+      return r ? toEntry(r) : undefined
+    })
+  }
+}
+
+class SqliteBotRepos implements BotRepoRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  list(botId?: string): Promise<BotRepoOverride[]> {
+    return this.wrap(() => {
+      const rows = (botId === undefined ? this.db.prepare('SELECT * FROM bot_repo_overrides ORDER BY bot_id, repo').all() : this.db.prepare('SELECT * FROM bot_repo_overrides WHERE bot_id = ? ORDER BY repo').all(botId)) as unknown as Array<Record<string, string>>
+      return rows.map(r => ({ botId: r.bot_id!, repo: r.repo!, mode: r.mode as 'add' | 'exclude', by: r.by!, at: r.at! }))
+    })
+  }
+  set(row: BotRepoOverride): Promise<void> {
+    return this.wrap(() => {
+      this.db.prepare('INSERT INTO bot_repo_overrides (bot_id, repo, mode, by, at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (bot_id, repo) DO UPDATE SET mode = excluded.mode, by = excluded.by, at = excluded.at').run(row.botId, row.repo, row.mode, row.by, row.at)
+    })
+  }
+  remove(botId: string, repo: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM bot_repo_overrides WHERE bot_id = ? AND repo = ?').run(botId, repo).changes) > 0)
   }
 }
 
@@ -1911,6 +1960,7 @@ export class SqliteStore implements MothershipStore {
   readonly devices: DeviceRepo
   readonly limits: LimitRepo
   readonly teamMemory: TeamMemoryRepo
+  readonly botRepos: BotRepoRepo
   readonly admin: AdminRepo
   readonly roles: RoleRepo
   readonly roleRequests: RoleRequestRepo
@@ -1945,6 +1995,7 @@ export class SqliteStore implements MothershipStore {
     this.devices = new SqliteDevices(this.db, queued)
     this.limits = new SqliteLimits(this.db, queued)
     this.teamMemory = new SqliteTeamMemory(this.db, queued)
+    this.botRepos = new SqliteBotRepos(this.db, queued)
     this.admin = new SqliteAdmin(this.db, queued)
     this.roles = new SqliteRoles(this.db, queued)
     this.roleRequests = new SqliteRoleRequests(this.db, queued)
@@ -1965,6 +2016,7 @@ export class SqliteStore implements MothershipStore {
       devices: new SqliteDevices(this.db, direct),
       limits: new SqliteLimits(this.db, direct),
       teamMemory: new SqliteTeamMemory(this.db, direct),
+      botRepos: new SqliteBotRepos(this.db, direct),
       admin: new SqliteAdmin(this.db, direct),
       roles: new SqliteRoles(this.db, direct),
       roleRequests: new SqliteRoleRequests(this.db, direct),

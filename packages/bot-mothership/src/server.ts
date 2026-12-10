@@ -58,6 +58,7 @@ import { reviewPending } from './review-pending.ts'
 import type { ActionInput } from './relay-hub.ts'
 import { SqliteStore } from './store/sqlite.ts'
 import type { MothershipStore } from './store/types.ts'
+import { BotRepos } from './bot-repos.ts'
 import { TeamMemory } from './team-memory.ts'
 import { WakeReports } from './wake-report.ts'
 import type { TeamMemoryLimits } from './team-memory.ts'
@@ -150,6 +151,7 @@ export interface Mothership {
   adminTokens: AdminTokens
   serviceTokens: ServiceTokens
   relaySettings: RelaySettings
+  botRepos: BotRepos
   relayHub: RelayHub
   attachments: Attachments
   heartbeats: Heartbeats
@@ -289,8 +291,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const invites = new Invites(store, registry, audit, now, deviceLogin, opts.inviteLimits)
   const directory = new Directory(registry, mailbox.settings)
   const social = new Social(store, registry, mailbox, audit, now)
-  const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
+  const botRepos = new BotRepos(store, collab, audit, now)
+  const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], botRepos, ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
   teamMemory.events.setMaxListeners(200)
+  botRepos.events.on('change', () => void teamMemory.rescope())
   const wakeReports = new WakeReports(store, collab.handoffs, audit, now)
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)
@@ -310,6 +314,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const relaySettings = new RelaySettings(store, collab, audit, now)
+  relaySettings.onTagsChange = () => void teamMemory.rescope()
   const attachments = new Attachments(joinPath(dirname(collab.config.root), 'attachments'), now)
   const heartbeats = new Heartbeats(now)
   const relayHub = new RelayHub({ store, collab, audit, now, mailbox, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
@@ -318,7 +323,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -453,7 +458,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     // 先订阅再补推：两者之间到达的消息不会漏（可能重复，桥接按消息 id 去重）
     mailbox.events.on(`to:${bot.id}`, send)
     // 团队记忆有新条目生效：只推「门铃」（space + 最新 seq），插件收到后自己拉 GET /v1/memory/team。external 不看团队记忆，也不推。
-    const sendMemory = (e: { space: string; seq: number }) => res.write(`event: memory\ndata: ${JSON.stringify({ space: e.space, seq: e.seq })}\n\n`)
+    const sendMemory = (e: { space: string; seq: number; rescope?: true }) => res.write(`event: memory\ndata: ${JSON.stringify({ space: e.space, seq: e.seq, ...(e.rescope ? { rescope: true } : {}) })}\n\n`)
     if (bot.trust !== 'external') teamMemory.events.on('memory', sendMemory)
     // 管理员对这个 bot 做的操作（暂停 / 恢复 / 停用 / 启用）：推一条 admin 事件，插件据此在成员对话里说一句
     const sendAdmin = (e: { action: string; reason?: string; by: string; scope?: string }) => res.write(`event: admin\ndata: ${JSON.stringify({ action: e.action, ...(e.reason ? { reason: e.reason } : {}), by: e.by, ...(e.scope ? { scope: e.scope } : {}) })}\n\n`)
@@ -1154,6 +1159,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     adminTokens,
     serviceTokens,
     relaySettings,
+    botRepos,
     relayHub,
     attachments,
     heartbeats,

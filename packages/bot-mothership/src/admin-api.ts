@@ -46,6 +46,7 @@ import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } fr
 import type { Registry } from './registry.ts'
 import type { MothershipStore } from './store/types.ts'
 import type { TeamMemory } from './team-memory.ts'
+import type { BotRepos } from './bot-repos.ts'
 
 /** 接口的具体形状见 admin-ui/API.md；tests 里的 describeAdminContract 是同一份约定的自动检查。 */
 
@@ -60,6 +61,7 @@ export interface AdminDeps {
   social: Social
   deviceLogin: DeviceLogin
   teamMemory: TeamMemory
+  botRepos: BotRepos
   kill: KillSwitch
   adminTokens: AdminTokens
   collab: Collab
@@ -129,6 +131,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   BOT_REVOKED: [409, 'conflict'],
   CODE_EXPIRED: [409, 'conflict'],
   KEY_NOT_FOUND: [409, 'conflict'],
+  BAD_SCOPE: [400, 'bad_request'],
   GATE_NOT_FOUND: [404, 'not_found'],
   GATE_NOT_PENDING: [409, 'gate_not_pending'],
   GATE_DENIED: [403, 'forbidden'],
@@ -769,6 +772,7 @@ export function createAdminHandler(d: AdminDeps) {
       const last = sessions[sessions.length - 1]
       return {
         bot: view,
+        repos: await d.botRepos.view(id),
         token: { createdAt: b.createdAt, expiresAt: b.expiresAt, status: view.status, revokedAt: b.revokedAt, disabledAt: b.disabledAt },
         presence: {
           online: view.online,
@@ -779,6 +783,13 @@ export function createAdminHandler(d: AdminDeps) {
         },
         stats: { sent: msgs.filter(m => m.sender === `bot:${id}`).length, received: msgs.filter(m => m.recipient === `bot:${id}`).length, dead: msgs.filter(m => m.status === 'dead' && (m.sender === `bot:${id}` || m.recipient === `bot:${id}`)).length }
       }
+    }
+    // bot 适用的仓库：{ repo, mode: 'add' | 'exclude' | null }（null = 去掉手动设置，回到自动推）
+    if (is('PUT', 'bots', '*', 'repos')) {
+      const id = seg[1]!
+      const b = await body()
+      if (b.mode !== null && b.mode !== 'add' && b.mode !== 'exclude') throw bad("mode 要是 add / exclude，或 null（去掉手动设置）")
+      return { ok: true, repos: await d.botRepos.set(admin, id, b.repo, b.mode, ctx) }
     }
     if (is('GET', 'bots', '*', 'activity')) {
       if (!(await d.registry.get(seg[1]!))) throw notFound(`没有这个 bot：${seg[1]}`)
@@ -1364,8 +1375,8 @@ export function createAdminHandler(d: AdminDeps) {
       const b = await body()
       const id = seg[2]!
       if (seg[3] === 'approve') {
-        const { proposal } = await d.teamMemory.approve(id, admin, ctx)
-        audit(admin, 'memory.approve', { proposalId: id, op: proposal.op, key: proposal.key, ...(str(b.note) ? { reason: str(b.note) } : {}) })
+        const { proposal } = await d.teamMemory.approve(id, admin, ctx, 'scope' in b ? b.scope : undefined)
+        audit(admin, 'memory.approve', { proposalId: id, op: proposal.op, key: proposal.key, scope: proposal.scope, ...('scope' in b ? { scopeChanged: true } : {}), ...(str(b.note) ? { reason: str(b.note) } : {}) })
         return { ok: true, proposal: await proposalView((await d.teamMemory.list('all')).find(p => p.id === id) ?? proposal) }
       }
       const reason = str(b.reason)
@@ -1374,6 +1385,12 @@ export function createAdminHandler(d: AdminDeps) {
       audit(admin, 'memory.reject', { proposalId: id, op: proposal.op, key: proposal.key, reason })
       return { ok: true, proposal: await proposalView(proposal) }
     }
+    if (is('PATCH', 'memory', 'entries', '*')) {
+      const b = await body()
+      if (!('scope' in b)) throw bad('要带 scope：{ repos?, tags?, roles? }；null 或 {} = 全队')
+      const e = await d.teamMemory.setScope(seg[2]!, b.scope, admin, ctx)
+      return { ok: true, entry: { key: e.key, seq: e.seq, scope: e.scope } }
+    }
     if (is('GET', 'memory', 'team')) {
       const entries = await d.store.teamMemory.entriesSince('team', 0, 100000)
       const current = new Map<string, (typeof entries)[number]>()
@@ -1381,9 +1398,9 @@ export function createAdminHandler(d: AdminDeps) {
         if (e.op === 'remove') current.delete(e.key)
         else current.set(e.key, e)
       }
-      const strip = (e: (typeof entries)[number]) => ({ seq: e.seq, op: e.op, key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, at: e.at, proposalId: e.proposalId, via: e.via })
+      const strip = (e: (typeof entries)[number]) => ({ seq: e.seq, op: e.op, key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, at: e.at, proposalId: e.proposalId, via: e.via, scope: e.scope })
       return {
-        current: [...current.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })).map(e => ({ key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, seq: e.seq, at: e.at })),
+        current: [...current.values()].sort((a, b) => a.key.localeCompare(b.key, 'en', { numeric: true })).map(e => ({ key: e.key, topic: e.topic, text: e.text, by: e.by, approvedBy: e.approvedBy, seq: e.seq, at: e.at, scope: e.scope })),
         history: entries.slice(-200).reverse().map(strip)
       }
     }

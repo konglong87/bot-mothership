@@ -180,12 +180,19 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
 
   tool(
     'team_memory_propose',
-    '提议一条团队记忆：你觉得某条事实、约定或经验值得全队共享时用（一两句话的事实，不是长文档；不要包含密钥、令牌、密码）。一律按「bot 写的提议」处理：进后台「待批准」，管理员批准后才对全队生效，不会马上写进去。返回提议编号 proposalId；之后可用 GET /v1/memory/team/proposals?ids= 查批准结果。正文最多 500 字，topic（主题，可不填）最多 60 字。每个 bot 每 24 小时最多提议 50 条。只在主人希望共享、或你确信对全队有用时才提，不要把对话里的临时信息当团队记忆。',
-    { text: z.string().min(1).max(2000).describe('记忆正文（≤500 字，一两句话的事实）'), topic: z.string().min(1).max(200).optional().describe('主题（≤60 字，可不填；不填归入 general）') },
+    '提议一条团队记忆：你觉得某条事实、约定或经验值得全队共享时用（一两句话的事实，不是长文档；不要包含密钥、令牌、密码）。一律按「bot 写的提议」处理：进后台「待批准」，管理员批准后才生效（只给适用范围内的 bot），不会马上写进去。适用范围 scope：只和某个仓库 / 某一端 / 某个角色有关的经验要写上，别让无关的 bot 也收到。返回提议编号 proposalId；之后可用 GET /v1/memory/team/proposals?ids= 查批准结果。正文最多 500 字，topic（主题，可不填）最多 60 字。每个 bot 每 24 小时最多提议 50 条。只在主人希望共享、或你确信对全队有用时才提，不要把对话里的临时信息当团队记忆。',
+    {
+      text: z.string().min(1).max(2000).describe('记忆正文（≤500 字，一两句话的事实）'),
+      topic: z.string().min(1).max(200).optional().describe('主题（≤60 字，可不填；不填归入 general）'),
+      scope: z
+        .object({ repos: z.array(z.string().max(200)).max(10).optional(), tags: z.array(z.string().max(20)).max(10).optional(), roles: z.array(z.string().max(64)).max(10).optional() })
+        .optional()
+        .describe('适用范围（可不填）：repos 仓库名、tags 「端」标签（backend / web / app / client……）、roles 角色 key；同类里取「或」，不同类之间取「且」；不填 = 你正在做某个仓库的活就默认只适用那个仓库，否则全队')
+    },
     async (a, cx) => {
-      const r = await deps.teamMemory.propose(bot, { op: 'add', text: a.text, ...(a.topic ? { topic: a.topic } : {}), source: { kind: 'bot', id: bot.id } }, undefined, cx)
+      const r = await deps.teamMemory.propose(bot, { op: 'add', text: a.text, ...(a.topic ? { topic: a.topic } : {}), ...(a.scope ? { scope: a.scope } : {}), source: { kind: 'bot', id: bot.id } }, undefined, cx)
       return r.status === 'rejected'
-        ? { proposalId: r.proposalId, status: r.status, reason: r.reason, message: '被母舰的规则拒绝了（TEXT_TOO_LONG 太长 | TOPIC_TOO_LONG 主题太长 | LOOKS_SECRET 像密钥），没有进待批准。改一下再提。 / Rejected by the mothership rules; fix it and propose again.' }
+        ? { proposalId: r.proposalId, status: r.status, reason: r.reason, message: '被母舰的规则拒绝了（TEXT_TOO_LONG 太长 | TOPIC_TOO_LONG 主题太长 | LOOKS_SECRET 像密钥 | BAD_SCOPE 适用范围不合规），没有进待批准。改一下再提。 / Rejected by the mothership rules; fix it and propose again.' }
         : { proposalId: r.proposalId, status: r.status, message: '已提交，进了后台「待批准」，管理员批准后才对全队生效；批准或拒绝的结果可以用提议编号查询。 / Submitted. An admin must approve it before it takes effect for the team.' }
     }
   )

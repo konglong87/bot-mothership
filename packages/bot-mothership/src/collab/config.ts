@@ -57,7 +57,9 @@ export const RelayRepoSchema = z.object({
   /** MR 页面地址模板（后台把 MR 号变成可点的链接），例：https://codeup.example.com/{repo}/merge_requests/{mrId}。母舰不访问它。 */
   mrUrlTemplate: urlTemplate(['repo', 'mrId']).optional(),
   /** 提交页面地址模板，例：https://codeup.example.com/{repo}/commit/{sha}。 */
-  commitUrlTemplate: urlTemplate(['repo', 'sha']).optional()
+  commitUrlTemplate: urlTemplate(['repo', 'sha']).optional(),
+  /** 仓库的「端」标签（backend / web / app / client……，自己写也行）：团队记忆的适用范围可以按标签选，给仓库加标签就自动生效。 */
+  tags: z.array(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,19}$/, '标签只含小写字母、数字、下划线、连字符，最长 20')).max(10).optional()
 })
 export type RelayRepoConfig = z.infer<typeof RelayRepoSchema>
 

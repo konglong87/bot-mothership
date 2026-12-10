@@ -1,4 +1,5 @@
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow } from '../model.ts'
+import type { MemoryScope } from '../memory-scope.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -179,7 +180,7 @@ export interface LimitRepo {
   prune(olderThanMs: number): Promise<number>
 }
 
-export type NewTeamEntry = Omit<TeamEntry, 'seq' | 'key'> & { key: string | null }
+export type NewTeamEntry = Omit<TeamEntry, 'seq' | 'key' | 'scope'> & { key: string | null; scope?: MemoryScope | null }
 
 export interface TeamMemoryRepo {
   /** (via, idempotencyKey) 重复 → StoreConflictError。 */
@@ -203,6 +204,18 @@ export interface TeamMemoryRepo {
   latestEntry(space: string, key: string): Promise<TeamEntry | undefined>
   /** 这个 space 里最大的 seq，没有条目 = 0。 */
   maxSeq(space: string): Promise<number>
+  /** 这个编号在 beforeSeq 之前最近的一条变更（判断一次 replace 把范围改窄以后，哪些 bot 原来看得到它）。 */
+  previousEntry(space: string, key: string, beforeSeq: number): Promise<TeamEntry | undefined>
+}
+
+/** bot 的仓库手动配置（加 / 排除）。 */
+export interface BotRepoRepo {
+  /** 一个 bot 的，或（不给 botId）所有的。 */
+  list(botId?: string): Promise<BotRepoOverride[]>
+  /** 设置一项（同 bot 同仓库已有就覆盖）。 */
+  set(row: BotRepoOverride): Promise<void>
+  /** 去掉一项；返回有没有这一项。 */
+  remove(botId: string, repo: string): Promise<boolean>
 }
 
 /** 管理后台用的三样东西：管理员令牌、紧急停止开关、插件健康上报。都放数据库里，命令行和服务两个进程共用。 */
@@ -396,6 +409,7 @@ export interface Tx {
   devices: DeviceRepo
   limits: LimitRepo
   teamMemory: TeamMemoryRepo
+  botRepos: BotRepoRepo
   roles: RoleRepo
   roleRequests: RoleRequestRepo
   settings: SettingsRepo
