@@ -46,7 +46,7 @@ function nameOf(select) {
   const label = select.labels?.[0]
   if (!label) return ''
   const copy = label.cloneNode(true)
-  for (const el of copy.querySelectorAll('select, .sel')) el.remove()
+  for (const el of copy.querySelectorAll('select, .sel, button')) el.remove() // 胶囊里的「×」清除按钮也不算名字
   return copy.textContent.replace(/\s+/g, ' ').trim()
 }
 
@@ -247,7 +247,8 @@ export function enhanceSelect(select) {
       const it = pop.items[active]
       if (it) choose(it.option)
     } else if (k === 'Tab') {
-      close(false)
+      // 焦点在弹层里的搜索框时，弹层一关搜索框就没了：先把焦点放回按钮，再让这次 Tab 照常往下走，免得焦点掉到 body、跑出弹窗
+      close(e.target === pop.search)
     } else if (k.length === 1 && e.target !== pop.search) {
       // 直接打字：跳到以这些字开头的选项
       e.preventDefault()

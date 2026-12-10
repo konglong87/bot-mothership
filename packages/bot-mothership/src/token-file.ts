@@ -40,11 +40,16 @@ export function tokenFile(path: string, opts: { overwrite?: boolean } = {}) {
         renameSync(tmp, path)
         written = true
       } catch (error) {
-        try {
-          unlinkSync(tmp)
-        } catch {
-          // 临时文件没建出来就算了
+        for (const leftover of [tmp, backup]) {
+          // 临时文件、旧令牌的备份（0600，里面是旧令牌）都不能留在目录里：改名失败时旧文件原样没动，备份就没用了
+          if (!leftover) continue
+          try {
+            unlinkSync(leftover)
+          } catch {
+            // 没建出来就算了
+          }
         }
+        backup = undefined
         throw new CollabError('TOKEN_FILE', `令牌文件写不进去：${(error as Error).message}（什么都没有创建；换一个可写的路径再试）`)
       }
     },

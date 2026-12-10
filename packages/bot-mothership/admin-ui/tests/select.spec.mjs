@@ -210,6 +210,29 @@ describe('自绘下拉：弹出层和选择', () => {
     expect(document.activeElement).toBe(btnOf(select))
   })
 
+  it('在搜索框里按 Tab：弹层关闭，焦点回到按钮（不掉到 body、不跑出弹窗），这次 Tab 不被拦；没有搜索框时 Tab 照旧只关弹层', () => {
+    const options = [['', '全部'], ...Array.from({ length: 14 }, (_, i) => [`r${i}`, `仓库-${i}`])]
+    const select = mountSelect({ options })
+    btnOf(select).click()
+    const search = $('.sel-search', pop())
+    expect(document.activeElement).toBe(search)
+    const ev = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    search.dispatchEvent(ev)
+    expect(pop()).toBeNull()
+    expect(document.activeElement).toBe(btnOf(select))
+    expect(document.activeElement).not.toBe(document.body)
+    expect(ev.defaultPrevented).toBe(false)
+    // 没有搜索框：焦点本来就在按钮上
+    document.body.replaceChildren()
+    stop()
+    const small = mountSelect()
+    btnOf(small).focus()
+    btnOf(small).click()
+    key(btnOf(small), 'Tab')
+    expect(pop()).toBeNull()
+    expect(document.activeElement).toBe(btnOf(small))
+  })
+
   it('optgroup：分组标题显示在组前，不是可选项', () => {
     const select = mountSelect({ options: [] })
     const g = document.createElement('optgroup')
@@ -247,7 +270,7 @@ describe('自绘下拉：在整个后台里', () => {
     expect(seen).toEqual(expect.arrayContaining(['board', 'artifacts', 'audit', 'messages', 'broadcasts']))
   })
 
-  it('看板筛选条：用自绘下拉选「来源」，原生 select 的值变了、列表按它筛；两个开关是横排的小块', async () => {
+  it('看板筛选条：用自绘下拉选「来源」，原生 select 的值变了、列表按它筛；筛选和开关都是胶囊', async () => {
     env = await startEnv()
     await env.login()
     await env.view('board')
@@ -257,10 +280,9 @@ describe('自绘下拉：在整个后台里', () => {
     byText('.sel-pop [role="option"]', '需求机器人').click()
     expect(sel.value).toBe('wish')
     expect($('.sel-label', sel.nextElementSibling).textContent).toBe('需求机器人')
-    const toggles = $$('.filter-toggles > label.filter-check')
-    expect(toggles.map(l => l.textContent)).toEqual(['只看等我处理', '含更早已结束的'])
-    expect(toggles.every(l => $('input[type="checkbox"]', l))).toBe(true)
-    expect($('.filter-bar label.filter input[type="checkbox"]')).toBeNull() // 复选框不能放进竖排的 .filter 里
+    expect($('.bt-me label.bt-toggle').textContent).toBe('等我处理') // 开关是胶囊，不是竖排的字段
+    expect($('.bt-pill #board-source')).toBeTruthy() // 下拉在筛选胶囊里
+    expect($('label.filter input[type="checkbox"]')).toBeNull() // 复选框不能放进竖排的 .filter 里
   })
 
   it('弹窗里的下拉：Esc 只关下拉，不关弹窗；选了以后弹窗的联动照常（input / change 冒泡）', async () => {
