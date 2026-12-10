@@ -4,10 +4,11 @@
 //   node release/build-installer.mjs [--out <目录>] [--mothership-url <地址>]      默认输出到 release/dist/
 //   --mothership-url：把母舰地址预置进成员插件包（写进 tgz 里的 preset.json），「接入母舰」页面默认用它、成员不用填。开源仓库里不写死任何地址，打包时才给。
 // 版本号取两个插件的 package.json（必须一致）。zip 和里面的 .tgz 都放进输出目录，发版时一起附到 GitHub Release。
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
+import { assertNoDenyFiles } from './deny-files-check.mjs'
 import { addFileToTgz, inspectTgz } from './tgz.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -32,6 +33,12 @@ let preset
 if (args.includes('--mothership-url')) {
   preset = cleanUrl(args[args.indexOf('--mothership-url') + 1])
   if (!preset) throw new Error('--mothership-url 要写成 http(s)://…（不带账号密码、查询和锚点）')
+}
+
+// 发版前先扫敏感词（公司信息绝对不能进开源仓库）：扫当前 HEAD 的全部文件；词表缺失默认按失败处理（--allow-missing-deny-words 才放行，仍然警告）
+{
+  const check = spawnSync('node', [join(ROOT, 'scripts', 'deny-words-check.mjs'), '--root', ROOT, ...(args.includes('--allow-missing-deny-words') ? ['--allow-missing'] : [])], { stdio: 'inherit' })
+  if (check.status !== 0) throw new Error('敏感词检查没通过（见上面的输出）：先清掉再打包')
 }
 
 const versions = [...PLUGINS, ...CLIENTS, RELAY].map(n => JSON.parse(readFileSync(join(ROOT, 'packages', n, 'package.json'), 'utf8')).version)
@@ -96,5 +103,7 @@ const relayTgz = `relay-bots-${version}.tgz`
 }
 clientTgz.push(relayTgz)
 if (clientTgz.length !== CLIENTS.length + 1) throw new Error(`应该有 ${CLIENTS.length} 个客户端 .tgz 加 relay-bots 的 .tgz，实际 ${clientTgz.length}`)
+// 包里不能有任何叫 deny-words* 的文件（敏感词表只留在本机）：每个 tgz 和 zip 都查
+for (const f of readdirSync(out).filter(f => f.endsWith('.tgz') || f.endsWith('.zip'))) assertNoDenyFiles(join(out, f))
 writeFileSync(join(out, 'SHA256SUMS'), [...tgz, ...clientTgz].map(f => `${sha(join(out, f))}  ${f}`).concat(`${sha(zip)}  mothership-plugins-${version}.zip`).join('\n') + '\n')
 console.log(`已生成 ${zip}\n同目录还有：${[...tgz, ...clientTgz].join('、')}、SHA256SUMS`)

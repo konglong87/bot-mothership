@@ -2,10 +2,6 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHECKER_GUIDE, PRODUCT_BOT_GUIDE } from '../src/index.ts'
-import { loadForbiddenWords } from './forbidden-words.ts'
-
-// 公司内部的词表不进仓库：从环境变量 REQ_GATE_FORBIDDEN_WORDS 或本机文件读（见 forbidden-words.ts），读不到就跳过那条测试
-const FORBIDDEN = loadForbiddenWords()
 
 describe('下发给 bot 的指引', () => {
   it('src/guide-text.ts 和 bot-base 里的说明一致（改了说明要运行 pnpm gen:guide）', () => {
@@ -21,10 +17,6 @@ describe('下发给 bot 的指引', () => {
     for (const s of ['req_check_get', 'req_check_submit', '一字不差', 'not_checked', '不执行']) expect(CHECKER_GUIDE).toContain(s)
     expect(CHECKER_GUIDE).not.toContain('清单在哪改')
     expect(CHECKER_GUIDE).not.toContain('sample-run')
-  })
-
-  it.skipIf(FORBIDDEN.length === 0)('不带公司专用词（词表来自本机）', () => {
-    for (const text of [PRODUCT_BOT_GUIDE, CHECKER_GUIDE]) for (const w of FORBIDDEN) expect(text.toLowerCase()).not.toContain(w.toLowerCase())
   })
 
   it('#5 external 接入的产品 bot 记不了「不改」：指引里写明请指示人在后台自己记', () => {

@@ -1,0 +1,8 @@
+#!/bin/sh
+# pre-push：推送前扫敏感词（公司信息绝对不能进开源仓库）。命中就拒绝推送。
+# 钩子会继承 GIT_DIR / GIT_WORK_TREE / GIT_INDEX_FILE 等 git 的本地环境变量，曾经因此把仓库弄成 core.bare=true：
+# 先全部 unset（不信任继承来的），再从当前目录（git 在工作树顶层运行钩子）找仓库。
+for v in $(git rev-parse --local-env-vars 2>/dev/null); do unset "$v"; done
+ROOT=$(git rev-parse --show-toplevel) || exit 1
+cd "$ROOT" || exit 1
+exec node "$ROOT/scripts/deny-words-check.mjs" --pre-push --root "$ROOT"
