@@ -530,13 +530,11 @@ describe('审查发现的漏洞（0.8.1 候选）', () => {
     const [p1, p2] = out.report.problems as unknown as [{ id: string }, { id: string }]
     // 第一次读「不改」清单读到的是旧的，之后才慢慢返回；这期间第二个「不改」写进去并算出 clean
     const real = c.reqGate.checks.waivers.bind(c.reqGate.checks)
-    let first = true
+    let calls = 0
     c.reqGate.checks.waivers = async (project, workItem) => {
       const list = await real(project, workItem)
-      if (first) {
-        first = false
-        await new Promise(r => setTimeout(r, 120))
-      }
+      calls += 1
+      if (calls === 2) await new Promise(r => setTimeout(r, 120)) // 第 1 次是第一个「不改」写入时读的，第 2 次才是它重算报告时读的：读完先拿着旧清单睡一会儿
       return list
     }
     await Promise.all([waiveProblem(c, person('alice'), { workItem: WI, problemId: p1.id, reason: '就这样' }), (async () => {
