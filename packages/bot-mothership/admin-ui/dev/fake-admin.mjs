@@ -722,7 +722,23 @@ export async function startFakeAdmin(options = {}) {
       return null
     }
   }
-  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, verdict: verdictOf({ ...a, content: _c }), needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
+  const fillTpl = (tpl, vars) => {
+    if (!tpl) return null
+    let ok = true
+    const out = tpl.replace(/\{(repo|mrId|sha)\}/g, (_all, k) => {
+      const v = vars[k]
+      if (!v) ok = false
+      return v ?? ''
+    })
+    return ok ? out : null
+  }
+  const mrLinks = a => {
+    if (!a.mrRef) return { mrUrl: null, commitUrl: null }
+    const cfg = state.relayRepos[a.mrRef.repo] ?? {}
+    const explicit = a.type === 'mr' && typeof a.content === 'string' ? (/https:\/\/[^\s)]+merge_requests\/[^\s)]+/.exec(a.content)?.[0] ?? null) : null
+    return { mrUrl: explicit ?? fillTpl(cfg.mrUrlTemplate, { repo: a.mrRef.repo, mrId: String(a.mrRef.mrId).replace(/^!/, '') }), commitUrl: fillTpl(cfg.commitUrlTemplate, { repo: a.mrRef.repo, sha: a.mrRef.sourceSha }) }
+  }
+  const artifactView = ({ content: _c, snapshotContent: _s, ...a }) => ({ ...a, mrRef: a.mrRef ?? null, ...mrLinks({ ...a, content: _c }), verdict: verdictOf({ ...a, content: _c }), needsConfirm: NEED_CONFIRM.includes(a.type), summary: a.summary ?? null, link: a.link ?? null, snapshot: a.snapshot ?? null, authorOwner: a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? null) : a.author.id, authorOwnerName: nameOf(a.author.kind === 'bot' ? (state.bots.find(b => b.id === a.author.id)?.owner ?? '') : a.author.id) })
   const findArtifact = (workItem, type, version) => (['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc'].includes(type) && /^[1-9][0-9]*$/.test(version) ? undefined : (() => { throw bad('文件编号不合法') })()) ?? state.artifacts.find(a => a.workItem === workItem && a.type === type && String(a.version) === version) ?? (() => { throw notFound(`没有这个文件：${workItem}/${type}@v${version}`) })()
   // ---------- 设置：限流与熔断（和母舰一样：只存改过的，改了马上生效，改动写审计） ----------
   const TUNABLES = [
@@ -1132,6 +1148,7 @@ export async function startFakeAdmin(options = {}) {
     if (p.env !== undefined && /^(prod|production|prd|live|release|online)$/i.test(String(p.env))) throw bad('生产环境永远不在接力链路里，请填测试环境的名字')
     const next = { ...cur, ...p, gates: { ...cur.gates, ...(p.gates ?? {}) }, rounds: { ...cur.rounds, ...(p.rounds ?? {}) }, source: 'admin' }
     if (next.rounds.review === null) delete next.rounds.review
+    for (const k of ['mrUrlTemplate', 'commitUrlTemplate']) if (next[k] === null) delete next[k]
     state.relayRepos[body.repo] = next
     state.relayUpdatedAt = iso()
     writeAudit('admin.relay.update', { repo: body.repo, after: next, ...(body.reason ? { reason: body.reason } : {}) })

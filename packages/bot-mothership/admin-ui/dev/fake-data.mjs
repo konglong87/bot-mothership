@@ -826,9 +826,9 @@ export function buildArtifactsDemo(nowMs) {
     "+  expect(exportReport([])).toBe('日期,销量\\n')",
     '+})'
   ].join('\n')
-  return [
+  const all = [
     mk(W, 'doc', 1, 'draft', { kind: 'bot', id: 'wang-req' }, 300, '# 导出功能说明\n\n## 范围\n\n- 导出 **最近 30 天** 的数据\n- 空数据也要能导出（只有表头）\n\n参见 [设计稿](https://docs.example.com/design/export)。\n\n```\nexportReport(rows)\n```', { summary: '导出功能说明：范围和验收标准。' }),
-    mk(W, 'mr', 1, 'superseded', li, 200, '# MR !210\n\n第一版：导出 CSV。', { summary: 'MR !210 导出 CSV（第一版）', supersededBy: 2 }),
+    mk(W, 'mr', 1, 'superseded', li, 200, '# MR !210\n\n第一版：导出 CSV。\n\n页面：https://git.example.com/Toy/relay-toy/merge_requests/210', { summary: 'MR !210 导出 CSV（第一版）', supersededBy: 2 }),
     mk(W, 'mr', 2, 'draft', li, 150, `# MR !210 导出 CSV\n\n空数据也能导出，补了单测。\n\n\`\`\`diff\n${diff}\n\`\`\``, { summary: 'MR !210 空数据也能导出，补了单测' }),
     mk(W, 'review', 1, 'superseded', rv, 140, JSON.stringify({ mr: '210', sourceSha: '1111111222222233333334444444555555566666', verdict: 'changes', findings: [{ level: 'must', file: 'src/export.ts', line: 12, text: '空数组时会抛异常' }, { level: 'suggest', text: '可以把过滤抽成函数' }], summary: '有 1 处必须改' }), { summary: '有 1 处必须改', supersededBy: 2 }),
     mk(W, 'review', 2, 'draft', rv, 120, JSON.stringify({ mr: '210', sourceSha: sha, verdict: 'pass', findings: [{ level: 'suggest', file: 'tests/export.spec.ts', line: 3, text: '再补一个负数的用例' }], summary: '补丁只改了导出文件里的 1 处文案，已按内联 patch 完整审阅。改动只触及共享常量，和文件头注释里的一致性约定相符；没有逻辑、接口、兼容性方面的风险，也没有可执行的副作用。没有拉取仓库做检出和运行验证，结论只基于 patch 的范围。另有 1 条建议见下。' }), { summary: '通过，1 条建议' }),
@@ -843,4 +843,6 @@ export function buildArtifactsDemo(nowMs) {
     }), { summary: '导出后的文件表头不对，2 步失败' }),
     mk('REQ-0040', 'requirement', 1, 'confirmed', { kind: 'bot', id: 'wang-req' }, 600, '# 需求\n\n夜间模式。', { confirmedBy: 'lilei', confirmedAt: at(590), summary: '夜间模式' })
   ]
+  // 接力的机器产物带 mrRef（MR 号、仓库、开发提交）；v1 的 MR 正文里自己带了 MR 链接，其余靠接力设置里的链接模板
+  return all.map(a => (a.workItem === W && ['mr', 'review', 'merge', 'deploy', 'test'].includes(a.type) ? { ...a, mrRef: { repo: 'Toy/relay-toy', mrId: '!210', sourceSha: sha } } : a))
 }

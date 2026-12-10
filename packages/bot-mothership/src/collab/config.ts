@@ -3,10 +3,17 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
 import { GateConfigSchema } from '../vendor/req-gate/index.ts'
+import { templateProblem } from '../mr-links.ts'
 import { ArtifactTypeSchema, CollabError, ROLES, SAFE_ID } from './types.ts'
 import type { Role } from './types.ts'
 
 const SafeIds = z.array(z.string().regex(SAFE_ID))
+
+/** 链接模板（https，占位符只能用 allowed 里的）：后台用它把 MR 号 / 提交号变成可点的链接。 */
+const urlTemplate = (allowed: readonly string[]) => z.string().superRefine((v, ctx) => {
+  const problem = templateProblem(v, allowed)
+  if (problem) ctx.addIssue({ code: 'custom', message: problem })
+})
 
 /** 生产环境的常见名字：接力链路里永远不能出现。 */
 const PROD_ENV = /^(prod|production|prd|live|release|online)$/i
@@ -46,7 +53,11 @@ export const RelayRepoSchema = z.object({
     })
     .optional(),
   /** 主人开了「无人值守」时，合并 / 部署关卡能不能自动放行（默认可以，条件见契约 7.7）。 */
-  unattended: z.object({ autoRelease: z.boolean().default(true) }).optional()
+  unattended: z.object({ autoRelease: z.boolean().default(true) }).optional(),
+  /** MR 页面地址模板（后台把 MR 号变成可点的链接），例：https://codeup.example.com/{repo}/merge_requests/{mrId}。母舰不访问它。 */
+  mrUrlTemplate: urlTemplate(['repo', 'mrId']).optional(),
+  /** 提交页面地址模板，例：https://codeup.example.com/{repo}/commit/{sha}。 */
+  commitUrlTemplate: urlTemplate(['repo', 'sha']).optional()
 })
 export type RelayRepoConfig = z.infer<typeof RelayRepoSchema>
 

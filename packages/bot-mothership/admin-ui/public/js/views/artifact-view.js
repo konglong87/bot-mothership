@@ -107,8 +107,28 @@ export function copyButton(ctx, text, label = '复制') {
 /** 元信息胶囊：「标签 值」一小块；值是空的就不显示。 */
 const chip = (label, value, cls = '') => (value === null || value === undefined || value === '' || value === false ? null : h('span', { class: `av-chip ${cls}`.trim() }, h('span', { class: 'av-chip-k' }, label), ' ', h('span', { class: 'av-chip-v' }, value)))
 /** 提交号胶囊：前 7 位（鼠标放上去是全文，等宽字体）+ 复制图标。 */
-const shaChip = (ctx, label, v) => (v ? h('span', { class: 'av-chip av-sha' }, h('span', { class: 'av-chip-k' }, label), ' ', h('code', { title: str(v) }, shortSha(v)), copyButton(ctx, str(v))) : null)
-const mrChip = o => chip('MR', o ? `!${str(o).replace(/^!/, '')}` : null)
+const shaChip = (ctx, label, v, meta) => (v ? h('span', { class: 'av-chip av-sha' }, h('span', { class: 'av-chip-k' }, label), ' ', commitEl(meta, v), copyButton(ctx, str(v))) : null)
+const mrChip = (meta, o) => chip('MR', mrLinkEl(meta, o))
+/** MR 号的显示：「!2」。优先用接口给的 mrRef，没有就用正文里的 mr 字段。 */
+export const mrLabel = (a, fallback) => {
+  const id = a?.mrRef?.mrId ?? fallback
+  return id ? `!${str(id).replace(/^!/, '')}` : null
+}
+/** MR 的显示：有 MR 链接就是可点的「!2 ↗」（新窗口），没有就只显示 !2（鼠标放上去说明为什么不能点）。 */
+export function mrLinkEl(a, fallback) {
+  const label = mrLabel(a, fallback)
+  if (!label) return null
+  if (/^https:\/\//i.test(a?.mrUrl ?? '')) return h('span', { class: 'av-mr' }, linkEl(a.mrUrl, `${label} ↗`))
+  return h('span', { class: 'av-mr av-mr-plain', title: '还没有这个 MR 的链接：在「接力设置」里给这个仓库填 MR 链接模板，或让交 MR 的一方在正文里带上链接' }, label)
+}
+/** 提交的显示：前 7 位（等宽）；有提交链接就可点。 */
+export function commitEl(a, sha) {
+  const v = sha ?? a?.mrRef?.sourceSha
+  if (!v) return null
+  const same = a?.mrRef?.sourceSha && (str(a.mrRef.sourceSha).toLowerCase().startsWith(str(v).toLowerCase()) || str(v).toLowerCase().startsWith(str(a.mrRef.sourceSha).toLowerCase()))
+  return /^https:\/\//i.test(a?.commitUrl ?? '') && same ? h('code', { title: str(v) }, linkEl(a.commitUrl, `${shortSha(v)} ↗`)) : h('code', { title: str(v) }, shortSha(v))
+}
+
 /** 谁交的、多久以前：作者是 bot 显示它的名字。 */
 function byChip(ctx, meta) {
   if (!meta?.author) return null
@@ -421,7 +441,7 @@ function renderTest(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    header(verdictOf('test', o), str(o.summary), [chip('工作项', meta.workItem), chip('仓库', o.repo), chip('环境', o.env), chip('版本', o.version), shaChip(ctx, '提交', o.sha), byChip(ctx, meta)]),
+    header(verdictOf('test', o), str(o.summary), [chip('工作项', meta.workItem), chip('仓库', o.repo), chip('环境', o.env), chip('版本', o.version), shaChip(ctx, '提交', o.sha, meta), byChip(ctx, meta)]),
     facts([['疑似与本次改动无关', o.suspectUnrelated === true ? '是（失败可能不是这次改动引起的）' : null]]),
     stepList(ctx, o.steps),
     plainList('已验证', o.verified),
@@ -445,7 +465,7 @@ function renderMerge(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    header(verdictOf('merge', o), str(o.reason), [chip('工作项', meta.workItem), mrChip(o.mr), chip('目标分支', o.targetBranch ? h('code', null, o.targetBranch) : null), shaChip(ctx, '源提交', o.sourceSha), shaChip(ctx, '合并后', o.mergedSha), byChip(ctx, meta)]),
+    header(verdictOf('merge', o), str(o.reason), [chip('工作项', meta.workItem), mrChip(meta, o.mr), chip('目标分支', o.targetBranch ? h('code', null, o.targetBranch) : null), shaChip(ctx, '源提交', o.sourceSha, meta), shaChip(ctx, '合并后', o.mergedSha), byChip(ctx, meta)]),
     facts([['审核引用', o.reviewRef ? h('code', null, o.reviewRef) : null], ['操作人', o.by], ['代码', o.code]])
   )
 }
@@ -456,7 +476,7 @@ function renderReview(ctx, o, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    header(verdictOf('review', o), str(o.summary), [chip('工作项', meta.workItem), mrChip(o.mr), shaChip(ctx, '提交', o.sourceSha), byChip(ctx, meta)]),
+    header(verdictOf('review', o), str(o.summary), [chip('工作项', meta.workItem), mrChip(meta, o.mr), shaChip(ctx, '提交', o.sourceSha, meta), byChip(ctx, meta)]),
     findings.length
       ? block(
           `审核意见（${findings.length} 条${must ? `，${must} 条必须改` : ''}）`,
@@ -478,7 +498,7 @@ function renderMr(ctx, content, meta) {
   return h(
     'div',
     { class: 'av-card' },
-    header(null, '', [chip('工作项', meta.workItem), chip('仓库', obj?.repo), shaChip(ctx, '提交', obj?.sha || obj?.sourceSha), byChip(ctx, meta)]),
+    header(null, '', [chip('工作项', meta.workItem), mrChip(meta, null), chip('仓库', obj?.repo ?? meta.mrRef?.repo), shaChip(ctx, '提交', obj?.sha || obj?.sourceSha || meta.mrRef?.sourceSha, meta), byChip(ctx, meta)]),
     text ? h('div', { class: 'av-mr-text' }, markdownEl(text)) : null,
     listed && !patch ? block('改动的文件', h('ul', { class: 'av-files' }, listed.map(f => h('li', null, h('code', null, str(f.path || f.file || f.name)), f.additions !== undefined ? [' ', h('span', { class: 'av-add' }, `+${f.additions}`), ' ', h('span', { class: 'av-del' }, `−${f.deletions ?? 0}`)] : null)))) : null,
     patch ? block('改动和差异', diffEl(patch)) : !listed ? h('p', { class: 'muted' }, '这个 MR 的内容里没有差异（patch）。') : null

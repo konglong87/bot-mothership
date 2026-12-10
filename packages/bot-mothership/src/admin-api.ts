@@ -17,6 +17,7 @@ import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
 import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
+import { explicitMrUrl, fillTemplate } from './mr-links.ts'
 import { logoOrigin } from './branding.ts'
 import type { Branding } from './branding.ts'
 import type { Broadcasts } from './broadcast.ts'
@@ -301,7 +302,32 @@ export function createAdminHandler(d: AdminDeps) {
     }
   }
 
+  /**
+   * MR 和提交的页面链接（给页面把 MR 号、提交号变成可点的链接）：只有带 ref 的文件才有。MR 文件正文里自带了 MR 链接就用它，
+   * 否则用这个仓库在接力设置里写的链接模板拼；都没有就是 null（页面只显示 MR 号）。母舰不访问这些链接。
+   */
+  async function linksOf(m: Manifest): Promise<{ mrUrl: string | null; commitUrl: string | null }> {
+    if (!m.ref) return { mrUrl: null, commitUrl: null }
+    let cfg: { mrUrlTemplate?: string; commitUrlTemplate?: string } | undefined
+    try {
+      cfg = (await relayRepos(d.collab))[m.ref.repo]
+    } catch {
+      cfg = undefined
+    }
+    let mrUrl: string | null = null
+    if (m.type === 'mr' && !m.link) {
+      try {
+        mrUrl = explicitMrUrl(await d.collab.store.content(m))
+      } catch {
+        mrUrl = null
+      }
+    }
+    mrUrl ??= fillTemplate(cfg?.mrUrlTemplate, { repo: m.ref.repo, mrId: m.ref.mrId })
+    return { mrUrl, commitUrl: fillTemplate(cfg?.commitUrlTemplate, { repo: m.ref.repo, sha: m.ref.sourceSha }) }
+  }
+
   async function artifactView(m: Manifest, owners: Map<string, string>, names: Map<string, string>) {
+    const links = await linksOf(m)
     return {
       ref: formatRef(m.workItem, m.type, m.version),
       project: m.project,
@@ -326,6 +352,12 @@ export function createAdminHandler(d: AdminDeps) {
       summary: m.summary ?? null,
       /** 机器产物的结论枚举值（review / test：pass、changes / fail、human；merge：merged、conflict、blocked、rejected；deploy：ok、failed）；其它类型和读不出的是 null。只增字段。 */
       verdict: await verdictOf(m),
+      /** mr / review / merge / deploy / test 的 { repo, mrId, sourceSha }（MR 号、仓库、开发提交）；其它类型是 null。只增字段。 */
+      mrRef: m.ref ? { repo: m.ref.repo, mrId: m.ref.mrId, sourceSha: m.ref.sourceSha } : null,
+      /** MR 页面链接（https）：MR 正文里自带的，或按仓库的链接模板拼的；不知道就是 null。母舰不访问它。 */
+      mrUrl: links.mrUrl,
+      /** 提交页面链接（https），按仓库的提交链接模板拼；没配就是 null。 */
+      commitUrl: links.commitUrl,
       /** 链接文件：内容在别处，母舰只记了链接（不会去读）；null = 内容存在母舰里。 */
       link: m.link ?? null,
       /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */

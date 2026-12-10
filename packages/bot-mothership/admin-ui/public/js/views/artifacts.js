@@ -2,7 +2,7 @@ import { reasonBody, reasonField, runAction } from '../actions.js'
 import { h, qs, timeAbs, timeEl } from '../dom.js'
 import { ARTIFACT_STATUSES, ARTIFACT_TYPES, MACHINE_TYPES, NEEDS_CONFIRM_TYPES, actorLabel, artifactStatusLabel, artifactStatusText, artifactTypeLabel, personLabel } from '../labels.js'
 import { asyncPanel, badge, button, dataTable, emptyState, filterBar } from '../ui.js'
-import { renderContent, verdictLabel } from './artifact-view.js'
+import { commitEl, mrLinkEl, renderContent, verdictLabel } from './artifact-view.js'
 import { avatarEl, linkEl, reasonFree, viewLabel } from './shared.js'
 
 const tone = s => ({ draft: 'warn', confirmed: 'ok', superseded: 'muted' })[s] ?? 'muted'
@@ -186,6 +186,8 @@ export default {
           { class: 'facts' },
           h('dt', null, '工作项'), h('dd', null, x.workItem, `（项目 ${x.project}，第 ${x.round} 轮）`),
           h('dt', null, '类型 / 版本'), h('dd', null, `${artifactTypeLabel(x.type)} · v${x.version}`, x.parentVersion ? `（基于 v${x.parentVersion}）` : ''),
+          x.mrRef ? [h('dt', null, 'MR'), h('dd', null, mrLinkEl(x), x.mrUrl ? h('span', { class: 'muted small-text' }, ' · 在新窗口打开原始 MR 页面（母舰不访问它）') : h('div', { class: 'muted small-text' }, '还没有这个 MR 的链接：管理员可以在「', h('a', { href: '#/relay' }, '接力设置'), '」里给这个仓库填 MR 链接模板，或让交 MR 的一方在正文里带上链接'))] : null,
+          x.mrRef ? [h('dt', null, '仓库 / 提交'), h('dd', null, h('code', null, x.mrRef.repo), ' · ', commitEl(x), x.commitUrl ? null : h('span', { class: 'muted small-text' }, '（没有提交链接模板）'))] : null,
           h('dt', null, '状态'), h('dd', null, stateBadge(x), x.supersededBy ? ` · 新版本是 v${x.supersededBy}` : ''),
           h('dt', null, '作者'), h('dd', null, authorCell(x)),
           h('dt', null, '创建'), h('dd', null, timeAbs(x.createdAt, ctx.now())),
@@ -231,7 +233,7 @@ export default {
         : null
       const bot = a.author.kind === 'bot' ? bots.get(a.author.id) : null
       const authorName = a.author.kind === 'bot' ? bot?.displayName || ctx.botName(a.author.id) : actorLabel(a.author)
-      const metaItems = [snapshotBadge(a), a.link ? linkEl(a.link.url, '原文链接') : null].filter(Boolean)
+      const metaItems = [snapshotBadge(a), a.link ? linkEl(a.link.url, '原文链接') : null, a.mrRef ? h('span', null, 'MR ', mrLinkEl(a)) : null].filter(Boolean)
       return h(
         'article',
         { class: `artifact-card${confirmable(a) ? ' needs-confirm' : ''}`, 'data-ref': a.ref },
@@ -259,6 +261,7 @@ export default {
         h('span', { class: 'ar-dot', 'aria-hidden': 'true' }, TYPE_ICON[a.type] ?? '📄'),
         h('span', { class: 'ar-type' }, artifactTypeLabel(a.type)),
         h('span', { class: 'ar-ver' }, `v${a.version}`),
+        a.mrRef ? h('span', { class: 'ar-mr-cell' }, mrLinkEl(a)) : null,
         h('span', { class: 'ar-author', title: a.author.kind === 'bot' ? `${authorName} · ${a.author.id}` : authorName }, authorName, isMachine(a) ? [' ', machineIcon()] : null),
         h('span', { class: 'ar-time muted' }, timeEl(a.createdAt, ctx.now())),
         verdictTag(a) ? h('span', { class: 'ar-verdict' }, verdictTag(a)) : null,

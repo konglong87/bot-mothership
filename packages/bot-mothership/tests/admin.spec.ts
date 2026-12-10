@@ -537,6 +537,40 @@ describe('产物页：列表上的结论（verdict）', () => {
   })
 })
 
+describe('产物页：MR 和提交的链接（mrRef / mrUrl / commitUrl）', () => {
+  it('带 ref 的文件多返回 mrRef；MR 链接：正文自带的优先，否则按仓库的链接模板拼，都没有是 null；提交链接按模板拼；只增字段', async () => {
+    const { rig, admin } = await setup({ viewReasonOptional: false })
+    const svc = { actor: { kind: 'service' as const, id: 'auto-fix' } }
+    const bot = { actor: { kind: 'bot' as const, id: 'li-dev' } }
+    const sha = 'fca5b17a0b1c2d3e4f5061728394a5b6c7d8e9f0'
+    const mk = (workItem: string, mrId: string, content: string, extra: Record<string, unknown> = {}) => rig.m.collab.store.put(svc as never, { project: 'pilot', workItem, type: 'mr', content, ref: { repo: 'group/shop', mrId, sourceSha: sha }, ...extra } as never)
+    await mk('REQ-L001', '!2', '# MR !2\n\n只写了说明，没有链接')
+    await mk('REQ-L002', '3', '# MR !3\n\n[MR 页面](https://git.example.com/group/shop/merge_requests/3) 在这里')
+    await rig.m.collab.store.put(bot, { project: 'pilot', workItem: 'REQ-L003', type: 'design', content: '# 设计（没有 ref）' })
+    const get = async (wi: string) => ((await adm(rig, admin, 'GET', `artifacts?workItem=${wi}`)).body.artifacts as Array<Record<string, unknown>>)[0]!
+    // 还没配模板：正文自带的有，其余是 null；ref 照给
+    expect(await get('REQ-L001')).toMatchObject({ mrRef: { repo: 'group/shop', mrId: '!2', sourceSha: sha }, mrUrl: null, commitUrl: null })
+    expect(await get('REQ-L002')).toMatchObject({ mrUrl: 'https://git.example.com/group/shop/merge_requests/3' })
+    expect(await get('REQ-L003')).toMatchObject({ mrRef: null, mrUrl: null, commitUrl: null })
+    // 配了模板
+    const put = await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: 'https://code.example.com/{repo}/merge_requests/{mrId}', commitUrlTemplate: 'https://code.example.com/{repo}/commit/{sha}' })
+    expect(put.status).toBe(200)
+    expect(await get('REQ-L001')).toMatchObject({ mrUrl: 'https://code.example.com/group/shop/merge_requests/2', commitUrl: `https://code.example.com/group/shop/commit/${sha}` })
+    expect(await get('REQ-L002')).toMatchObject({ mrUrl: 'https://git.example.com/group/shop/merge_requests/3' }) // 正文自带的优先
+    // 详情里也有；review 等带 ref 的类型用模板
+    await rig.m.collab.store.put(svc as never, { project: 'pilot', workItem: 'REQ-L001', type: 'review', format: 'json', content: JSON.stringify({ mr: '!2', sourceSha: sha, verdict: 'pass', findings: [], summary: 'ok' }), ref: { repo: 'group/shop', mrId: '!2', sourceSha: sha } } as never)
+    const detail = (await adm(rig, admin, 'GET', 'artifacts/REQ-L001/review/1')).body.artifact
+    expect(detail).toMatchObject({ mrRef: { mrId: '!2' }, mrUrl: 'https://code.example.com/group/shop/merge_requests/2' })
+    // 内容不外泄：只有链接，没有正文
+    expect(JSON.stringify((await adm(rig, admin, 'GET', 'artifacts?workItem=REQ-L001')).body)).not.toContain('只写了说明')
+    // 不合法的模板整个拒绝；null 清掉
+    const badTpl = await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: 'http://insecure.example.com/{repo}' })
+    expect(badTpl.status).toBe(400)
+    expect((await adm(rig, admin, 'PUT', 'relay/repos/group/shop', { mrUrlTemplate: null })).status).toBe(200)
+    expect(await get('REQ-L001')).toMatchObject({ mrUrl: null })
+  })
+})
+
 describe('bot 详情：上线历史、活跃时长、活动轨迹', () => {
   it('推送连上 / 断开都记成历史；每天活跃时长按本地零点切开；母舰重启补记断开', async () => {
     const { rig, dev, admin } = await setup()
