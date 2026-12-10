@@ -355,6 +355,9 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (last.event === 'connect') await store.admin.addPresence({ botId: last.botId, instance: last.instance, event: 'disconnect', at: now().toISOString(), reason: 'mothership-restart' })
   }
 
+  /** 记 lastSeenAt 只是顺手的事：写库失败只记日志，不能让请求本身（或推送连接）跟着失败。 */
+  const markSeen = (id: string): Promise<void> => registry.seen(id).catch(error => console.error(`[mothership] 记最后在线时间失败（${id}）：${(error as Error).message}`))
+
   async function handleMcp(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') {
       // 无状态：没有服务器主动发起的流（推送走 /v1/push），GET/DELETE 一律不支持
@@ -509,7 +512,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         }
         res.write(': ping\n\n')
         await registry.acquireLease(bot.id, instance, leaseTtlMs)
-        await registry.seen(bot.id)
+        await markSeen(bot.id)
       })().catch(() => res.end())
     }, heartbeatMs)
     timer.unref()
@@ -1102,7 +1105,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
         }
         const bot = auth.bot
-        if (url.pathname !== '/mcp') await registry.seen(bot.id) // /mcp 自己会 touch（还要记客户端信息）
+        if (url.pathname !== '/mcp') await markSeen(bot.id) // /mcp 自己会 touch（还要记客户端信息）
         if (url.pathname === '/mcp') return await handleMcp(req, res, bot)
         if (url.pathname === '/v1/push' && req.method === 'GET') return await handlePush(req, res, bot)
         if (url.pathname === '/v1/lease') return await handleLease(req, res, bot)
