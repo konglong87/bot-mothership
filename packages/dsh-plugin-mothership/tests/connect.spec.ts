@@ -8,7 +8,7 @@ import { defaultSecretName, discoverApiUrl } from '../src/dsfiles.ts'
 import { provisionApiToken } from '../src/apitoken.ts'
 import { HttpFailure } from '../src/types.ts'
 import { PLUGIN_VERSION } from '../src/version.ts'
-import { BOT, makeEnv } from './helpers.ts'
+import { BOT, makeDsState, makeEnv } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
 const LINK = (ms: string, code = 'msi_abcdef123456') => `${ms}/join/${code}`
@@ -118,13 +118,13 @@ describe('页面状态：bot 来自 state.json，不用问 DS Bot 本机 API', (
     expect((await setup({ preset: 'ftp://nope' })).connector.status()).not.toHaveProperty('presetUrl')
   })
 
-  it('DS Bot 不在验证过的名单（0.4.3、0.4.5、0.4.6、0.4.7）里又没有可用令牌：才让成员自己填令牌；有可用令牌就不用；状态带验证过的版本名单', async () => {
+  it('DS Bot 不在验证过的名单（0.4.3、0.4.5、0.4.6、0.4.7、0.4.9）里又没有可用令牌：才让成员自己填令牌；有可用令牌就不用；状态带验证过的版本名单', async () => {
     expect((await setup({ dsBotVersion: '0.4.3' })).connector.status().needsApiToken).toBe(false)
     expect((await setup({ dsBotVersion: '0.4.5' })).connector.status().needsApiToken).toBe(false)
     expect((await setup({ dsBotVersion: '0.4.8' })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: '0.4.6' })).connector.status().needsApiToken).toBe(false)
     expect((await setup({ dsBotVersion: '0.4.7' })).connector.status().needsApiToken).toBe(false)
-    expect((await setup({ dsBotVersion: '0.4.5' })).connector.status().supportedDsBot).toEqual(['0.4.3', '0.4.5', '0.4.6', '0.4.7'])
+    expect((await setup({ dsBotVersion: '0.4.5' })).connector.status().supportedDsBot).toEqual(['0.4.3', '0.4.5', '0.4.6', '0.4.7', '0.4.9'])
     expect((await setup({ dsBotVersion: '0.5.0' })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: null })).connector.status().needsApiToken).toBe(true)
     expect((await setup({ dsBotVersion: '0.5.0', withToken: true })).connector.status().needsApiToken).toBe(false)
@@ -397,6 +397,25 @@ describe('申请加入', () => {
     expect(e.store.loadPending()).toBeDefined()
     expect(reload).toHaveBeenCalledTimes(1)
     expect(connector.status()).toMatchObject({ mode: 'connected', bindings: [{ capability: 'pending-restart', tokenDaysLeft: null }] })
+  })
+})
+
+describe('等审核期间改了名字（母舰后台还是旧昵称的 bug）', () => {
+  it('已同步的基线是「申请时发给母舰的名字」，不是通过那一刻本机的名字：这样之后的资料同步会把新名字带过去', async () => {
+    const { e, connector } = await setup({ withToken: true })
+    await connector.apply({ mothershipUrl: e.ms.url, personName: '王小明', botId: 'bot-main' })
+    expect(e.ms.deviceStarts[0]).toMatchObject({ profile: { displayName: '主助手' } })
+    expect(e.store.loadApproval()!.sentProfile).toMatchObject({ name: '主助手' })
+    makeDsState(e.dsHome, [{ id: 'bot-main', name: '新名字', role: '我的主 bot', isMain: true }, { id: 'bot-1', name: '审核员' }]) // 等审核时在 DS Bot 里改了名
+    connector.completeApproval(e.store.loadApproval()!, { token: 'mst_from_review', botId: 'zhang-san-bot', owner: 'zhang', role: 'dev', trust: 'local', expiresAt: null })
+    expect(e.store.loadProfile('bot-main')).toMatchObject({ name: '主助手' }) // 不是新名字：profileJob 看到本机是新名字、记录是主助手，就会 PATCH
+  })
+
+  it('老的待审记录（没有 sentProfile）退回读本机的名字，不出错', async () => {
+    const { e, connector } = await setup({ withToken: true })
+    const a = { version: 1 as const, kind: 'apply' as const, mothershipUrl: e.ms.url, deviceCode: 'd', interval: 1, expiresAt: Date.now() + 600_000, submittedAt: new Date().toISOString(), localBotId: 'bot-main', localBotName: '主助手', status: 'waiting' as const }
+    connector.completeApproval(a, { token: 'mst_old', botId: 'zhang-san-bot', owner: 'zhang', role: 'dev', trust: 'local', expiresAt: null })
+    expect(e.store.loadProfile('bot-main')).toMatchObject({ name: '主助手' })
   })
 })
 

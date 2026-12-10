@@ -11,7 +11,7 @@ const require_ = createRequire(import.meta.url)
 const source = readFileSync(join(import.meta.dirname, '..', 'client.js'), 'utf8')
 
 const BOTS = [{ id: 'bot-main', name: '主助手', isMain: true }, { id: 'bot-1', name: '审核员', isMain: false }]
-const PENDING = { canAdd: false, mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: ['0.4.3', '0.4.5', '0.4.6', '0.4.7'], disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
+const PENDING = { canAdd: false, mode: 'pending', bindings: [], mothershipUrl: '', versions: { plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }, bots: BOTS, defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: ['0.4.3', '0.4.5', '0.4.6', '0.4.7', '0.4.9'], disconnecting: false, apiUrl: 'http://127.0.0.1:17830', ready: true }
 const binding = (over = {}) => ({ source: 'page', localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over })
 const CONNECTED = (over = {}) => ({ ...PENDING, canAdd: true, mode: 'connected', bindings: [binding(over)], mothershipUrl: 'https://ms.example.com' })
 const AWAITING = (approval = {}) => ({ ...PENDING, mode: 'awaiting', mothershipUrl: 'https://ms.example.com', approval: { kind: 'apply', state: 'waiting', personName: '王小明', submittedAt: new Date().toISOString(), mothershipUrl: 'https://ms.example.com', ...approval } })
@@ -217,7 +217,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(container.querySelector('#msc-token').type).toBe('password')
       const t = visible()
       expect(t).toContain('这个版本的 DS Bot（0.4.8）插件还没验证过')
-      expect(t).toContain('已验证的版本：0.4.3、0.4.5、0.4.6、0.4.7')
+      expect(t).toContain('已验证的版本：0.4.3、0.4.5、0.4.6、0.4.7、0.4.9')
       expect(t).toContain('设置 → Connect → API')
       expect(t).toContain('名字填「母舰」')
       expect(t).toContain('read、message、memory:write')
@@ -638,7 +638,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     })
 
     it('页头只写一次共用信息（母舰地址、插件版本、DSH / DS Bot 版本）；每个 bot 那一行里没有这些，只有自己的名字、状态、母舰里的名字、主人和角色', async () => {
-      fakeRoutes({ status: () => TWO({ promptLog: { configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.3' } }) })
+      fakeRoutes({ status: () => TWO({ promptLog: { configEnabled: true, enabled: true, dsBotVersion: '0.4.3' } }) })
       const { registered } = load()
       await render(registered[1].component)
       const meta = container.querySelector('[data-testid="meta"]').textContent
@@ -652,7 +652,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(cards()[0].textContent).toContain('主助手')
       expect(cards()[0].textContent).toContain('main-alice')
       expect(cards()[0].textContent).toContain('张三')
-      expect(container.querySelectorAll('[data-testid="prompt-log-row"]')).toHaveLength(1) // 「同步会话日志」只有一行，不跟着每个 bot 重复
+      expect(container.querySelectorAll('[data-testid="prompt-log-row"]')).toHaveLength(0) // 「同步会话日志」平时不显示，在每张卡片的「详情」里（同一个开关）
     })
 
     it('显示方式「列表 / 卡片」可以切换：默认列表（一个圆角面板里一行一个 bot），切到卡片是网格；选择记在浏览器里，下次进来沿用；存坏了回到列表', async () => {
@@ -785,19 +785,26 @@ describe('接入母舰页面（浏览器那一半）', () => {
     await render(() => registered[0].component({ size: 28 }))
     expect(container.querySelector('svg').getAttribute('width')).toBe('28')
   })
-  describe('同步会话日志（信息表里的一行）', () => {
-    const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVerified: true, dsBotVersion: '0.4.5', ...over })
+  describe('同步会话日志（卡片「详情」里的一行，平时不显示）', () => {
+    const PL = (over = {}) => ({ configEnabled: true, enabled: true, dsBotVersion: '0.4.5', ...over })
     const connected = (pl = {}) => ({ ...CONNECTED(), promptLog: PL(pl) })
     const TEAM = { ok: true, supported: true, teamEnabled: true }
     const row = () => container.querySelector('[data-testid="prompt-log-row"]')
     const sw = () => container.querySelector('[data-testid="prompt-log-switch"]')
     const isOn = () => sw().getAttribute('aria-checked')
+    /** 点开第一张卡片的「详情」/ Details。 */
+    const openDetails = async () => click(container.querySelector('[data-testid="binding-card"] button[aria-expanded]'))
 
-    it('就一行「同步会话日志」加一个开关，在已接入的信息表里；默认开；正常时没有说明小字', async () => {
-      fakeRoutes({ status: () => connected(), prompts: () => TEAM })
+    it('平时不显示；点卡片的「详情」才出现一行「同步会话日志」加一个开关（在卡片里面，不单独占一块）；默认开；正常时没有说明小字', async () => {
+      const calls = fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load().registered[1].component)
-      const dl = container.querySelector('dl.msc-kv')
-      expect(dl.contains(row())).toBe(true)
+      expect(row()).toBeNull()
+      expect(visible()).not.toContain('同步会话日志')
+      expect(container.querySelector('.msc-settings')).toBeNull()
+      expect(calls.some(c => c.name === 'prompts')).toBe(false)
+      await openDetails()
+      const card = container.querySelector('[data-testid="binding-card"]')
+      expect(card.querySelector('dl.msc-kv-sm').contains(row())).toBe(true)
       expect(row().previousElementSibling.textContent).toBe('同步会话日志')
       expect(sw().getAttribute('role')).toBe('switch')
       expect(isOn()).toBe('true')
@@ -808,6 +815,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('不显示上传过的内容（私密）：页面不去取、也没有列表', async () => {
       const calls = fakeRoutes({ status: () => connected(), prompts: () => ({ ...TEAM, items: [{ at: '2026-12-01T01:00:00.000Z', text: '私密的话' }] }) })
       await render(load().registered[1].component)
+      await openDetails()
       expect(visible()).not.toContain('私密的话')
       expect(container.querySelector('.msc-list')).toBeNull()
       expect(visible()).not.toMatch(/最近被上传|最近 20 条/)
@@ -817,6 +825,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('英文界面：标签是 Sync conversation log，同样没有说明小字', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM })
       await render(load('en').registered[1].component)
+      await openDetails()
       expect(row().previousElementSibling.textContent).toBe('Sync conversation log')
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
     })
@@ -825,6 +834,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       let enabled = true
       const calls = fakeRoutes({ status: () => connected({ enabled }), prompts: () => TEAM, 'prompt-log': body => { enabled = body.enabled; return { ok: true, message: '', status: connected({ enabled }) } } })
       await render(load().registered[1].component)
+      await openDetails()
       await click(sw())
       await settle()
       expect(calls.filter(c => c.name === 'prompt-log').map(c => c.body)).toEqual([{ enabled: false }])
@@ -838,23 +848,28 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('改失败（插件没答应）：弹回原来的选择', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => TEAM, 'prompt-log': () => ({ ok: false, message: 'x' }) })
       await render(load().registered[1].component)
+      await openDetails()
       await click(sw())
       await settle()
       expect(isOn()).toBe('true')
     })
 
-    it('DS Bot 版本没验证过：开关是关的且点不动，写明原因，也不去问母舰', async () => {
-      const calls = fakeRoutes({ status: () => connected({ dsBotVerified: false, dsBotVersion: '9.9.9' }), prompts: () => TEAM })
+    it('DS Bot 版本是什么都一样：开关能点（0.4.9 上不能点的问题）', async () => {
+      const calls = fakeRoutes({ status: () => connected({ dsBotVersion: '0.4.9' }), prompts: () => TEAM, 'prompt-log': () => ({ ok: true, message: '' }) })
       await render(load().registered[1].component)
-      expect(isOn()).toBe('false')
-      expect(sw().disabled).toBe(true)
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('9.9.9')
-      expect(calls.some(c => c.name === 'prompts')).toBe(false)
+      await openDetails()
+      expect(isOn()).toBe('true')
+      expect(sw().disabled).toBe(false)
+      expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
+      expect(calls.some(c => c.name === 'prompts')).toBe(true)
+      await click(sw())
+      expect(calls.some(c => c.name === 'prompt-log' && c.body.enabled === false)).toBe(true)
     })
 
     it('配置里关了：开关是关的且点不动，写明', async () => {
       fakeRoutes({ status: () => connected({ configEnabled: false }), prompts: () => TEAM })
       await render(load().registered[1].component)
+      await openDetails()
       expect(isOn()).toBe('false')
       expect(sw().disabled).toBe(true)
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('插件配置里关闭')
@@ -863,18 +878,21 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('团队总开关关着：说明换成「现在不会上传」', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: true, teamEnabled: false }) })
       await render(load().registered[1].component)
+      await openDetails()
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('母舰管理员关闭了团队的提示词记录')
     })
 
     it('老母舰不支持：写明现在不会上传', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: false }) })
       await render(load().registered[1].component)
+      await openDetails()
       expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('还不支持')
     })
 
     it('问母舰失败：开关还在，不加说明', async () => {
       fakeRoutes({ status: () => connected(), prompts: () => ({ ok: false, supported: true, message: 'x' }) })
       await render(load().registered[1].component)
+      await openDetails()
       expect(sw().disabled).toBe(false)
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
     })
@@ -882,6 +900,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
     it('老插件的状态里没有 promptLog：这一行不出现（页面其余部分照常）', async () => {
       fakeRoutes({ status: () => CONNECTED() })
       await render(load().registered[1].component)
+      await openDetails()
       expect(row()).toBeNull()
       expect(visible()).toContain('已接入')
     })

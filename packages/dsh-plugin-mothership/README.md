@@ -13,7 +13,7 @@
 | 软件 | 版本 | 说明 |
 |---|---|---|
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
-| ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
+| ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7、0.4.9** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测；0.4.9 对着 npm 包源码和本机真实数据目录核对过（令牌 / Secrets / state.json / state.lock 格式不变）。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
 | 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 0.8.4） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
 
@@ -47,7 +47,7 @@
 
 名字、说明、头像取 DS Bot 里这个 bot 的（读 `state.json`，和命令行 `login` 一样）。母舰给的令牌只保存在这台电脑的插件目录（`~/.dsh/mothership/`，0600）和 DS Bot 的 Secrets 里，页面和日志里都不会再出现。
 
-**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.3、0.4.5、0.4.6（0.4.7 预先加入）做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
+**不用自己建 DS Bot 令牌**（上游 DS Bot 有正式接口之前的做法，只对验证过的 ds-bot 版本 0.4.3、0.4.5、0.4.6、0.4.9（0.4.7 预先加入）做）：插件需要一个本机 API 令牌来唤醒 bot、写记忆。**下次启动、DS Bot 还没拿到 `state.lock` 时**（和挂能力同一时机），插件改 DS Bot 自己的两个文件：`api-config.json`（打开本机 API，保留原来的端口，默认 17830）和 `api-tokens.json`（加一个叫「母舰」、权限 read / message / memory:write 的令牌，哈希存储，格式和 DS Bot 自己建的一样）。明文只存插件目录里的 `ds-bot-api.token`（0600）。已经有可用令牌（配置给了，或 `ds-bot-api.token` 里那个在 DS Bot 里还认）就不重复建。页面写明：「插件会在 DS Bot 里开启本机 API、建一个叫『母舰』的令牌，在设置里能看到和删除。」**DS Bot 不在验证过的名单里（或读不到版本）时不动它的文件**，页面会多出一栏让你自己建令牌（设置 → Connect → API，名字填「母舰」，权限 read、message、memory:write），并写明当前版本和验证过的版本。
 
 **打包时预置母舰地址**：`node release/build-installer.mjs --mothership-url https://你们的母舰地址`，把地址写进成员插件包里的 `preset.json`，成员装完页面默认用它。开源仓库里不写死任何地址；没有 `preset.json` 就没有预置。
 
@@ -277,10 +277,10 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 - 规则宁可多藏：一串很长的数字也可能被藏掉。规则都有单元测试（`tests/prompt-redact.spec.ts`）；这不是 100% 的保证，**不要把客户个人信息贴进对话**。
 
 **开关**
-- 「接入母舰」页面（已接入的信息表里）有一行「**同步会话日志**」加一个开关（默认开）；正常时只有这一行；关掉**立刻**停止上传。
+- 「接入母舰」页面里，点卡片的「详情」才看得到一行「**同步会话日志**」加一个开关（默认开，平时不显示）；关掉**立刻**停止上传。新装和升级上来的都是默认开（没存过偏好就当开）。
 - 配置 `promptLog.enabled: false`：这台电脑完全不读不传。
 - 母舰管理员有一个团队总开关（默认开）；关着时母舰拒收，页面会写明「现在不会上传」。
-- 只在**验证过的 DS Bot 版本**上开启（同本机 API 令牌：`VERIFIED_DS_BOT`，现在是 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7）。别的版本不读它的对话记录，日志写明原因（`prompt-log.off`，`why: ds-bot-version-unverified`），页面也会写明。
+- **不看 DS Bot 版本**：任何版本都照常开启（只读会话文件，规则见上，认不出来的一律当没有，所以新版本最多是少记，不会多记）。以前只在验证过的版本上开，0.4.9 上开关点不动就是这个原因。
 
 **怎么读的**：DS Bot 的对话记录在 `<DSH_HOME>/sessions/<工作区目录>/<bot id>/session.v4.jsonl.zstd`（只读这个文件，不碰 `session.lock`）。它是**很多段 zstd 拼起来的**（DS Bot 每次追加一段；Node 的 `zlib.zstdDecompressSync` 只解第一段），插件按 zstd 帧格式自己切段再逐段解（用 Node 自带的 `zlib`，不加依赖）；每行 `{type, seq, time, data}`，只取 `type = user/message` 且 `data.source` 是「界面里打的」。按 `seq` 水位增量上传；文件没变（mtime 和大小）就不读；上传只在持有租约（在线）时做；上传失败水位不动，下次重传。
 

@@ -13,7 +13,7 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 | Software | Version | Notes |
 |---|---|---|
 | DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
-| ds-bot | **0.4.3, 0.4.5, 0.4.6, 0.4.7** | the verified versions, pin them, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot. **0.4.5 needs DSH 0.2.2-rc.5 or older**: 0.4.4 / 0.4.5 fail to start on DSH 0.2.3 and above (`cannot get property "root" without inject`, DS Bot does not come up); 0.4.6 fixed that (the whole flow was tried on desktop 0.2.3-alpha.2 + 0.4.6); 0.4.7 was added to the list ahead of time and has not been tried. Other versions work too, but the token is not created automatically, you create it yourself (see below) |
+| ds-bot | **0.4.3, 0.4.5, 0.4.6, 0.4.7, 0.4.9** | the verified versions, pin them, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot. **0.4.5 needs DSH 0.2.2-rc.5 or older**: 0.4.4 / 0.4.5 fail to start on DSH 0.2.3 and above (`cannot get property "root" without inject`, DS Bot does not come up); 0.4.6 fixed that (the whole flow was tried on desktop 0.2.3-alpha.2 + 0.4.6); 0.4.7 was added to the list ahead of time and has not been tried; 0.4.9 was checked against the npm package source and a real data directory (token / Secrets / `state.json` / `state.lock` formats unchanged). Other versions work too, but the token is not created automatically, you create it yourself (see below) |
 | Node | ≥ 22.19 (24 recommended) | |
 | Mothership | `bot-mothership` from the same repository, preferably the same version (now 0.8.4) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
 
@@ -253,10 +253,10 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - The rules prefer hiding too much (a long run of digits may be hidden). They are unit-tested (`tests/prompt-redact.spec.ts`) but this is not a 100 % guarantee: **do not paste customer personal information into the conversation**.
 
 **Switches**
-- The "Connect to the mothership" page has one row in the connection table: "**Sync conversation log**" with a switch (on by default). Switching it off stops uploads **immediately**.
+- The "Connect to the mothership" page has one row, shown only after pressing "Details" on a bot card: "**Sync conversation log**" with a switch (on by default, hidden otherwise; new installs and upgrades both start on). Switching it off stops uploads **immediately**.
 - Config `promptLog.enabled: false`: this computer neither reads nor uploads.
 - The mothership admin has a team-wide switch (on by default); while it is off the mothership refuses uploads and the page says nothing is uploaded right now.
-- Only enabled on **verified DS Bot versions** (same list as the local API token: `VERIFIED_DS_BOT`, currently 0.4.3 / 0.4.5 / 0.4.6 / 0.4.7). On other versions the conversation record is not read; the log says why (`prompt-log.off`, `why: ds-bot-version-unverified`) and so does the page.
+- **Does not depend on the DS Bot version**: it works on any version (it only reads the session file and anything it does not recognise counts as nothing, so a newer version can only mean less is recorded, never more). It used to be limited to verified versions, which is why the switch could not be pressed on 0.4.9.
 
 **How it is read**: DS Bot's conversation record is `<DSH_HOME>/sessions/<workspace dir>/<bot id>/session.v4.jsonl.zstd` (read only, `session.lock` is never touched). It is **many zstd frames concatenated** (DS Bot appends one per write; Node's `zlib.zstdDecompressSync` decodes only the first), so the plugin splits it by the zstd frame format and decodes frame by frame (Node's built-in `zlib`, no dependency). Each line is `{type, seq, time, data}`; only `type = user/message` whose `data.source` is "typed in the interface" is taken. Uploads are incremental by `seq` watermark; an unchanged file (mtime and size) is not read; uploading happens only while holding the lease (online); a failed upload leaves the watermark where it was and is retried.
 

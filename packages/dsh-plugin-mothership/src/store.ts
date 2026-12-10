@@ -85,6 +85,8 @@ export interface PendingApproval {
   localBotName: string
   personName?: string
   role?: string
+  /** 申请 / 兑换时发给母舰的名字、说明、头像指纹：审核通过后当作「已同步的基线」（等审核期间在 DS Bot 里改了名字，通过后才会同步过去）。老记录没有。 */
+  sentProfile?: ProfileSnapshot
   status: 'waiting' | 'denied' | 'expired' | 'delivered'
   /** 管理员拒绝时写的理由。 */
   reason?: string

@@ -199,7 +199,7 @@ export function createConnector(deps) {
     }
     function promptLogState() {
         const version = dsBotVersion();
-        return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version };
+        return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version };
     }
     function status() {
         const runtime = deps.runtimeStatus();
@@ -282,8 +282,10 @@ export function createConnector(deps) {
         const cred = { version: 1, localBotId: c.bot.id, motherBotId: r.botId, owner: r.owner, ...(r.ownerName ? { ownerName: r.ownerName } : {}), role: r.role, trust: r.trust, mothershipUrl: c.mothershipUrl, token: r.token, issuedAt, expiresAt: r.expiresAt, instance: newInstance(), instancePid: 0 };
         store.saveCredentials(cred); // 令牌只返回这一次：马上落盘
         store.saveLocalId(c.bot.id, c.bot.id);
-        if (local)
-            store.saveProfile(c.bot.id, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) });
+        // 基线 = 当时发给母舰的资料（不是现在本机的）：申请到通过之间改过名字，之后的资料同步会把新名字带过去
+        const baseline = c.sentProfile ?? (local ? { name: local.name, description: local.description, avatar: avatarHash(local.avatar) } : undefined);
+        if (baseline)
+            store.saveProfile(c.bot.id, baseline);
         if (c.apiToken && !cfg.dsBot.apiTokenGiven)
             writeAtomic(tokenPath, `${c.apiToken}\n`);
         // 再接入另一个 bot：能力名在一个 DS Bot 里全局唯一，令牌的 Secret 名按母舰 bot id 起（两个 bot 不会撞）；这个 bot 以前接入过（重新接入）就沿用它原来的能力名
@@ -337,6 +339,8 @@ export function createConnector(deps) {
             return { error: DS_TOKEN };
         return { token };
     }
+    /** 发给母舰的名字、说明、头像指纹（和资料同步比较的口径一致）。 */
+    const sentOf = (name, local) => ({ name, description: local?.description ?? '', avatar: avatarHash(local?.avatar) });
     function remember(a) {
         store.saveApproval({ version: 1, status: 'waiting', submittedAt: new Date(now()).toISOString(), ...a });
         deps.kickApproval?.();
@@ -356,6 +360,7 @@ export function createConnector(deps) {
             return { ok: false, message: legacy.error };
         const local = readLocalProfile(cfg.dsHome, bot.id);
         const name = (local?.name ?? bot.name).trim() || bot.name;
+        const sentProfile = sentOf(name, local);
         const personName = cleanPersonName(input.personName);
         const mothership = new MothershipClient({ url: invite.mothershipUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) });
         let r;
@@ -372,11 +377,11 @@ export function createConnector(deps) {
         if (r.kind === 'review') {
             if (legacy.token && !cfg.dsBot.apiTokenGiven)
                 writeAtomic(tokenPath, `${legacy.token}\n`);
-            remember({ kind: 'invite', mothershipUrl: invite.mothershipUrl, deviceCode: r.deviceCode, interval: r.interval, expiresAt: now() + r.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, ...(personName ? { personName } : {}) });
+            remember({ kind: 'invite', mothershipUrl: invite.mothershipUrl, deviceCode: r.deviceCode, interval: r.interval, expiresAt: now() + r.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, sentProfile, ...(personName ? { personName } : {}) });
             log({ ev: 'connect.awaiting-review', kind: 'invite' });
             return { ok: true, message: '已提交，等管理员审核。', status: status() };
         }
-        return complete(r, { mothershipUrl: invite.mothershipUrl, bot, apiToken: legacy.token });
+        return complete(r, { mothershipUrl: invite.mothershipUrl, bot, apiToken: legacy.token, sentProfile });
     }
     async function apply(input) {
         const url = cleanMothershipUrl(input.mothershipUrl) ?? (baseUrl() || presetUrl);
@@ -397,6 +402,7 @@ export function createConnector(deps) {
             return { ok: false, message: legacy.error };
         const local = readLocalProfile(cfg.dsHome, bot.id);
         const name = (local?.name ?? bot.name).trim() || bot.name;
+        const sentProfile = sentOf(name, local);
         let t;
         try {
             t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id) });
@@ -407,7 +413,7 @@ export function createConnector(deps) {
         }
         if (legacy.token && !cfg.dsBot.apiTokenGiven)
             writeAtomic(tokenPath, `${legacy.token}\n`);
-        remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, ...(role ? { role } : {}) });
+        remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, sentProfile, ...(role ? { role } : {}) });
         log({ ev: 'connect.awaiting-review', kind: 'apply' });
         return { ok: true, message: '已提交，等管理员审核。', status: status() };
     }
@@ -454,7 +460,7 @@ export function createConnector(deps) {
         return { ok: true, message: '已断开。重开一次 App 后，插件会清掉在 DS Bot 里加的东西。', status: status() };
     }
     function completeApproval(a, r) {
-        complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName } });
+        complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName }, sentProfile: a.sentProfile });
     }
     /** 页面连母舰用的第一个有令牌的绑定：地址 + 令牌（令牌不出这个函数）。 */
     function firstBinding() {

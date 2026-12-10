@@ -11,7 +11,7 @@ import { MothershipClient } from './mothership.ts'
 import { cleanMothershipUrl } from './preset.ts'
 import { avatarHash, readLocalProfile } from './profile.ts'
 import { PluginStore, newInstance } from './store.ts'
-import type { PendingApproval, PendingCapability, StoredConnection } from './store.ts'
+import type { PendingApproval, PendingCapability, ProfileSnapshot, StoredConnection } from './store.ts'
 import { HttpFailure } from './types.ts'
 import type { Credentials, Log } from './types.ts'
 import { PLUGIN_VERSION } from './version.ts'
@@ -197,10 +197,10 @@ export interface ConnectStatus {
   /** 插件刚启动、还没读完状态：页面稍后再问。 */
   ready: boolean
   /**
-   * 提示词记录：configEnabled = 配置里没关；enabled = 成员自己的开关（默认开）；dsBotVerified = 这个 DS Bot 版本验证过（没验证过就不读不传）。
-   * 三个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。
+   * 提示词记录：configEnabled = 配置里没关；enabled = 成员自己的开关（默认开，新装和升级都一样，没动过就是开）。
+   * 两个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。不看 DS Bot 版本：只读会话文件，认不出来的一律当没有（见 prompt-log.ts）。
    */
-  promptLog: { configEnabled: boolean; enabled: boolean; dsBotVerified: boolean; dsBotVersion: string | null }
+  promptLog: { configEnabled: boolean; enabled: boolean; dsBotVersion: string | null }
 }
 
 /** 页面那一行要知道的团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。页面不显示、也不取上传过的内容（私密）。 */
@@ -340,7 +340,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
 
   function promptLogState(): ConnectStatus['promptLog'] {
     const version = dsBotVersion()
-    return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVerified: isVerifiedDsBot(version), dsBotVersion: version }
+    return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version }
   }
 
   function status(): ConnectStatus {
@@ -413,7 +413,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
   }
 
   /** 拿到令牌之后的收尾（邀请兑换成功、审核通过都走这里）：凭据、接入结果、Secrets、待挂能力，让运行时连上。 */
-  function complete(r: IssuedToken, c: { mothershipUrl: string; bot: { id: string; name: string }; apiToken?: string | undefined }): ConnectResult {
+  function complete(r: IssuedToken, c: { mothershipUrl: string; bot: { id: string; name: string }; apiToken?: string | undefined; sentProfile?: ProfileSnapshot | undefined }): ConnectResult {
     const issuedAt = new Date(now()).toISOString()
     const local = readLocalProfile(cfg.dsHome, c.bot.id)
     store.clearDisconnect(c.bot.id) // 断开后马上又接入：别让下次启动的清理把新接入删了
@@ -421,7 +421,9 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const cred: Credentials = { version: 1, localBotId: c.bot.id, motherBotId: r.botId, owner: r.owner, ...(r.ownerName ? { ownerName: r.ownerName } : {}), role: r.role, trust: r.trust, mothershipUrl: c.mothershipUrl, token: r.token, issuedAt, expiresAt: r.expiresAt, instance: newInstance(), instancePid: 0 }
     store.saveCredentials(cred) // 令牌只返回这一次：马上落盘
     store.saveLocalId(c.bot.id, c.bot.id)
-    if (local) store.saveProfile(c.bot.id, { name: local.name, description: local.description, avatar: avatarHash(local.avatar) })
+    // 基线 = 当时发给母舰的资料（不是现在本机的）：申请到通过之间改过名字，之后的资料同步会把新名字带过去
+    const baseline = c.sentProfile ?? (local ? { name: local.name, description: local.description, avatar: avatarHash(local.avatar) } : undefined)
+    if (baseline) store.saveProfile(c.bot.id, baseline)
     if (c.apiToken && !cfg.dsBot.apiTokenGiven) writeAtomic(tokenPath, `${c.apiToken}\n`)
     // 再接入另一个 bot：能力名在一个 DS Bot 里全局唯一，令牌的 Secret 名按母舰 bot id 起（两个 bot 不会撞）；这个 bot 以前接入过（重新接入）就沿用它原来的能力名
     const capability = store.loadConnection(c.bot.id)?.capability ?? uniqueCapability(r.botId, takenCapabilities())
@@ -466,6 +468,9 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { token }
   }
 
+  /** 发给母舰的名字、说明、头像指纹（和资料同步比较的口径一致）。 */
+  const sentOf = (name: string, local: ReturnType<typeof readLocalProfile>): ProfileSnapshot => ({ name, description: local?.description ?? '', avatar: avatarHash(local?.avatar) })
+
   function remember(a: Omit<PendingApproval, 'version' | 'status' | 'submittedAt'>): void {
     store.saveApproval({ version: 1, status: 'waiting', submittedAt: new Date(now()).toISOString(), ...a })
     deps.kickApproval?.()
@@ -482,6 +487,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     if (legacy.error) return { ok: false, message: legacy.error }
     const local = readLocalProfile(cfg.dsHome, bot.id)
     const name = (local?.name ?? bot.name).trim() || bot.name
+    const sentProfile = sentOf(name, local)
     const personName = cleanPersonName(input.personName)
     const mothership = new MothershipClient({ url: invite.mothershipUrl, ...(deps.fetch ? { fetch: deps.fetch } : {}) })
     let r
@@ -496,11 +502,11 @@ export function createConnector(deps: ConnectorDeps): Connector {
     }
     if (r.kind === 'review') {
       if (legacy.token && !cfg.dsBot.apiTokenGiven) writeAtomic(tokenPath, `${legacy.token}\n`)
-      remember({ kind: 'invite', mothershipUrl: invite.mothershipUrl, deviceCode: r.deviceCode, interval: r.interval, expiresAt: now() + r.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, ...(personName ? { personName } : {}) })
+      remember({ kind: 'invite', mothershipUrl: invite.mothershipUrl, deviceCode: r.deviceCode, interval: r.interval, expiresAt: now() + r.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, sentProfile, ...(personName ? { personName } : {}) })
       log({ ev: 'connect.awaiting-review', kind: 'invite' })
       return { ok: true, message: '已提交，等管理员审核。', status: status() }
     }
-    return complete(r, { mothershipUrl: invite.mothershipUrl, bot, apiToken: legacy.token })
+    return complete(r, { mothershipUrl: invite.mothershipUrl, bot, apiToken: legacy.token, sentProfile })
   }
 
   async function apply(input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown }): Promise<ConnectResult> {
@@ -517,6 +523,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     if (legacy.error) return { ok: false, message: legacy.error }
     const local = readLocalProfile(cfg.dsHome, bot.id)
     const name = (local?.name ?? bot.name).trim() || bot.name
+    const sentProfile = sentOf(name, local)
     let t
     try {
       t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id) })
@@ -525,7 +532,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
       return { ok: false, message: applyMessage(error, url) }
     }
     if (legacy.token && !cfg.dsBot.apiTokenGiven) writeAtomic(tokenPath, `${legacy.token}\n`)
-    remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, ...(role ? { role } : {}) })
+    remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, sentProfile, ...(role ? { role } : {}) })
     log({ ev: 'connect.awaiting-review', kind: 'apply' })
     return { ok: true, message: '已提交，等管理员审核。', status: status() }
   }
@@ -571,7 +578,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
   }
 
   function completeApproval(a: PendingApproval, r: IssuedToken): void {
-    complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName } })
+    complete(r, { mothershipUrl: a.mothershipUrl, bot: { id: a.localBotId, name: a.localBotName }, sentProfile: a.sentProfile })
   }
 
   /** 页面连母舰用的第一个有令牌的绑定：地址 + 令牌（令牌不出这个函数）。 */

@@ -120,7 +120,6 @@ const TEXT = {
     footerVersion: (v) => `插件版本 ${v}`,
     plLabel: '同步会话日志',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
-    plUnverified: (v) => `你的 DS Bot 版本（${v || '未知'}）还没有验证过，不会开启：不读取你的对话，也不会上传。`,
     plTeamOff: '母舰管理员关闭了团队的提示词记录，现在不会上传。',
     plUnsupported: '这个母舰还不支持，现在不会上传。',
   },
@@ -225,7 +224,6 @@ const TEXT = {
     footerVersion: (v) => `Plugin version ${v}`,
     plLabel: 'Sync conversation log',
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
-    plUnverified: (v) => `Your DS Bot version (${v || 'unknown'}) has not been verified, so this stays off: your conversations are not read and nothing is uploaded.`,
     plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
     plUnsupported: 'This mothership does not support it yet; nothing is uploaded right now.',
   },
@@ -295,9 +293,7 @@ const css = `
 .msc-seg-btn + .msc-seg-btn { border-left: 1px solid var(--msc-border); }
 .msc-seg-btn:hover { background: var(--msc-hover); }
 .msc-seg-btn.on { background: var(--msc-accent); color: #fff; }
-.msc-panel { border: 1px solid var(--msc-border); border-radius: 12px; overflow: hidden; }
-.msc-settings { padding: 8px 16px; }
-.msc-settings .msc-kv { grid-template-columns: 9em 1fr; align-items: center; }
+.msc-panel { border: 1px solid var(--msc-border); border-radius: 12px; }
 .msc-item { min-width: 0; }
 .msc-lrow { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
 .msc-lrow + .msc-lrow { border-top: 1px solid var(--msc-border); }
@@ -325,7 +321,7 @@ const css = `
 .msc-bcard-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
 .msc-bcard-meta .msc-who { flex-basis: 100%; }
 .msc-bcard-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
-.msc-kv-sm { grid-template-columns: 6.5em 1fr; font-size: 13px; padding: 8px 0 0; }
+.msc-kv-sm { grid-template-columns: minmax(6.5em, max-content) 1fr; align-items: center; font-size: 13px; padding: 8px 0 0; }
 @media (max-width: 640px) {
   .msc-lrow-main { grid-template-columns: 32px minmax(0, 1fr) auto; }
   .msc-lrow-main .msc-who { grid-column: 2 / 3; }
@@ -631,7 +627,9 @@ window.__ModuleLoader__.load({
           h('dt', null, t.botIdLabel), h('dd', null, b.motherBotId),
           h('dt', null, t.owner), h('dd', null, b.ownerName || b.owner),
           h('dt', null, t.role), h('dd', null, b.role),
-          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft))) : null);
+          h('dt', null, t.token), h('dd', null, b.tokenDaysLeft === null ? t.neverExpires : t.daysLeft(b.tokenDaysLeft)),
+          // 「同步会话日志」是整个插件的一个开关，默认开、平时不显示：点「详情」才看得到
+          status.promptLog ? h(PromptRow, { t, status }) : null) : null);
       const toggle = h('button', { type: 'button', className: 'msc-link', 'aria-expanded': String(expanded), onClick: () => setExpanded(!expanded) }, expanded ? t.hideDetails : t.showDetails);
       if (mode === 'cards') {
         return h('div', { className: 'msc-item msc-bcard', 'data-testid': 'binding-card', 'data-bot': b.localBotId },
@@ -650,14 +648,14 @@ window.__ModuleLoader__.load({
         extras);
     }
 
-    /** 信息表里的一行「同步会话日志」+ 开关（默认开）；正常时只有这一行，不加说明；有异常（版本没验证过、配置关了、团队关了）才在下面写一行小字。不显示上传过的内容（私密）。 */
+    /** 卡片「详情」里的一行「同步会话日志」+ 开关（默认开、不单独占一块）；正常时只有这一行，不加说明；有异常（配置关了、团队关了、母舰不支持）才在下面写一行小字。不显示上传过的内容（私密）。 */
     function PromptRow({ t, status }) {
       const pl = status.promptLog;
       const [team, setTeam] = React.useState(null);
       const [enabled, setEnabled] = React.useState(pl ? pl.enabled : true);
       const [busy, setBusy] = React.useState(false);
       React.useEffect(() => { if (pl) setEnabled(pl.enabled); }, [pl && pl.enabled]);
-      const active = !!pl && pl.configEnabled && pl.dsBotVerified;
+      const active = !!pl && pl.configEnabled;
       const loadTeam = React.useCallback(async () => {
         const r = await call('prompts', undefined, '');
         setTeam(r && typeof r === 'object' ? r : null);
@@ -682,7 +680,6 @@ window.__ModuleLoader__.load({
       const unsupported = !!team && team.ok && !team.supported;
       let note;
       if (!pl.configEnabled) note = t.plConfigOff;
-      else if (!pl.dsBotVerified) note = t.plUnverified(pl.dsBotVersion);
       else if (enabled && teamOff) note = t.plTeamOff;
       else if (enabled && unsupported) note = t.plUnsupported;
       else note = ''; // 正常（开着或成员自己关了）：不加说明，一行就够
@@ -749,8 +746,7 @@ window.__ModuleLoader__.load({
               status.canAdd ? h('button', { className: 'msc-btn msc-primary', 'data-testid': 'add-another', onClick: () => { setResult(null); setReconnecting(true); } }, t.addAnother) : null)),
           // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
           status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
-          viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items),
-          status.promptLog ? h('div', { className: 'msc-panel msc-settings' }, h('dl', { className: 'msc-kv' }, h(PromptRow, { t, status }))) : null);
+          viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items));
       }
 
       const intro = !status || status.mode === 'pending' || reconnecting;
