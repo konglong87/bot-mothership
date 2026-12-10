@@ -219,6 +219,8 @@ export interface AdminRepo {
   insertService(name: string, types: string[], tokenHash: string, at: string, roles?: string[], caps?: string[]): Promise<void>
   /** 改能力清单（不换令牌）；服务不存在或已吊销返回 false。 */
   setServiceCaps(name: string, caps: string[]): Promise<boolean>
+  /** 换令牌哈希（只对有效的服务，旧哈希立即失效）；服务不存在或已吊销返回 false。 */
+  rotateService(name: string, tokenHash: string): Promise<boolean>
   /** 没吊销的才返回。 */
   getServiceByTokenHash(tokenHash: string): Promise<ServiceRow | undefined>
   listServices(): Promise<ServiceRow[]>

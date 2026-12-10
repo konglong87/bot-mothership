@@ -10,6 +10,7 @@ import type { Ctx } from './collab/types.ts'
 import { isMain } from './collab/is-main.ts'
 import { AdminTokens, bootstrapAdminFromEnv } from './admin-auth.ts'
 import { ServiceTokens } from './service-auth.ts'
+import { tokenFile } from './token-file.ts'
 import { MothershipAudit } from './audit.ts'
 import { DeviceLogin } from './device-login.ts'
 import { Invites } from './invites.ts'
@@ -50,8 +51,8 @@ export const USAGE = `用法：bot-mothership <命令> [参数]
                                                         批准 / 拒绝 bot 写的团队记忆提议（--by 要是配置里 mothership.memoryApprovers 的人）；决定后通知提议 bot 的主人
   admin token create --name <人> [--token-file <文件>] | admin token revoke <人> | admin token list
                                                         管理后台的管理员令牌（只存哈希，和 bot 令牌分开；明文只显示一次）
-  service token create --name <服务名> --types review[,mr,...] [--roles merge[,...]] [--report] [--bridge] [--token-file <文件>] | service token caps --name <服务名> [--add report[,bridge]] [--remove …] | service token revoke <服务名> | service token list
-                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型；--roles 是它能领哪类接力交接（merge / deploy / test / dev，不给 = 等于 --types）。配置里 serviceWriters 列了名单的类型，还必须在名单里。--report = 能上报工作项 / 节点 / 附件 / 心跳，--bridge = 能读「需要人」的事件流并回写动作（给了这两个之一可以不写 --types）；caps 子命令给已有令牌加 / 去能力，不换令牌
+  service token create --name <服务名> --types review[,mr,...] [--roles merge[,...]] [--report] [--bridge] [--token-file <文件>] | service token caps --name <服务名> [--add report[,bridge]] [--remove …] | service token rotate --name <服务名> [--token-file <文件>] | service token revoke <服务名> | service token list
+                                                        服务身份令牌（给审核服务这类后端用，和 bot、管理员令牌都分开）；--types 是它可以写的文件类型；--roles 是它能领哪类接力交接（merge / deploy / test / dev，不给 = 等于 --types）。配置里 serviceWriters 列了名单的类型，还必须在名单里。--report = 能上报工作项 / 节点 / 附件 / 心跳，--bridge = 能读「需要人」的事件流并回写动作（给了这两个之一可以不写 --types）；caps 子命令给已有令牌加 / 去能力，不换令牌；rotate 给同一个服务换新令牌（旧的立刻失效）。已吊销的名字不能复用，只能用新名字创建。--token-file 会先确认能写再创建，写不进去什么都不建
   lease release <bot id>                                强制释放这个 bot 的租约（例如旧实例死了又不想等到期）
   inbox <人> [--ack]                                    看发给某个人的消息（熔断、问询到期都会发到主人这里）
   breaker list | breaker reset <配对> <工作项>             看熔断 / 人处理完以后重置
@@ -153,6 +154,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         const trust = need(values.trust, '--trust') as Trust
         if (!TRUST_LEVELS.includes(trust)) throw new CollabError('USAGE', `--trust 应为 ${TRUST_LEVELS.join(' | ')}`)
         await mustBeRole(role)
+        if (values['token-file']) tokenFile(values['token-file']).check() // 写不进去就先报错，不注册
         registry.baseNewBotDirectory = loadMothershipSettings(values.config ? { configPath: values.config } : {}).newBotDirectory // 新 bot 默认名录可见范围：数据库里管理员改的优先，没改过用配置里的
         const { bot, token } = await registry.register({
           id: need(values.id, '--id'),
@@ -274,6 +276,7 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
         const admins = new AdminTokens(store)
         const action = rest[0]
         if (action === 'create') {
+          if (values['token-file']) tokenFile(values['token-file']).check() // 写不进去就先报错，不建管理员
           const { admin, token } = await admins.create(need(values.name, '--name'))
           await audit.append('admin.token.create', ctx, { admin: admin.name })
           out(`已创建管理员 ${admin.name}`)
@@ -309,7 +312,9 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
           const caps = [...(values.report ? ['report'] : []), ...(values.bridge ? ['bridge'] : [])]
           const types = (caps.length > 0 && !values.types ? '' : need(values.types, '--types')).split(',').map(t => t.trim()).filter(Boolean)
           const roles = values.roles ? values.roles.split(',').map(t => t.trim()).filter(Boolean) : undefined
-          const { service, token } = await services.create(name, types, roles, caps)
+          const tf = values['token-file'] ? tokenFile(values['token-file']) : undefined
+          tf?.check() // 令牌文件写不进去就在这里报错，什么都不创建（令牌值只在创建时有，丢了只能换名字重建）
+          const { service, token } = await services.create(name, types, roles, caps, tf ? { persist: t => tf.write(t), undo: () => tf.undo() } : {})
           await audit.append('service.token.create', ctx, { service: service.name, types: service.types, roles: service.roles, caps: service.caps })
           out(`已创建服务身份 ${service.name}（可写：${service.types.join('、') || '无'}；能领交接：${service.roles.join('、') || '无'}${service.caps.length ? `；能力：${service.caps.join('、')}` : ''}）`)
           if (service.caps.includes('bridge') && (service.caps.length > 1 || service.types.length > 0)) out('提示：bridge 令牌建议只做桥这一件事（最小权限），不要同时给它别的能力或文件类型。')
@@ -318,11 +323,22 @@ export async function runCli(argv: string[], out: (line: string) => void = conso
             if (!listed) out(`提示：配置里没有把 ${t} 列为「只能由服务写」，所以 bot 和人仍然能写它。要让 ${service.name} 成为唯一写入方，在配置里加 "serviceWriters": { "${t}": ["${service.name}"] }。`)
             else if (!listed.includes(service.name)) out(`提示：配置里 serviceWriters.${t} 的名单是 ${listed.join('、')}，不包含 ${service.name}，它写 ${t} 会被拒绝。`)
           }
-          if (values['token-file']) {
-            writeFileSync(values['token-file'], `${token}\n`, { mode: 0o600 })
-            chmodSync(values['token-file'], 0o600)
-            out(`令牌已写入 ${values['token-file']}（0600）。母舰里只存哈希，丢了只能吊销后换个名字重建。`)
-          } else {
+          if (values['token-file']) out(`令牌已写入 ${values['token-file']}（0600）。母舰里只存哈希；丢了用 service token rotate 换新令牌。`)
+          else {
+            out('服务令牌（只显示这一次，请立刻保存；母舰里只存哈希）：')
+            out(token)
+          }
+          return 0
+        }
+        if (action === 'rotate') {
+          const name = need(values.name ?? rest[1], '--name')
+          const tf = values['token-file'] ? tokenFile(values['token-file'], { overwrite: true }) : undefined
+          tf?.check()
+          const { token } = await services.rotate(name, tf ? { persist: t => tf.write(t), undo: () => tf.undo() } : {})
+          await audit.append('service.token.rotate', ctx, { service: name })
+          out(`服务 ${name} 已换新令牌（旧令牌立刻失效；可写类型、能领的交接、能力都没变）`)
+          if (values['token-file']) out(`新令牌已写入 ${values['token-file']}（0600）。`)
+          else {
             out('服务令牌（只显示这一次，请立刻保存；母舰里只存哈希）：')
             out(token)
           }

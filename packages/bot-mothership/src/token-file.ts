@@ -1,0 +1,51 @@
+import { accessSync, chmodSync, constants, existsSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { CollabError } from './collab/types.ts'
+
+/**
+ * 命令行里 `--token-file` 的写法：令牌明文只能写进文件，所以**必须在改库之前确定能写进去**，
+ * 否则库里已经有记录、令牌值却丢了（母舰只存哈希）。
+ *  - `check()`：目录存在且可写；`overwrite = false` 时文件已存在就拒绝（不覆盖别人的文件）；
+ *  - `write(token)`：先写同目录的临时文件（0600），再原子改名，所以不会留下半截文件；
+ *  - `undo()`：入库失败时把刚写的文件删掉（只删这次写的）。
+ */
+export function tokenFile(path: string, opts: { overwrite?: boolean } = {}) {
+  let written = false
+  const check = (): void => {
+    const dir = dirname(path)
+    try {
+      accessSync(dir, constants.W_OK)
+    } catch {
+      throw new CollabError('TOKEN_FILE', `令牌文件的目录不存在或不可写：${dir}（什么都没有创建；换一个可写的路径再试）`)
+    }
+    if (!opts.overwrite && existsSync(path)) throw new CollabError('TOKEN_FILE', `令牌文件已经存在：${path}（不覆盖；换个路径，或先确认这个文件可以删除）`)
+  }
+  return {
+    check,
+    write(token: string): void {
+      check()
+      const tmp = join(dirname(path), `.${basename(path)}.tmp-${process.pid}`)
+      try {
+        writeFileSync(tmp, `${token}\n`, { mode: 0o600 })
+        chmodSync(tmp, 0o600)
+        renameSync(tmp, path)
+        written = true
+      } catch (error) {
+        try {
+          unlinkSync(tmp)
+        } catch {
+          // 临时文件没建出来就算了
+        }
+        throw new CollabError('TOKEN_FILE', `令牌文件写不进去：${(error as Error).message}（什么都没有创建；换一个可写的路径再试）`)
+      }
+    },
+    undo(): void {
+      if (!written) return
+      try {
+        unlinkSync(path)
+      } catch {
+        // 已经没了
+      }
+    }
+  }
+}

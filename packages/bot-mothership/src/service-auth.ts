@@ -18,6 +18,12 @@ export function parseCaps(raw: readonly string[]): ServiceCap[] {
   return out
 }
 
+/** 创建 / 轮换令牌时的钩子：persist = 入库之前先把令牌写进文件（失败就整件事不做）；undo = 入库失败时撤销刚写的文件。 */
+export interface TokenHooks {
+  persist?: (token: string) => void | Promise<void>
+  undo?: () => void
+}
+
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
 /** 服务令牌的前缀和 bot 令牌（mst_）、管理员令牌（msa_）都不同；三种令牌存在不同的表里，互相不认。 */
@@ -37,7 +43,7 @@ export class ServiceTokens {
   }
 
   /** roles = 能领哪类交接（merge / deploy / test / dev / review 等）；不给 = 等于 types（合并 bot `--types merge`，就能领 merge 交接）。 */
-  async create(name: string, types: string[], roles?: string[], capsRaw: readonly string[] = []): Promise<{ service: ServiceRow; token: string }> {
+  async create(name: string, types: string[], roles?: string[], capsRaw: readonly string[] = [], hooks: TokenHooks = {}): Promise<{ service: ServiceRow; token: string }> {
     if (!SAFE_ID.test(name)) throw new CollabError('BAD_ID', `服务名不合法：${name}（字母、数字、点、下划线、短横线）`)
     const caps = parseCaps(capsRaw)
     const unique = [...new Set(types)]
@@ -46,15 +52,36 @@ export class ServiceTokens {
     const uniqueRoles = roles === undefined ? unique : [...new Set(roles)]
     if (uniqueRoles.length === 0 && caps.length === 0) throw new CollabError('USAGE', '--roles 不能是空的（不想让它领交接就不要给 --roles 以外的参数，不给时等于 --types）')
     for (const r of uniqueRoles) if (!HandoffRoleSchema.safeParse(r).success) throw new CollabError('BAD_ROLE', `角色应为 ${HandoffRoleSchema.options.join(' | ')}，收到：${r}`)
+    // 名字被占（含已吊销的）先报，免得白写一个令牌文件
+    if ((await this.store.admin.listServices()).some(s => s.name === name)) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（已吊销的名字也不能复用；要换令牌：用 service token rotate，或者用新名字创建）`)
     const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
     const at = this.now().toISOString()
+    await hooks.persist?.(token) // 令牌文件先写好（写不进去就抛，什么都没创建），再入库
     try {
       await this.store.admin.insertService(name, unique, sha256(token), at, roles === undefined ? undefined : uniqueRoles, caps)
     } catch (error) {
-      if (error instanceof StoreConflictError) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（要换令牌：先 revoke，再用新名字创建）`)
+      hooks.undo?.()
+      if (error instanceof StoreConflictError) throw new CollabError('ALREADY_EXISTS', `服务 ${name} 已经有令牌了（已吊销的名字也不能复用；要换令牌：用 service token rotate，或者用新名字创建）`)
       throw error
     }
     return { service: { name, types: unique, roles: uniqueRoles, caps, createdAt: at, revokedAt: null }, token }
+  }
+
+  /**
+   * 同一个名字换新令牌（旧令牌立刻失效；types / roles / caps 不变）。只对有效的服务；已吊销的要用新名字创建。
+   * 顺序：先生成、先写令牌文件（hooks.persist，写不进去就抛，旧令牌继续有效），再改库。
+   */
+  async rotate(name: string, hooks: TokenHooks = {}): Promise<{ service: ServiceRow; token: string }> {
+    const cur = (await this.store.admin.listServices()).find(s => s.name === name)
+    if (!cur) throw new CollabError('UNKNOWN_SERVICE', `没有这个服务：${name}`)
+    if (cur.revokedAt) throw new CollabError('REVOKED', `服务 ${name} 已经吊销了，不能轮换；用新名字创建一个`)
+    const token = `${SERVICE_TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
+    await hooks.persist?.(token)
+    if (!(await this.store.admin.rotateService(name, sha256(token)))) {
+      hooks.undo?.()
+      throw new CollabError('UNKNOWN_SERVICE', `没有这个服务（或刚被吊销）：${name}`)
+    }
+    return { service: cur, token }
   }
 
   /** 加 / 去能力（不换令牌）。返回改完的清单。 */

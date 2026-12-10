@@ -1325,6 +1325,9 @@ class SqliteAdmin implements AdminRepo {
   listServices(): Promise<ServiceRow[]> {
     return this.wrap(() => (this.db.prepare('SELECT name, types_json, roles_json, caps_json, created_at, revoked_at FROM services ORDER BY created_at, name').all() as unknown as RawService[]).map(serviceOf))
   }
+  rotateService(name: string, tokenHash: string): Promise<boolean> {
+    return this.wrap(() => Number(this.db.prepare('UPDATE services SET token_hash = ? WHERE name = ? AND revoked_at IS NULL').run(tokenHash, name).changes) > 0)
+  }
   setServiceCaps(name: string, caps: string[]): Promise<boolean> {
     return this.wrap(() => Number(this.db.prepare('UPDATE services SET caps_json = ? WHERE name = ? AND revoked_at IS NULL').run(caps.length ? JSON.stringify(caps) : null, name).changes) > 0)
   }
