@@ -392,7 +392,7 @@ export default {
       )
     }
 
-    /** 现在筛了什么：每个有值的筛选 + 怎么清掉它；给「已筛」那一行和「筛选（n）」按钮用。 */
+    /** 现在筛了什么：每个有值的筛选 + 怎么清掉它；给「已筛」那一行和「筛选（n）」按钮用。状态不在这里：状态按钮自己有选中高亮，点「全部」就清掉，不再另外出一行提示。 */
     function activeFilters() {
       const list = []
       const unmine = () => {
@@ -401,7 +401,6 @@ export default {
         repaint()
       }
       if (query.trim()) list.push(['搜索', query.trim(), () => clearSearch.click()])
-      if (status) list.push(['状态', boardKindFilterLabel(status), () => setStatus('')])
       if (botFilter) list.push(['承办', ctx.botName(botFilter), () => setSelect(botSelect, '')])
       if (sourceFilter) list.push(['来源', sourceFilter === 'none' ? '母舰内' : sourceLabel(sourceFilter), () => setSelect(sourceSelect, '')])
       if (repoFilter) list.push(['仓库', repoFilter, () => setSelect(repoSelect, '')])
@@ -428,7 +427,7 @@ export default {
       viewCount.textContent = String(view)
       viewBtn.classList.toggle('on', view > 0)
       const list = activeFilters()
-      const n = list.filter(([k]) => k !== '状态' && k !== '搜索').length
+      const n = list.filter(([k]) => k !== '搜索').length
       filterCount.hidden = n === 0
       filterCount.textContent = String(n)
       activeBar.hidden = list.length === 0 || !loaded
