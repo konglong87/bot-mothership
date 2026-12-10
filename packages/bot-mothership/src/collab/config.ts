@@ -124,6 +124,17 @@ export const ConfigSchema = z.looseObject({
     .default(() => ({ enabled: false, gate: GateConfigSchema.parse({}) })),
   /** 接力引擎：按仓库开关和设置，见 RelayRepoSchema。 */
   relay: RelaySchema.default(() => RelaySchema.parse({})),
+  /**
+   * 仓库交付卡（0.9.0，src/delivery-cards.ts）：后台和服务接口一直可用（没有卡 = 和以前完全一样）。
+   * mcp = 给 hosted / local bot 下发「交付助手」的三个工具和提示（默认关）；checkRoles = 哪些服务要交在线校验结果；checkTimeoutSec = 等多久没交齐就记「未核对」。
+   */
+  deliveryCards: z
+    .object({
+      mcp: z.boolean().default(false),
+      checkRoles: z.array(z.enum(['merge', 'deploy', 'test'])).min(1).default(['merge', 'deploy', 'test']),
+      checkTimeoutSec: z.number().int().min(10).max(3600).default(180)
+    })
+    .default(() => ({ mcp: false, checkRoles: ['merge', 'deploy', 'test'] as Array<'merge' | 'deploy' | 'test'>, checkTimeoutSec: 180 })),
   /** 产物（18.1）：以链接为主，内联内容只收 ≤ 64 KB 的小东西。 */
   artifacts: z
     .object({

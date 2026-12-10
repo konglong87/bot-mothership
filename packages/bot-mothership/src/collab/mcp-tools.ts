@@ -39,6 +39,8 @@ export interface ToolKitOptions {
   allow?: (toolName: string) => boolean
   /** 客户端自报的名字和版本。无状态模式下拿不到 initialize 里的，由调用方补上，审计才有 client 字段。 */
   client?: { name: string; version?: string }
+  /** 母舰层再下发的提示（例如交付卡），和需求门禁的提示拼在一起放进 MCP 说明。 */
+  instructions?: string[]
 }
 
 export type ToolFn = <S extends z.ZodRawShape>(name: string, description: string, shape: S, run: (args: z.infer<z.ZodObject<S>>, ctx: Ctx) => Promise<unknown>) => void
@@ -65,7 +67,8 @@ export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions
 
 /** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
 export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
-  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, c.config.reqGate.enabled ? { instructions: REQ_GATE_INSTRUCTIONS } : undefined)
+  const instructions = [...(c.config.reqGate.enabled ? [REQ_GATE_INSTRUCTIONS] : []), ...(opts.instructions ?? [])]
+  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, instructions.length ? { instructions: instructions.join('\n') } : undefined)
   const { tool } = toolKit(server, actorId, opts)
 
   tool(

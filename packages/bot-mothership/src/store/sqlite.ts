@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { StoreConflictError } from './types.ts'
-import type { AdminRepo, BotRepo, BotRepoRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
+import type { AdminRepo, BotRepo, DeliveryCardRepo, DeliveryCardRow, BotRepoRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
 /** 迁移：按版本号顺序执行，版本记在 PRAGMA user_version 里。改表结构就加一项，不要改已有的。 */
 export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
@@ -578,6 +578,26 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         at TEXT NOT NULL,
         PRIMARY KEY (bot_id, repo)
       );
+    `
+  },
+  {
+    // 0.9.1：仓库交付卡。每行是一张卡的一个版本，版本只增不改；每个仓库最多一个生效版本、最多一份没走完的草稿。
+    version: 21,
+    sql: `
+      CREATE TABLE delivery_cards (
+        repo TEXT NOT NULL,
+        rev INTEGER NOT NULL,
+        status TEXT NOT NULL,
+        base_rev INTEGER,
+        content_json TEXT NOT NULL,
+        meta_json TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo, rev)
+      );
+      CREATE UNIQUE INDEX idx_delivery_cards_active ON delivery_cards (repo) WHERE status = 'active';
+      CREATE UNIQUE INDEX idx_delivery_cards_open ON delivery_cards (repo) WHERE status IN ('checking', 'ready', 'failed');
+      CREATE INDEX idx_delivery_cards_status ON delivery_cards (status);
     `
   }
 ]
@@ -1620,6 +1640,68 @@ class SqliteRelayEvents implements RelayEventRepo {
   }
 }
 
+interface RawCard {
+  repo: string
+  rev: number
+  status: string
+  base_rev: number | null
+  content_json: string
+  meta_json: string
+  created_at: string
+  updated_at: string
+}
+const cardOf = (r: RawCard): DeliveryCardRow => ({ repo: r.repo, rev: Number(r.rev), status: r.status as DeliveryCardRow['status'], baseRev: r.base_rev === null ? null : Number(r.base_rev), content: JSON.parse(r.content_json) as unknown, meta: JSON.parse(r.meta_json) as Record<string, unknown>, createdAt: r.created_at, updatedAt: r.updated_at })
+
+class SqliteDeliveryCards implements DeliveryCardRepo {
+  private readonly db: DatabaseSync
+  private readonly wrap: Wrap
+  constructor(db: DatabaseSync, wrap: Wrap) {
+    this.db = db
+    this.wrap = wrap
+  }
+  insert(row: Omit<DeliveryCardRow, 'rev'>): Promise<DeliveryCardRow> {
+    return this.wrap(() => {
+      const rev = Number((this.db.prepare('SELECT COALESCE(MAX(rev), 0) + 1 AS n FROM delivery_cards WHERE repo = ?').get(row.repo) as { n: number }).n)
+      try {
+        this.db.prepare('INSERT INTO delivery_cards (repo, rev, status, base_rev, content_json, meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(row.repo, rev, row.status, row.baseRev, JSON.stringify(row.content), JSON.stringify(row.meta), row.createdAt, row.updatedAt)
+      } catch (error) {
+        if (/UNIQUE/i.test((error as Error).message)) throw new StoreConflictError(`仓库 ${row.repo} 已经有一个 ${row.status === 'active' ? '生效版本' : '没走完的草稿'}`)
+        throw error
+      }
+      return { ...row, rev }
+    })
+  }
+  get(repo: string, rev: number): Promise<DeliveryCardRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT * FROM delivery_cards WHERE repo = ? AND rev = ?').get(repo, rev) as RawCard | undefined
+      return r ? cardOf(r) : undefined
+    })
+  }
+  listRepo(repo: string): Promise<DeliveryCardRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT * FROM delivery_cards WHERE repo = ? ORDER BY rev DESC').all(repo) as unknown as RawCard[]).map(cardOf))
+  }
+  listByStatus(statuses: readonly DeliveryCardRow['status'][]): Promise<DeliveryCardRow[]> {
+    return this.wrap(() => {
+      if (statuses.length === 0) return []
+      return (this.db.prepare(`SELECT * FROM delivery_cards WHERE status IN (${statuses.map(() => '?').join(',')}) ORDER BY repo, rev`).all(...statuses) as unknown as RawCard[]).map(cardOf)
+    })
+  }
+  repos(): Promise<string[]> {
+    return this.wrap(() => (this.db.prepare('SELECT DISTINCT repo FROM delivery_cards ORDER BY repo').all() as Array<{ repo: string }>).map(r => r.repo))
+  }
+  update(repo: string, rev: number, expect: DeliveryCardRow['status'], patch: { status?: DeliveryCardRow['status']; meta?: Record<string, unknown>; updatedAt: string }): Promise<boolean> {
+    return this.wrap(() => {
+      try {
+        const r = this.db.prepare('UPDATE delivery_cards SET status = COALESCE(?, status), meta_json = COALESCE(?, meta_json), updated_at = ? WHERE repo = ? AND rev = ? AND status = ?').run(patch.status ?? null, patch.meta ? JSON.stringify(patch.meta) : null, patch.updatedAt, repo, rev, expect)
+        return Number(r.changes) === 1
+      } catch (error) {
+        if (/UNIQUE/i.test((error as Error).message)) throw new StoreConflictError(`仓库 ${repo} 已经有一个生效版本`)
+        throw error
+      }
+    })
+  }
+}
+
 class SqliteSystemSettings implements SystemSettingsRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1976,6 +2058,7 @@ export class SqliteStore implements MothershipStore {
   readonly relayEvents: RelayEventRepo
   readonly people: PeopleRepo
   readonly invites: InviteRepo
+  readonly deliveryCards: DeliveryCardRepo
   private readonly txRepos: Tx
 
   constructor(path: string) {
@@ -2011,6 +2094,7 @@ export class SqliteStore implements MothershipStore {
     this.relayEvents = new SqliteRelayEvents(this.db, queued)
     this.people = new SqlitePeople(this.db, queued)
     this.invites = new SqliteInvites(this.db, queued)
+    this.deliveryCards = new SqliteDeliveryCards(this.db, queued)
     this.txRepos = {
       bots: new SqliteBots(this.db, direct),
       leases: new SqliteLeases(this.db, direct),
@@ -2031,7 +2115,8 @@ export class SqliteStore implements MothershipStore {
       reports: new SqliteReports(this.db, direct),
       relayEvents: new SqliteRelayEvents(this.db, direct),
       people: new SqlitePeople(this.db, direct),
-      invites: new SqliteInvites(this.db, direct)
+      invites: new SqliteInvites(this.db, direct),
+      deliveryCards: new SqliteDeliveryCards(this.db, direct)
     }
   }
 

@@ -48,6 +48,7 @@ import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS } from './registry.ts'
 import { RelaySettings } from './relay-settings.ts'
+import { DeliveryCards } from './delivery-cards.ts'
 import { ServiceTokens } from './service-auth.ts'
 import type { ServiceCap } from './service-auth.ts'
 import { WorkItemReports } from './reports.ts'
@@ -153,6 +154,8 @@ export interface Mothership {
   relaySettings: RelaySettings
   botRepos: BotRepos
   relayHub: RelayHub
+  /** 仓库交付卡（0.9.0）。 */
+  deliveryCards: DeliveryCards
   attachments: Attachments
   heartbeats: Heartbeats
   /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
@@ -325,10 +328,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const relayHub = new RelayHub({ store, collab, audit, now, mailbox, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
   await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
+  const deliveryCards = new DeliveryCards({ store, collab, audit, now, events: relayHub })
+  collab.relay.cards = () => deliveryCards.activeBranches() // 生效卡上的测试分支 / 环境盖过接力设置
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -387,7 +392,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory, deliveryCards, personExists: async id => !!(await store.people.get(id)) }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()
@@ -866,7 +871,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     TYPE_NOT_ALLOWED: { status: 403, error: 'forbidden' },
     NOT_YOUR_ASK: { status: 409, error: 'conflict' },
     ALREADY_ANSWERED: { status: 409, error: 'conflict' },
-    ASK_EXPIRED: { status: 409, error: 'conflict' }
+    ASK_EXPIRED: { status: 409, error: 'conflict' },
+    CARD_NOT_FOUND: { status: 404, error: 'not_found' },
+    CARD_CONFLICT: { status: 409, error: 'conflict' },
+    NOT_CHECKING: { status: 409, error: 'conflict' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -881,7 +889,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     try {
       if (url.pathname === '/v1/service/info') {
         if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments', 'review-pending'] })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments', 'review-pending', 'delivery-cards'] })
       }
       if (url.pathname === '/v1/service/heartbeat') {
         if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
@@ -940,6 +948,31 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (!kind) throw new CollabError('BAD_INPUT', 'kind 要是 not_a_bug 或 test_wrong')
         const r = await relayHub.fileAppeal(wi, kind, reason, `service:${service.name}`, null, body.ofRound, who)
         return json(res, 200, { ok: true, action: 'appeal', result: r, replayed: false })
+      }
+      // 仓库交付卡（0.9.0）：relay-bots 读生效的卡（只读，ETag）、领只读在线校验任务、交校验结果（改不了卡的内容和状态）
+      if (url.pathname === '/v1/service/delivery-cards' || url.pathname === '/v1/service/delivery-cards/rev' || url.pathname === '/v1/service/delivery-card-checks') {
+        const relayRoles = service.roles.filter(r => r === 'merge' || r === 'deploy' || r === 'test')
+        if (relayRoles.length === 0) throw new CollabError('NOT_PERMITTED', `服务 ${service.name} 的令牌没有 merge / deploy / test 角色，不能读交付卡`)
+        if (url.pathname === '/v1/service/delivery-cards') {
+          if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+          const r = await deliveryCards.serviceCards()
+          if (req.headers['if-none-match'] === r.etag) {
+            res.writeHead(304, { etag: r.etag, 'cache-control': 'no-store' })
+            return void res.end()
+          }
+          return json(res, 200, r, { etag: r.etag })
+        }
+        if (url.pathname === '/v1/service/delivery-cards/rev') {
+          if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+          return json(res, 200, await deliveryCards.serviceRev(url.searchParams.get('repo') ?? '', Number(url.searchParams.get('rev'))))
+        }
+        if (req.method === 'GET') {
+          const role = url.searchParams.get('role') ?? ''
+          if (!(relayRoles as string[]).includes(role)) throw new CollabError('NOT_PERMITTED', `服务 ${service.name} 的令牌没有 ${role || '(空)'} 角色`)
+          return json(res, 200, { jobs: await deliveryCards.checkJobs(role as 'merge' | 'deploy' | 'test') })
+        }
+        if (req.method === 'POST') return json(res, 200, await deliveryCards.submitChecks(service.name, relayRoles, await readJson(req), who))
+        return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
       }
       const reportPath = /^\/v1\/service\/work-items\/([^/]+)(\/status)?$/.exec(url.pathname)
       if (reportPath) {
@@ -1124,6 +1157,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
             lastHubSweep = now().getTime()
             await relayHub.sweep()
             await relayHub.purge()
+            await deliveryCards.sweep() // 交付卡：在线校验超时没交齐的，记「未核对」
             attachments.purge()
             const tr = heartbeats.transitions()
             for (const r of tr.offline) {
@@ -1168,6 +1202,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     relaySettings,
     botRepos,
     relayHub,
+    deliveryCards,
     attachments,
     heartbeats,
     refreshRoles,

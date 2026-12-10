@@ -33,6 +33,8 @@ export interface RelayHooks {
   presence?: (person: string) => Promise<boolean>
   /** 这个工作项有没有挂着的申诉（申诉中不自动放行、不新开返工）。 */
   appealPending?: (workItem: string) => Promise<boolean>
+  /** 仓库交付卡（0.9.0）：生效卡上的测试分支和测试环境，盖过接力设置里的这两项；没装 = 只看接力设置。 */
+  cards?: () => Promise<Record<string, { testBranch: string; env: string }>>
 }
 
 /** 引擎发出的一个「需要人」的事件（还没有补全负责人、链接、收件人；母舰的事件服务补）。契约 7.3。 */
@@ -77,13 +79,16 @@ export async function relayRepo(c: Collab, repo: string): Promise<RelayRepoConfi
   const override = await c.relay.settings?.()
   const raw = override?.[repo] ?? c.config.relay.repos[repo]
   if (!raw) return undefined
-  return RelayRepoSchema.parse(raw)
+  const card = (await c.relay.cards?.())?.[repo]
+  return RelayRepoSchema.parse(card ? { ...(raw as object), testBranch: card.testBranch, env: card.env } : raw)
 }
 
 export async function relayRepos(c: Collab): Promise<Record<string, RelayRepoConfig>> {
   const out: Record<string, RelayRepoConfig> = {}
   for (const [repo, cfg] of Object.entries(c.config.relay.repos)) out[repo] = RelayRepoSchema.parse(cfg)
   for (const [repo, cfg] of Object.entries((await c.relay.settings?.()) ?? {})) out[repo] = RelayRepoSchema.parse(cfg)
+  // 有生效的交付卡：测试分支和测试环境以卡为准（母舰和 relay-bots 读同一张卡，不会对不上）
+  for (const [repo, card] of Object.entries((await c.relay.cards?.()) ?? {})) if (out[repo]) out[repo] = RelayRepoSchema.parse({ ...out[repo], testBranch: card.testBranch, env: card.env })
   return out
 }
 

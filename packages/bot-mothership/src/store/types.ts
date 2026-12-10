@@ -396,6 +396,29 @@ export interface RelayEventRepo {
   purgeBefore(iso: string): Promise<number>
 }
 
+/** 仓库交付卡的一个版本（0.9.0）。content 是卡的内容（delivery-card.ts 的 schema），meta 是作者、来源、校验结果、确认记录。 */
+export interface DeliveryCardRow {
+  repo: string
+  rev: number
+  status: 'checking' | 'ready' | 'failed' | 'active' | 'retired' | 'rejected' | 'superseded'
+  baseRev: number | null
+  content: unknown
+  meta: Record<string, unknown>
+  createdAt: string
+  updatedAt: string
+}
+export interface DeliveryCardRepo {
+  /** 新版本：rev = 这个仓库现有最大版本 + 1。违反「一个生效 / 一份草稿」抛 StoreConflictError。 */
+  insert(row: Omit<DeliveryCardRow, 'rev'>): Promise<DeliveryCardRow>
+  get(repo: string, rev: number): Promise<DeliveryCardRow | undefined>
+  /** 一个仓库的所有版本，新的在前。 */
+  listRepo(repo: string): Promise<DeliveryCardRow[]>
+  listByStatus(statuses: readonly DeliveryCardRow['status'][]): Promise<DeliveryCardRow[]>
+  repos(): Promise<string[]>
+  /** 比较后写入：只有当前状态是 expect 才改，返回改没改。 */
+  update(repo: string, rev: number, expect: DeliveryCardRow['status'], patch: { status?: DeliveryCardRow['status']; meta?: Record<string, unknown>; updatedAt: string }): Promise<boolean>
+}
+
 export interface Tx {
   admin: AdminRepo,
   reports: ReportRepo
@@ -417,6 +440,7 @@ export interface Tx {
   systemSettings: SystemSettingsRepo
   people: PeopleRepo
   invites: InviteRepo
+  deliveryCards: DeliveryCardRepo
 }
 
 export interface MothershipStore extends Tx {

@@ -1,6 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import { routeAfterPut } from './collab/collab.ts'
+import { CARD_GUIDE, CARD_INSTRUCTIONS, CARD_TOOL_NAMES } from './delivery-card-guide.ts'
+import type { DeliveryCards } from './delivery-cards.ts'
 import type { Collab } from './collab/collab.ts'
 import { BOT_TOOL_NAMES, SnapshotShape, createMcpServer, toolKit } from './collab/mcp-tools.ts'
 import { CollabError, formatRef } from './collab/types.ts'
@@ -22,6 +24,9 @@ export interface McpDeps {
   profiles: Profiles
   registry: Registry
   teamMemory: TeamMemory
+  /** 仓库交付卡（0.9.0）：配置 deliveryCards.mcp 打开时给 bot 交付助手的三个工具。 */
+  deliveryCards?: DeliveryCards
+  personExists?: (id: string) => Promise<boolean>
 }
 
 /**
@@ -33,7 +38,7 @@ export interface McpDeps {
 export const DENIED_TOOLS: Record<Trust, readonly string[]> = {
   hosted: [],
   local: [],
-  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'req_check_get', 'req_check_submit', 'req_gate_waive', 'ask', 'notify', 'contact_request', 'artifact_share', 'team_memory_propose', 'team_memory_get']
+  external: ['handoff_create', 'handoff_transition', 'handoff_get', 'route_next', 'req_check_get', 'req_check_submit', 'req_gate_waive', 'ask', 'notify', 'contact_request', 'artifact_share', 'team_memory_propose', 'team_memory_get', ...CARD_TOOL_NAMES]
 }
 
 export const MAILBOX_TOOL_NAMES = ['inbox_pull', 'inbox_ack', 'inbox_nack', 'ask', 'answer', 'notify'] as const
@@ -77,7 +82,8 @@ const sentStatus = (e: Envelope) => (e.delivery === 'queued_dnd' ? { status: 'qu
  */
 export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: string; version?: string }): McpServer {
   // 无状态模式下每个请求都是新的服务实例，拿不到 initialize 里的客户端信息；用注册表里记下的补上，审计才有 client 字段。
-  const kit = { allow: (name: string) => !DENIED_TOOLS[bot.trust].includes(name), ...(client ? { client } : {}) }
+  const cardsOn = !!deps.deliveryCards && deps.collab.config.deliveryCards.mcp && !DENIED_TOOLS[bot.trust].includes('delivery_card_draft')
+  const kit = { allow: (name: string) => !DENIED_TOOLS[bot.trust].includes(name), ...(client ? { client } : {}), ...(cardsOn ? { instructions: [CARD_INSTRUCTIONS] } : {}) }
   const server = createMcpServer(deps.collab, bot.id, kit)
   const { tool, ctx } = toolKit(server, bot.id, kit)
   const self = { kind: 'bot' as const, id: bot.id }
@@ -86,6 +92,25 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
   const refs = z.array(z.string()).max(10).optional().describe('文件引用，如 REQ-P001/mr@v1（附件只能是文件引用）')
   const idempotencyKey = z.string().max(100).optional().describe('幂等键：超时重试时用同一个键，母舰只会存一条（返回第一次的）')
   const causedBy = z.string().optional().describe('你正在处理的那条消息 id。母舰据此算跳数（上限 3 跳）；不填 = 新链路')
+
+  if (cardsOn) {
+    const cards = deps.deliveryCards!
+    tool('delivery_card_guide', '仓库交付卡的完整指引（母舰自动下发，不用装任何 Skill）：字段、每个值怎么附人的原话、遇到 ASK_HUMAN 怎么问、交了之后怎么跟进。改卡之前先读。', {}, async () => ({ guide: CARD_GUIDE }))
+    tool('delivery_card_get', '读一个仓库的交付卡（只读）：生效的版本、没走完的草稿和只读校验结果。没有任何令牌。', { repo: z.string().describe('仓库名（Codeup 路径），例如 acme/demo-app') }, async a => cards.botView(a.repo))
+    tool(
+      'delivery_card_draft',
+      '交一份交付卡草稿（整张卡）。每个关键字段都要在 sources 里附人的原话（从 humanText 逐字摘抄），值要出现在原话里；缺了、对不上、或者没问过要不要核对版本，返回 ASK_HUMAN 和要问人的问题，草稿不提交。提交后母舰自动做只读校验，负责人在后台确认才生效；你不能确认。',
+      {
+        repo: z.string().describe('仓库名，例如 acme/demo-app'),
+        content: z.record(z.string(), z.unknown()).describe('整张卡，字段见 delivery_card_guide'),
+        instructor: z.string().describe('指导你的那个人（母舰里的人编号）'),
+        humanText: z.string().max(8000).describe('人说的那几句话，原样贴上'),
+        sources: z.record(z.string(), z.string()).describe('字段路径 → 人的原话（逐字摘抄），例如 {"deploy.pipelineId": "流水线用 123456"}'),
+        baseRev: z.number().int().min(1).optional().describe('在哪个生效版本上改的（delivery_card_get 里 active.rev）；第一次建卡不写')
+      },
+      async (a, cx) => cards.draftFromBot(bot.id, { repo: a.repo, content: a.content, instructor: a.instructor, humanText: a.humanText, sources: a.sources, baseRev: a.baseRev }, deps.personExists ?? (async () => false), cx)
+    )
+  }
 
   tool(
     'inbox_pull',
