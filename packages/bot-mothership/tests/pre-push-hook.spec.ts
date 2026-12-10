@@ -123,7 +123,42 @@ describe.skipIf(!HAS_RANGE)('pre-push 钩子：每个要推送的引用都扫（
     const r = pushRefs(t, 'backup', 'feature')
     expect(r.status).not.toBe(0)
     expect(text(r).toLowerCase()).not.toContain('acme')
+    expect(text(r)).toContain('git fetch') // 找不到远端主干，没法算新增：提示先 git fetch，不是静默放行
     expect(git(t.remote, 'branch', '--list', 'feature')).toBe('')
+  })
+
+  it('没有任何远端主干时，干净的新分支也被拒绝并提示先 git fetch（不放行没法检查的推送）', () => {
+    const t = setup()
+    git(t.dir, 'remote', 'rename', 'origin', 'backup')
+    git(t.dir, 'update-ref', '-d', 'refs/remotes/backup/main')
+    git(t.dir, 'switch', '-q', '-c', 'clean')
+    t.commit('ok.txt', '正常\n', 'ok')
+    const r = pushRefs(t, 'backup', 'clean')
+    expect(r.status).not.toBe(0)
+    expect(text(r)).toContain('先 git fetch')
+  })
+
+  it('远端 sha 本地没有（远端有我们没拉下来的提交）：退回共同祖先，干净的照样通过', () => {
+    const t = setup()
+    t.commit('ok.txt', '正常\n', 'ok')
+    const stdin = `refs/heads/main ${git(t.dir, 'rev-parse', 'HEAD')} refs/heads/main ${'deadbeef'.repeat(5)}\n`
+    const hook = spawnSync(join(t.dir, 'scripts', 'git-hooks', 'pre-push'), ['origin', t.remote], { cwd: t.dir, input: stdin, encoding: 'utf8', env: { ...gitEnv(), HOME: t.home, LEAK_DENY_WORDS_FILE: t.wordsFile } })
+    expect(hook.status).toBe(0)
+  })
+
+  it('leak-check 退出码 3（基准或范围不对）：提示先 git fetch，并拒绝推送；退出码 2（清单是空的）也拒绝', () => {
+    const t = setup()
+    t.commit('ok.txt', '正常\n', 'ok')
+    const run = (code: number) => {
+      writeFileSync(join(t.dir, 'scripts', 'leak-check.mjs'), `process.exit(${code})\n`) // 换成只返回指定退出码的替身
+      const stdin = `refs/heads/main ${git(t.dir, 'rev-parse', 'HEAD')} refs/heads/main ${git(t.remote, 'rev-parse', 'main')}\n`
+      return spawnSync(join(t.dir, 'scripts', 'git-hooks', 'pre-push'), ['origin', t.remote], { cwd: t.dir, input: stdin, encoding: 'utf8', env: { ...gitEnv(), HOME: t.home } })
+    }
+    const three = run(3)
+    expect(three.status).not.toBe(0)
+    expect(three.stderr).toContain('先 git fetch')
+    expect(run(2).status).not.toBe(0)
+    expect(run(0).status).toBe(0)
   })
 
   it('推到不叫 origin 的远端、有它自己的 main：只扫新增的，旧提交里的词不拦推送', () => {

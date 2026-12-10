@@ -6,8 +6,9 @@
 #
 # 逐行读标准输入，每行是「<本地 ref> <本地 sha> <远端 ref> <远端 sha>」，每一行都扫一次「基点..本地 sha」：
 #   基点 = 远端 sha（远端已经有这个分支）；远端 sha 全是 0（新分支、新 tag）或者本地没有这个提交时，
-#   基点 = 本地 sha 和「<远端名>/main（再试 origin/main）」的共同祖先；一个远端主干都没有，就扫这个提交的全部历史；
-#   本地 sha 全是 0（删除远端分支）的行跳过。tag 先剥成它指向的提交。有一行命中就整体拒绝推送。
+#   基点 = 本地 sha 和「<远端名>/main（再试 origin/main）」的共同祖先；找不到远端主干就没法算「这次新增了什么」，
+#   提示「先 git fetch」并拒绝推送；本地 sha 全是 0（删除远端分支）的行跳过。tag 先剥成它指向的提交。
+#   leak-check 退出码：0 没命中，1 命中，2 清单是空的，3 基准或范围不对（提示先 git fetch）；任何一行非 0 就整体拒绝推送。
 for v in $(git rev-parse --local-env-vars 2>/dev/null); do unset "$v"; done
 ROOT=$(git rev-parse --show-toplevel) || exit 1
 cd "$ROOT" || exit 1
@@ -27,7 +28,14 @@ while read -r local_ref local_sha remote_ref remote_sha; do
       base=""
     done
   fi
-  if [ -n "$base" ]; then range="$base..$tip"; else range="$tip"; fi
-  node "$ROOT/scripts/leak-check.mjs" --range "$range" || status=1
+  if [ -z "$base" ]; then
+    echo "pre-push：找不到 $REMOTE/main 或 origin/main，没法算这次新增了什么——先 git fetch（$local_ref），再推送" >&2
+    status=1
+    continue
+  fi
+  node "$ROOT/scripts/leak-check.mjs" --range "$base..$tip"
+  rc=$?
+  if [ "$rc" -eq 3 ]; then echo "pre-push：leak-check 说基准或范围不对（$local_ref）——先 git fetch，再推送" >&2; fi
+  [ "$rc" -eq 0 ] || status=1
 done
 exit $status
