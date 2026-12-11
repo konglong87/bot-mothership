@@ -23,7 +23,7 @@ This page shows how to run the **mothership service** (`packages/bot-mothership`
 The mothership service is **not published to npm and there is no prebuilt Docker image**; build it from source (Docker or Node):
 
 ```bash
-git clone --branch v1.1.0 https://github.com/konglong87/bot-mothership.git
+git clone --branch v1.1.1 https://github.com/konglong87/bot-mothership.git
 cd bot-mothership/packages/bot-mothership
 ```
 
