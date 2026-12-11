@@ -1,8 +1,8 @@
 import { runAction } from '../actions.js'
 import { h, timeEl } from '../dom.js'
 import { personLabel, priorityLabel, recipientStatusLabel, roleOptions, targetLabel } from '../labels.js'
-import { asyncPanel, badge, button, dataTable, section } from '../ui.js'
-import { botTag } from './shared.js'
+import { asyncPanel, badge, button, emptyCard, pageHead } from '../ui.js'
+import { avatarEl, botTag } from './shared.js'
 
 const MAX_BODY = 1000
 const MAX_TITLE = 60
@@ -14,13 +14,26 @@ const MODES = [
   ['bots', '勾选 bot']
 ]
 
-/** 一组复选框：返回 { el, values() }。 */
+/** 分段按钮（单选）：返回 { el, value(), set(v) }；每个按钮 role=radio，当前的 aria-checked=true。 */
+function segmented(name, options, initial, onChange, label) {
+  let current = initial
+  const buttons = options.map(([value, text]) => h('button', { type: 'button', role: 'radio', class: 'seg-btn', 'data-seg': name, 'data-value': value, 'aria-checked': String(value === current), onclick: () => set(value, true) }, text))
+  const el = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label }, buttons)
+  function set(value, fire) {
+    current = value
+    for (const b of buttons) b.setAttribute('aria-checked', String(b.dataset.value === value))
+    if (fire) onChange(value)
+  }
+  return { el, value: () => current, set: v => set(v, false) }
+}
+
+/** 一组复选框（样子是可点的标签）：返回 { el, values() }。 */
 function checkGroup(name, options, initial, onChange) {
   const boxes = options.map(([value, text, sub]) => {
     const input = h('input', { type: 'checkbox', name, value })
     input.checked = initial.has(value)
     input.addEventListener('change', onChange)
-    return { value, input, el: h('label', { class: 'check' }, input, h('span', null, text, sub ? h('small', { class: 'muted' }, ` ${sub}`) : null)) }
+    return { value, input, el: h('label', { class: 'check chip' }, input, h('span', null, text, sub ? h('small', { class: 'muted' }, ` ${sub}`) : null)) }
   })
   return { el: h('div', { class: 'check-group' }, boxes.map(b => b.el)), values: () => boxes.filter(b => b.input.checked).map(b => b.value) }
 }
@@ -30,11 +43,15 @@ function composer(ctx, { presetBot, onSent }) {
   const title = h('input', { id: 'bc-title', name: 'title', type: 'text', maxlength: MAX_TITLE, autocomplete: 'off', placeholder: '例如：周五晚上发版（可不填）' })
   const body = h('textarea', { id: 'bc-body', name: 'body', rows: 5, maxlength: MAX_BODY, placeholder: '要告诉 bot 们的话（最多 1000 字）。bot 会在收件箱里读到，并告诉它的主人。' })
   const counter = h('small', { class: 'muted counter' }, `0 / ${MAX_BODY}`)
-  const mode = h('select', { id: 'bc-mode', name: 'mode', 'aria-label': '发给谁' }, MODES.map(([v, t]) => h('option', { value: v }, t)))
+  const modeSeg = segmented('mode', MODES, 'all', () => paintPicker(), '发给谁')
+  const mode = { get value() { return modeSeg.value() }, set value(v) { modeSeg.set(v) } }
   const pickHost = h('div', { class: 'pick-host' })
-  const requireAck = h('input', { id: 'bc-ack', name: 'requireAck', type: 'checkbox' })
-  const priority = h('select', { id: 'bc-priority', name: 'priority', 'aria-label': '重要程度' }, [['normal', priorityLabel('normal')], ['important', priorityLabel('important')]].map(([v, t]) => h('option', { value: v }, t)))
+  const requireAck = h('input', { id: 'bc-ack', name: 'requireAck', type: 'checkbox', role: 'switch' })
+  const prioritySeg = segmented('priority', [['normal', priorityLabel('normal')], ['important', priorityLabel('important')]], 'normal', () => paintBotPreview(), '重要程度')
+  const priority = { get value() { return prioritySeg.value() } }
   const preview = h('p', { class: 'preview muted', role: 'status' }, '还没选对象')
+  const avatarRow = h('div', { class: 'avatar-row', 'aria-label': '收件人' })
+  const botPreview = h('div', { class: 'bot-preview', 'data-testid': 'bot-preview' })
   const sendButton = button('发送…', { tone: 'primary', small: false, disabled: true })
   const error = h('p', { class: 'form-error', role: 'alert' })
 
@@ -53,8 +70,10 @@ function composer(ctx, { presetBot, onSent }) {
     const t = target()
     const bodyOk = body.value.trim().length > 0
     counter.textContent = `${[...body.value].length} / ${MAX_BODY}`
+    paintBotPreview()
     if (!t) {
       preview.textContent = '还没选对象'
+      avatarRow.replaceChildren()
       sendButton.disabled = true
       return
     }
@@ -63,6 +82,7 @@ function composer(ctx, { presetBot, onSent }) {
       if (mine !== seq) return
       preview.replaceChildren(`将发给 ${r.count} 个 bot`, r.willSkip ? ` · 其中 ${r.willSkip} 个现在被紧急停止，这次会跳过（恢复后可以重发）` : '', r.count ? ` · ${r.recipients.slice(0, 6).map(x => x.displayName || x.id).join('、')}${r.count > 6 ? ' 等' : ''}` : '')
       preview.className = `preview ${r.count ? 'muted' : 'warn-text'}`
+      avatarRow.replaceChildren(...r.recipients.slice(0, 14).map(x => h('span', { class: 'avatar-chip', title: x.displayName || x.id }, avatarEl(null, x.displayName || x.id))), r.count > 14 ? h('span', { class: 'muted small-text' }, `等 ${r.count} 个`) : null)
       composerState.count = r.count
       composerState.willSkip = r.willSkip
       composerState.names = r.recipients.map(x => x.displayName || x.id)
@@ -89,7 +109,18 @@ function composer(ctx, { presetBot, onSent }) {
     void refreshPreview()
   }
 
-  mode.addEventListener('change', paintPicker)
+  /** 右边：bot 收到的样子（示意）。 */
+  function paintBotPreview() {
+    const important = priority.value === 'important'
+    const text = body.value.trim()
+    botPreview.replaceChildren(
+      h('div', { class: 'bot-msg-head' }, h('strong', null, title.value.trim() || '（没有标题）'), important ? badge('重要', 'warn') : null),
+      text ? h('p', { class: 'bot-msg-body' }, text) : h('p', { class: 'bot-msg-body muted' }, '这里会随着你写的内容实时变化。'),
+      requireAck.checked ? h('p', { class: 'muted small-text' }, '要求已读：bot 处理完要点确认，没确认会一直重投。') : h('p', { class: 'muted small-text' }, '不要求已读：bot 领取了就算送达。')
+    )
+  }
+  title.addEventListener('input', paintBotPreview)
+  requireAck.addEventListener('change', paintBotPreview)
   body.addEventListener('input', refreshPreview)
 
   sendButton.addEventListener('click', async () => {
@@ -120,21 +151,27 @@ function composer(ctx, { presetBot, onSent }) {
 
   const el = h(
     'div',
-    { class: 'composer' },
-    h('div', { class: 'field' }, h('label', { for: 'bc-title' }, '标题（可不填）'), title),
-    h('div', { class: 'field' }, h('label', { for: 'bc-body' }, '正文', h('b', { class: 'req', title: '必填' }, ' *')), body, counter),
-    h('div', { class: 'field' }, h('label', { for: 'bc-mode' }, '发给谁'), mode, pickHost, preview),
-    h('div', { class: 'field inline' }, h('label', { class: 'check', for: 'bc-ack' }, requireAck, h('span', null, '要求已读（插件确认后才算已读）')), h('label', { for: 'bc-priority' }, '重要程度'), priority),
-    error,
-    h('div', { class: 'actions left' }, sendButton)
+    { class: 'composer bc-layout' },
+    h(
+      'div',
+      { class: 'bc-left card-block' },
+      h('div', { class: 'field' }, h('label', { for: 'bc-title' }, '标题（可不填）'), title),
+      h('div', { class: 'field' }, h('label', { for: 'bc-body' }, '正文', h('b', { class: 'req', title: '必填' }, ' *')), body, counter),
+      h('div', { class: 'field' }, h('span', { class: 'field-label' }, '发给谁'), modeSeg.el, pickHost, preview, avatarRow),
+      h('div', { class: 'field inline' }, h('label', { class: 'switch', for: 'bc-ack' }, requireAck, h('span', { class: 'switch-track', 'aria-hidden': 'true' }), h('span', null, '要求已读（插件确认后才算已读）')), h('span', { class: 'field-label' }, '重要程度'), prioritySeg.el),
+      error,
+      h('div', { class: 'actions left' }, sendButton)
+    ),
+    h('aside', { class: 'bc-right card-block', 'aria-label': 'bot 收到的样子' }, h('h3', null, 'bot 收到的样子'), h('p', { class: 'muted small-text' }, '示意：收件箱里这一条大概长这样。'), botPreview)
   )
+  paintBotPreview()
 
   // 名录拿到以后才能列出「按主人」「勾选 bot」
   ctx.api
     .get('bots')
     .then(({ bots }) => {
       botsCache = bots.filter(b => b.status === 'active')
-      if (presetBot && botsCache.some(b => b.id === presetBot)) mode.value = 'bots'
+      if (presetBot && botsCache.some(b => b.id === presetBot)) modeSeg.set('bots')
       paintPicker()
     })
     .catch(() => paintPicker())
@@ -173,33 +210,46 @@ export default {
   mount(ctx, host, presetBot) {
     const listHost = h('div')
     const form = composer(ctx, { presetBot, onSent: r => ctx.navigate(`broadcast/${encodeURIComponent(r.broadcastId)}`) })
+
+    /** 补发：走现有的「重发给还没送达的」接口（被紧急停止、恢复了的会补上），不新造接口。 */
+    async function resend(b) {
+      const done = await runAction(ctx, {
+        title: '补发给还没送达的 bot',
+        intro: `「${b.title || b.preview}」：排队的会重新响铃，过期和死信的放回队列，已经恢复的（原来被紧急停止的）补发；仍被紧急停止的这次还是跳过。已送达、已读的不会重发。`,
+        confirmLabel: '补发',
+        path: `broadcasts/${encodeURIComponent(b.id)}/resend`,
+        success: r => (r.resent ? `已补发 ${r.resent} 个${r.stillPaused ? `，${r.stillPaused} 个仍被紧急停止` : ''}` : r.stillPaused ? `没有可补发的：${r.stillPaused} 个仍被紧急停止` : '没有需要补发的')
+      })
+      if (done) reload({ silent: true })
+    }
+
     const reload = asyncPanel(listHost, async () => {
       const { broadcasts } = await ctx.api.get('broadcasts')
-      return dataTable(
-        [
-          {
-            label: '周知',
-            render: b =>
-              h(
-                'div',
-                null,
-                h('a', { class: 'strong-link', href: `#/broadcast/${encodeURIComponent(b.id)}` }, b.title || b.preview),
-                b.priority === 'important' ? [' ', badge('重要', 'warn')] : null,
-                b.title ? h('div', { class: 'muted small-text clamp' }, b.preview) : null
-              )
-          },
-          { label: '发给', render: b => targetLabel(b.target) },
-          { label: '要求已读', render: b => (b.requireAck ? '要' : '不要'), cls: 'nowrap' },
-          { label: '进度', render: b => statsLine(b.stats, b.requireAck) },
-          { label: '发送', render: b => h('div', null, botTag(ctx, `admin:${b.createdBy}`), h('div', { class: 'muted small-text' }, timeEl(b.createdAt, ctx.now()))), cls: 'nowrap' }
-        ],
-        broadcasts,
-        { empty: '还没有发过周知', hint: '在上面写好内容、选好对象、点「发送」，就会进到每个 bot 的收件箱；这里会看到每个 bot 有没有收到、读了没有。' }
+      if (!broadcasts.length) return emptyCard({ icon: 'broadcasts', text: '还没有发过周知', hint: '在上面写好内容、选好对象、点「发送」，就会进到每个 bot 的收件箱；这里会看到每个 bot 有没有收到、读了没有。', actionLabel: '去写第一条', onAction: () => form.focus() })
+      return h(
+        'div',
+        { class: 'bc-history' },
+        broadcasts.map(b => {
+          const total = b.stats.recipients
+          const done = b.requireAck ? b.stats.read : b.stats.delivered
+          const skipped = b.stats.byStatus?.skipped ?? 0
+          const pct = total ? Math.round((done / total) * 100) : 0
+          const state = b.stats.undelivered === 0 ? badge('全部送达', 'ok') : skipped ? badge(`${skipped} 个被紧急停止`, 'bad') : badge(`未送达 ${b.stats.undelivered}`, 'warn')
+          return h(
+            'article',
+            { class: 'bc-item card-block', 'data-id': b.id },
+            h('div', { class: 'bc-item-head' }, h('a', { class: 'strong-link', href: `#/broadcast/${encodeURIComponent(b.id)}` }, b.title || b.preview), b.priority === 'important' ? badge('重要', 'warn') : null, state, skipped ? button('补发', { tone: 'primary', title: '走「恢复后重发」：已经恢复的 bot 会补发，仍被紧急停止的还是跳过', onclick: () => resend(b) }) : null),
+            b.title ? h('p', { class: 'muted small-text clamp-2' }, b.preview) : null,
+            h('div', { class: 'bc-progress', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': total, 'aria-valuenow': done }, h('span', { class: 'bc-progress-bar', style: `width:${pct}%` })),
+            h('div', { class: 'bc-item-foot muted small-text' }, h('span', { class: 'bc-progress-text' }, `${b.requireAck ? '已读' : '已送达'} ${done}/${total}`), statsLine(b.stats, b.requireAck), h('span', null, `发给 ${targetLabel(b.target)}`), h('span', null, b.requireAck ? '要求已读' : '无需确认'), h('span', null, botTag(ctx, `admin:${b.createdBy}`), ' · ', timeEl(b.createdAt, ctx.now())))
+          )
+        })
       )
     })
     host.append(
-      section('写一条周知', { intro: '管理员对全部 / 某些角色 / 某些主人 / 指定 bot 发一条通知。bot 在成员那边收到后会告诉成员；被紧急停止的 bot 这次不发，恢复后可以重发。' }, form.el),
-      section('发过的周知', {}, listHost)
+      pageHead({ title: '周知', intro: '管理员对全部 / 某些角色 / 某些主人 / 指定 bot 发一条通知；被紧急停止的 bot 这次不发，恢复后可以补发。', actions: button('刷新', { onclick: () => reload() }) }),
+      form.el,
+      h('section', { class: 'bc-history-wrap' }, h('div', { class: 'card-title' }, h('h3', null, '发送历史')), listHost)
     )
     if (presetBot) form.focus()
     return { refresh: opts => reload(opts) }

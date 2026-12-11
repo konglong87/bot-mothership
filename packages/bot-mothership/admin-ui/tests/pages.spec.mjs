@@ -183,8 +183,9 @@ describe('九个页面都能加载并显示示例数据', () => {
     expect(rows(current)).toHaveLength(3)
     expect(current.textContent).toContain('评审只看正确性、安全和测试')
     expect(current.textContent).not.toContain('临时约定')
-    expect(rows(history)).toHaveLength(6)
-    expect(history.textContent).toContain('（已删除）')
+    expect($$('.timeline-item', history)).toHaveLength(6)
+    expect(history.textContent).toContain('删除')
+    expect(history.textContent).not.toContain('评审只看正确性') // 变更历史只写摘要，不写正文
   })
 
   it('审计：列表、事件类型下拉、按类型筛选', async () => {

@@ -1,5 +1,6 @@
 /** 页面共用的小组件：徽标、表格、加载 / 出错面板、筛选条、弹窗。 */
 import { append, clear, h } from './dom.js'
+import { navIcon } from './icons.js'
 
 export function badge(text, tone = 'muted', title) {
   return h('span', { class: `badge ${tone}`, title }, text)
@@ -7,6 +8,29 @@ export function badge(text, tone = 'muted', title) {
 
 /** 空状态：一句说明，加一句「接下来可以做什么」的引导（hint 可以是文字或节点）。 */
 export const emptyState = (text, hint) => h('p', { class: 'empty' }, text, hint ? h('span', { class: 'empty-hint' }, hint) : null)
+
+/** 页头：左边标题加一句说明，右边是这页的主按钮。 */
+export const pageHead = ({ title, intro, actions }) =>
+  h('header', { class: 'page-head' }, h('div', { class: 'page-head-text' }, h('h2', { class: 'page-title' }, title), intro ? h('p', { class: 'muted' }, intro) : null), actions ? h('div', { class: 'page-head-actions' }, actions) : null)
+
+/** 一排小数字：[{ label, value, tone?, href?, title? }]；有 href 的整块能点。 */
+export const statTiles = items =>
+  h(
+    'div',
+    { class: 'stat-tiles' },
+    items.map(i => h(i.href ? 'a' : 'div', { class: `stat-tile${i.tone ? ` ${i.tone}` : ''}`, ...(i.href ? { href: i.href } : {}), title: i.title }, h('strong', { class: 'stat-value' }, String(i.value)), h('span', { class: 'stat-label' }, i.label)))
+  )
+
+/** 空状态：图标 + 一句说明 + 去做什么的按钮（action 是 button 的 onclick，或 href）。 */
+export const emptyCard = ({ icon, text, hint, actionLabel, onAction, href }) =>
+  h(
+    'div',
+    { class: 'empty-card' },
+    icon ? navIcon(icon) : null,
+    h('p', { class: 'empty-card-text' }, text),
+    hint ? h('p', { class: 'muted small-text' }, hint) : null,
+    actionLabel ? (href ? h('a', { class: 'btn primary small', href }, actionLabel) : button(actionLabel, { tone: 'primary', onclick: onAction })) : null
+  )
 
 let panelHook = null
 /** 外壳登记：任何面板成功加载 / 刷新后调用一次（顶栏「已更新于」靠它）。 */

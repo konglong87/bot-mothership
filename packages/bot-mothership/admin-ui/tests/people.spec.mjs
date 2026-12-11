@@ -142,9 +142,7 @@ describe('各处统一显示「显示名（编号）」；相同只显示一个'
 
   it('周知：写周知里「按主人」的选项；每个收件 bot 的主人', async () => {
     await env.view('broadcasts')
-    const mode = $('#bc-mode')
-    mode.value = 'owners'
-    mode.dispatchEvent(new Event('change', { bubbles: true }))
+    $('button[data-seg="mode"][data-value="owners"]').click()
     await waitFor(() => $$('input[name="owner"]').length > 0)
     const labels = $$('input[name="owner"]').map(i => i.closest('label').textContent)
     expect(labels.some(t => t.includes('李雷（lilei）'))).toBe(true)

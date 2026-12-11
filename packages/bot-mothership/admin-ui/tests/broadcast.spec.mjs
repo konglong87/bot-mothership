@@ -9,11 +9,9 @@ beforeEach(async () => {
 afterEach(() => env.close())
 
 const rows = (root = document) => $$('tbody tr', root)
-const selectMode = value => {
-  const el = $('#bc-mode')
-  el.value = value
-  el.dispatchEvent(new Event('change', { bubbles: true }))
-}
+const items = () => $$('.bc-item')
+const selectMode = value => $(`button[data-seg="mode"][data-value="${value}"]`).click()
+const currentMode = () => $('button[data-seg="mode"][aria-checked="true"]').dataset.value
 const check = (name, value) => {
   const box = $$(`input[name="${name}"]`).find(i => i.value === value)
   box.checked = true
@@ -52,9 +50,7 @@ describe('周知页：写一条周知', () => {
     type($('#bc-title'), '发版通知')
     type($('#bc-body'), '今晚 8 点发版，请提前提交')
     $('#bc-ack').checked = true
-    const pr = $('#bc-priority')
-    pr.value = 'important'
-    pr.dispatchEvent(new Event('change', { bubbles: true }))
+    $('button[data-seg="priority"][data-value="important"]').click()
     await waitFor(() => !byText('button', '发送…').disabled)
     byText('button', '发送…').click()
     await waitFor(dialog)
@@ -100,7 +96,7 @@ describe('周知页：写一条周知', () => {
     await env.view('bots')
     const row = $$('tbody tr').find(tr => $('code', tr)?.textContent === 'zhang-design')
     byText('button', '发周知…', row).click()
-    await waitFor(() => $('.view-body[data-view="broadcasts"]') && $('#bc-mode')?.value === 'bots')
+    await waitFor(() => $('.view-body[data-view="broadcasts"]') && $('button[data-seg="mode"][aria-checked="true"]')?.dataset.value === 'bots')
     await waitFor(() => preview().includes('将发给 1 个 bot'))
     expect($$('input[name="bot"]').filter(i => i.checked).map(i => i.value)).toEqual(['zhang-design'])
   })
@@ -121,17 +117,17 @@ describe('周知页：写一条周知', () => {
 describe('周知：列表和详情', () => {
   it('列表：标题、对象、要求已读、进度（收件 / 已送达 / 已读 / 未送达）、谁发的', async () => {
     await env.view('broadcasts')
-    await waitFor(() => rows().length === 2)
-    const first = rows().find(r => r.textContent.includes('周五晚上 8 点发版'))
+    await waitFor(() => items().length === 2)
+    const first = items().find(r => r.textContent.includes('周五晚上 8 点发版'))
     expect(first.textContent).toContain('重要')
     expect(first.textContent).toContain('全部 bot')
     expect(first.textContent).toContain('收件 5')
     expect(first.textContent).toContain('已送达 3')
     expect(first.textContent).toContain('已读 2')
     expect(first.textContent).toContain('未送达 2')
-    const second = rows().find(r => r.textContent.includes('令牌下周三到期'))
+    const second = items().find(r => r.textContent.includes('令牌下周三到期'))
     expect(second.textContent).toContain('指定 bot：li-dev')
-    expect(second.textContent).toContain('不要')
+    expect(second.textContent).toContain('无需确认')
   })
 
   /** 没要求已读的周知：li-dev 领取了（自动记成已送达）、zhang-design 领取后自己确认过、review-1 还在排队。 */
@@ -147,18 +143,18 @@ describe('周知：列表和详情', () => {
   it('没要求已读的周知：列表写「已送达（无需确认）」，和 bot 自己确认的「已读」分开数；要求已读的写法不变', async () => {
     env.fake.state.broadcasts.push(noAckCast())
     await env.view('broadcasts')
-    await waitFor(() => rows().length === 3)
-    const noAck = rows().find(r => r.textContent.includes('查看电脑配置'))
+    await waitFor(() => items().length === 3)
+    const noAck = items().find(r => r.textContent.includes('查看电脑配置'))
     expect(noAck.textContent).toContain('收件 3')
     expect(noAck.textContent).toContain('已送达（无需确认）1')
     expect(noAck.textContent).toContain('已读 1（bot 自己确认的）')
     expect(noAck.textContent).toContain('未送达 1')
-    const ack = rows().find(r => r.textContent.includes('周五晚上 8 点发版'))
+    const ack = items().find(r => r.textContent.includes('周五晚上 8 点发版'))
     expect(ack.textContent).toContain('已送达 3')
     expect(ack.textContent).toContain('已读 2')
     expect(ack.textContent).not.toContain('无需确认')
     // 没有人确认过的没要求已读的周知：不出现「已读」
-    const plain = rows().find(r => r.textContent.includes('令牌下周三到期'))
+    const plain = items().find(r => r.textContent.includes('令牌下周三到期'))
     expect(plain.textContent).toContain('已送达（无需确认）1')
     expect(plain.textContent).not.toContain('已读')
   })
@@ -215,9 +211,11 @@ describe('周知：列表和详情', () => {
   it('空状态有引导文字', async () => {
     env.fake.state.broadcasts.splice(0)
     await env.view('broadcasts')
-    await waitFor(() => $('.empty'))
-    expect($('.empty').textContent).toContain('还没有发过周知')
-    expect($('.empty-hint').textContent).toContain('点「发送」')
+    await waitFor(() => $('.empty-card'))
+    expect($('.empty-card').textContent).toContain('还没有发过周知')
+    expect($('.empty-card .muted').textContent).toContain('点「发送」')
+    expect($('.empty-card svg')).toBeTruthy() // 图标 + 一句说明 + 去做什么的按钮
+    expect(byText('button', '去写第一条', $('.empty-card'))).toBeTruthy()
   })
 })
 
@@ -277,5 +275,79 @@ describe('管理员收件箱', () => {
     await waitFor(() => $('.empty'))
     expect($('.empty').textContent).toContain('收件箱是空的')
     expect($('.empty-hint').textContent).toContain('熔断通知')
+  })
+})
+
+describe('周知页：1.1 新版式（左右两栏、分段按钮、开关、发送历史）', () => {
+  const skippedCast = () => ({
+    id: 'BC-skip0001', title: '紧急停止期间的周知', body: '请看收件箱', priority: 'normal', requireAck: true, target: { all: true }, createdBy: 'lilei', createdAt: new Date().toISOString(),
+    recipients: [
+      { botId: 'li-dev', status: 'read', messageId: 'M-s-1', skippedReason: null, attempts: 1, deliveredAt: new Date().toISOString(), ackedAt: new Date().toISOString(), lastError: null },
+      { botId: 'zhang-design', status: 'skipped', messageId: null, skippedReason: 'killed', attempts: 0, deliveredAt: null, ackedAt: null, lastError: null }
+    ]
+  })
+
+  it('页头：标题 + 一句说明 + 右边按钮；左边写周知、右边是「bot 收到的样子」，随着输入实时变化', async () => {
+    await env.view('broadcasts')
+    expect($('.page-head .page-title').textContent).toBe('周知')
+    expect($('.page-head-actions button').textContent).toBe('刷新')
+    expect($('.bc-layout .bc-left')).toBeTruthy()
+    expect($('.bc-layout .bc-right h3').textContent).toBe('bot 收到的样子')
+    expect($('.bot-preview').textContent).toContain('（没有标题）')
+    type($('#bc-title'), '发版通知')
+    type($('#bc-body'), '今晚 8 点发版')
+    expect($('.bot-preview').textContent).toContain('发版通知')
+    expect($('.bot-preview').textContent).toContain('今晚 8 点发版')
+    $('button[data-seg="priority"][data-value="important"]').click()
+    expect($('.bot-preview').textContent).toContain('重要')
+    $('#bc-ack').click()
+    expect($('.bot-preview').textContent).toContain('要求已读')
+  })
+
+  it('「发给谁」是分段按钮：全部 / 按角色 / 按主人 / 指定 bot；选后三种才出现多选标签；下面一排头像，写「将发给 N 个 bot」', async () => {
+    await env.view('broadcasts')
+    expect($$('button[data-seg="mode"]').map(b => b.textContent)).toEqual(['全部 bot', '按角色', '按主人', '勾选 bot'])
+    expect(currentMode()).toBe('all')
+    expect($('.pick-host .chip')).toBeNull()
+    await waitFor(() => preview().includes('将发给 5 个 bot'))
+    expect($$('.avatar-row .avatar').length).toBe(5)
+    selectMode('roles')
+    await waitFor(() => $$('.pick-host .chip').length > 0)
+    expect($('button[data-seg="mode"][data-value="roles"]').getAttribute('aria-checked')).toBe('true')
+    check('role', 'backend')
+    await waitFor(() => preview().includes('将发给 1 个 bot'))
+    expect($$('.avatar-row .avatar').length).toBe(1)
+  })
+
+  it('「要求已读」是开关（role=switch），「重要程度」是分段按钮（普通 / 重要）', async () => {
+    await env.view('broadcasts')
+    expect($('#bc-ack').getAttribute('role')).toBe('switch')
+    expect($$('button[data-seg="priority"]').map(b => b.textContent)).toEqual(['普通', '重要'])
+    expect($('button[data-seg="priority"][aria-checked="true"]').dataset.value).toBe('normal')
+  })
+
+  it('发送历史：每条带进度条和「已读 5/7」这样的文字；全部送达有状态标签', async () => {
+    await env.view('broadcasts')
+    await waitFor(() => items().length === 2)
+    const first = items().find(r => r.textContent.includes('周五晚上 8 点发版'))
+    expect($('.bc-progress', first).getAttribute('role')).toBe('progressbar')
+    expect($('.bc-progress-text', first).textContent).toBe('已读 2/5')
+    expect($('.bc-progress', first).getAttribute('aria-valuenow')).toBe('2')
+    expect($('.bc-progress-bar', first).getAttribute('style')).toContain('width:40%')
+  })
+
+  it('被紧急停止的 bot 有「补发」按钮：走现有的重发接口（要确认），没有的不显示', async () => {
+    env.fake.state.broadcasts.push(skippedCast())
+    await env.view('broadcasts')
+    await waitFor(() => items().length === 3)
+    const item = items().find(r => r.textContent.includes('紧急停止期间的周知'))
+    expect(item.textContent).toContain('1 个被紧急停止')
+    expect(items().filter(r => byText('button', '补发', r)).length).toBe(1)
+    byText('button', '补发', item).click()
+    await waitFor(dialog)
+    expect(dialog().textContent).toContain('补发给还没送达的 bot')
+    dialogOk().click()
+    await waitFor(() => !dialog())
+    expect(posts(env.fake).some(p => p.endsWith('/broadcasts/BC-skip0001/resend'))).toBe(true)
   })
 })

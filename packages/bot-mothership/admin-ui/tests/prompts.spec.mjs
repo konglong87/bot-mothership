@@ -10,8 +10,8 @@ beforeEach(async () => {
 afterEach(() => env.close())
 
 const body = () => $('.view-body[data-view="prompts"]')
-const promptRows = () => $$('.prompt-table tbody tr', body())
-const summaryRows = () => $$('.summary-table tbody tr', body())
+const promptRows = () => $$('.log-item', body())
+const summaryRows = () => $$('.summary-latest, .summary-item', body())
 const posts = path => env.fake.requests.filter(r => r.method === 'POST' && r.path.includes(path))
 const gets = () => env.fake.requests.filter(r => r.method === 'GET' && /\/prompts(\?|$)/.test(r.path))
 const closed = () => waitFor(() => !dialog())
@@ -30,7 +30,8 @@ describe('会话日志页：只有元数据，看正文要写理由', () => {
     expect(intro).toContain('不含 AI 的回答')
     expect(intro).toContain('理由')
     expect(intro).toContain('admin.prompts.viewed')
-    expect($$('.panel-head h2', body()).map(e => e.textContent)).toEqual(['每周总结', '会话日志'])
+    expect($('.page-head .page-title', body()).textContent).toBe('会话日志')
+    expect($$('.card-title h3', body()).map(e => e.textContent)).toEqual(['每周总结'])
   })
 
   it('列表：谁、哪个 bot、什么时候、多少字；正文一个字都不出现；按人统计的条数', async () => {
@@ -41,13 +42,13 @@ describe('会话日志页：只有元数据，看正文要写理由', () => {
     expect(first.textContent).toMatch(/\d+ 字/)
     expect(byText('button', '看正文…', first)).toBeTruthy()
     for (const secret of ['迁移脚本', '设计评审模板', '订单表', '需求拆分', '登录页']) expect(pageText()).not.toContain(secret)
-    const chips = $$('.person-chip', body()).map(b => b.textContent)
-    expect(chips.some(t => t.includes('lilei') && t.includes('4 条'))).toBe(true)
-    expect(chips.some(t => t.includes('zhangsan') && t.includes('2 条'))).toBe(true)
+    const owners = $$('select[name="owner"] option', body()).map(o => o.textContent)
+    expect(owners[0]).toContain('全部')
+    expect(owners.some(t => t.includes('lilei'))).toBe(true)
     expect(pageText()).toContain('共 8 条')
   })
 
-  it('按人筛选：下拉选人、点人名条数都行；请求里带 owner', async () => {
+  it('按人筛选：下拉选人；请求里带 owner', async () => {
     select('owner', 'lilei')
     apply()
     await waitFor(() => promptRows().length === 4)
@@ -56,7 +57,8 @@ describe('会话日志页：只有元数据，看正文要写理由', () => {
     select('owner', '')
     apply()
     await waitFor(() => promptRows().length === 8)
-    $$('.person-chip', body()).find(b => b.textContent.includes('zhangsan')).click()
+    select('owner', 'zhangsan')
+    apply()
     await waitFor(() => promptRows().length === 2)
     expect($('select[name="owner"]', body()).value).toBe('zhangsan')
   })
@@ -148,12 +150,15 @@ describe('会话日志页：只有元数据，看正文要写理由', () => {
     select('window', '24h')
     apply()
     await waitFor(() => !promptRows().length && body().textContent.includes('没有符合条件的会话日志'))
+    // 空状态：图标 + 一句说明 + 去做什么的按钮
+    expect($('.empty-card svg', body())).toBeTruthy()
+    expect(byText('a', '去设置页看总开关', body()).getAttribute('href')).toBe('#/settings')
   })
 })
 
 describe('每周总结', () => {
   it('列表：周、生成方式（AI 总结 / 统计摘要）、条数、人数；点「看周报」弹出全队概览和每人一段', async () => {
-    expect(summaryRows()).toHaveLength(2)
+    expect(summaryRows()).toHaveLength(2) // 最新一份放在卡片里，往期折在下面
     expect(summaryRows()[0].textContent).toContain('AI 总结')
     expect(summaryRows()[1].textContent).toContain('统计摘要')
     expect(summaryRows()[0].textContent).toMatch(/7 条/)
@@ -234,5 +239,54 @@ describe('设置页：会话日志', () => {
       $('.form-error', form()).textContent = ''
     }
     expect(env.fake.requests.filter(r => r.method === 'PATCH' && r.path.includes('/settings/prompt-log'))).toHaveLength(0)
+  })
+})
+
+describe('会话日志页：1.1 新版式（页头、小数字、按天分组、bot 筛选）', () => {
+  it('页头：左边标题加一句说明，右边是主按钮（刷新）；隐私说明缩成一条小提示', async () => {
+    expect($('.page-head .page-title', body()).textContent).toBe('会话日志')
+    expect($('.page-head-text p', body()).textContent).toContain('每周总结')
+    expect(byText('button', '刷新', $('.page-head-actions', body()))).toBeTruthy()
+    expect($('.notice', body()).textContent).toBe('只记成员亲手打的字，不含 AI 的回答；成员可以在插件里关掉；保留 90 天。')
+  })
+
+  it('顶部一排小数字：本周条数、在用的成员、本周没有记录', async () => {
+    await waitFor(() => $$('.stat-tile', body()).length === 3)
+    const tiles = $$('.stat-tile', body()).map(t => [$('.stat-label', t).textContent, $('.stat-value', t).textContent])
+    expect(tiles.map(t => t[0])).toEqual(['本周条数', '在用的成员', '本周没有记录'])
+    for (const [, v] of tiles) expect(v).toMatch(/^\d+$/)
+  })
+
+  it('列表按天分组：每天一个标题（「12-11 周四 · n 条」），每条有头像、成员、bot、时间', async () => {
+    const titles = $$('.log-day-title', body())
+    expect(titles.length).toBeGreaterThan(0)
+    expect(titles[0].textContent).toMatch(/^\d\d-\d\d 周[一二三四五六日] · \d+ 条$/)
+    const first = promptRows()[0]
+    expect($('.avatar', first)).toBeTruthy()
+    expect($('.log-owner', first).textContent.length).toBeGreaterThan(0)
+    expect($('time', first)).toBeTruthy()
+    const total = titles.map(t => Number(/(\d+) 条$/.exec(t.textContent)[1])).reduce((a, b) => a + b, 0)
+    expect(total).toBe(promptRows().length)
+  })
+
+  it('筛选条：成员、bot、时间、搜索；选一个 bot 只留下它的（在已加载的列表里筛）', async () => {
+    expect($$('.filter-bar label.filter > span:first-child', body()).map(e => e.textContent).slice(0, 3)).toEqual(['成员', 'bot', '时间'])
+    expect($$('.filter-bar label.filter > span:first-child', body())[3].textContent).toContain('搜索')
+    const before = promptRows().length
+    const options = [...$('select[name="bot"]', body()).options].map(o => o.value).filter(Boolean)
+    expect(options.length).toBeGreaterThan(1)
+    select('bot', options[0])
+    apply()
+    await waitFor(() => promptRows().length > 0 && promptRows().length < before)
+    expect(promptRows().every(el => el.textContent.includes(options[0]))).toBe(true)
+  })
+
+  it('每周总结在最上面的卡片里：最新一份带「看周报」，往期折叠在「往期周报」里；页面上没有旧叫法', async () => {
+    const card = $('.summary-latest', body())
+    expect(card.textContent).toContain('AI 总结')
+    expect(byText('button', '看周报', card)).toBeTruthy()
+    expect(byText('button', '生成上一周的总结', card)).toBeTruthy()
+    expect($('details.summary-table summary', body()).textContent).toBe('往期周报（1）')
+    expect(body().textContent).not.toContain('提示词')
   })
 })

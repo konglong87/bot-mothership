@@ -80,23 +80,30 @@ describe('团队记忆页：适用范围', () => {
     expect(chips(rowOf('TM-2')).join()).toContain('角色')
     expect(chips(rowOf('TM-3'))).toEqual(expect.arrayContaining(['仓库Toy/relay-toy', '仓库Toy/web-admin']))
     expect(chips(rowOf('TM-3')).join()).toContain('角色')
-    const history = $$('.panel')[1]
-    expect($$('th', history).map(t => t.textContent)).toContain('适用范围')
+    const history = $$('section.panel')[1]
+    expect($$('.timeline-item', history).some(li => li.textContent.includes('范围：'))).toBe(true) // 改范围的那次：「范围：旧 → 新」
   })
 
-  it('按范围筛选：只看全队的 / 某个仓库 / 某个角色；条数跟着变', async () => {
+  it('按范围筛选：分段按钮 全部 / 全队 / 仓库 / 端 / 角色；选仓库、角色再出第二个下拉；条数跟着变', async () => {
     await open('memory')
-    const sel = $('select[aria-label="按适用范围筛选"]')
-    expect([...sel.options].map(o => o.textContent)).toEqual(expect.arrayContaining(['全部范围', '只看全队的', '仓库 Toy/web-admin']))
-    sel.value = 'global'
-    sel.dispatchEvent(new Event('change', { bubbles: true }))
+    const seg = k => $(`button[data-seg="scope"][data-value="${k}"]`)
+    expect($$('button[data-seg="scope"]').map(b => b.textContent)).toEqual(['全部', '全队', '仓库', '端', '角色'])
+    expect($('select[aria-label="具体的仓库 / 端 / 角色"]')).toBeNull()
+    seg('global').click()
     await waitFor(() => !rowOf('TM-3'))
     expect(rowOf('TM-1')).toBeTruthy()
-    expect($('h2').textContent).toContain('1 / 3 条')
-    const sel2 = $('select[aria-label="按适用范围筛选"]')
-    sel2.value = 'repo:Toy/web-admin'
-    sel2.dispatchEvent(new Event('change', { bubbles: true }))
+    expect($('section.panel h2').textContent).toContain('1 / 3 条')
+    seg('repo').click()
     await waitFor(() => rowOf('TM-3') && !rowOf('TM-1'))
+    const sel = $('select[aria-label="具体的仓库 / 端 / 角色"]')
+    expect([...sel.options].map(o => o.textContent)).toEqual(expect.arrayContaining(['全部仓库', 'Toy/web-admin']))
+    sel.value = 'Toy/web-admin'
+    sel.dispatchEvent(new Event('change', { bubbles: true }))
+    await waitFor(() => rowOf('TM-3') && !rowOf('TM-1'))
+    seg('role').click()
+    await waitFor(() => rowOf('TM-2') && rowOf('TM-3') && !rowOf('TM-1'))
+    seg('').click()
+    await waitFor(() => rowOf('TM-1'))
   })
 
   it('改范围：弹窗预填现在的范围；改窄以后保存 → 新增一条 replace（新序号），写审计，列表上马上变', async () => {
@@ -255,5 +262,48 @@ describe('交接页：附上的团队记忆', () => {
     expect(tags[0].textContent).toBe('附了 2 条记忆，已读 1 条')
     expect(tags[0].title).toContain('TM-2')
     expect($$('.ho-row').length).toBeGreaterThan(1)
+  })
+})
+
+describe('团队记忆页：1.1 新版式（页头、小数字、时间线、空状态）', () => {
+  it('页头 + 顶部三个数字：生效中、待批准（点了跳到待批准页）、本周变更', async () => {
+    await open('memory')
+    expect($('.page-head .page-title').textContent).toBe('团队记忆')
+    expect(byText('button', '刷新', $('.page-head-actions'))).toBeTruthy()
+    const tiles = $$('.stat-tile').map(t => [$('.stat-label', t).textContent, $('.stat-value', t).textContent, t.getAttribute('href')])
+    expect(tiles.map(t => t[0])).toEqual(['生效中', '待批准', '本周变更'])
+    expect(tiles[0][1]).toBe('3')
+    expect(tiles[1][1]).toMatch(/^\d+$/)
+    expect(tiles[1][2]).toBe('#/pending')
+    expect(tiles[2][1]).toMatch(/^\d+$/)
+  })
+
+  it('每条一行：编号、标题、范围标签、谁什么时候改的；行尾「改范围…」（现在没有删除按钮）', async () => {
+    await open('memory')
+    const row = rowOf('TM-3')
+    expect($$('td', row).map(td => td.getAttribute('data-label'))).toEqual(['编号', '标题', '范围', '谁、什么时候改的', '操作'])
+    expect(byText('button', '改范围…', row)).toBeTruthy()
+    expect(byText('button', '删除', row)).toBeFalsy()
+  })
+
+  it('变更历史是时间线：新增、修改、删除各一个图标，只写摘要（谁、什么时候、改了什么）', async () => {
+    await open('memory')
+    const items = $$('.timeline-item')
+    expect(items).toHaveLength(6)
+    expect([...new Set(items.map(li => li.dataset.op))].sort()).toEqual(['add', 'remove', 'replace'])
+    expect($('.timeline-item.remove .timeline-icon').getAttribute('aria-label')).toBe('删除')
+    expect($('.timeline-item.add .timeline-text').textContent).toMatch(/新增 TM-\d+「/)
+    expect($('.timeline-item.replace .timeline-text').textContent).toMatch(/修改 TM-\d+「/)
+    expect($$('th').map(t => t.textContent)).not.toContain('内容') // 历史里不再有「内容」列
+  })
+
+  it('空状态：图标 + 一句说明 + 去做什么的按钮（去「待批准」）', async () => {
+    await open('memory')
+    env.fake.state.entries.splice(0)
+    await env.view('memory')
+    await waitFor(() => $('.empty-card'))
+    expect($('.empty-card').textContent).toContain('还没有团队记忆')
+    expect($('.empty-card svg')).toBeTruthy()
+    expect($('.empty-card a.btn').getAttribute('href')).toBe('#/pending')
   })
 })

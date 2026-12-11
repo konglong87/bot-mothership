@@ -267,7 +267,7 @@ describe('自绘下拉：在整个后台里', () => {
       }
       if (selects.length) seen.push(id)
     }
-    expect(seen).toEqual(expect.arrayContaining(['board', 'artifacts', 'audit', 'messages', 'broadcasts']))
+    expect(seen).toEqual(expect.arrayContaining(['board', 'artifacts', 'audit', 'messages', 'prompts']))
   })
 
   it('看板筛选条：用自绘下拉选「来源」，原生 select 的值变了、列表按它筛；筛选和开关都是胶囊', async () => {

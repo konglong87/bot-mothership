@@ -78,7 +78,7 @@ describe('测试期免填理由：会话日志', () => {
   it('列表直接带正文，能按关键词搜；每次加载写一条审计（不带正文和关键词）；没有「查看当前筛选的正文」按钮', async () => {
     await open('prompts')
     const body = $('.view-body[data-view="prompts"]')
-    await waitFor(() => $$('.prompt-table tbody tr', body).length === 8)
+    await waitFor(() => $$('.log-item', body).length === 8)
     expect(body.textContent).toContain('迁移脚本')
     expect(byText('button', '查看当前筛选的正文…', body)).toBeUndefined()
     expect(byText('button', '看正文…', body)).toBeUndefined()
@@ -87,7 +87,7 @@ describe('测试期免填理由：会话日志', () => {
     expect(lastAudit(env.fake, 'admin.prompts.viewed')).toMatchObject({ reason: FREE, reasonFree: true })
     type($('input[name="q"]', body), '迁移脚本')
     $('.filter-bar button[type="submit"]', body).click()
-    await waitFor(() => $$('.prompt-table tbody tr', body).length > 0 && $$('.prompt-table tbody tr', body).length < 8)
+    await waitFor(() => $$('.log-item', body).length > 0 && $$('.log-item', body).length < 8)
     expect(body.textContent).toContain('迁移脚本')
     const audit = lastAudit(env.fake, 'admin.prompts.viewed')
     expect(audit).toMatchObject({ hasKeyword: true, reason: FREE, reasonFree: true })
