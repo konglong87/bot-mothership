@@ -25,11 +25,14 @@ export default {
   id: 'audit',
   title: '审计',
   autoRefresh: false,
-  mount(ctx, host) {
+  mount(ctx, host, arg) {
     const resultHost = h('div', { class: 'results' })
     let reload = () => {}
     let kinds = []
     let filters
+    // #/audit/settings：设置页的「修改历史」，事件类型一开始就选在「设置的改动」
+    const presetKind = arg === 'settings' ? 'admin.settings.updated' : ''
+    let pending = presetKind
 
     const sinceOf = key => {
       const nowMs = ctx.now()
@@ -60,10 +63,12 @@ export default {
     host.append(build(), resultHost)
     reload = asyncPanel(resultHost, async () => {
       const v = filters.values()
-      const { entries, kinds: seen } = await ctx.api.get(`audit${qs({ actor: v.actor, kind: v.kind, since: sinceOf(v.window), limit: v.limit || 100 })}`)
+      const { entries, kinds: got } = await ctx.api.get(`audit${qs({ actor: v.actor, kind: v.kind || pending, since: sinceOf(v.window), limit: v.limit || 100 })}`)
+      const seen = presetKind && !got.includes(presetKind) ? [...got, presetKind].sort() : got
       if (JSON.stringify(seen) !== JSON.stringify(kinds)) {
         // 事件类型下拉要用库里出现过的类型；换了就重建筛选条（保留已选的）
         const keep = filters.values()
+        if (pending && !keep.kind) keep.kind = pending
         kinds = seen
         build()
         const form = filters.el
@@ -72,6 +77,7 @@ export default {
           if (input) input.value = value
         }
       }
+      pending = ''
       return h(
         'div',
         null,

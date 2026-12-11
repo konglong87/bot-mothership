@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { $, $$, byText, dialog, lastAudit, pageText, startEnv, type, waitFor } from './helpers.mjs'
+import { $, $$, byText, dialog, dialogOk, lastAudit, pageText, startEnv, type, waitFor } from './helpers.mjs'
 
 /** 测试期免填理由：看消息正文 / 文件内容 / 会话日志正文不弹理由窗，审计照写（理由记「免理由（测试期）」）。 */
 let env
@@ -106,17 +106,21 @@ describe('设置页开关', () => {
 
   it('设置页有「查看正文（测试期）」：显示当前值，勾掉保存后马上生效，消息页回到要理由；恢复默认', async () => {
     await open('settings')
+    $('.settings-nav [data-group="privacy"]').click()
     const row = $('.setting-row[data-key="reasonOptional"]')
     expect(row).toBeTruthy()
-    const box = $('#viewing-optional')
+    const box = $('#setting-viewing-reasonOptional')
     expect(box.checked).toBe(true)
     expect(pageText()).toContain('审计照写')
-    expect(byText('button', '保存', $('.viewing-form')).disabled).toBe(true)
+    expect($('.save-bar').hidden).toBe(true)
     box.checked = false
     box.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(byText('button', '保存', $('.viewing-form')).disabled).toBe(false)
-    type($('#viewing-reason'), '正式使用了')
-    byText('button', '保存', $('.viewing-form')).click()
+    expect($('.save-bar').hidden).toBe(false)
+    type($('.save-bar input[name="reason"]'), '正式使用了')
+    byText('button', '保存', $('.save-bar')).click()
+    await waitFor(() => dialog())
+    expect(dialog().textContent).toContain('开 → 关')
+    dialogOk().click()
     await waitFor(() => env.fake.state.audit.some(e => e.kind === 'admin.settings.updated' && e.section === 'viewing'))
     expect(lastAudit(env.fake, 'admin.settings.updated')).toMatchObject({ section: 'viewing', before: { reasonOptional: true }, after: { reasonOptional: false }, reason: '正式使用了' })
     await waitFor(() => $('.setting-row[data-key="reasonOptional"].overridden'))

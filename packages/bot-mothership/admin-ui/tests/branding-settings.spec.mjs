@@ -1,38 +1,36 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { brandingSettingsForm } from '../public/js/views/branding-settings.js'
 import { $, $$, byText, dialog, dialogOk, pageText, startEnv, type, waitFor } from './helpers.mjs'
 
-/** 「品牌名」卡片：挂在设置页下面单独测。 */
+/** 设置页「团队」组里的品牌名这一项。 */
 let env
-let host
 beforeEach(async () => {
   env = await startEnv()
   await env.login()
   await env.view('settings')
-  host = document.createElement('div')
-  host.className = 'brand-host'
-  $('.settings-page').append(host)
-  await mount()
 })
 afterEach(() => env.close())
 
-async function mount() {
-  const data = await env.app.ctx.api.get('settings/branding')
-  host.replaceChildren(brandingSettingsForm(env.app.ctx, data, () => mount()))
-}
-const name = () => $('input[name="name"]', host)
-const save = () => byText('button', '保存', host)
-const restore = () => byText('button', '恢复默认', host)
+const row = () => $('.setting-row[data-key="name"]')
+const name = () => $('input[name="name"]', row())
+const bar = () => $('.save-bar')
+const save = () => byText('button', '保存', bar())
+const restore = () => $('.restore-link', row())
 const patches = () => env.fake.requests.filter(r => r.method === 'PATCH' && r.path.includes('/settings/branding')).map(r => ({ ...r, body: typeof r.body === 'string' ? JSON.parse(r.body) : r.body }))
+const confirm = async () => {
+  save().click()
+  await waitFor(dialog)
+  dialogOk().click()
+  await waitFor(() => !dialog())
+}
 
-describe('设置页：品牌名卡片', () => {
-  it('默认：输入框里是默认名字，没改过没有「已修改」，保存和恢复默认都灰着；控件有标签', () => {
+describe('设置页：品牌名', () => {
+  it('默认：输入框里是默认名字，没改过没有「已修改」，保存栏没出现，没有恢复默认；控件有标签', () => {
     expect(name().value).toBe('母舰')
-    expect($$('.badge', host)).toHaveLength(0)
-    expect(save().disabled).toBe(true)
-    expect(restore().disabled).toBe(true)
-    expect(host.querySelector('label[for="' + name().id + '"]')).toBeTruthy()
-    expect(host.textContent).toContain('还没有人改过')
+    expect($('.badge.warn', row())).toBeNull()
+    expect(bar().hidden).toBe(true)
+    expect(restore().hidden).toBe(true)
+    expect(row().querySelector(`label[for="${name().id}"]`)).toBeTruthy()
+    expect(pageText()).toContain('还没有人改过')
   })
 
   it('改名保存：只发 name（带理由），马上显示「已修改」和最近一次修改；名字不能空、不能超过 40 字（不发请求）', async () => {
@@ -40,13 +38,13 @@ describe('设置页：品牌名卡片', () => {
     for (const bad of ['', '   ', 'x'.repeat(41)]) {
       type(name(), bad)
       save().click()
-      await waitFor(() => $('.form-error', host).textContent.includes('1～40'))
+      await waitFor(() => $('.set-error', row()).textContent.includes('1～40'))
     }
     expect(patches().length).toBe(before)
     type(name(), '星河协作台')
-    type($('input[name="reason"]', host), '统一叫法')
-    save().click()
-    await waitFor(() => $$('.badge', host).length === 1)
+    type($('input[name="reason"]', bar()), '统一叫法')
+    await confirm()
+    await waitFor(() => $('.badge.warn', row()))
     expect(patches().at(-1).body).toEqual({ values: { name: '星河协作台' }, reason: '统一叫法' })
     expect(name().value).toBe('星河协作台')
     expect(pageText()).toContain('最近一次修改：demo-admin')
@@ -54,18 +52,19 @@ describe('设置页：品牌名卡片', () => {
 
   it('恢复默认：弹确认框，确认后名字回到默认、「已修改」消失', async () => {
     type(name(), '星河协作台')
-    save().click()
-    await waitFor(() => $$('.badge', host).length === 1)
+    await confirm()
+    await waitFor(() => $('.badge.warn', row()))
     restore().click()
     await waitFor(() => dialog())
+    expect(dialog().textContent).toContain('星河协作台 → 母舰')
     dialogOk().click()
-    await waitFor(() => $$('.badge', host).length === 0)
+    await waitFor(() => !$('.badge.warn', row()))
     expect(name().value).toBe('母舰')
   })
 
-  it('设置页本身挂了这张卡片（标题「品牌名」）', async () => {
-    await env.view('settings')
-    expect(pageText()).toContain('品牌名')
-    expect($('input[name="name"]')).toBeTruthy()
+  it('品牌名在「团队」组里，说明写着改完几十秒内生效', () => {
+    expect($('.settings-pane[data-pane="team"]').contains(row())).toBe(true)
+    expect($$('.setting-group h3', $('.settings-pane[data-pane="team"]')).map(e => e.textContent)).toContain('品牌名')
+    expect(row().textContent).toContain('几十秒内生效')
   })
 })
