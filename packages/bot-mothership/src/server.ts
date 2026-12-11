@@ -356,7 +356,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   }
 
   /** 记 lastSeenAt 只是顺手的事：写库失败只记日志，不能让请求本身（或推送连接）跟着失败。 */
-  const markSeen = (id: string): Promise<void> => registry.seen(id).catch(error => console.error(`[mothership] 记最后在线时间失败（${id}）：${(error as Error).message}`))
+  const seenFailed = (id: string) => (error: unknown) => console.error(`[mothership] 记最后在线时间失败（${id}）：${(error as Error).message}`)
+  const markSeen = (id: string): Promise<void> => registry.seen(id).catch(seenFailed(id))
 
   async function handleMcp(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') {
@@ -380,10 +381,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (init) {
       const requested = init.params?.protocolVersion
       const negotiated = requested && SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LATEST_PROTOCOL_VERSION
-      await registry.touch(bot.id, { ...(init.params?.clientInfo?.name ? { name: init.params.clientInfo.name } : {}), ...(init.params?.clientInfo?.version ? { version: init.params.clientInfo.version } : {}), protocolVersion: negotiated })
+      await registry.touch(bot.id, { ...(init.params?.clientInfo?.name ? { name: init.params.clientInfo.name } : {}), ...(init.params?.clientInfo?.version ? { version: init.params.clientInfo.version } : {}), protocolVersion: negotiated }).catch(seenFailed(bot.id)) // 和 markSeen 一样：写失败只记日志
       void audit.append('client.initialize', { actor: { kind: 'bot', id: bot.id } }, { client: init.params?.clientInfo, requestedProtocol: requested, negotiatedProtocol: negotiated })
     } else {
-      await registry.touch(bot.id)
+      await registry.touch(bot.id).catch(seenFailed(bot.id))
     }
     const fresh = await registry.mustGet(bot.id)
     const client = fresh.clientName ? { name: fresh.clientName, ...(fresh.clientVersion ? { version: fresh.clientVersion } : {}) } : undefined
