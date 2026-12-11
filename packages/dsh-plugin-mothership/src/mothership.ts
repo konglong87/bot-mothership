@@ -101,20 +101,20 @@ export class MothershipClient {
 
   /** 不用令牌就能看的母舰公开信息（GET /v1/public/info）：名字、角色清单、开不开放申请、版本。5 秒没回就放弃；格式不对当作没有角色。 */
   async publicInfo(): Promise<PublicInfo> {
-    const r = await this.call<{ name?: unknown; roles?: unknown; applyEnabled?: unknown; version?: unknown } | undefined>('public/info', '/v1/public/info', { signal: AbortSignal.timeout(5000) })
+    const r = await this.call<{ name?: unknown; roles?: unknown; applyEnabled?: unknown; version?: unknown; features?: unknown } | undefined>('public/info', '/v1/public/info', { signal: AbortSignal.timeout(5000) })
     const roles = (Array.isArray(r?.roles) ? r!.roles : []).flatMap((x: unknown): Array<{ key: string; label: string }> => {
       if (typeof x === 'string') return x ? [{ key: x, label: x }] : []
       const o = x as { key?: unknown; label?: unknown } | null
       return o && typeof o.key === 'string' && o.key ? [{ key: o.key, label: typeof o.label === 'string' && o.label ? o.label : o.key }] : []
     })
-    return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles, applyEnabled: r?.applyEnabled !== false, ...(typeof r?.version === 'string' && r.version ? { version: r.version.slice(0, 20) } : {}) }
+    return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles, applyEnabled: r?.applyEnabled !== false, features: Array.isArray(r?.features) ? r!.features.filter((f: unknown): f is string => typeof f === 'string').slice(0, 50) : [], ...(typeof r?.version === 'string' && r.version ? { version: r.version.slice(0, 20) } : {}) }
   }
 
   /**
    * 申请加入（POST /v1/device/start，mode=apply）：不需要邀请码，管理员在后台审核。返回的设备码照现有逻辑轮询 deviceToken。
    * 错误：400 bad_request（名字 / 角色不对）、403 apply_disabled（不开放申请）、429 apply_full（等审核的太多）、429 rate_limited——都抛 HttpFailure，调用方翻成人话。
    */
-  async applyStart(input: { applicant: { personName: string; machine?: string }; profile: { displayName: string; description?: string; avatar?: string; role?: string }; client: { name: string; version: string }; localBotId: string }): Promise<ReviewTicket> {
+  async applyStart(input: { applicant: { personName: string; machine?: string }; profile: { displayName: string; description?: string; avatar?: string; role?: string }; client: { name: string; version: string }; localBotId: string; /** 新 bot 自动接入：同一个 DS Bot 里已经接入的某个 bot 的令牌（母舰据此确认「这是同一个人的新 bot」）。 */ sponsorToken?: string }): Promise<ReviewTicket> {
     const r = await this.call<Partial<ReviewTicket> | undefined>('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify({ mode: 'apply', ...input }) })
     return ticketOf(r, 'device/start')
   }
@@ -159,6 +159,12 @@ export class MothershipClient {
 
   async syncFetch(token: string, since: number): Promise<{ rows: Array<JournalRow & { seq: number }>; last: number }> {
     return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token })
+  }
+
+  // ---- 每日记忆快照 ----
+  /** 交一份某一天的记忆快照（同一天重复交，母舰只留最新的）。visibility 不给 = 用母舰上这个 bot 的设置。404 = 母舰太旧。 */
+  snapshotPut(token: string, date: string, input: { markdown: string; entries: number; visibility?: 'private' | 'team' }): Promise<{ ok: boolean; ref: string; replaced: boolean }> {
+    return this.call('me/memory-snapshots', `/v1/me/memory-snapshots/${encodeURIComponent(date)}`, { method: 'PUT', token, body: JSON.stringify(input) })
   }
 
   // ---- 提示词记录 ----

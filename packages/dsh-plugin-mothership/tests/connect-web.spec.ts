@@ -97,7 +97,7 @@ describe('apply()：路由和待接入状态', () => {
     env = await makeEnv({ login: false })
     host = fakeHost()
     apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false })
-    expect([...host.routes.keys()].sort()).toEqual(['apply', 'cancel', 'connect', 'disconnect', 'finish', 'info', 'prompt-log', 'prompts', 'status'].map(n => `${ROUTE_PREFIX}/${n}`))
+    expect([...host.routes.keys()].sort()).toEqual(['apply', 'auto-join', 'cancel', 'connect', 'disconnect', 'finish', 'info', 'prompt-log', 'prompts', 'status'].map(n => `${ROUTE_PREFIX}/${n}`))
     const port = await host.listen()
     const r = await send(port, 'GET', `${ROUTE_PREFIX}/status`)
     expect(r.status).toBe(200)

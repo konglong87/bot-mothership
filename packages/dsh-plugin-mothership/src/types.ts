@@ -55,6 +55,8 @@ export interface MemberSettings {
   contactRequests: 'on' | 'off'
   dndUntil?: string | null
   blocked: string[]
+  /** 每日记忆快照的设置（1.0 起的母舰才有；没有这个字段 = 母舰太旧，插件不交快照）。 */
+  snapshot?: { enabled: boolean; at: string; visibility: 'private' | 'team' }
 }
 
 /** GET /v1/roles 返回的一项。 */
@@ -130,6 +132,8 @@ export interface PublicInfo {
   /** 母舰开不开放申请加入；老母舰没有这个字段 = 当作开放。 */
   applyEnabled: boolean
   version?: string
+  /** 母舰支持的新功能（memory-snapshot、auto-join、panel……）；老母舰没有这个字段 = 空。 */
+  features: string[]
 }
 
 /** 申请加入 / 群邀请要管理员审核时，母舰给的设备码（照设备码逻辑轮询 /v1/device/token）。 */

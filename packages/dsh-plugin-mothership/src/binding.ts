@@ -6,6 +6,7 @@ import { capabilityHealth, writeSecret } from './dsfiles.ts'
 import type { DsBotClient } from './dsbot.ts'
 import { rememberRun, sweepRuns } from './janitor.ts'
 import type { MothershipClient } from './mothership.ts'
+import { createSnapshotJob } from './memory-snapshot.ts'
 import { pushPersonal } from './personal-memory.ts'
 import { pushPrompts } from './prompt-log.ts'
 import { avatarHash, currentProfile } from './profile.ts'
@@ -334,7 +335,7 @@ export function startBinding(deps: BindingDeps): Binding {
       : undefined
 
     /** 一个周期任务出错只记日志；401 = 被吊销。 */
-    const NEEDS_DS = new Set(['memory.personal', 'memory.team', 'memory.team.proposals', 'janitor', 'profile', 'health', 'prompt-log'])
+    const NEEDS_DS = new Set(['memory.personal', 'memory.snapshot', 'memory.team', 'memory.team.proposals', 'janitor', 'profile', 'health', 'prompt-log'])
     const guarded = async (name: string, fn: () => Promise<unknown>): Promise<void> => {
       try {
         if (NEEDS_DS.has(name)) await ensureDsApi() // DS Bot 本机 API 还没起来：先等，不算失败（等满了才按真的出错走下面）
@@ -373,10 +374,13 @@ export function startBinding(deps: BindingDeps): Binding {
         }
       })
 
+    // 每日记忆快照：到点（默认 21:00）把个人记忆整理成 Markdown 交给母舰；母舰太旧就什么都不做（见 memory-snapshot.ts）
+    const snapshotJob = createSnapshotJob({ store, stateKey: binding.localBotId, ds: dsBot, mothership, getToken, now: () => new Date(now()), log })
     const memoryJobs = async () => {
       if (!online) return
       if (settings.memory.personal) {
         await guarded('memory.personal', async () => pushPersonal({ store, stateKey: binding.localBotId, dsBotId: await resolveLocal(), dsHome: deps.dsHome, mothership, getToken, instance, log }))
+        await guarded('memory.snapshot', async () => snapshotJob.tick(await resolveLocal()))
       }
       if (team) await teamJob('memory.team', () => team.sync())
     }

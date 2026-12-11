@@ -162,7 +162,7 @@ export interface WorkItemCard {
   liveBy: string | null
 }
 
-const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论', doc: '资料' }
+const TYPE_LABEL: Record<ArtifactType, string> = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论', doc: '资料', memory: '记忆快照' }
 const HUMAN_TYPES = ['requirement', 'design', 'plan'] as const
 const CARD_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test'] as const
 const STATE_LABEL: Record<HandoffState, string> = { new: '新建', routed: '已派发', in_progress: '进行中', needs_review: '待审核', in_review: '审核中', done: '已完成', blocked: '阻塞', failed: '失败', cancelled: '已取消' }

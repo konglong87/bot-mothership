@@ -121,6 +121,17 @@ export interface ProfileSnapshot {
 
 export type Scope = 'personal' | 'team'
 
+/** 每日记忆快照：交到了哪一天（本机日期）、当时记忆内容的指纹。 */
+export interface SnapshotState {
+  lastDate?: string
+  lastHash?: string
+}
+
+export interface AutoJoinState {
+  optOut: string[]
+  attempted: string[]
+}
+
 /** 防回环指纹：范围 + 操作 + 正文（不含主题：同一段正文在 API 写入和 journal 里的主题名不一定一样）。 */
 export const fingerprint = (scope: Scope, op: string, text: string): string => createHash('sha256').update(`${scope}\0${op}\0${text.trim()}`).digest('hex').slice(0, 24)
 
@@ -184,6 +195,8 @@ export class PluginStore {
   private profilePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`)
   private promptCursorPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`)
   private promptPrefPath = () => join(this.dir, 'prompt-log.json')
+  private snapshotPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.snapshot.json`)
+  private autoJoinPath = () => join(this.dir, 'auto-join.json')
   private echoPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`)
 
   // ---- 凭据 ----
@@ -448,6 +461,29 @@ export class PluginStore {
     const pref = { enabled, at: this.now().getTime() }
     writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`)
     return pref
+  }
+
+  // ---- 每日记忆快照 ----
+  /** 上次交到哪一天、当时的内容指纹（没变化就不再交）。单独一个文件（理由同名录资料快照）。 */
+  loadSnapshotState(localBotId: string): SnapshotState {
+    const v = readJson<Partial<SnapshotState>>(this.snapshotPath(localBotId))
+    return { ...(typeof v?.lastDate === 'string' ? { lastDate: v.lastDate } : {}), ...(typeof v?.lastHash === 'string' ? { lastHash: v.lastHash } : {}) }
+  }
+
+  saveSnapshotState(localBotId: string, state: SnapshotState): void {
+    writeAtomic(this.snapshotPath(localBotId), `${JSON.stringify(state)}\n`)
+  }
+
+  // ---- 新 bot 自动接入 ----
+  /** optOut = 成员在「接入母舰」页标了「不接入」的 DS Bot 里的 bot id；attempted = 已经自动申请过一次的（被拒绝后不再自动重试，要接入请在页面里手动申请）。 */
+  loadAutoJoin(): AutoJoinState {
+    const v = readJson<Partial<AutoJoinState>>(this.autoJoinPath())
+    const ids = (x: unknown): string[] => (Array.isArray(x) ? x.filter((i): i is string => typeof i === 'string').slice(0, 200) : [])
+    return { optOut: ids(v?.optOut), attempted: ids(v?.attempted) }
+  }
+
+  saveAutoJoin(state: AutoJoinState): void {
+    writeAtomic(this.autoJoinPath(), `${JSON.stringify(state)}\n`)
   }
 
   // ---- 防回环登记簿 ----

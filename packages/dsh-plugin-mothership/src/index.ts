@@ -6,6 +6,7 @@ import type { Binding, BindingStatus } from './binding.ts'
 import { expandHome, parseConfig } from './config.ts'
 import type { ResolvedConfig } from './config.ts'
 import { createApprovalWatcher } from './approval.ts'
+import { startAutoJoin } from './auto-join.ts'
 import { applyPendingCapability, createConnector, reconcileAtStart } from './connect.ts'
 import { readPreset } from './preset.ts'
 import { connectHostGate } from './hostgate.ts'
@@ -152,8 +153,10 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     launch()
     watcher = createApprovalWatcher({ store, log, complete: (a, r) => connector.completeApproval(a, r) })
     watcher.kick() // 上次关 App 时还在等审核的，接着等
+    const autoJoin = startAutoJoin({ connector, log }) // DS Bot 里新建的 bot：每分钟看一眼，替同一个人自动申请加入
     return () => {
       stoppedAll = true
+      autoJoin.stop()
       hostGate.dispose()
       void watcher?.stop()
       void shutdown().then(() => log({ ev: 'plugin.stop' }))

@@ -914,4 +914,33 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(visible()).toContain('已接入')
     })
   })
+  describe('新 bot 自动接入的「不接入」开关', () => {
+    const FREE = [{ id: 'bot-main', name: '主助手', isMain: true, bound: true }, { id: 'bot-new', name: '新建的助手', isMain: false }, { id: 'bot-skip', name: '先不接入的', isMain: false, noJoin: true }]
+    const connected = () => ({ ...CONNECTED(), bots: FREE })
+
+    it('没接入的 bot 各一行，旁边一个「不接入」勾选框（勾了的是勾上的）；已经接入的不在这一块里', async () => {
+      fakeRoutes({ status: () => connected() })
+      await render(load().registered[1].component)
+      const rows = [...container.querySelectorAll('[data-testid="unbound-bots"] [data-bot]')]
+      expect(rows.map(r => r.getAttribute('data-bot'))).toEqual(['bot-new', 'bot-skip'])
+      expect(rows.map(r => r.querySelector('input').checked)).toEqual([false, true])
+      expect(visible()).toContain('不接入')
+    })
+
+    it('勾上 = 发 { botId, enabled: false }；取消勾选 = enabled: true；所有 bot 都接入了就没有这一块', async () => {
+      let state = connected()
+      const calls = fakeRoutes({ status: () => state, 'auto-join': body => ({ ok: true, message: '', status: { ...state, bots: state.bots.map(b => (b.id === body.botId ? { ...b, noJoin: !body.enabled } : b)) } }) })
+      await render(load().registered[1].component)
+      const box = id => container.querySelector(`[data-testid="unbound-bots"] [data-bot="${id}"] input`)
+      await click(box('bot-new'))
+      await click(box('bot-skip'))
+      expect(calls.filter(c => c.name === 'auto-join').map(c => c.body)).toEqual([{ botId: 'bot-new', enabled: false }, { botId: 'bot-skip', enabled: true }])
+    })
+
+    it('没有未接入的 bot：这一块不出现', async () => {
+      fakeRoutes({ status: () => ({ ...CONNECTED(), bots: [{ id: 'bot-main', name: '主助手', isMain: true, bound: true }] }) })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="unbound-bots"]')).toBeNull()
+    })
+  })
 })

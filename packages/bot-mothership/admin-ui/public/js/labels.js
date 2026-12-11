@@ -87,12 +87,12 @@ export function authorLabel(by) {
   return m ? `${m[1] === 'person' ? '人' : 'bot'} ${m[2]}` : String(by ?? '—')
 }
 
-export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '方案', doc: '资料', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论' })
+export const artifactTypeLabel = table({ requirement: '需求', design: '设计', plan: '方案', doc: '资料', mr: 'MR', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论', memory: '记忆快照' })
 export const artifactStatusLabel = table({ draft: '草稿', confirmed: '已确认', superseded: '旧版本' })
 /** 机器产出的类型：不用人确认，状态叫「机器产物」（machine artifact），不叫草稿。 */
 export const MACHINE_TYPES = ['mr', 'review', 'merge', 'deploy', 'test']
 export const artifactStatusText = a => (a.status === 'draft' && MACHINE_TYPES.includes(a.type) ? '机器产物' : artifactStatusLabel(a.status))
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 'review', 'merge', 'deploy', 'test']
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'doc', 'mr', 'review', 'merge', 'deploy', 'test', 'memory']
 /** 要人确认才算数的类型（接口的 needsConfirm 是同一件事；老接口没有这个字段时用它兜底）。 */
 export const NEEDS_CONFIRM_TYPES = ['requirement', 'design', 'plan']
 export const ARTIFACT_STATUSES = ['draft', 'confirmed', 'superseded']
