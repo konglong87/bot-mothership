@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { startBinding } from "./binding.js";
 import { expandHome, parseConfig } from "./config.js";
 import { createApprovalWatcher } from "./approval.js";
+import { startAutoJoin } from "./auto-join.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
 import { connectHostGate } from "./hostgate.js";
@@ -145,8 +146,10 @@ export function apply(ctx, rawConfig) {
         launch();
         watcher = createApprovalWatcher({ store, log, complete: (a, r) => connector.completeApproval(a, r) });
         watcher.kick(); // 上次关 App 时还在等审核的，接着等
+        const autoJoin = startAutoJoin({ connector, log }); // DS Bot 里新建的 bot：每分钟看一眼，替同一个人自动申请加入
         return () => {
             stoppedAll = true;
+            autoJoin.stop();
             hostGate.dispose();
             void watcher?.stop();
             void shutdown().then(() => log({ ev: 'plugin.stop' }));

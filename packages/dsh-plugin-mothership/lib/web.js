@@ -25,7 +25,7 @@
  * 它不走浏览器的 cookie，别的网页也碰不到它的私有凭据。
  */
 export const ROUTE_PREFIX = '/plugins-config/mothership-connect';
-export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log'];
+export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log', 'auto-join'];
 const MAX_BODY = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const isLoopbackAddress = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || (a?.startsWith('127.') ?? false);
@@ -158,6 +158,8 @@ export function routeHandler(name, connector, hostGate) {
                     return send(res, 200, withRemote(connector.disconnect(body.value), req));
                 if (name === 'prompt-log')
                     return send(res, 200, connector.setPromptLog(body.value));
+                if (name === 'auto-join')
+                    return send(res, 200, connector.setAutoJoin(body.value));
                 return send(res, 200, withRemote(await connector.finish(body.value), req));
             }
             catch {

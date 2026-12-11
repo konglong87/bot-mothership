@@ -73,6 +73,8 @@ export class PluginStore {
     profilePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`);
     promptCursorPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`);
     promptPrefPath = () => join(this.dir, 'prompt-log.json');
+    snapshotPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.snapshot.json`);
+    autoJoinPath = () => join(this.dir, 'auto-join.json');
     echoPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`);
     // ---- 凭据 ----
     loadCredentials(localBotId) {
@@ -318,6 +320,25 @@ export class PluginStore {
         const pref = { enabled, at: this.now().getTime() };
         writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`);
         return pref;
+    }
+    // ---- 每日记忆快照 ----
+    /** 上次交到哪一天、当时的内容指纹（没变化就不再交）。单独一个文件（理由同名录资料快照）。 */
+    loadSnapshotState(localBotId) {
+        const v = readJson(this.snapshotPath(localBotId));
+        return { ...(typeof v?.lastDate === 'string' ? { lastDate: v.lastDate } : {}), ...(typeof v?.lastHash === 'string' ? { lastHash: v.lastHash } : {}) };
+    }
+    saveSnapshotState(localBotId, state) {
+        writeAtomic(this.snapshotPath(localBotId), `${JSON.stringify(state)}\n`);
+    }
+    // ---- 新 bot 自动接入 ----
+    /** optOut = 成员在「接入母舰」页标了「不接入」的 DS Bot 里的 bot id；attempted = 已经自动申请过一次的（被拒绝后不再自动重试，要接入请在页面里手动申请）。 */
+    loadAutoJoin() {
+        const v = readJson(this.autoJoinPath());
+        const ids = (x) => (Array.isArray(x) ? x.filter((i) => typeof i === 'string').slice(0, 200) : []);
+        return { optOut: ids(v?.optOut), attempted: ids(v?.attempted) };
+    }
+    saveAutoJoin(state) {
+        writeAtomic(this.autoJoinPath(), `${JSON.stringify(state)}\n`);
     }
     // ---- 防回环登记簿 ----
     /** 在「向本机 DS Bot 写一条记忆」之前登记：这条写入会在 journal 里留下一行，扫描时认出来就不当成新提议。 */

@@ -102,7 +102,7 @@ export class MothershipClient {
             const o = x;
             return o && typeof o.key === 'string' && o.key ? [{ key: o.key, label: typeof o.label === 'string' && o.label ? o.label : o.key }] : [];
         });
-        return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles, applyEnabled: r?.applyEnabled !== false, ...(typeof r?.version === 'string' && r.version ? { version: r.version.slice(0, 20) } : {}) };
+        return { ...(typeof r?.name === 'string' && r.name ? { name: r.name.slice(0, 40) } : {}), roles, applyEnabled: r?.applyEnabled !== false, features: Array.isArray(r?.features) ? r.features.filter((f) => typeof f === 'string').slice(0, 50) : [], ...(typeof r?.version === 'string' && r.version ? { version: r.version.slice(0, 20) } : {}) };
     }
     /**
      * 申请加入（POST /v1/device/start，mode=apply）：不需要邀请码，管理员在后台审核。返回的设备码照现有逻辑轮询 deviceToken。
@@ -151,6 +151,11 @@ export class MothershipClient {
     }
     async syncFetch(token, since) {
         return this.call('sync/journal', `/v1/sync/journal?since=${since}`, { token });
+    }
+    // ---- 每日记忆快照 ----
+    /** 交一份某一天的记忆快照（同一天重复交，母舰只留最新的）。visibility 不给 = 用母舰上这个 bot 的设置。404 = 母舰太旧。 */
+    snapshotPut(token, date, input) {
+        return this.call('me/memory-snapshots', `/v1/me/memory-snapshots/${encodeURIComponent(date)}`, { method: 'PUT', token, body: JSON.stringify(input) });
     }
     // ---- 提示词记录 ----
     /** 上传成员亲手打的字（已在本机脱敏、截断）：按（bot、对话、seq）去重。团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。 */

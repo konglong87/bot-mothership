@@ -46,8 +46,8 @@ import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
 import { MemorySnapshots, handleMemorySnapshotRequest, splitSettingsPatch } from './memory-snapshots.ts'
 import { JoinSettings } from './join-settings.ts'
-import { createPanel } from './panel.ts'
-import { registerPanelAction } from './panel.ts'
+import { createPanel, registerPanelAction } from './panel.ts'
+import type { FormSpec } from './panel.ts'
 import { configurePanelActions, setLeadTaskCreator } from './panel-actions.ts'
 import { TaskService } from './collab/tasks.ts'
 import { LEAD_TOOL_NAMES, candidatesFromDispatch, isLeadBot, leadsFromRegistry, taskPanelActions } from './collab/task-tools.ts'
@@ -352,23 +352,35 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     candidates: candidatesFromDispatch(dispatchFacts({ store, registry, mailbox })),
     notify: (to, text, workItem) => mailbox.systemNotify({ kind: to.kind, id: to.id }, text, workItem, SYSTEM).then(() => undefined),
     repos: reposFromRelayTags(relaySettings), // 「端」标签：接力设置里给仓库加的 backend / web / app
-    templates: taskTemplates
+    templates: taskTemplates,
+    exclusive: fn => store.runExclusive(fn) // 任务服务的数据库写入和母舰的事务排同一条队
   })
   const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
   const panel = createPanel({ registry, directory, audit, boardCards: () => adminHandler.boardCards(), activeHandoffs: () => collab.handoffs.list({ active: true }), now })
   configurePanelActions({ collab, now })
-  // 右侧栏的按钮是成员自己的 bot 在点：本机 bot 代表它的主人确认或驳回；托管 bot（总管自己）不行，总管不能批准自己交的计划
+  // 右侧栏的按钮是成员自己的 bot 在点：本机 bot 代表它的主人（任务的创建人才能确认 / 驳回；管理员走后台）；托管 bot（总管自己）不行，总管不能批准自己交的计划。
+  // 右侧栏没有计划详情页，所以确认的是「点的这一刻」的那一版计划（planHash 由这里取现在的）；要逐条看计划的，在后台「任务」页确认。
+  type PanelTaskMeta = { label: string; confirm?: string; form?: FormSpec; when: (t: Awaited<ReturnType<TaskService['get']>>) => boolean }
+  const panelTask: Record<string, PanelTaskMeta> = {
+    'task.plan.confirm': { label: '确认计划', confirm: '确认以后母舰就按这份计划派活。要先看计划，请到后台「任务」页。', when: (t: Awaited<ReturnType<TaskService['get']>>) => t?.state === 'awaiting_confirm' && !t.parentId },
+    'task.plan.reject': { label: '驳回计划', form: { fields: [{ id: 'reason', label: '驳回理由', type: 'textarea' as const, required: true }] }, when: (t: Awaited<ReturnType<TaskService['get']>>) => t?.state === 'awaiting_confirm' && !t.parentId },
+    'task.gate.confirm': { label: '放行', confirm: '放行以后后面的步骤会接着派出去。', when: (t: Awaited<ReturnType<TaskService['get']>>) => !!t?.parentId && t.state === 'running' && t.plan?.step?.gate === 'human' },
+    'task.child.retry': { label: '重试', when: (t: Awaited<ReturnType<TaskService['get']>>) => !!t?.parentId && (t.state === 'failed' || t.state === 'cancelled') }
+  }
   for (const [id, fn] of Object.entries(taskPanelActions(tasks))) {
-    registerPanelAction(id, async ({ bot, item, input }) => ({ ok: true, data: await fn({ actor: bot.trust === 'local' ? { kind: 'person', id: bot.owner } : { kind: 'bot', id: bot.id }, ...(item ? { item } : {}), input }) }), {
-      view: 'tasks',
-      label: id === 'task.plan.confirm' ? '确认计划' : id === 'task.plan.reject' ? '驳回计划' : '放行',
-      ...(id === 'task.plan.reject' ? { form: { fields: [{ id: 'reason', label: '驳回理由', type: 'textarea' as const, required: true }] } } : {}),
-      when: async it => {
-        const t = await tasks.get(it.id)
-        return id === 'task.gate.confirm' ? !!t?.parentId : t?.state === 'awaiting_confirm'
-      }
-    })
+    const meta = panelTask[id]!
+    registerPanelAction(
+      id,
+      async ({ bot, item, input }) => {
+        const t = item ? await tasks.get(item) : undefined
+        const merged: Record<string, unknown> = { ...input }
+        if (id === 'task.plan.confirm' && item && !merged.planHash) merged.planHash = t?.plan?.hash
+        if (id === 'task.child.retry' && t?.parentId) merged.taskId = t.parentId
+        return { ok: true, data: await fn({ actor: bot.trust === 'local' ? { kind: 'person', id: bot.owner } : { kind: 'bot', id: bot.id }, ...(item ? { item } : {}), input: merged }) }
+      },
+      { view: 'tasks', label: meta.label, ...(meta.form ? { form: meta.form } : {}), ...(meta.confirm ? { confirm: meta.confirm } : {}), when: async it => meta.when(await tasks.get(it.id)) }
+    )
   }
   setLeadTaskCreator(async ({ title, text, link, bot }) => {
     try {

@@ -204,7 +204,8 @@ export function createConnector(deps) {
     function status() {
         const runtime = deps.runtimeStatus();
         const localBots = listLocalBots(cfg.dsHome) ?? [];
-        const bots = localBots.map(b => ({ ...b, bound: isBound(b) }));
+        const optOut = new Set(store.loadAutoJoin().optOut);
+        const bots = localBots.map(b => ({ ...b, bound: isBound(b), ...(optOut.has(b.id) ? { noJoin: true } : {}) }));
         const unbound = bots.filter(b => !b.bound);
         const approval = store.loadApproval();
         const all = bound();
@@ -405,7 +406,7 @@ export function createConnector(deps) {
         const sentProfile = sentOf(name, local);
         let t;
         try {
-            t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id) });
+            t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id), ...(cleanToken(input.sponsorToken) ? { sponsorToken: cleanToken(input.sponsorToken) } : {}) });
         }
         catch (error) {
             log({ ev: 'connect.apply-failed', status: error instanceof HttpFailure ? error.status : undefined, error: error.message });
@@ -416,6 +417,63 @@ export function createConnector(deps) {
         remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, sentProfile, ...(role ? { role } : {}) });
         log({ ev: 'connect.awaiting-review', kind: 'apply' });
         return { ok: true, message: '已提交，等管理员审核。', status: status() };
+    }
+    /** 页面开关：这个 bot 允许 / 不允许被自动接入。 */
+    function setAutoJoin(input) {
+        const id = typeof input.botId === 'string' ? input.botId : '';
+        if (!id || typeof input.enabled !== 'boolean')
+            return { ok: false, message: '要给 botId 和 enabled（true / false）。' };
+        if (!(listLocalBots(cfg.dsHome) ?? []).some(b => b.id === id))
+            return { ok: false, message: '在 DS Bot 里找不到这个 bot。请刷新页面后重试。' };
+        const st = store.loadAutoJoin();
+        const optOut = new Set(st.optOut);
+        if (input.enabled)
+            optOut.delete(id);
+        else
+            optOut.add(id);
+        store.saveAutoJoin({ ...st, optOut: [...optOut] });
+        log({ ev: 'auto-join.opt', bot: id, enabled: input.enabled });
+        return { ok: true, message: '', status: status() };
+    }
+    /**
+     * 新 bot 自动接入（每 60 秒一次，auto-join.ts 调）：DS Bot 里有还没接入、成员没标「不接入」、也没自动申请过的 bot，
+     * 就用一个已接入的 bot 的令牌（sponsorToken）替同一个人申请加入，母舰验明后自动批准（策略可以改成要管理员审批）。
+     * 一次只处理一个申请：有申请在等、或有没处理的结果（被拒绝的）就先不动。母舰没有这个功能（features 里没有 auto-join）就不发，免得老母舰把它当成普通申请去打扰管理员。
+     * 每个 bot 只自动申请一次：被拒绝以后成员要接入，请在页面里手动申请。
+     */
+    async function autoJoin() {
+        if (store.loadApproval())
+            return 'busy';
+        const url = baseUrl();
+        const sponsor = bound()
+            .map(b => store.loadCredentials(b.localBotId))
+            .find(c => c?.token && !c.revokedAt);
+        if (!url || !sponsor)
+            return 'no-sponsor';
+        const st = store.loadAutoJoin();
+        const skip = new Set([...st.optOut, ...st.attempted]);
+        const next = (listLocalBots(cfg.dsHome) ?? []).find(b => !isBound(b) && !skip.has(b.id));
+        if (!next)
+            return 'none';
+        try {
+            const info = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).publicInfo();
+            if (!info.features.includes('auto-join') || !info.applyEnabled)
+                return 'unsupported';
+        }
+        catch {
+            return 'unsupported';
+        }
+        const personName = cleanPersonName(sponsor.ownerName ?? sponsor.owner);
+        if (!personName)
+            return 'no-sponsor';
+        const r = await apply({ mothershipUrl: url, personName, botId: next.id, sponsorToken: sponsor.token });
+        if (!r.ok) {
+            log({ ev: 'auto-join.failed', bot: next.id, reason: r.message });
+            return 'failed';
+        }
+        store.saveAutoJoin({ ...st, attempted: [...st.attempted, next.id] });
+        log({ ev: 'auto-join.applied', bot: next.id });
+        return 'applied';
     }
     /** 放弃等待 / 看了拒绝结果后「重新申请」：清掉审核记录，回到首页。 */
     function cancel() {
@@ -494,7 +552,7 @@ export function createConnector(deps) {
         log({ ev: input.enabled ? 'prompt-log.member-on' : 'prompt-log.member-off' });
         return { ok: true, message: '', status: status() };
     }
-    return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval };
+    return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval, autoJoin, setAutoJoin };
 }
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）
 /** 插件启动时（DS Bot 读 state.json 之前）补上每个 bot 待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */

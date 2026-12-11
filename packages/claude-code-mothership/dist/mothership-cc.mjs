@@ -187,7 +187,7 @@ var PLUGIN_VERSION;
 var init_version = __esm({
   "src/version.ts"() {
     "use strict";
-    PLUGIN_VERSION = "0.9.0";
+    PLUGIN_VERSION = "1.0.0";
   }
 });
 
@@ -29767,10 +29767,10 @@ function normalizeScope(raw) {
     return out.length ? out : void 0;
   };
   const repos = list(o.repos);
-  const tags = list(o.tags);
+  const tags2 = list(o.tags);
   const roles = list(o.roles);
-  if (!repos && !tags && !roles) return void 0;
-  return { ...repos ? { repos } : {}, ...tags ? { tags } : {}, ...roles ? { roles } : {} };
+  if (!repos && !tags2 && !roles) return void 0;
+  return { ...repos ? { repos } : {}, ...tags2 ? { tags: tags2 } : {}, ...roles ? { roles } : {} };
 }
 function scopePrefix(scope) {
   if (!scope) return "";
