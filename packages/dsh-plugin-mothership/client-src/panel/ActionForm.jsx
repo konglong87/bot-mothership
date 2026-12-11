@@ -1,0 +1,92 @@
+// Modified for this project.
+// The generic form: builds its fields from a FormSpec { fields: [{ id, label, type, required?, options? }] }.
+// Field types: text, textarea, url, select, bots (a checklist of members). Submitting hands the values to onSubmit.
+import React from 'react';
+import css from './panel.module.css';
+
+function BotsField({ field, value, members, t, onChange }) {
+  const picked = Array.isArray(value) ? value : [];
+  if (members === null) return <p className={css.confirmMessage}>{t.loading}</p>;
+  if (!members.length) return <p className={css.confirmMessage}>{t.noBots}</p>;
+  return (
+    <div className={css.botList} role="group" aria-label={field.label}>
+      {members.map((m) => (
+        <label key={m.id} className={css.botOption}>
+          <input
+            type="checkbox"
+            checked={picked.includes(m.id)}
+            onChange={(event) => onChange(event.target.checked ? [...picked, m.id] : picked.filter((x) => x !== m.id))}
+          />
+          <span>{m.title}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function Field({ field, value, members, t, onChange }) {
+  const id = `msp-field-${field.id}`;
+  let control;
+  if (field.type === 'textarea') control = <textarea id={id} className={css.input} rows={4} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
+  else if (field.type === 'select') {
+    control = (
+      <select id={id} className={css.input} value={value || ''} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{t.selectNone}</option>
+        {(field.options || []).map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+      </select>
+    );
+  } else if (field.type === 'bots') control = <BotsField field={field} value={value} members={members} t={t} onChange={onChange} />;
+  else control = <input id={id} className={css.input} type={field.type === 'url' ? 'url' : 'text'} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
+  return (
+    <div className={css.field}>
+      <label className={css.fieldLabel} htmlFor={id}>{field.label}{field.required ? ' *' : ''}</label>
+      {control}
+    </div>
+  );
+}
+
+const filled = (field, value) => (field.type === 'bots' ? Array.isArray(value) && value.length > 0 : typeof value === 'string' && value.trim() !== '');
+
+export function ActionForm({ title, spec, loadMembers, t, onCancel, onSubmit }) {
+  const fields = (spec && spec.fields) || [];
+  const [values, setValues] = React.useState({});
+  const [members, setMembers] = React.useState(null);
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const needsMembers = fields.some((f) => f.type === 'bots');
+  React.useEffect(() => {
+    if (!needsMembers) return undefined;
+    let alive = true;
+    loadMembers().then((items) => { if (alive) setMembers(items); });
+    return () => { alive = false; };
+  }, [needsMembers]);
+  const missing = fields.some((f) => f.required && !filled(f, values[f.id]));
+  const submit = async (event) => {
+    event.preventDefault();
+    if (missing || pending) return;
+    const input = {};
+    for (const f of fields) {
+      const v = values[f.id];
+      if (f.type === 'bots') input[f.id] = Array.isArray(v) ? v : [];
+      else if (typeof v === 'string' && v.trim() !== '') input[f.id] = v.trim();
+    }
+    setPending(true);
+    setError('');
+    const r = await onSubmit(input);
+    setPending(false);
+    if (!r.ok) setError(r.message || t.failed);
+  };
+  return (
+    <div className={css.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
+      <form className={css.modal} role="dialog" aria-label={title} onSubmit={submit} data-testid="form">
+        <h2 className={css.modalTitle}>{title}</h2>
+        {fields.map((f) => <Field key={f.id} field={f} value={values[f.id]} members={members} t={t} onChange={(v) => setValues({ ...values, [f.id]: v })} />)}
+        {error ? <p className={css.formError} role="alert">{error}</p> : null}
+        <footer className={css.modalFooter}>
+          <button type="button" className={css.ghostButton} onClick={onCancel}>{t.cancel}</button>
+          <button type="submit" className={css.primaryButton} disabled={missing || pending}>{pending ? t.working : t.submit}</button>
+        </footer>
+      </form>
+    </div>
+  );
+}

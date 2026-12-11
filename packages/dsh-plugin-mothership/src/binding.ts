@@ -1,3 +1,4 @@
+import { statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { brandResolver } from './branding.ts'
 import type { Brand } from './branding.ts'
@@ -7,7 +8,8 @@ import type { DsBotClient } from './dsbot.ts'
 import { rememberRun, sweepRuns } from './janitor.ts'
 import type { MothershipClient } from './mothership.ts'
 import { pushPersonal } from './personal-memory.ts'
-import { pushPrompts } from './prompt-log.ts'
+import { createActivity } from './activity.ts'
+import { findSessionFile, pushPrompts } from './prompt-log.ts'
 import { avatarHash, currentProfile } from './profile.ts'
 import { sseEvents } from './sse.ts'
 import type { PluginStore } from './store.ts'
@@ -58,6 +60,8 @@ export interface BindingDeps {
   branding?: Brand
   log: Log
   now?: () => number
+  /** 母舰推来 `event: view`（右侧栏的视图变了）：把载荷交给右侧栏的 Host 一半。 */
+  onView?: (event: { id?: unknown; rev?: unknown }) => void
 }
 
 export interface Binding {
@@ -67,6 +71,8 @@ export interface Binding {
   idle: () => Promise<void>
   /** 测试用：现在就做一轮周期任务。 */
   tick: () => Promise<void>
+  /** 右侧栏用：这个绑定现在是不是在线，以及用它的令牌对母舰发请求（令牌不出这个文件）。 */
+  panel: { online: () => boolean; api: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<{ status: number; value: unknown }> }
 }
 
 export function startBinding(deps: BindingDeps): Binding {
@@ -537,6 +543,27 @@ export function startBinding(deps: BindingDeps): Binding {
     every(settings.janitor.intervalMs, janitorJob)
     every(settings.health.intervalMs, healthJob)
     every(settings.profile.intervalMs, profileJob)
+    // 右侧栏「成员」视图的忙 / 不忙：只在状态变化时报，内容不报（见 activity.ts）；母舰太旧（404 / 405）就不再报
+    let activityUnsupported = false
+    const activity = createActivity({
+      runs: async () => dsBot.listRuns(await resolveLocal(), 20),
+      sessionAt: () => {
+        const file = local?.id ? findSessionFile(sessionsDir, local.id) : undefined
+        try {
+          return file ? statSync(file).mtimeMs : undefined
+        } catch {
+          return undefined
+        }
+      },
+      report: async r => {
+        const res = await mothership.request(getToken(), 'POST', '/v1/me/activity', r)
+        if (res.status === 404 || res.status === 405) {
+          activityUnsupported = true
+          log({ ev: 'activity.unsupported', hint: '母舰没有 /v1/me/activity 接口，不再报忙 / 不忙（母舰升级后重启插件即可）' })
+        } else if (res.status >= 400) throw new Error(`activity → HTTP ${res.status}`)
+      }
+    })
+    every(10_000, async () => (online && !activityUnsupported ? activity.tick() : undefined))
     every(settings.mirrorCheckMs, () => ensureMirror())
     every(settings.credentialPollMs, async () => {
       // login 在别的进程里换了凭据：结束这个会话，外层循环会用新凭据重新开始
@@ -634,6 +661,9 @@ export function startBinding(deps: BindingDeps): Binding {
             } else if (e.event === 'memory') {
               const bell = safeJson(e.data) as MemoryBell | undefined
               if (bell) onMemoryBell(bell)
+            } else if (e.event === 'view') {
+              const v = safeJson(e.data) as { id?: unknown; rev?: unknown } | undefined
+              if (v) deps.onView?.(v)
             }
           }
           log({ ev: 'disconnected' })
@@ -718,7 +748,15 @@ export function startBinding(deps: BindingDeps): Binding {
       await main.catch(() => {})
     },
     idle: async () => session?.waker.idle(),
-    tick: async () => session?.tick()
+    tick: async () => session?.tick(),
+    panel: {
+      online: () => phase === 'online',
+      api: async (method, path, body) => {
+        const token = cred?.token
+        if (!token) return { status: 503, value: { error: 'not_connected', message: '这个 bot 还没有接入母舰。' } }
+        return mothership.request(token, method, path, body)
+      }
+    }
   }
 }
 

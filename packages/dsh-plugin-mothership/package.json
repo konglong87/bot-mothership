@@ -54,6 +54,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && node --check client.js",
     "cli": "node src/cli.ts",
+    "build:client": "node scripts/build-client.mjs",
+    "check:client": "node scripts/build-client.mjs --check",
     "check:lib": "pnpm build && git diff --exit-code -- lib"
   },
   "dsh": {
@@ -71,6 +73,7 @@
   },
   "devDependencies": {
     "@types/node": "22.20.0",
+    "esbuild": "0.28.2",
     "jsdom": "29.1.1",
     "react": "19.2.0",
     "react-dom": "19.2.0",

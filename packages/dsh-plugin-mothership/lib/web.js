@@ -31,7 +31,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const isLoopbackAddress = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || (a?.startsWith('127.') ?? false);
 const isLoopbackHostname = (hostname) => LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.localhost');
 /** 这个请求是不是经过回环以外的地址（反向代理 / 对外域名）进来的：页面据此把「重开 App」换成「重启 DSH」。 */
-function isRemoteHost(req) {
+export function isRemoteHost(req) {
     try {
         return !isLoopbackHostname(new URL(`http://${first(req.headers.host) ?? ''}`).hostname);
     }
@@ -83,11 +83,11 @@ function withRemote(body, req) {
     const st = body?.status;
     return st !== null && typeof st === 'object' && !Array.isArray(st) ? { ...body, status: { ...st, remote: isRemoteHost(req) } } : body;
 }
-const send = (res, status, body, extra = {}) => {
+export const send = (res, status, body, extra = {}) => {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra });
     res.end(JSON.stringify(body));
 };
-function readJson(req) {
+export function readJson(req) {
     return new Promise(resolve => {
         const chunks = [];
         let size = 0;

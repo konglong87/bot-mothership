@@ -6,6 +6,7 @@ import { createApprovalWatcher } from "./approval.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
 import { connectHostGate } from "./hostgate.js";
+import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchFeatures, panelRouteHandler } from "./panel.js";
 import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
@@ -19,7 +20,7 @@ export function startRuntime(cfg, opts) {
     const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now()) : undefined);
     const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrlNow, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}) }));
+    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}), ...(opts.onView ? { onView: opts.onView } : {}) }));
     return {
         bindings,
         status: () => bindings.map(b => b.status()),
@@ -79,6 +80,20 @@ export function apply(ctx, rawConfig) {
     reconcileAtStart({ cfg, store, log });
     applyPendingCapability({ store, dsHome: cfg.dsHome, log });
     let runtime;
+    /** 右侧栏「母舰」标签页的 Host 一半（panel.ts）：用在线的第一个绑定的令牌去问母舰。 */
+    const panelHost = new PanelHost({
+        source: () => {
+            const b = runtime?.bindings.find(x => x.panel.online()) ?? runtime?.bindings[0];
+            if (!b)
+                return undefined;
+            const st = b.status();
+            return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api };
+        },
+        features: async () => {
+            const url = effectiveConfig(cfg, store)?.mothershipUrl;
+            return url ? fetchFeatures(url) : [];
+        }
+    });
     let stopping = Promise.resolve();
     const launch = () => {
         const eff = effectiveConfig(cfg, store);
@@ -86,7 +101,7 @@ export function apply(ctx, rawConfig) {
             log({ ev: 'plugin.waiting', why: '还没接入：等成员在「接入母舰」页面里接入（或在配置里写 mothershipUrl 和 bindings）', stateDir: cfg.stateDir });
             return;
         }
-        runtime = startRuntime(eff, { log });
+        runtime = startRuntime(eff, { log, onView: e => panelHost.onView(e) });
         log({ ev: 'plugin.start', mothership: eff.mothershipUrl, bindings: eff.bindings.map(b => `${b.localBotId}→${b.motherBotId}`), stateDir: eff.stateDir });
     };
     const shutdown = () => {
@@ -108,7 +123,10 @@ export function apply(ctx, rawConfig) {
     const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset() });
     const hostGate = connectHostGate(ctx);
     const routes = (webServer) => {
-        const disposers = ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector, hostGate.check) }));
+        const disposers = [
+            ...ROUTES.map(r => webServer.register({ kind: 'exact', path: `${ROUTE_PREFIX}/${r}`, handler: routeHandler(r, connector, hostGate.check) })),
+            ...PANEL_ROUTES.map(r => webServer.register({ kind: 'exact', path: `${PANEL_PREFIX}/${r}`, handler: panelRouteHandler(r, panelHost, hostGate.check) }))
+        ];
         return () => disposers.forEach(d => d());
     };
     if (typeof ctx.inject === 'function') {
