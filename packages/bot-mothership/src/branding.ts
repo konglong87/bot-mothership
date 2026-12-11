@@ -9,11 +9,12 @@ import { z } from 'zod'
  * - logoUrl：https 链接，或 ≤ 64 KB 的 data:image（png / jpeg / webp / svg）；
  * - color：后台的主色调，#rgb 或 #rrggbb。
  */
-const NoControl = (s: string) => !/[\u0000-\u001f\u007f-\u009f]/.test(s)
+/** 控制字符，以及方向符、零宽字符这类不可见的格式字符（Unicode Cc / Cf，加上行分隔符），写法和面板的 oneLine 一致。 */
+const NoControl = (s: string) => !/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(s)
 export const BrandingSchema = z
   .object({
-    name: z.string().trim().min(1).max(40).refine(NoControl, '不能含控制字符'),
-    botTerm: z.string().trim().min(1).max(20).refine(NoControl, '不能含控制字符'),
+    name: z.string().trim().min(1).max(40).refine(NoControl, '不能含控制字符或不可见的方向符、零宽字符'),
+    botTerm: z.string().trim().min(1).max(20).refine(NoControl, '不能含控制字符或不可见的方向符、零宽字符'),
     logoUrl: z
       .string()
       .trim()

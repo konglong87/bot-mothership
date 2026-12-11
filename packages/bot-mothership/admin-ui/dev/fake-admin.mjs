@@ -1003,7 +1003,7 @@ export async function startFakeAdmin(options = {}) {
     for (const [key, raw] of Object.entries(v)) {
       if (key !== 'name') throw bad(`不认识的设置项：${key}（现在只能改 name）`)
       if (raw === null) continue
-      if (typeof raw !== 'string' || [...raw.trim()].length < 1 || [...raw.trim()].length > 40 || /[\u0000-\u001f\u007f-\u009f]/.test(raw)) throw bad('name：1～40 个字，不含控制字符')
+      if (typeof raw !== 'string' || [...raw.trim()].length < 1 || [...raw.trim()].length > 40 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(raw)) throw bad('name：1～40 个字，不含控制字符')
       next = raw.trim()
     }
     return setBrand(next, reason)

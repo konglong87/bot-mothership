@@ -48,7 +48,7 @@ describe('后台「设置 → 品牌名」', () => {
 
   it('不合法的拒绝：空名字、超过 40 字、控制字符、不认识的项（botTerm / logoUrl / color 第一期不放界面）；写审计（带前后值和理由）', async () => {
     const { rig, admin } = await setup()
-    for (const values of [{ name: '   ' }, { name: 'x'.repeat(41) }, { name: '星河\n协作台' }, { name: 5 }, { botTerm: '数字员工' }, { color: '#fff' }, {}]) {
+    for (const values of [{ name: '   ' }, { name: 'x'.repeat(41) }, { name: '星河\n协作台' }, { name: '星河\u200b协作台' }, { name: '\u202e星河协作台' }, { name: '星河\u2066协作台' }, { name: '星河\ufeff协作台' }, { name: 5 }, { botTerm: '数字员工' }, { color: '#fff' }, {}]) {
       const r = await adm(rig, admin, 'PATCH', 'settings/branding', { values })
       expect(r.status, JSON.stringify(values)).toBe(400)
     }
@@ -69,5 +69,15 @@ describe('后台「设置 → 品牌名」', () => {
     const { rig, admin } = await setup()
     await adm(rig, admin, 'PATCH', 'settings/branding', { values: { name: '星河协作台' } })
     expect((await rig.m.store.systemSettings.get('branding'))?.value).toEqual({ name: '星河协作台' })
+  })
+})
+
+describe('配置文件里的品牌名也不能带方向符 / 零宽字符', () => {
+  it('mothership.branding.name 含不可见字符：启动前就报错', async () => {
+    const { parseBranding } = await import('../src/branding.ts')
+    expect(() => parseBranding({ name: '星河\u200b协作台' })).toThrow()
+    expect(() => parseBranding({ name: '\u202e星河' })).toThrow()
+    expect(() => parseBranding({ botTerm: '数字\u2063员工' })).toThrow()
+    expect(parseBranding({ name: '星河协作台' })).toEqual({ name: '星河协作台' })
   })
 })
