@@ -137,4 +137,69 @@ describe('名录：按名字找人（Directory.find）', () => {
     await expect(rig.m.directory.find(me, '   ')).rejects.toMatchObject({ code: 'BAD_INPUT' })
     await expect(rig.m.directory.find(me, 'x'.repeat(101))).rejects.toMatchObject({ code: 'BAD_INPUT' })
   })
+
+  it('只剩一个模糊候选（只是包含、或只有 1 个字的前缀）：放进 candidates，但不当成 match', async () => {
+    const rig = await startRig()
+    const me = await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
+    await add(rig, 'zi', 'dev', 'local', 'lisi', '小李子')
+    const sub = await rig.m.directory.find(me, '李') // 只是包含
+    expect(sub.status).toBe('ambiguous')
+    expect(sub.match).toBeUndefined()
+    expect(sub.candidates.map(c => c.id)).toEqual(['zi'])
+    const one = await rig.m.directory.find(me, '小') // 1 个字的前缀
+    expect(one.status).toBe('ambiguous')
+    expect(one.match).toBeUndefined()
+    const two = await rig.m.directory.find(me, '小李') // 至少 2 个字的前缀：唯一就算
+    expect(two.status).toBe('match')
+    expect(two.match?.id).toBe('zi')
+  })
+
+  it('全角的 ＠ 和全角字母也认', async () => {
+    const rig = await startRig()
+    const me = await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
+    await add(rig, 'li-qa', 'qa', 'local', 'lisi', 'Lisi Bot')
+    const a = await rig.m.directory.find(me, '＠李四')
+    expect(a.status).toBe('none')
+    const b = await rig.m.directory.find(me, '＠ＬＩＳＩ　ＢＯＴ')
+    expect(b.status).toBe('match')
+    expect(b.match?.id).toBe('li-qa')
+  })
+
+  it('名录超过 200 个 bot 也找得到最后注册的那个', async () => {
+    const rig = await startRig()
+    const me = await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
+    for (let i = 0; i < 205; i++) await add(rig, `bulk-${i}`, 'assistant', 'local', `o${i}`, `批量${i}`)
+    await add(rig, 'the-last', 'qa', 'local', 'lisi', '最后一个人')
+    expect((await rig.m.directory.find(me, '最后一个人')).match?.id).toBe('the-last')
+  })
+})
+
+describe('名录：按 id 取一个（Directory.get）', () => {
+  it('看得到的给条目；不存在、已吊销、停用、隐藏的给 undefined', async () => {
+    const rig = await startRig()
+    const me = await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
+    await add(rig, 'ok', 'qa', 'local', 'lisi', '李四')
+    await add(rig, 'gone', 'qa', 'local', 'lisi')
+    await add(rig, 'paused', 'qa', 'local', 'lisi')
+    await add(rig, 'hid', 'qa', 'local', 'lisi')
+    await rig.m.registry.revoke('gone')
+    await rig.m.registry.setDisabled('paused', true)
+    await rig.m.mailbox.settings.set('hid', { directory: 'hidden' })
+    expect((await rig.m.directory.get(me, 'ok'))?.displayName).toBe('李四')
+    for (const id of ['nobody', 'gone', 'paused', 'hid']) expect(await rig.m.directory.get(me, id)).toBeUndefined()
+  })
+
+  it('external 只取得到自己和 hosted bot；名录超过 200 个也取得到', async () => {
+    const rig = await startRig()
+    const ext = await add(rig, 'ext', 'dev', 'external', 'guest')
+    await add(rig, 'li-qa', 'qa', 'local', 'lisi')
+    await add(rig, 'lead', 'assistant', 'hosted', 'team')
+    expect(await rig.m.directory.get(ext, 'li-qa')).toBeUndefined()
+    expect((await rig.m.directory.get(ext, 'lead'))?.id).toBe('lead')
+    expect((await rig.m.directory.get(ext, 'ext'))?.id).toBe('ext')
+    const me = await add(rig, 'zhang-dev', 'dev', 'local', 'zhangsan')
+    for (let i = 0; i < 205; i++) await add(rig, `bulk-${i}`, 'assistant', 'local', `o${i}`)
+    await add(rig, 'the-last', 'qa', 'local', 'lisi')
+    expect((await rig.m.directory.get(me, 'the-last'))?.id).toBe('the-last')
+  })
 })

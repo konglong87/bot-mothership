@@ -102,6 +102,8 @@ describe('「怎么 @ 别人派活」的说明文字', () => {
     const t = atDispatchInstructions('external')
     expect(t).toContain('bot_directory')
     expect(t).not.toContain('handoff_create(')
+    expect(t).not.toContain('点「交给他」') // external 看不到那个按钮
+    expect(t).toMatch(/内部成员的 bot|用户本人/)
     expect(atDispatchInstructions('local')).toContain('handoff_create')
   })
 })

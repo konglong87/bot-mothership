@@ -46,7 +46,7 @@ const DISPATCH_STEPS =
   '5. 用户没点名、只说「找个人测一下」：用 bot_directory({ role }) 按角色列出候选，同样不要替用户挑；用户说「交给总管」就找显示名是总管的 hosted bot。\n' +
   '6. 派完把交接编号告诉用户。对方的回复会回到你的收件箱，不用反复追问。\n'
 
-const EXTERNAL_STEPS = '4. 你的身份（external）不能创建交接：找到人以后，把 match 的显示名和主人告诉用户，请用户在右侧栏的成员视图点「交给他」，或让内部成员的 bot 来派。\n'
+const EXTERNAL_STEPS = '4. 你的身份（external）不能创建交接，右侧栏的派活按钮对你也不开放：找到人以后，只把 match 的显示名、主人和在线情况告诉用户，说明这件事要由内部成员的 bot 或者用户本人来派。\n'
 
 /** 给 bot 的「怎么 @ 别人派活」说明（拼进 MCP 服务的 instructions）。external 没有 handoff_create，只教它找人。 */
 export function atDispatchInstructions(trust: Trust): string {

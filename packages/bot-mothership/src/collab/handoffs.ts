@@ -48,7 +48,7 @@ export class HandoffService {
   /** 母舰启动时装上，见 DispatchFacts。 */
   dispatch?: DispatchFacts
   /**
-   * 母舰装上：这个 id 是不是一个状态正常（没吊销、没停用、令牌没过期）的 bot。
+   * 母舰装上：这个 id 是不是一个状态正常（没吊销、没停用、令牌没过期、不是 external）的 bot。
    * 即时指派时，bot 不在任何环节的名单里（例如 assistant、qa 这类没有环节的角色）也可以放行，承办方不带 role；不装 = 只认名单里的 bot（和以前一样）。
    */
   knownBot?: (id: string) => Promise<boolean>
