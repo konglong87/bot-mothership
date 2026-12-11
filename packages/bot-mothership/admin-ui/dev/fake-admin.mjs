@@ -894,6 +894,44 @@ export async function startFakeAdmin(options = {}) {
     return setViewing(next, reason)
   })
   route('POST', '/settings/viewing/reset', ({ body }) => setViewing(null, limitReason(body)))
+  // ---------- 新 bot 自动接入（同一个人的新 bot 自动批准吗、每人最多几个） ----------
+  const JOIN_DEFAULT = { sameOwnerPolicy: 'auto', sameOwnerMax: 10 }
+  const joinCfg = { ...JOIN_DEFAULT, updatedAt: null, updatedBy: null }
+  const joinView = () => ({
+    settings: [
+      { key: 'sameOwnerPolicy', label: '同一个人的新 bot', value: joinCfg.sameOwnerPolicy, default: JOIN_DEFAULT.sameOwnerPolicy, overridden: joinCfg.sameOwnerPolicy !== JOIN_DEFAULT.sameOwnerPolicy },
+      { key: 'sameOwnerMax', label: '每人最多几个 bot', value: joinCfg.sameOwnerMax, default: JOIN_DEFAULT.sameOwnerMax, overridden: joinCfg.sameOwnerMax !== JOIN_DEFAULT.sameOwnerMax }
+    ],
+    note: '自动：成员的新 bot 用已接入的 bot 的令牌申请、而且主人对得上时，直接批准。人工：一律等管理员批准。超过上限的也等管理员批准。',
+    updatedAt: joinCfg.updatedAt,
+    updatedBy: joinCfg.updatedBy
+  })
+  function setJoin(patch, reason) {
+    const before = { sameOwnerPolicy: joinCfg.sameOwnerPolicy, sameOwnerMax: joinCfg.sameOwnerMax }
+    const after = { ...before }
+    for (const [key, raw] of Object.entries(patch)) after[key] = raw === null ? JOIN_DEFAULT[key] : raw
+    const changed = Object.keys(after).filter(k => after[k] !== before[k])
+    if (changed.length) {
+      Object.assign(joinCfg, after, { updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'join', before, after, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...joinView(), changed }
+  }
+  route('GET', '/settings/join', () => joinView())
+  route('PATCH', '/settings/join', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length === 0) throw bad('values 要是对象：{ "sameOwnerPolicy": "manual", "sameOwnerMax": 10 }（null = 恢复默认）')
+    for (const [key, raw] of Object.entries(v)) {
+      if (key === 'sameOwnerPolicy') {
+        if (raw !== null && raw !== 'auto' && raw !== 'manual') throw bad('sameOwnerPolicy 应为 auto | manual（或 null 恢复默认）')
+      } else if (key === 'sameOwnerMax') {
+        if (raw !== null && !(Number.isInteger(raw) && raw >= 1 && raw <= 1000)) throw bad('sameOwnerMax 应为 1～1000 的整数（或 null 恢复默认）')
+      } else throw bad(`不认识的设置项：${key}`)
+    }
+    return setJoin(v, reason)
+  })
+  route('POST', '/settings/join/reset', ({ body }) => setJoin({ sameOwnerPolicy: null, sameOwnerMax: null }, limitReason(body)))
   const FREE_REASON = '免理由（测试期）'
   /** 看正文类操作的理由：开关打开时可以不填（少于 2 个字当没填），审计记「免理由（测试期）」。 */
   const viewReason = (raw, what) => {

@@ -8,6 +8,7 @@ import { CLIENT_KINDS } from './model.ts'
 import type { BotRole, BotRow, ClientKind, DeviceMode, DeviceRequestRow, Trust } from './model.ts'
 import { AvatarSchema, noControl, text } from './profile.ts'
 import { suggestBotId, suggestOwnerId } from './ids.ts'
+import { readJoinSettings } from './join-settings.ts'
 import { People, parsePersonName } from './people.ts'
 import { Registry } from './registry.ts'
 import { ROLE_KEY } from './roles.ts'
@@ -96,7 +97,9 @@ const StartSchema = z
     mode: z.enum(['cli', 'apply']).optional(),
     applicant: z.object({ personName: text(32), machine: text(60).optional() }).optional(),
     /** 客户端类型：ds-bot（默认，DS Bot 插件）| claude-code（Claude Code 接入包）| codex（Codex）| other。只用来在名录和后台里标出来，不影响权限。 */
-    clientKind: z.enum(CLIENT_KINDS).optional()
+    clientKind: z.enum(CLIENT_KINDS).optional(),
+    /** 新 bot 自动接入：同一个 DS Bot 里已经接入的某个 bot 的令牌（只用来验明「申请人就是这个 bot 的主人」，不会被存或写进审计）。只在 mode: apply 时有用。 */
+    sponsorToken: z.string().min(1).max(200).optional()
   })
   .refine(b => b.displayName || b.profile || (b.mode === 'apply' && b.applicant), { message: '要给 profile.displayName（或老写法的 displayName）', path: ['profile'] })
   .refine(b => b.mode !== 'apply' || b.applicant, { message: 'mode 是 apply 时要给 applicant.personName（你的名字）', path: ['applicant'] })
@@ -106,6 +109,8 @@ export interface StartResult {
   userCode: string
   expiresIn: number
   interval: number
+  /** 自动批准了（新 bot 自动接入）：设备下一次轮询就能领到令牌。没有这个字段 = 等管理员批。 */
+  autoApproved?: true
 }
 
 export type PollResult =
@@ -205,6 +210,7 @@ export class DeviceLogin {
     }
     if (mode === 'apply') {
       const { row, result } = await this.createApplication(this.store, { clientName: body.client.name, clientVersion: body.client.version ?? null, localBotId: body.localBotId, displayName: profile.displayName, description: profile.description, avatar: profile.avatar, role: profile.role, wantBotId: body.wantBotId ?? null, remote, personName: personName!, machine: body.applicant?.machine ?? null, inviteId: null, clientKind: body.clientKind ?? 'ds-bot' }, nowMs)
+      if (body.sponsorToken && (await this.tryAutoApprove(row, body.sponsorToken, remote))) return { ...result, autoApproved: true }
       this.announceApplication(row)
       return result
     }
@@ -300,6 +306,39 @@ export class DeviceLogin {
       return { row, result: { deviceCode, userCode, expiresIn: Math.round(this.limits.applyTtlMs / 1000), interval: this.limits.intervalSec } }
     }
     throw new Error('短码连续撞车，放弃')
+  }
+
+  /**
+   * 新 bot 自动接入：同一个成员的新 bot 带着「已接入的 bot 的令牌」来申请，满足下面几条就当场批准（审计 join.auto_approved，带发起人）：
+   *   策略是 auto（join.sameOwnerPolicy）、令牌有效、令牌的主人就是申请人（显示名或编号对得上）、这个人名下在用的 bot 没到上限（join.sameOwnerMax）。
+   * 不满足的不报错：当作普通申请留给管理员批，审计写 join.auto_declined 和原因（不写令牌）。返回有没有批准。
+   */
+  private async tryAutoApprove(row: DeviceRequestRow, sponsorToken: string, remote: string): Promise<boolean> {
+    const ctxOf = (id: string): Ctx => ({ actor: { kind: 'bot', id } })
+    const decline = (reason: string, sponsor?: BotRow): false => {
+      void this.audit.append('join.auto_declined', sponsor ? ctxOf(sponsor.id) : ANONYMOUS, { request: row.id, reason, ...(sponsor ? { sponsor: sponsor.id, owner: sponsor.owner } : {}), remote })
+      return false
+    }
+    const auth = await this.registry.authenticate(sponsorToken)
+    if (!auth.ok) return decline('bad_sponsor_token')
+    const sponsor = auth.bot
+    const settings = await readJoinSettings(this.store)
+    if (settings.sameOwnerPolicy !== 'auto') return decline('policy_manual', sponsor)
+    const ownerName = (await this.registry.ownerNames()).get(sponsor.owner)
+    if (row.applicantName !== ownerName && row.applicantName !== sponsor.owner) return decline('owner_mismatch', sponsor)
+    const bots = await this.store.bots.list()
+    if (bots.filter(b => b.owner === sponsor.owner && b.status === 'active').length >= settings.sameOwnerMax) return decline('limit', sponsor)
+    const role = row.role ?? sponsor.role
+    if (await this.registry.roles.isCritical(role)) return decline('role_needs_admin', sponsor) // 关键链路角色只能托管 bot，要管理员定
+    const botId = row.wantBotId && !bots.some(b => b.id === row.wantBotId) ? row.wantBotId : await suggestBotId(sponsor.owner, async id => bots.some(b => b.id === id))
+    try {
+      const r = await this.approve(row.userCode, { botId, owner: sponsor.owner, role, trust: 'local', by: `auto:${sponsor.id}` }, ctxOf(sponsor.id))
+      void this.audit.append('join.auto_approved', ctxOf(sponsor.id), { request: row.id, bot: r.bot.id, sponsor: sponsor.id, owner: sponsor.owner, role: r.bot.role, remote })
+      return true
+    } catch (error) {
+      if (!(error instanceof CollabError)) throw error
+      return decline(`approve_failed:${error.code}`, sponsor)
+    }
   }
 
   /** 通知管理员收件箱：有新的加入申请（失败不影响申请）。 */
