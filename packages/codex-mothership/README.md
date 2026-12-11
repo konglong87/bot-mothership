@@ -42,7 +42,7 @@ mothership-codex login --url https://你们的母舰地址   # 设备码登录�
 
 | 方向 | 做法 |
 |---|---|
-| 团队记忆（母舰 → 本机） | 写到 `~/.config/mothership-codex/team-memory/`（一条一个文件 + `INDEX.md`）；SessionStart hook 放目录（只放标题，限 2 KB），用到再读。**不改你的 `AGENTS.md`** |
+| 团队记忆（母舰 → 本机） | 写到 `~/.config/mothership-codex/team-memory/`（一条一个文件 + `INDEX.md`）；SessionStart hook 放目录（只放标题，限 2 KB），用到再读。**不改你的 `AGENTS.md`**。母舰按你这个 bot 的角色和仓库过滤后下发；有适用范围的条目正文前带一行 `【适用：仓库 … / 端 … / 角色 …】`，`INDEX.md` 按范围分组，hook 放的目录再按当前所在仓库（git `origin`）收窄；范围变了（`scopeEpoch`）下次同步会整份重拉并删掉不再适用的。提议团队记忆的本地工具和 `memory add` 支持 `--repo / --tag / --role` |
 | 个人备份 | 默认关；`mothership-codex memory backup on` 打开后，只备份 `~/.codex/AGENTS.md`（上传前本机脱敏）。**Codex 自己的「Memories」是本机从对话里自动生成的，不同步** |
 
 ## 命令

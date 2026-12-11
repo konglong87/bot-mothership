@@ -2,6 +2,7 @@ import { MothershipClient, ccHome, readCredentials } from 'claude-code-mothershi
 import { readStateKey, updateStateKey } from 'claude-code-mothership/src/home.ts'
 import { renderHint, signature } from 'claude-code-mothership/src/hook.ts'
 import { teamMemoryIndex } from 'claude-code-mothership/src/memory/index.ts'
+import { currentRepo } from 'claude-code-mothership/src/memory/scope.ts'
 
 /**
  * `mothership-codex hook unread --event SessionStart|UserPromptSubmit`（Codex 的 hooks.json 调它）。
@@ -41,7 +42,8 @@ export interface HookDeps {
   teamIndex?: (home: string, maxBytes: number) => Promise<string>
 }
 
-const defaultTeamIndex = async (home: string, maxBytes: number): Promise<string> => teamMemoryIndex(home, maxBytes)
+/** 默认：按「当前所在仓库」（git origin 的路径）收窄：限了其他仓库的记忆不列，认不出当前仓库就不列限仓库的。 */
+const defaultTeamIndex = async (home: string, maxBytes: number): Promise<string> => teamMemoryIndex(home, maxBytes, { repo: currentRepo() })
 
 /** 返回要输出到 stdout 的文本；没有要说的 = null。绝不抛错。 */
 export async function unreadHook(event: HookEvent, deps: HookDeps = {}): Promise<string | null> {

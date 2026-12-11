@@ -1,4 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeCredentials } from 'claude-code-mothership/src/credentials.ts'
 import { readStateKey } from 'claude-code-mothership/src/home.ts'
@@ -87,6 +89,34 @@ describe('unreadHook output (Codex format: plain text on stdout becomes develope
     ms.inbox = { unread: 2, items: [item('m1'), item('m2')] }
     expect(await unreadHook('UserPromptSubmit', { teamIndex })).not.toContain('团队记忆目录')
     expect(seen).toHaveLength(1)
+  })
+
+  it('the default team directory is narrowed to the current repo (git origin): other repos\' memories are hidden, whole-team and role-only ones stay', async () => {
+    login()
+    ms.inbox = { unread: 0, items: [] }
+    const home = process.env.MOTHERSHIP_CC_HOME!
+    const dir = join(home, 'team-memory')
+    mkdirSync(dir, { recursive: true })
+    const file = (key: string, text: string, scope?: object) => writeFileSync(join(dir, `${key}.md`), `---\nkey: ${key}\nseq: 1\n${scope ? `scope: ${JSON.stringify(scope)}\n` : ''}---\n${text}\n`)
+    file('M-1', '全队通用规则')
+    file('M-2', '本仓库的规则', { repos: ['g/app'] })
+    file('M-3', '别的仓库的规则', { repos: ['g/web'] })
+    file('M-4', '评审才用的规则', { roles: ['review'] })
+    writeFileSync(join(dir, 'INDEX.md'), '# 团队记忆目录\n\n- [x](M-1.md)\n')
+    const repo = tmp()
+    execFileSync('git', ['-C', repo, 'init', '-q'])
+    execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'git@git.example.com:g/app.git'])
+    const spy = vi.spyOn(process, 'cwd').mockReturnValue(repo)
+    try {
+      const out = (await unreadHook('SessionStart'))!
+      expect(out).toContain('全队通用规则')
+      expect(out).toContain('本仓库的规则')
+      expect(out).toContain('评审才用的规则')
+      expect(out).not.toContain('别的仓库的规则')
+      expect(out).toContain('另有 1 条限定了其他仓库')
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('team memory still appears when the inbox is empty or the mothership is down', async () => {
