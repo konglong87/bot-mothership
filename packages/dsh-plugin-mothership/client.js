@@ -1996,9 +1996,34 @@ var __plugin = (() => {
     } catch {
     }
   }
+  function registerMentions(ctx) {
+    const controller = createController();
+    const norm = (v) => String(v || "").toLowerCase();
+    ctx.inject(["inputTriggers"], (injected) => {
+      const triggers = injected && typeof injected.get === "function" ? injected.get("inputTriggers") : void 0;
+      if (!triggers || typeof triggers.registerSource !== "function") return void 0;
+      return triggers.registerSource({
+        trigger: "@",
+        name: "mothership-members",
+        async candidates(_session, req) {
+          const members = await controller.members();
+          const needle = norm(req && req.query).trim();
+          return members.filter((m) => m.member && !m.member.self && m.member.online && m.status.kind !== "offline").filter((m) => !needle || [m.title, m.member.owner, m.member.role].some((v) => norm(v).includes(needle))).slice(0, 8).map((m) => ({
+            name: m.title,
+            description: `${m.member.owner} \xB7 ${m.member.role}${m.status.kind === "busy" ? ` \xB7 ${panelText().busyTag}` : ""}`,
+            value: m.id
+          }));
+        },
+        onPick({ candidate }) {
+          return { text: `@${candidate.name} ` };
+        }
+      });
+    });
+  }
   function registerPanel(ctx) {
     if (typeof ctx.inject !== "function") return;
     loadBrand();
+    registerMentions(ctx);
     {
       [
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),

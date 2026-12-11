@@ -38,10 +38,45 @@ function loadBrand() {
   } catch { /* no brand, the default text stays */ }
 }
 
+/**
+ * "@" in the composer lists the members who are online (DSH's input-trigger service, `ctx.inputTriggers`). Picking one puts
+ * "@<display name> " into the text; the bot then finds him with bot_directory({ name }) like any "@name" in a message.
+ * Hosts without the service never call back, so nothing is registered there.
+ */
+function registerMentions(ctx) {
+  const controller = createController();
+  const norm = (v) => String(v || '').toLowerCase();
+  ctx.inject(['inputTriggers'], (injected) => {
+    const triggers = injected && typeof injected.get === 'function' ? injected.get('inputTriggers') : undefined;
+    if (!triggers || typeof triggers.registerSource !== 'function') return undefined;
+    return triggers.registerSource({
+      trigger: '@',
+      name: 'mothership-members',
+      async candidates(_session, req) {
+        const members = await controller.members();
+        const needle = norm(req && req.query).trim();
+        return members
+          .filter((m) => m.member && !m.member.self && m.member.online && m.status.kind !== 'offline')
+          .filter((m) => !needle || [m.title, m.member.owner, m.member.role].some((v) => norm(v).includes(needle)))
+          .slice(0, 8)
+          .map((m) => ({
+            name: m.title,
+            description: `${m.member.owner} · ${m.member.role}${m.status.kind === 'busy' ? ` · ${panelText().busyTag}` : ''}`,
+            value: m.id,
+          }));
+      },
+      onPick({ candidate }) {
+        return { text: `@${candidate.name} ` };
+      },
+    });
+  });
+}
+
 export function registerPanel(ctx) {
   // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
   if (typeof ctx.inject !== 'function') return;
   loadBrand();
+  registerMentions(ctx);
   // The left entry is registered once and never taken away.
   {
     [

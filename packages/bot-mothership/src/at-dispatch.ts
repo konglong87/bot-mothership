@@ -12,13 +12,13 @@ import type { BotRow, Trust } from './model.ts'
 
 export const BOT_DIRECTORY_DESCRIPTION =
   '名录：列出母舰里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。' +
-  '用户说「@李四 …」、「交给王五」时，给 name（显示名 / 主人名 / 角色名，模糊匹配，开头的 @ 会忽略）：返回 { status, match?, candidates, message }。status=match：找到唯一的一位，match 就是他；status=ambiguous：有重名或都不精确，不要猜，把 candidates 列给用户问清楚；status=none：没找到，问用户。name 不能和 role / owner / q 一起用；自己不在结果里。'
+  '用户说「@李四 …」、「交给王五」时，给 name（显示名 / bot 编号 / 主人名 / 角色名，模糊匹配，开头的 @ 会忽略，例如「@bot01」）：返回 { status, match?, candidates, message }。status=match：找到唯一的一位，match 就是他；status=ambiguous：有重名或都不精确，不要猜，把 candidates 列给用户问清楚；status=none：没找到，问用户。name 不能和 role / owner / q 一起用；自己不在结果里。'
 
 export const botDirectoryShape = {
   role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'),
   owner: z.string().max(64).optional(),
   q: z.string().max(100).optional(),
-  name: z.string().max(100).optional().describe('按名字找人：显示名 / 主人名 / 角色名（模糊匹配）。不能和 role / owner / q 一起用')
+  name: z.string().max(100).optional().describe('按名字找人：显示名 / bot 编号 / 主人名 / 角色名（模糊匹配）。不能和 role / owner / q 一起用')
 }
 
 type DirectoryArgs = { role?: string | undefined; owner?: string | undefined; q?: string | undefined; name?: string | undefined }
@@ -37,7 +37,7 @@ export function registerBotDirectory(tool: ToolFn, directory: Directory, bot: Bo
 
 const FIND_STEPS =
   '【怎么 @ 别人派活】用户说「做完了 @李四 测一下」「这个交给王五」「让小李看看」时：\n' +
-  '1. 先调 bot_directory({ name: "李四" }) 找人（name 可以是显示名、主人名或角色名，开头的 @ 不用去掉也行）。\n' +
+  '1. 先调 bot_directory({ name: "李四" }) 找人（name 可以是显示名、bot 编号（例如 @bot01 里的 bot01）、主人名或角色名，开头的 @ 不用去掉也行）。\n' +
   '2. 看 status：match = 就是他，用 match.id；ambiguous = 有重名或都不精确，**不要猜**，把 candidates 里每一位的显示名、主人、角色、在线情况列给用户，问他要哪一位，得到明确答复再继续；none = 没找到，告诉用户并请他换个名字或说得更具体些。\n' +
   '3. 只有一个 match 也要在回复里说清楚交给了谁（显示名 + 主人），让用户有机会纠正。离线的 bot 也可以派，他上线后会收到；要说明他现在离线。\n'
 

@@ -52,7 +52,7 @@ const keysOf = (registered) => Object.keys(registered).filter(k => registered[k]
  * 假的宿主 ctx：slots.inject 登记「槽开了就调 make」，返回的撤销函数会撤掉 make 登记的东西；
  * native = true 时 ctx.inject 马上给出原生右侧栏的标签页登记表，false = 老宿主（没有这个服务）。
  */
-function makeCtx({ native }) {
+function makeCtx({ native, triggers }) {
   const registered = {}
   const types = []
   const entries = []
@@ -75,20 +75,20 @@ function makeCtx({ native }) {
         }
       },
     },
-    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => (types.push(def), () => {}) } : undefined) }),
+    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => (types.push(def), () => {}) } : name === 'inputTriggers' ? triggers : undefined) }),
   }
   const open = () => { for (const e of entries) if (e.active && !e.dispose) e.dispose = e.make() }
   return { ctx, registered, types, open }
 }
 
 /** 加载 client.js 并 apply；返回登记结果和面板组件（原生右侧栏的标签页，或退回方案的主页面）。 */
-function loadTab({ lang = 'zh-CN', native = true } = {}) {
+function loadTab({ lang = 'zh-CN', native = true, triggers } = {}) {
   Object.defineProperty(navigator, 'language', { value: lang, configurable: true })
   let definition
   window.__ModuleLoader__ = { load: def => (definition = def) }
   new Function(source)()
   const plugin = definition.factory(id => require_(id))
-  const host = makeCtx({ native })
+  const host = makeCtx({ native, triggers })
   plugin.apply(host.ctx)
   host.open()
   const Body = host.registered['sidebar.right.pane.tab|mothership:panel'] ?? host.registered['main|mothership-panel']
@@ -652,3 +652,54 @@ describe('1.1 卡片：成员、任务、详情', () => {
   });
 });
 
+
+describe('输入框里 @ 成员（DSH 的 inputTriggers 扩展点）', () => {
+  const sources = []
+  const triggers = { registerSource: (src) => (sources.push(src), () => sources.splice(sources.indexOf(src), 1)) }
+  const MEMBER = (over, m) => item({ status: { kind: 'online', label: '在线' }, ...over, member: { owner: '李雷', role: '开发', clientKind: 'ds-bot', hosted: false, self: false, online: true, lastSeenAt: null, ...m } })
+  const world = () => fakeHost({ members: { rev: 'm.1', items: [
+    MEMBER({ id: 'xiaoxing', title: '小星', status: { kind: 'busy', label: '忙', busy: true } }, {}),
+    MEMBER({ id: 'achen', title: '阿澈' }, { owner: '周野', role: '测试' }),
+    MEMBER({ id: 'laoshi', title: '老石', status: { kind: 'offline', label: '离线' } }, { online: false }),
+    MEMBER({ id: 'me', title: '我自己' }, { self: true }),
+  ] } })
+  const session = { sessionId: 's1' }
+  const ask = (src, query) => src.candidates(session, { query, position: 'inline', drilled: false, signal: new AbortController().signal })
+  beforeEach(() => { sources.length = 0 })
+
+  it('有 inputTriggers：登记一个 @ 来源「成员」；没有这个服务的老宿主什么都不登记、也不报错', () => {
+    world()
+    loadTab({ triggers })
+    expect(sources).toHaveLength(1)
+    expect(sources[0]).toMatchObject({ trigger: '@', name: 'mothership-members' })
+    sources.length = 0
+    loadTab({ triggers: undefined })
+    expect(sources).toHaveLength(0)
+  })
+
+  it('候选 = 在线的别人家 bot（忙的也算在线）；不含离线的和自己；打字过滤（名字、主人、角色）；说明里写主人 · 角色', async () => {
+    world()
+    loadTab({ triggers })
+    const src = sources[0]
+    expect((await ask(src, '')).map(c => c.name)).toEqual(['小星', '阿澈'])
+    expect((await ask(src, '星')).map(c => c.name)).toEqual(['小星'])
+    expect((await ask(src, '周野')).map(c => c.name)).toEqual(['阿澈'])
+    expect((await ask(src, '测试')).map(c => c.name)).toEqual(['阿澈'])
+    expect((await ask(src, '没有这个人'))).toEqual([])
+    const first = (await ask(src, ''))[0]
+    expect(first.description).toBe('李雷 · 开发 · 忙')
+  })
+
+  it('选中后在输入框里放「@显示名 」（后面带一个空格），bot 按显示名去名录里找人', async () => {
+    world()
+    loadTab({ triggers })
+    const [c] = await ask(sources[0], '星')
+    expect(sources[0].onPick({ candidate: c, session, position: 'inline', via: 'menu', action: 'pick', span: {} })).toEqual({ text: '@小星 ' })
+  })
+
+  it('取不到成员（母舰不可用、请求失败）：候选是空的，不抛', async () => {
+    globalThis.fetch = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }))
+    loadTab({ triggers })
+    expect(await ask(sources[0], '')).toEqual([])
+  })
+})
