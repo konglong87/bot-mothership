@@ -33,7 +33,7 @@ describe('设置页：主人的显示名', () => {
   beforeEach(() => env.view('settings'))
 
   it('列出所有主人：编号、显示名（默认 = 编号）、名下有几个 bot', () => {
-    expect($$('.panel-head h2').map(e => e.textContent)).toContain('主人的显示名')
+    expect($$('.setting-group h3').map(e => e.textContent)).toContain('主人的显示名')
     const lilei = peopleRow('lilei')
     expect($$('td', lilei).map(td => td.textContent)).toEqual(expect.arrayContaining(['lilei', '2 个']))
     expect($('strong', lilei).textContent).toBe('lilei')

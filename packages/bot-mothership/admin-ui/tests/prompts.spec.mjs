@@ -187,56 +187,61 @@ describe('每周总结', () => {
 describe('设置页：会话日志', () => {
   beforeEach(async () => {
     await env.view('settings')
+    $('.settings-nav [data-group="privacy"]').click()
   })
-  const form = () => $('.promptlog-form')
-  const save = () => byText('button', '保存', form())
+  const card = () => $('.setting-group[data-card="promptlog"]')
+  const bar = () => $('.save-bar')
+  const save = () => byText('button', '保存', bar())
 
   it('有「会话日志」一节：团队总开关（默认开）、保留天数（默认 90）、每周总结怎么生成', async () => {
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '会话日志', '品牌名', '新 bot 自动接入', '主人的显示名'])
-    expect($('input[name="enabled"]', form()).checked).toBe(true)
-    expect($('input[name="retentionDays"]', form()).value).toBe('90')
-    expect(form().textContent).toContain('默认 90 天 · 范围 1～3650')
-    expect(form().textContent).toContain('不含 AI 的回答')
-    expect(form().textContent).toContain('统计摘要') // 没配置模型接口
-    expect(form().textContent).toContain('周一 08:00')
-    expect($$('.badge', form())).toHaveLength(0)
-    expect(save().disabled).toBe(true)
-    for (const el of $$('input', form())) expect($(`label[for="${el.id}"]`)).toBeTruthy()
+    expect($$('.setting-group h3').map(e => e.textContent)).toContain('会话日志')
+    expect($('input[name="enabled"]', card()).checked).toBe(true)
+    expect($('input[name="retentionDays"]', card()).value).toBe('90')
+    expect(card().textContent).toContain('默认 90 天 · 范围 1～3650')
+    expect(card().textContent).toContain('不含 AI 的回答')
+    expect(card().textContent).toContain('统计摘要') // 没配置模型接口
+    expect(card().textContent).toContain('周一 08:00')
+    expect($('.badge.warn', card())).toBeNull()
+    expect(bar().hidden).toBe(true)
+    for (const el of $$('input', card())) expect($(`label[for="${el.id}"]`)).toBeTruthy()
   })
 
   it('关掉总开关并改保留天数：保存后显示「已修改」，写审计（改前改后 + 理由）；关着时写清楚「成员的 bot 不会再上传」', async () => {
-    const cb = $('input[name="enabled"]', form())
+    const cb = $('input[name="enabled"]', card())
     cb.checked = false
     cb.dispatchEvent(new Event('change', { bubbles: true }))
-    type($('input[name="retentionDays"]', form()), '30')
-    expect(save().disabled).toBe(false)
-    type($('input[name="reason"]', form()), '合规要求')
+    type($('input[name="retentionDays"]', card()), '30')
+    expect(bar().hidden).toBe(false)
+    type($('input[name="reason"]', bar()), '合规要求')
     save().click()
-    await waitFor(() => $$('.badge', form()).length === 2)
+    await waitFor(dialog)
+    expect(dialog().textContent).toContain('开 → 关')
+    expect(dialog().textContent).toContain('90 天 → 30 天')
+    dialogOk().click()
+    await closed()
+    await waitFor(() => $$('.badge.warn', card()).length === 2)
     const patch = env.fake.requests.filter(r => r.method === 'PATCH' && r.path.includes('/settings/prompt-log'))
-    expect(patch).toHaveLength(1)
-    expect(JSON.parse(patch[0].body)).toMatchObject({ values: { enabled: false, retentionDays: 30 }, reason: '合规要求' })
-    expect(lastAudit(env.fake, 'admin.settings.updated')).toMatchObject({ section: 'prompt-log', before: { enabled: true, retentionDays: 90 }, after: { enabled: false, retentionDays: 30 }, reason: '合规要求' })
+    expect(patch.map(p => JSON.parse(p.body))).toEqual(expect.arrayContaining([{ values: { enabled: false }, reason: '合规要求' }, { values: { retentionDays: 30 }, reason: '合规要求' }]))
+    expect(env.fake.state.audit.filter(e => e.kind === 'admin.settings.updated' && e.section === 'prompt-log').map(e => [e.before, e.after])).toEqual(expect.arrayContaining([[{ enabled: true }, { enabled: false }], [{ retentionDays: 90 }, { retentionDays: 30 }]]))
     expect($('.toasts').textContent).toContain('已保存')
-    expect(form().textContent).toContain('已关闭')
-    expect(form().textContent).toContain('不会再上传')
-    expect(save().disabled).toBe(true)
-    // 恢复默认
-    byText('button', '全部恢复默认', form()).click()
+    expect(card().textContent).toContain('已关闭')
+    expect(card().textContent).toContain('不会再上传')
+    expect(bar().hidden).toBe(true)
+    // 恢复默认（本卡）
+    byText('button', '恢复本卡默认', card()).click()
     await waitFor(() => dialog())
     dialogOk().click()
     await closed()
-    await waitFor(() => $$('.badge', form()).length === 0)
-    expect($('input[name="enabled"]', form()).checked).toBe(true)
-    expect($('input[name="retentionDays"]', form()).value).toBe('90')
+    await waitFor(() => $$('.badge.warn', card()).length === 0)
+    expect($('input[name="enabled"]', card()).checked).toBe(true)
+    expect($('input[name="retentionDays"]', card()).value).toBe('90')
   })
 
-  it('保留天数不是 1～3650 的整数：不发请求，在表单里提示', async () => {
+  it('保留天数不是 1～3650 的整数：不发请求，在这一项上提示', async () => {
     for (const bad of ['0', '4000', 'abc', '3.5']) {
-      type($('input[name="retentionDays"]', form()), bad)
+      type($('input[name="retentionDays"]', card()), bad)
       save().click()
-      await waitFor(() => $('.form-error', form()).textContent.includes('1～3650'))
-      $('.form-error', form()).textContent = ''
+      await waitFor(() => $('.set-error', $('.setting-row[data-key="retentionDays"]')).textContent.includes('1～3650'))
     }
     expect(env.fake.requests.filter(r => r.method === 'PATCH' && r.path.includes('/settings/prompt-log'))).toHaveLength(0)
   })
