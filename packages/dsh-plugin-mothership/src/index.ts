@@ -16,7 +16,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { PluginStore } from './store.ts'
-import { withTeamPrompt } from './team-prompt.ts'
+import { teamPromptListener } from './team-prompt.ts'
 import type { Log } from './types.ts'
 
 /**
@@ -59,13 +59,8 @@ interface CordisContext {
   inject?: (deps: string[], callback: (ctx: CordisContext) => void | (() => void)) => unknown
   get?: (name: string) => unknown
   webServer?: WebServerLike
-  /** cordis 的事件监听（system-prompt/assemble 用它给有母舰工具的会话加一段说明）。 */
+  /** cordis 的事件监听（system-prompt/assemble 用它给会话的系统提示加一段团队协作说明）。 */
   on?: (event: string, listener: (...args: never[]) => unknown) => () => void
-}
-
-interface AssemblyLike {
-  sections: Array<{ name: string; text: string; interpolate?: boolean }>
-  tools: Array<{ name: string }>
 }
 
 const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/
@@ -180,15 +175,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     ctx.effect(() => routes(web), 'mothership: connect routes')
   }
 
-  // 团队协作说明：只在「接入了母舰、而且这个会话的工具表里有母舰工具」的会话里加（见 team-prompt.ts）
+  // 团队协作说明：接入了母舰就每个会话都加（说明第一句自己交代「没有 bot_directory 就别照做」；见 team-prompt.ts）。监听永远不抛
   const registerTeamPrompt = (c: CordisContext) => {
     if (typeof c.effect !== 'function' || typeof c.on !== 'function') return
     const on = c.on.bind(c)
     c.effect(
-      () => on('system-prompt/assemble', async (assembly: AssemblyLike, _context: unknown, next: () => Promise<AssemblyLike>) => {
-        const result = await next()
-        return effectiveConfig(cfg, store) ? withTeamPrompt(result) : result
-      }),
+      () => on('system-prompt/assemble', teamPromptListener({ enabled: () => effectiveConfig(cfg, store) !== undefined, log }) as never),
       'mothership: team prompt'
     )
   }

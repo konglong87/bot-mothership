@@ -1,6 +1,6 @@
 {
   "name": "toy-app",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "private": true,
   "type": "module",
   "description": "Tiny stock log used by the relay drill. Two bugs are planted on purpose (TOY-1, TOY-2).",

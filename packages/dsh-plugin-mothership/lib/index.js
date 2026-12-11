@@ -12,7 +12,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
 import { PluginStore } from "./store.js";
-import { withTeamPrompt } from "./team-prompt.js";
+import { teamPromptListener } from "./team-prompt.js";
 /**
  * DSH 母舰插件（cordis 插件）：跟着 DSH 一起启停。profile 的 cordis.patch.yml 里在 `- insert:` 下加一行（见 cordis.patch.yml 和 README）。
  * 每个绑定一个常驻运行器：推送长连接（占租约）→ 唤醒 / 通知；令牌续期；个人记忆备份；团队记忆双向同步。
@@ -150,15 +150,12 @@ export function apply(ctx, rawConfig) {
         const web = ctx.webServer;
         ctx.effect(() => routes(web), 'mothership: connect routes');
     }
-    // 团队协作说明：只在「接入了母舰、而且这个会话的工具表里有母舰工具」的会话里加（见 team-prompt.ts）
+    // 团队协作说明：接入了母舰就每个会话都加（说明第一句自己交代「没有 bot_directory 就别照做」；见 team-prompt.ts）。监听永远不抛
     const registerTeamPrompt = (c) => {
         if (typeof c.effect !== 'function' || typeof c.on !== 'function')
             return;
         const on = c.on.bind(c);
-        c.effect(() => on('system-prompt/assemble', async (assembly, _context, next) => {
-            const result = await next();
-            return effectiveConfig(cfg, store) ? withTeamPrompt(result) : result;
-        }), 'mothership: team prompt');
+        c.effect(() => on('system-prompt/assemble', teamPromptListener({ enabled: () => effectiveConfig(cfg, store) !== undefined, log })), 'mothership: team prompt');
     };
     if (typeof ctx.inject === 'function')
         ctx.inject(['systemPrompt'], c => registerTeamPrompt(c));
