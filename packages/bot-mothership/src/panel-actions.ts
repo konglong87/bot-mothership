@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import { canRead } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
 import type { Mailbox } from './mailbox.ts'
 import { CollabError, formatRef } from './collab/types.ts'
@@ -114,6 +115,13 @@ async function putDoc(w: PanelActionsWiring, ctx: PanelActionContext, project: s
 
 // ---------- handoff.assign ----------
 
+/** 工作项里这个 bot **读得到**的最早一份带摘要的文件的摘要（走协作层的 canRead：别人的草稿不算）；没有就 undefined。 */
+export async function readableSummary(collab: Collab, botId: string, workItem: string): Promise<string | undefined> {
+  const ctx: Ctx = { actor: { kind: 'bot', id: botId } }
+  for (const m of await collab.store.list({ workItem })) if (m.summary && (await canRead(collab, ctx, m))) return m.summary
+  return undefined
+}
+
 /** 「交给他」的关联任务下拉：和我或对方有关、还没结束的工作项，最近更新的在前，每条「编号 · 标题」。 */
 async function workItemOptions({ bot, item, deps }: PanelOptionsContext): Promise<PanelOption[]> {
   const ongoing = new Set(['todo', 'doing', 'waiting'])
@@ -124,7 +132,7 @@ async function workItemOptions({ bot, item, deps }: PanelOptionsContext): Promis
     let title = oneLine(c.title)
     // 面板建的任务，看板上标题就是编号（标题只写在文件摘要里）：用最早一份带摘要的文件的摘要
     if ((!title || title === c.workItem) && wiring) {
-      const summary = (await wiring.collab.store.list({ workItem: c.workItem })).find(m => m.summary)?.summary
+      const summary = await readableSummary(wiring.collab, bot.id, c.workItem)
       if (summary) title = oneLine(summary).slice(0, 60)
     }
     out.push({ value: c.workItem, label: title && title !== c.workItem ? `${c.workItem} · ${title}` : c.workItem })

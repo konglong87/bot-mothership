@@ -23,7 +23,7 @@ afterEach(async () => {
 
 async function start() {
   const rig: Rig = await startRig()
-  const data = { cards: [] as WorkItemCard[], active: [] as Handoff[], all: [] as Handoff[], repos: {} as Record<string, string[]>, tasks: {} as Record<string, Awaited<ReturnType<PanelTaskSource>>> }
+  const data = { cards: [] as WorkItemCard[], active: [] as Handoff[], all: [] as Handoff[], repos: {} as Record<string, string[]>, tasks: {} as Record<string, Awaited<ReturnType<PanelTaskSource>>>, summaries: {} as Record<string, string> }
   const panel = createPanel({
     registry: rig.m.registry,
     directory: rig.m.directory,
@@ -33,6 +33,7 @@ async function start() {
     handoffsOf: async id => data.all.filter(h => h.assignee.id === id),
     reposOf: async id => data.repos[id] ?? [],
     taskOf: async wi => data.tasks[wi],
+    summaryOf: async wi => data.summaries[wi],
     now: () => new Date(rig.clock.ms)
   })
   const http: Server = createServer((req, res) => {
@@ -129,6 +130,19 @@ describe('任务列表：新增的结构化信息', () => {
     expect((await f.get(t, '/v1/panel/views/tasks?filter=all&bot=zhang-dev')).body.items.map((i: any) => i.id).sort()).toEqual(['A-1', 'A-2'])
     expect((await f.get(t, '/v1/panel/views/tasks?filter=all')).body.items).toHaveLength(3)
     expect((await f.get(t, '/v1/panel/views/tasks?bot=../x')).status).toBe(400)
+  })
+})
+
+describe('任务列表：面板建的任务用文件摘要当标题', () => {
+  it('看板上标题就是编号、摘要读得到：标题换成摘要（编号留在副标题里，不再显示两遍）；读不到或没有摘要就还是编号', async () => {
+    const f = await start()
+    const t = await f.add('li-dev', 'dev', 'local', 'lilei')
+    f.data.cards = [card({ workItem: 'TK-1', title: 'TK-1', assignee: { kind: 'bot', id: 'li-dev', role: 'dev', ownerName: '李雷', online: true } }), card({ workItem: 'TK-2', title: 'TK-2' }), card({ workItem: 'REQ-1', title: '真标题' })]
+    f.data.summaries = { 'TK-1': '登录页验证码改造', 'REQ-1': '不该覆盖已有的标题' }
+    const by = Object.fromEntries((await f.get(t, '/v1/panel/views/tasks?filter=all')).body.items.map((i: any) => [i.id, i]))
+    expect(by['TK-1']).toMatchObject({ title: '登录页验证码改造', subtitle: 'TK-1 · 李雷' })
+    expect(by['TK-2'].title).toBe('TK-2')
+    expect(by['REQ-1'].title).toBe('真标题')
   })
 })
 

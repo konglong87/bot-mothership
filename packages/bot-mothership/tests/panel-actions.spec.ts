@@ -685,6 +685,28 @@ describe('「交给他」的关联任务：combo 字段 + 打开表单时现给�
     ])
   })
 
+  it('别人的草稿摘要不进选项标题：只取读得到的文件（已确认 / 带资料 / 自己写的 / 交接授权的）的摘要；读不到就只显示编号', async () => {
+    const f = await startFixture(true, [card({ workItem: 'TK-1', title: 'TK-1', assignee: mine('zhang-dev') }), card({ workItem: 'TK-2', title: 'TK-2', assignee: mine('zhang-dev') })])
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.rig.m.collab.store.put({ actor: { kind: 'bot', id: 'li-dev' } }, { project: 'tasks', workItem: 'TK-1', type: 'doc', content: '别人的草稿', summary: '机密草稿标题' }) // li-dev 的草稿，zhang-dev 读不到
+    await f.rig.m.collab.store.put({ actor: { kind: 'bot', id: 'li-dev' } }, { project: 'tasks', workItem: 'TK-2', type: 'doc', content: '别人的草稿', summary: '机密草稿标题二' })
+    await f.rig.m.collab.store.put({ actor: { kind: 'bot', id: 'zhang-dev' } }, { project: 'tasks', workItem: 'TK-2', type: 'doc', content: '我自己的', summary: '我写的标题' })
+    const r = await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=li-dev')
+    expect(JSON.stringify(r.body)).not.toContain('机密草稿')
+    expect(r.body.options.map((o: any) => o.label).sort()).toEqual(['TK-1', 'TK-2 · 我写的标题'])
+  })
+
+  it('item 不是看得到的 bot：400 unknown_bot（不拿它去查别人的任务）', async () => {
+    const f = await startFixture(true, [card({ workItem: 'REQ-9', title: '隐藏 bot 的任务', assignee: mine('hidden-bot') })])
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('hidden-bot', 'dev', 'local', 'lisi')
+    await f.rig.m.mailbox.settings.set('hidden-bot', { directory: 'hidden' })
+    expect((await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=hidden-bot')).status).toBe(400)
+    expect((await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=nobody')).status).toBe(400)
+    expect((await options(f, t, 'view=members&action=handoff.assign&field=workItem')).status).toBe(200)
+  })
+
   it('没有 item（不知道对方是谁）也行：只列和我有关的；external 不能用（403）；没登记的字段 / 动作 = 404；缺参数 = 400', async () => {
     const f = await startFixture(true, [card({ workItem: 'REQ-1', title: '我的', assignee: mine('zhang-dev') }), card({ workItem: 'REQ-2', title: '他的', assignee: mine('li-dev') })])
     const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')

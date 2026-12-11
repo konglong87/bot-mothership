@@ -212,6 +212,8 @@ export interface PanelDeps {
   handoffsOf?: (botId: string) => Promise<Handoff[]>
   /** 某个 bot 负责的仓库（0.9.0 的 BotRepos 生效清单）；不给 = 「还没有」。 */
   reposOf?: (botId: string) => Promise<string[]>
+  /** 工作项里这个 bot 读得到的最早一份带摘要的文件的摘要（面板建的任务，标题只写在那里）；没有 = undefined。 */
+  summaryOf?: (workItem: string, botId: string) => Promise<string | undefined>
   /** 工作项如果是总管任务树里的任务，给出任务的信息（标题、进度、创建人、计划）；不是 = undefined。 */
   taskOf?: PanelTaskSource
   now?: () => Date
@@ -491,6 +493,11 @@ const tasksView: PanelViewDef = {
       if (onlyMine && !relatedTo(card, bot.id)) continue
       if (forBot && !relatedTo(card, forBot)) continue
       const item = taskItem(card, column, await deps.taskOf?.(card.workItem), bot)
+      // 面板建的任务：看板上的标题就是编号，标题只写在文件摘要里——读得到就用摘要当标题（编号已经在副标题里了）
+      if (item.title === card.workItem && deps.summaryOf) {
+        const summary = await deps.summaryOf(card.workItem, bot.id)
+        if (summary) item.title = [...summary.replace(/\s+/g, ' ').trim()].slice(0, 80).join('')
+      }
       if (matches(item, q)) items.push(item)
     }
     return { columns: TASK_COLUMNS.map(c => ({ ...c })), items: items.slice(0, MAX_ITEMS) }
@@ -668,6 +675,8 @@ export class Panel {
     const item = query.get('item') ?? undefined
     if (!view || !action || !field) throw new PanelHttpError(400, 'bad_input', '要给 view、action、field')
     if (item !== undefined && item.length > 120) throw new PanelHttpError(400, 'bad_input', 'item 太长')
+    // item 是对方 bot：必须是这个人看得到的（隐藏的、不存在的一律 400，不拿它去查别人的任务）
+    if (view === 'members' && item !== undefined && !(await this.deps.directory.get(bot, item))) throw new PanelHttpError(400, 'unknown_bot', `找不到 ${item}（或你看不到他）`)
     const entry = actions.get(action)
     const provider = entry?.meta.options?.[field]
     if (!entry || !provider) throw new PanelHttpError(404, 'unknown_options', `${action} 没有 ${field} 的选项`)

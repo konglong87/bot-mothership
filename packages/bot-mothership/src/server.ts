@@ -49,7 +49,7 @@ import { MemorySnapshots, handleMemorySnapshotRequest, splitSettingsPatch } from
 import { JoinSettings } from './join-settings.ts'
 import { createPanel, registerPanelAction } from './panel.ts'
 import type { FormSpec } from './panel.ts'
-import { configurePanelActions, setLeadTaskCreator } from './panel-actions.ts'
+import { configurePanelActions, readableSummary, setLeadTaskCreator } from './panel-actions.ts'
 import { TaskService } from './collab/tasks.ts'
 import { LEAD_TOOL_NAMES, candidatesFromDispatch, isLeadBot, leadsFromRegistry, taskPanelActions } from './collab/task-tools.ts'
 import { effectiveTemplates } from './collab/templates.ts'
@@ -373,6 +373,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     boardCards: () => adminHandler.boardCards(),
     activeHandoffs: () => collab.handoffs.list({ active: true }),
     handoffsOf: id => collab.handoffs.list({ assignee: id }),
+    summaryOf: (workItem, botId) => readableSummary(collab, botId, workItem),
     reposOf: async id => (await botRepos.view(id)).effective,
     taskOf: async workItem => {
       const t = await tasks.get(workItem)
