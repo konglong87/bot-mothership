@@ -72,6 +72,22 @@ describe('3 失败的子任务能恢复，总管 / 人能重试', () => {
     expect((await r.svc.get('T-0001.1'))!.state).toBe('done')
   })
 
+  it('失败 → 重试 → 新交接再被取消：旧的 failed 交接还在，也要写 child_cancelled', async () => {
+    const r = rig()
+    const t = await submitB(r, ['group/api'])
+    await confirmPlan(r, t.id)
+    const h = await lastHandoff(r, 'T-0001.1')
+    await r.collab.handoffs.transition({ actor: { kind: 'bot', id: h.assignee.id } }, h.id, 'failed', '做不下去')
+    await r.svc.tick()
+    await r.svc.retryChild('lead-1', t.id, 'T-0001.1')
+    const hs = await r.collab.handoffs.list({ workItem: 'T-0001.1' })
+    const fresh = hs.find(x => !['done', 'cancelled', 'failed'].includes(x.state))!
+    await r.collab.handoffs.transition(person('admin'), fresh.id, 'cancelled', '不要了')
+    await r.svc.tick()
+    expect((await r.svc.get('T-0001.1'))!.state).toBe('cancelled')
+    expect((await kindsOf(r, t.id)).filter(k => k === 'child_cancelled')).toHaveLength(1)
+  })
+
   it('重试：失败的子任务重新派（新说明版本 + 新交接）；只有 failed / cancelled 能重试；别的总管不行', async () => {
     const r = rig()
     const t = await submitB(r, ['group/api'])

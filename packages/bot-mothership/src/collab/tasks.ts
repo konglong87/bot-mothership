@@ -677,7 +677,8 @@ export class TaskService {
       await this.addEvent(parent.id, 'child_failed', { child: k.id, handoff: last.id })
       return
     }
-    if (hs.every(h => h.state === 'cancelled')) {
+    // 没有还在进行的交接、而且最近的一个是被取消的（重试过的子任务里旧的 failed 交接还在列表里，所以不能要求「全是 cancelled」）
+    if (!hs.some(h => (ACTIVE_HANDOFF as readonly string[]).includes(h.state)) && hs.reduce((latest, h) => (h.updatedAt >= latest.updatedAt ? h : latest)).state === 'cancelled') {
       await set({ stuck: false }, 'cancelled')
       await this.addEvent(parent.id, 'child_cancelled', { child: k.id, handoff: last.id })
       return
