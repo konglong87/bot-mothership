@@ -18,6 +18,7 @@ import { deflateSync } from 'node:zlib'
 import http from 'node:http'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { checkDraft, clean, toDraft } from '../public/js/views/task-template-model.js'
 import { addSeatDemoBots, buildApplyDemo, buildArtifactsDemo, buildPromptDemo, buildRelayGraphs, buildRelayHandoffs, buildRelayInbox, buildSampleState, buildWorkItems } from './fake-data.mjs'
 
 const PUBLIC_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'public')
@@ -1009,6 +1010,76 @@ export async function startFakeAdmin(options = {}) {
     return setBrand(next, reason)
   })
   route('POST', '/settings/branding/reset', ({ body }) => setBrand(null, limitReason(body)))
+
+  // ---------- 流程模板（任务页的流程模板：内置四个，能改、停用、恢复，自建的能建能删；校验和母舰一样） ----------
+  const stp = (id, title, role, artifact, required, gate, extra = {}) => ({ id, title, role, artifact, required, gate, ...extra })
+  const BUILTIN_TPL = [
+    { id: 'b-feature', name: 'B 端需求', steps: [stp('cases', '测试用例', 'dev', 'doc', true, 'auto'), stp('tech', '技术方案', 'design', 'plan', true, 'human'), stp('eval', '方案评审', 'review', 'doc', true, 'human', { after: ['tech'] }), stp('dev', '按仓库开发', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['cases', 'tech', 'eval'] })] },
+    { id: 'c-feature', name: 'C 端需求', steps: [stp('cases', '测试用例', 'dev', 'doc', true, 'auto'), stp('tech', '技术方案', 'design', 'plan', true, 'human'), stp('ui', '界面审查', 'design', 'doc', true, 'human', { after: ['tech'] }), stp('eval', '方案评审', 'review', 'doc', true, 'human', { after: ['tech', 'ui'] }), stp('dev', '按仓库开发', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['cases', 'tech', 'ui', 'eval'] })] },
+    { id: 'bugfix', name: 'Bug 修复', steps: [stp('analysis', '定位分析', 'dev', 'doc', false, 'auto'), stp('fix', '按仓库修复', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['analysis'] })] },
+    { id: 'research', name: '调研评估', steps: [stp('collect', '资料收集', 'dev', 'doc', true, 'auto'), stp('analyze', '分析评估', 'design', 'doc', true, 'auto', { after: ['collect'] }), stp('conclude', '结论评审', 'review', 'doc', true, 'human', { after: ['analyze'] })] }
+  ]
+  const TPL_ROLES = ['requirement', 'design', 'dev', 'review']
+  const TPL_ARTIFACTS = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc', 'memory']
+  state.templates = BUILTIN_TPL.map(t => ({ ...structuredClone(t), builtin: true, enabled: true, updatedAt: null, updatedBy: null }))
+  const tplUsage = { 'b-feature': 3, bugfix: 1, research: 2 }
+  const tplContent = t => JSON.stringify({ id: t.id, name: t.name, description: t.description ?? '', steps: t.steps })
+  const tplView = t => {
+    const orig = BUILTIN_TPL.find(b => b.id === t.id)
+    return { id: t.id, name: t.name, ...(t.description ? { description: t.description } : {}), steps: t.steps, builtin: !!orig, modified: !!orig && tplContent(t) !== tplContent({ ...orig, description: '' }), enabled: t.enabled, usedBy: tplUsage[t.id] ?? 0, updatedAt: t.updatedAt, updatedBy: t.updatedBy }
+  }
+  const tplFind = id => state.templates.find(t => t.id === id) ?? (() => { throw notFound(`没有流程模板 ${id}`) })()
+  const tplAudit = (action, id, before, after, reason) => {
+    const sum = t => (t ? { name: t.name, steps: t.steps.length, enabled: t.enabled } : null)
+    writeAudit('admin.settings.updated', { section: 'task-templates', action, id, before: sum(before), after: sum(after), ...(reason ? { reason } : {}) })
+  }
+  route('GET', '/task-templates', () => ({ templates: state.templates.map(tplView), roles: TPL_ROLES, artifacts: TPL_ARTIFACTS, limits: { nameMax: 40, descriptionMax: 200, stepsMax: 20, stepIdMax: 40, titleMax: 40 } }))
+  route('PUT', '/task-templates/:id', ({ params, body }) => {
+    const draft = toDraft({ ...body, id: params.id, steps: Array.isArray(body?.steps) ? body.steps : [] })
+    const problems = checkDraft(draft, { roles: TPL_ROLES, artifacts: TPL_ARTIFACTS })
+    if (problems.length) throw new ApiError(400, 'bad_request', `模板不合法：${problems.map(p => `${p.path}：${p.message}`).join('；')}`, { problems })
+    const cur = state.templates.find(t => t.id === params.id)
+    const base = body.baseUpdatedAt
+    if (cur ? base === undefined || (base ?? null) !== (cur.updatedAt ?? null) : base !== undefined && base !== null) throw conflict('别人刚改过这份模板，请刷新页面再改（你这次的修改没有保存）')
+    const next = { id: params.id, name: clean(body.name), ...(clean(body.description) ? { description: clean(body.description) } : {}), steps: draft.steps.map(({ uid, ...s }) => ({ id: s.id, title: clean(s.title), role: s.role, artifact: s.artifact, required: s.required, gate: s.gate, ...(s.perRepo ? { perRepo: true } : {}), ...(s.after.length ? { after: s.after } : {}) })) }
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+    if (cur) {
+      const before = structuredClone(cur)
+      Object.assign(cur, next, { description: next.description, updatedAt: iso(), updatedBy: adminName })
+      tplAudit('save', cur.id, before, cur, reason)
+    } else {
+      const t = { ...next, builtin: false, enabled: true, updatedAt: iso(), updatedBy: adminName }
+      state.templates.push(t)
+      tplAudit('create', t.id, null, t, reason)
+    }
+    return { ok: true, changed: true, created: !cur, template: tplView(tplFind(params.id)) }
+  })
+  for (const [action, on] of [['enable', true], ['disable', false]]) {
+    route('POST', `/task-templates/:id/${action}`, ({ params, body }) => {
+      const t = tplFind(params.id)
+      if (t.enabled === on) return { ok: true, changed: false, template: tplView(t) }
+      const before = structuredClone(t)
+      Object.assign(t, { enabled: on, updatedAt: iso(), updatedBy: adminName })
+      tplAudit(action, t.id, before, t, typeof body?.reason === 'string' ? body.reason.trim() : '')
+      return { ok: true, changed: true, template: tplView(t) }
+    })
+  }
+  route('POST', '/task-templates/:id/restore', ({ params, body }) => {
+    const t = tplFind(params.id)
+    const orig = BUILTIN_TPL.find(b => b.id === t.id)
+    if (!orig) throw conflict(`${t.id} 是自建模板，没有可以恢复的内置版本；不要了可以删除`)
+    const before = structuredClone(t)
+    Object.assign(t, structuredClone(orig), { description: undefined, updatedAt: iso(), updatedBy: adminName })
+    tplAudit('restore', t.id, before, t, typeof body?.reason === 'string' ? body.reason.trim() : '')
+    return { ok: true, changed: true, template: tplView(t) }
+  })
+  route('DELETE', '/task-templates/:id', ({ params }) => {
+    const t = tplFind(params.id)
+    if (BUILTIN_TPL.some(b => b.id === t.id)) throw conflict(`${t.id} 是内置模板，不能删除（改乱了可以「恢复内置」，不想用可以停用）`)
+    state.templates = state.templates.filter(x => x !== t)
+    tplAudit('delete', t.id, t, null, '')
+    return { ok: true, removed: t.id }
+  })
   const FREE_REASON = '免理由（测试期）'
   /** 看正文类操作的理由：开关打开时可以不填（少于 2 个字当没填），审计记「免理由（测试期）」。 */
   const viewReason = (raw, what) => {
@@ -1741,7 +1812,7 @@ export async function startFakeAdmin(options = {}) {
         const f = inject.failNext
         inject.failNext = null
         if (f.drop) return void req.socket.destroy()
-        return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母舰出错了' })
+        return sendJson(res, f.status, { error: f.error ?? 'internal_error', message: f.message ?? '母舰出错了', ...(f.problems ? { problems: f.problems } : {}) })
       }
       const path = url.pathname.slice('/admin/v1'.length)
       if (req.method === 'GET' && path === '/attachments/att_demo0001') {

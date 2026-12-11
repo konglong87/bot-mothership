@@ -1,5 +1,5 @@
 /**
- * 给「任务」「流程模板」两个页面截图：本机起一个只带示例数据的小页面（真样式、真页面代码、假接口），用 playwright-core + 本机 Chrome 拍亮色、暗色、窄屏各一张。
+ * 给「任务」页面截图（流程模板页的截图用 templates-shots.mjs）：本机起一个只带示例数据的小页面（真样式、真页面代码、假接口），用 playwright-core + 本机 Chrome 拍亮色、暗色、窄屏各一张。
  * 页面还没挂进后台菜单时也能看；挂进去以后用真后台截图就行。不是后台的依赖：自己装好 playwright-core 和 Chrome（PLAYWRIGHT_CORE 指到 playwright-core 目录，CHROME 指到浏览器可执行文件）。
  *
  *   node dev/tasks-shots.mjs --out ./shots
@@ -51,20 +51,13 @@ const detail = {
     { id: 5, kind: 'ask', data: { child: 'T-0001.2', from: 'des-1' }, at: '2026-12-11T02:20:00Z' }
   ]
 }
-const stepsOf = (id, title, role, artifact, required, gate, extra = {}) => ({ id, title, role, artifact, required, gate, ...extra })
-const templates = [
-  { id: 'b-feature', name: 'B 端需求', steps: [stepsOf('cases', '测试用例', 'dev', 'doc', true, 'auto'), stepsOf('tech', '技术方案', 'design', 'plan', true, 'human'), stepsOf('eval', '方案评审', 'review', 'doc', true, 'human', { after: ['tech'] }), stepsOf('dev', '按仓库开发', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['cases', 'tech', 'eval'] })] },
-  { id: 'c-feature', name: 'C 端需求', steps: [stepsOf('cases', '测试用例', 'dev', 'doc', true, 'auto'), stepsOf('tech', '技术方案', 'design', 'plan', true, 'human'), stepsOf('ui', '界面审查', 'design', 'doc', true, 'human', { after: ['tech'] }), stepsOf('eval', '方案评审', 'review', 'doc', true, 'human', { after: ['tech', 'ui'] }), stepsOf('dev', '按仓库开发', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['cases', 'tech', 'ui', 'eval'] })] },
-  { id: 'bugfix', name: 'Bug 修复', steps: [stepsOf('analysis', '定位分析', 'dev', 'doc', false, 'auto'), stepsOf('fix', '按仓库修复', 'dev', 'mr', true, 'auto', { perRepo: true, after: ['analysis'] })] },
-  { id: 'research', name: '调研评估', steps: [stepsOf('collect', '资料收集', 'dev', 'doc', true, 'auto'), stepsOf('analyze', '分析评估', 'design', 'doc', true, 'auto', { after: ['collect'] }), stepsOf('conclude', '结论评审', 'review', 'doc', true, 'human', { after: ['analyze'] })] }
-]
 
 const harnessJs = `
 import { openDialog } from './js/ui.js'
-const fx = ${JSON.stringify({ tasks, detail, templates })}
+const fx = ${JSON.stringify({ tasks, detail })}
 const view = new URLSearchParams(location.search).get('view') || 'tasks'
-const mod = await import(view === 'templates' ? './js/views/task-templates.js' : './js/views/tasks.js')
-const ctx = { openDialog, toast() {}, refreshOverview() {}, api: { get: async p => (p.startsWith('tasks/') ? fx.detail : p.startsWith('tasks') ? { tasks: fx.tasks } : { templates: fx.templates }), post: async () => ({}) } }
+const mod = await import('./js/views/tasks.js')
+const ctx = { openDialog, toast() {}, refreshOverview() {}, api: { get: async p => (p.startsWith('tasks/') ? fx.detail : { tasks: fx.tasks }), post: async () => ({}) } }
 const host = document.createElement('div')
 host.className = 'view-body'
 document.getElementById('view').append(host)
@@ -101,19 +94,16 @@ try {
   const shots = [
     ['tasks', 'light', { width: 1280, height: 1100 }, 'light'],
     ['tasks', 'dark', { width: 1280, height: 1100 }, 'dark'],
-    ['tasks', 'narrow', { width: 390, height: 1400 }, 'light'],
-    ['templates', 'light', { width: 1280, height: 1100 }, 'light'],
-    ['templates', 'dark', { width: 1280, height: 1100 }, 'dark'],
-    ['templates', 'narrow', { width: 390, height: 1400 }, 'light']
+    ['tasks', 'narrow', { width: 390, height: 1400 }, 'light']
   ]
   for (const [view, name, viewport, scheme] of shots) {
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2, locale: 'zh-CN', colorScheme: scheme, reducedMotion: 'reduce' })
     const page = await ctx.newPage()
-    await page.goto(`${base}/?view=${view}${view === 'tasks' ? '&detail=1' : ''}`)
+    await page.goto(`${base}/?view=${view}&detail=1`)
     await page.waitForSelector('table.data')
-    if (view === 'tasks') await page.waitForSelector('.task-brief')
+    await page.waitForSelector('.task-brief')
     await page.waitForTimeout(300)
-    const file = join(out, `${view === 'tasks' ? 'tasks' : 'templates'}-${name}.png`)
+    const file = join(out, `${view}-${name}.png`)
     await page.screenshot({ path: file, fullPage: true })
     console.log('已存', file)
     await ctx.close()

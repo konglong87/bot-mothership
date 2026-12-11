@@ -5338,3 +5338,416 @@ a.stat-tile:hover {
 .av-spec-by {
   color: var(--muted);
 }
+
+/* ---------- 流程模板（1.2.0）：列表卡片、编辑页、实时流程图、保存栏 ---------- */
+.tpl-page {
+  display: grid;
+  gap: 14px;
+}
+.tpl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 14px;
+}
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.tpl-card.off {
+  background: var(--bg);
+}
+.tpl-card.off .tpl-mini,
+.tpl-card.off .tpl-desc {
+  opacity: 0.65;
+}
+.tpl-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tpl-card-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tpl-card-title h3 {
+  margin: 0;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.tpl-card-title code {
+  font-size: 12px;
+  color: var(--muted);
+  background: none;
+  padding: 0;
+}
+.tpl-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.tpl-desc,
+.tpl-meta {
+  margin: 0;
+}
+.tpl-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+/* 卡片上的一行小流程图 */
+.tpl-mini {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.tpl-mini-step {
+  display: inline-block;
+  padding: 3px 9px;
+  font-size: 12.5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.tpl-mini-step.human {
+  background: var(--warn-bg);
+  border-color: var(--warn);
+  color: var(--warn);
+}
+.tpl-mini-step.optional {
+  border-style: dashed;
+}
+.tpl-mini-arrow {
+  color: var(--muted);
+}
+.tpl-mini-fork {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 8px;
+  border-left: 2px solid var(--primary);
+}
+.tpl-mini-repo {
+  font-style: normal;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* 编辑页 */
+.tpl-edit {
+  display: grid;
+  gap: 12px;
+}
+.tpl-edit-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.tpl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 14px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .tpl-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.tpl-left {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.tpl-basic-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 10px 14px;
+}
+@media (max-width: 640px) {
+  .tpl-basic-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.tpl-error {
+  display: block;
+  color: var(--bad);
+  font-size: 12.5px;
+}
+.tpl-error:empty {
+  display: none;
+}
+.tpl-edit input[aria-invalid='true'],
+.tpl-edit select[aria-invalid='true'],
+.tpl-edit textarea[aria-invalid='true'],
+.tpl-after[aria-invalid='true'] {
+  border-color: var(--bad);
+  outline: 1px solid var(--bad);
+}
+.tpl-after[aria-invalid='true'] {
+  border-radius: 8px;
+  outline-offset: 2px;
+}
+.tpl-steps {
+  display: grid;
+  gap: 10px;
+  margin: 8px 0;
+}
+.tpl-step {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+}
+.tpl-step.invalid {
+  border-color: var(--bad);
+  border-left-color: var(--bad);
+}
+.tpl-step.dragging {
+  opacity: 0.45;
+}
+.tpl-step.drop-before {
+  box-shadow: 0 -3px 0 0 var(--primary);
+}
+.tpl-step.drop-after {
+  box-shadow: 0 3px 0 0 var(--primary);
+}
+.tpl-step-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tpl-handle {
+  font: inherit;
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 6px;
+  color: var(--muted);
+  background: none;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  cursor: grab;
+}
+.tpl-handle:active {
+  cursor: grabbing;
+}
+.tpl-step-no {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+  background: var(--info-bg);
+  border-radius: 50%;
+}
+.tpl-in-title {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.tpl-in-id {
+  flex: 0 1 130px;
+  min-width: 90px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+}
+.tpl-step-btns {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.tpl-step-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+}
+.tpl-mini-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tpl-mini-field select {
+  min-width: 96px;
+}
+.tpl-step-body .switch {
+  padding-bottom: 5px;
+}
+.tpl-step-after {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.tpl-mini-label {
+  flex: none;
+  padding-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tpl-after {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+}
+.tpl-step-error {
+  color: var(--bad);
+  font-size: 12.5px;
+}
+.tpl-step-error:empty {
+  display: none;
+}
+.tpl-add {
+  display: flex;
+}
+.tpl-preview {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+}
+@media (max-width: 900px) {
+  .tpl-preview {
+    position: static;
+    max-height: none;
+  }
+}
+.tpl-graph-wrap {
+  overflow: auto;
+}
+.tpl-graph {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.tpl-g-box {
+  fill: var(--surface);
+  stroke: var(--border);
+  stroke-width: 1.5;
+}
+.tpl-g-node.human .tpl-g-box {
+  fill: var(--warn-bg);
+  stroke: var(--warn);
+}
+.tpl-g-node.optional .tpl-g-box {
+  stroke-dasharray: 5 3;
+}
+.tpl-g-node.per-repo .tpl-g-box {
+  stroke: var(--primary);
+}
+.tpl-g-node.human.per-repo .tpl-g-box {
+  stroke: var(--warn);
+}
+.tpl-g-title {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tpl-g-sub {
+  fill: var(--muted);
+  font-size: 10.5px;
+}
+.tpl-g-diamond {
+  fill: var(--warn);
+}
+.tpl-g-edge {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.4;
+}
+.tpl-g-arrow {
+  fill: var(--muted);
+}
+.tpl-legend {
+  margin: 8px 0 0;
+}
+.tpl-key.human {
+  color: var(--warn);
+}
+.tpl-key.optional {
+  color: var(--muted);
+}
+/* 保存栏：有改动才出现，贴在页面底部 */
+.tpl-savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 4px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.tpl-savebar[hidden] {
+  display: none;
+}
+.tpl-sep {
+  color: var(--muted);
+}
+.tpl-reason {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.tpl-bar-msg.bad {
+  color: var(--bad);
+  font-size: 13px;
+}
+.tpl-bar-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.tpl-diff {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.tpl-diff li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border-radius: 6px;
+}
+.tpl-before {
+  color: var(--bad);
+  text-decoration: line-through;
+}
+.tpl-after-v {
+  color: var(--ok);
+}

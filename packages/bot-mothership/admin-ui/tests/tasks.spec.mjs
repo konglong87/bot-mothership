@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import taskTemplates from '../public/js/views/task-templates.js'
 import tasks from '../public/js/views/tasks.js'
 import { openDialog } from '../public/js/ui.js'
 import { $, $$, byText, dialog, dialogOk, type, waitFor } from './helpers.mjs'
@@ -32,7 +31,6 @@ function makeCtx(over = {}) {
       if (path.startsWith('tasks/T-0001')) return { task: T1, children: [], progress: T1.progress, events: [] }
       if (path.startsWith('tasks/T-0002')) return detail2
       if (path.startsWith('tasks')) return { tasks: [T1, T2] }
-      if (path === 'task-templates') return over.templates ?? { templates: [] }
       throw new Error(`unexpected ${path}`)
     }),
     post: vi.fn(async (path, body) => (calls.push([path, body]), { ok: true }))
@@ -168,29 +166,5 @@ describe('任务页', () => {
     await waitFor(() => $('table.data', host))
     expect($('img', host)).toBeNull()
     expect(host.textContent).toContain('<img src=x')
-  })
-})
-
-describe('流程模板页', () => {
-  it('只读：列出每个模板的步骤、角色、产物、必需、关卡、按仓库拆、要等谁', async () => {
-    const templates = [{ id: 'b-feature', name: 'B 端需求', steps: [{ id: 'tech', title: '技术方案', role: 'design', artifact: 'plan', required: true, gate: 'human' }, { id: 'dev', title: '按仓库开发', role: 'dev', artifact: 'mr', required: true, gate: 'auto', perRepo: true, after: ['tech'] }, { id: 'opt', title: '可选步骤', role: 'dev', artifact: 'doc', required: false, gate: 'auto' }] }]
-    const { ctx } = makeCtx({ templates: { templates } })
-    const host = document.createElement('div')
-    document.body.append(host)
-    taskTemplates.mount(ctx, host)
-    await waitFor(() => $('table.data', host))
-    const text = host.textContent
-    for (const s of ['B 端需求', 'b-feature', '技术方案', '设计', '方案', '人工确认', '按仓库', '要等', '可选']) expect(text).toContain(s)
-    const dev = $$('tbody tr', host)[1]
-    expect(dev.textContent).toContain('技术方案') // 要等：技术方案
-    expect($$('button', host)).toHaveLength(0) // 只读：没有任何按钮
-  })
-  it('没有模板：给一句话', async () => {
-    const { ctx } = makeCtx()
-    const host = document.createElement('div')
-    document.body.append(host)
-    taskTemplates.mount(ctx, host)
-    await waitFor(() => $('.empty', host))
-    expect(host.textContent).toContain('没有流程模板')
   })
 })

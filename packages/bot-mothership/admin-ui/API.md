@@ -845,6 +845,19 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `PATCH /admin/v1/settings/branding`，请求 `{ "values": { "name": "星河协作台" }, "reason": "…" }`（`reason` 可选 ≤300 字；`name` 为 `null` = 恢复默认）→ `{ "ok": true, …同上, "changed": ["name"] }`。名字要 1～40 个字、不含控制字符；不认识的键（现在只能改 `name`）、`values` 为空 → 400。审计 `admin.settings.updated`（`section: "branding"`，before / after）。
 - `POST /admin/v1/settings/branding/reset`，请求 `{ "reason"? }` → 同上。
 - 存在 `system_settings` 的 `branding` 键，优先于配置文件；`GET /v1/branding`、`GET /v1/public/info` 的 `name`、`GET /admin/branding.json` 都读合并后的结果，改完马上生效（不用重启）。
+
+### 流程模板（1.2.0：可以编辑）
+
+总管拆计划用的模板。存在 `system_settings` 的 `tasks.templates`（不加数据库迁移）：内置四个（`b-feature` / `c-feature` / `bugfix` / `research`）可以直接改、停用、恢复，不能删；自建的能建、复制（页面上先建一份再改）、停用、删除。
+
+- `GET /admin/v1/task-templates` → `{ "templates": [{ "id", "name", "description"?, "steps": [{ "id", "title", "role", "artifact", "required", "gate", "perRepo"?, "after"? }], "builtin", "modified", "enabled", "usedBy", "updatedAt", "updatedBy" }], "roles": ["requirement","design","dev","review"], "artifacts": […], "limits": {…} }`。`modified` = 内置模板的内容和出厂的不一样；`usedBy` = 用它交过计划的任务数；没人动过的内置模板 `updatedAt` / `updatedBy` 是 `null`。
+- `PUT /admin/v1/task-templates/:id`，请求 = 整个模板（`id` 可不写，写了必须和地址一样）+ `reason?`（≤300 字）+ `baseUpdatedAt`（打开编辑页时看到的 `updatedAt`；新建、或内置模板还没人动过就是 `null`）→ `{ "ok": true, "changed": bool, "created": bool, "template": {…同上} }`。`baseUpdatedAt` 和服务端现在的对不上（别人刚改过、刚删了、已有的却没带）→ **409**，什么都不写。内容没变 → `changed: false`，不写审计。
+- `POST /admin/v1/task-templates/:id/enable`、`…/disable`（`{ reason? }`）：停用后总管交计划选它 → `TEMPLATE_DISABLED`，`task_get` 的模板清单里不列出来；已经在跑的任务、已经交了的计划照常。
+- `POST /admin/v1/task-templates/:id/restore`（`{ reason? }`，只给内置模板；自建的 → 409）：内容回到出厂的样子，启用 / 停用状态不动。
+- `DELETE /admin/v1/task-templates/:id`（只给自建模板；内置的 → 409）：有任务在用也能删，因为计划里存了当时模板的完整快照（`plan.snapshot`）。
+- 校验（服务端强制；不合法 → 400，`problems: [{ path, message }]` 一次列全，`path` 形如 `name`、`id`、`steps`、`steps.2.after`，数字是第几步，从 0 数）：编号 `[a-z0-9-]` 2～40 个字符；名称 ≤40 字、说明 ≤200 字；步骤 1～20 个，编号不重复；`role` 在 `roles` 里；`artifact` 是合法类型；`gate` 只能 `human` / `auto`；`after` 只能指向排在前面的步骤（所以没有循环）；至少一个 `required` 步骤；`perRepo` 的步骤产物必须是 `mr`。名称、步骤名、说明里的控制字符和不可见字符会被去掉。
+- 审计 `admin.settings.updated`（`section: "task-templates"`，`action` = create / save / enable / disable / restore / delete，`id`，`before` / `after` = `{ name, steps, enabled, digest }`，`reason`），**不记步骤正文和说明**。
+- 快照：总管交计划（`task_plan_submit`）时，把当时模板的完整内容存进计划（`plan.snapshot`）。之后模板怎么改，只影响新提交的计划；旧计划的确认、派发都按存下来的步骤走。
 - `GET /admin/v1/overview` 多一项 `viewing: { "reasonOptional": true }`，页面据此决定弹不弹理由窗、要不要原地展开正文。
 
 (English) Settings → "View bodies (test period)": whether an admin must give a reason before reading message bodies, artifact contents or prompt-log text. Default **on = no reason needed** (test period). Audit is still written, with `reason: "免理由（测试期）"` and `reasonFree: true`; a given reason (≥ 2 chars) is recorded as usual. Turn it off before production to require reasons again. `GET/PATCH /admin/v1/settings/viewing`, `POST …/reset`; `overview.viewing.reasonOptional`; config default `mothership.viewReasonOptional` (default `true`).
