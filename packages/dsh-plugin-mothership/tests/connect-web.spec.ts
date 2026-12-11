@@ -99,7 +99,7 @@ describe('apply()：路由和待接入状态', () => {
     host = fakeHost()
     apply(host.ctx, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url }, logFile: false })
     expect([...host.routes.keys()].filter(k => k.startsWith(`${ROUTE_PREFIX}/`)).sort()).toEqual(['apply', 'auto-join', 'cancel', 'connect', 'disconnect', 'finish', 'info', 'prompt-log', 'prompts', 'status'].map(n => `${ROUTE_PREFIX}/${n}`))
-    expect([...host.routes.keys()].filter(k => k.startsWith(`${PANEL_PREFIX}/`)).sort()).toEqual(['action', 'options', 'state', 'view', 'views'].map(n => `${PANEL_PREFIX}/${n}`)) // 右侧栏的几条路由
+    expect([...host.routes.keys()].filter(k => k.startsWith(`${PANEL_PREFIX}/`)).sort()).toEqual(['action', 'detail', 'options', 'state', 'view', 'views'].map(n => `${PANEL_PREFIX}/${n}`)) // 右侧栏的几条路由
     const port = await host.listen()
     const r = await send(port, 'GET', `${ROUTE_PREFIX}/status`)
     expect(r.status).toBe(200)

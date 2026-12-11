@@ -16,6 +16,8 @@ import type { Registry } from './registry.ts'
  *
  *   GET  /v1/panel/views                              视图清单（按身份决定给哪些）
  *   GET  /v1/panel/views/:id?filter=mine|all&q=       { rev, columns?, items, actions? }
+ *   GET  /v1/panel/detail?view=&item=                 一个条目的详情 { detail }（只有元数据）
+ *   GET  /v1/panel/options?view=&action=&field=&item= combo 字段打开表单时现给的选项 { options }
  *   POST /v1/panel/actions                            { view, item?, action, input }：按 action 分发给注册过的处理函数
  *   POST /v1/me/activity                              { busy, kind: 'task' | 'private', handoffId? }：插件报「我现在忙不忙」
  *
@@ -54,6 +56,34 @@ export interface PanelBadge {
   text: string
   tone?: 'info' | 'ok' | 'warn' | 'bad'
 }
+/** 成员条目上的结构化信息（1.1，只加不改）：新插件据此画卡片，老插件继续用 title / subtitle / status / badges。 */
+export interface PanelMemberInfo {
+  /** 主人的显示名。 */
+  owner: string
+  /** 角色的显示名。 */
+  role: string
+  clientKind: string
+  hosted: boolean
+  /** 是不是看这张卡片的人自己的 bot。 */
+  self: boolean
+  online: boolean
+  lastSeenAt: string | null
+  /** 手上正在做的交接（离线的不给）：工作项、步骤、开始时间。 */
+  working?: { workItem: string; step: string; since: string | null }
+}
+/** 任务条目上的结构化信息（1.1，只加不改）。 */
+export interface PanelTaskInfo {
+  workItem: string
+  /** 阶段的显示名（接力里的合并部署带具体哪一步）。 */
+  stage: string
+  updatedAt: string
+  /** 负责人（主人的显示名或 bot 编号）。 */
+  assignee?: string
+  /** 总管任务树的父任务：拆了几件、完成几件。 */
+  progress?: { done: number; total: number }
+  /** 这份计划在等「我」（任务的创建人）确认。 */
+  planToConfirm?: boolean
+}
 export interface PanelItem {
   id: string
   title: string
@@ -65,6 +95,23 @@ export interface PanelItem {
   link?: string
   /** 一句话原因（例如「等待领取」）；不含正文。 */
   note?: string
+  member?: PanelMemberInfo
+  task?: PanelTaskInfo
+  actions: PanelActionButton[]
+}
+/** 点开一个条目看到的详情（GET /v1/panel/detail）：只有元数据，没有任何正文。 */
+export interface PanelDetail {
+  id: string
+  title: string
+  avatar?: string
+  /** 标题下面的一行，例如「主人 · 角色 · 客户端类型」。 */
+  meta?: string
+  status?: { kind: PanelStatusKind; label: string; busy?: boolean }
+  /** 简介 / 计划摘要。 */
+  text?: string
+  rows: Array<{ label: string; value: string }>
+  /** 等我确认的计划的步骤（标题 · 角色）。 */
+  steps?: Array<{ title: string; role: string }>
   actions: PanelActionButton[]
 }
 export type PanelViewKind = 'list' | 'board'
@@ -157,13 +204,33 @@ export interface PanelDeps {
   boardCards: () => Promise<WorkItemCard[]>
   /** 还没结束的交接（collab.handoffs.list({ active: true })）。 */
   activeHandoffs: () => Promise<Handoff[]>
+  /** 某个 bot 名下的全部交接（成员详情里「近 7 天」用；不给 = 只算 activeHandoffs 里的）。 */
+  handoffsOf?: (botId: string) => Promise<Handoff[]>
+  /** 某个 bot 负责的仓库（0.9.0 的 BotRepos 生效清单）；不给 = 「还没有」。 */
+  reposOf?: (botId: string) => Promise<string[]>
+  /** 工作项如果是总管任务树里的任务，给出任务的信息（标题、进度、创建人、计划）；不是 = undefined。 */
+  taskOf?: PanelTaskSource
   now?: () => Date
 }
+
+export interface PanelTaskRecord {
+  id: string
+  title: string
+  parentId: string | null
+  state: string
+  /** `person:<主人>`。 */
+  createdBy: string
+  progress?: { done: number; total: number }
+  plan?: { summary?: string; steps?: Array<{ title: string; role: string }> } | null
+}
+export type PanelTaskSource = (workItem: string) => Promise<PanelTaskRecord | undefined>
 
 export interface PanelViewContext {
   bot: BotRow
   filter: 'mine' | 'all'
   q: string
+  /** 只要和这个 bot 有关的（任务视图；成员详情里的「他的任务」）。 */
+  forBot?: string
   deps: PanelDeps
   panel: Panel
 }
@@ -171,6 +238,8 @@ export interface PanelViewDef extends PanelViewInfo {
   /** 这个身份看不看得到这个视图（不给 = 都看得到）。 */
   visible?: (bot: BotRow) => boolean
   build: (ctx: PanelViewContext) => Promise<{ columns?: Array<{ id: string; title: string }>; items: PanelItem[] }>
+  /** 条目详情（不给 = 这个视图没有详情）；按钮由 Panel 按条目上的按钮补上。 */
+  detail?: (ctx: { bot: BotRow; item: PanelItem; deps: PanelDeps; panel: Panel }) => Promise<Omit<PanelDetail, 'actions'>>
 }
 
 const CACHE_MS = 3000
@@ -257,20 +326,22 @@ export function columnOf(card: WorkItemCard): (typeof TASK_COLUMNS)[number]['id'
 
 const COLUMN_STATUS: Record<string, PanelStatusKind> = { todo: 'todo', doing: 'busy', waiting: 'waiting', done: 'done', failed: 'failed' }
 
-function taskItem(card: WorkItemCard, column: string): PanelItem {
+function taskItem(card: WorkItemCard, column: string, record?: PanelTaskRecord, viewer?: BotRow): PanelItem {
   const who = card.assignee ? (card.assignee.ownerName ?? card.assignee.id) : ''
   const stage = card.relay && card.stage === 'merge_deploy' ? `${STAGE_TEXT.merge_deploy} · ${STEP_TEXT[card.relay.step] ?? card.relay.label}` : (STAGE_TEXT[card.stage] ?? card.stage)
   const badges: PanelBadge[] = [{ text: stage, tone: 'info' }]
   if (card.kind) badges.push({ text: card.kind === 'bug' ? '缺陷' : '需求' })
   if (card.repo) badges.push({ text: card.repo })
   if (card.status.kind === 'stuck') badges.push({ text: '卡住', tone: 'bad' })
+  const planToConfirm = !!record && !record.parentId && record.state === 'awaiting_confirm' && !!viewer && record.createdBy === `person:${viewer.owner}`
   const item: PanelItem = {
     id: card.workItem,
-    title: card.title || card.workItem,
+    title: record?.title || card.title || card.workItem,
     subtitle: [card.workItem, who].filter(Boolean).join(' · '),
     column,
     status: { kind: COLUMN_STATUS[column] ?? 'todo', label: card.status.label, ...(column === 'doing' ? { busy: true } : {}) },
     badges,
+    task: { workItem: card.workItem, stage, updatedAt: card.updatedAt, ...(who ? { assignee: who } : {}), ...(record && !record.parentId && record.progress ? { progress: record.progress } : {}), ...(planToConfirm ? { planToConfirm: true } : {}) },
     actions: []
   }
   if (card.status.reason) item.note = card.status.reason
@@ -281,6 +352,27 @@ function taskItem(card: WorkItemCard, column: string): PanelItem {
 export const relatedTo = (card: WorkItemCard, botId: string): boolean => (card.assignee?.kind === 'bot' && card.assignee.id === botId) || card.participants.some(p => p.id === botId)
 
 const matches = (item: PanelItem, q: string): boolean => !q || [item.id, item.title, item.subtitle ?? '', ...item.badges.map(b => b.text)].some(v => v.toLowerCase().includes(q))
+
+const MINUTE = 60_000
+/** 一段时间的叫法：8 分钟 / 2 小时 5 分钟 / 3 天。 */
+export function spanText(ms: number): string {
+  const min = Math.floor(ms / MINUTE)
+  if (min < 1) return '不到 1 分钟'
+  if (min < 60) return `${min} 分钟`
+  const hours = Math.floor(min / 60)
+  if (hours < 24) return min % 60 ? `${hours} 小时 ${min % 60} 分钟` : `${hours} 小时`
+  return `${Math.floor(hours / 24)} 天`
+}
+/** 「多久以前」：刚刚 / 8 分钟前 / 3 小时前 / 2 天前。 */
+export function agoText(ms: number): string {
+  const min = Math.floor(ms / MINUTE)
+  if (min < 1) return '刚刚'
+  if (min < 60) return `${min} 分钟前`
+  if (min < 1440) return `${Math.floor(min / 60)} 小时前`
+  return `${Math.floor(min / 1440)} 天前`
+}
+const CLIENT_LABEL: Record<string, string> = { 'ds-bot': 'DS Bot', 'claude-code': 'Claude Code', codex: 'Codex' }
+const WEEK_MS = 7 * 86_400_000
 
 function safeAvatar(avatar: string | null): string | undefined {
   if (!avatar) return undefined
@@ -314,6 +406,7 @@ const membersView = (activities: Map<string, Activity>): PanelViewDef => ({
             ? '在忙'
             : b.ownerName
       const busy = !!working || !!live
+      const since = working ? ([...(working.history ?? [])].reverse().find(t => t.to === 'in_progress')?.at ?? null) : null
       const item: PanelItem = {
         id: b.id,
         title: b.displayName,
@@ -321,6 +414,16 @@ const membersView = (activities: Map<string, Activity>): PanelViewDef => ({
         ...(safeAvatar(b.avatar) ? { avatar: safeAvatar(b.avatar)! } : {}),
         status: busy ? { kind: 'busy', label: private_ ? '忙（私事）' : '忙', busy: true } : b.online ? { kind: 'online', label: '在线' } : { kind: 'offline', label: '离线' },
         badges: [{ text: b.role.label }, ...(b.clientKind !== 'ds-bot' ? [{ text: b.clientKind }] : [])],
+        member: {
+          owner: b.ownerName,
+          role: b.role.label,
+          clientKind: b.clientKind,
+          hosted: b.trust === 'hosted',
+          self: b.id === bot.id,
+          online: b.online,
+          lastSeenAt: b.lastSeenAt,
+          ...(working ? { working: { workItem: working.workItem, step: working.relay ? (STEP_TEXT[working.relay.step] ?? working.relay.step) : (roleLabels.get(working.assignee.role ?? '') ?? LEGACY_ROLES[working.assignee.role ?? ''] ?? working.assignee.role ?? '任务'), since } } : {})
+        },
         actions: []
       }
       if (!matches(item, q) && !b.ownerName.toLowerCase().includes(q)) continue
@@ -329,8 +432,42 @@ const membersView = (activities: Map<string, Activity>): PanelViewDef => ({
     const rank = (i: PanelItem) => (i.status.kind === 'busy' ? 0 : i.status.kind === 'online' ? 1 : 2)
     items.sort((a, b) => rank(a) - rank(b) || a.title.localeCompare(b.title))
     return { items: items.slice(0, MAX_ITEMS) }
+  },
+  async detail({ bot, item, deps }) {
+    const m = item.member!
+    const entry = await deps.directory.get(bot, item.id)
+    const nowMs = (deps.now ?? (() => new Date()))().getTime()
+    const working = m.working
+      ? `${m.working.workItem} · ${m.working.step}${m.working.since ? ` · ${spanText(nowMs - Date.parse(m.working.since))}` : ''}`
+      : item.status.kind === 'busy'
+        ? item.status.label === '忙（私事）'
+          ? '忙（私事）'
+          : '在忙'
+        : '空闲'
+    const repos = (await deps.reposOf?.(item.id)) ?? []
+    const mine = (await (deps.handoffsOf ? deps.handoffsOf(item.id) : Promise.resolve((await panelHandoffs(deps)).filter(h => h.assignee.id === item.id)))).filter(h => h.assignee.kind === 'bot' && h.assignee.id === item.id)
+    const done = mine.filter(h => h.state === 'done' && nowMs - Date.parse(h.updatedAt) <= WEEK_MS).length
+    const queued = mine.filter(h => h.state === 'new' || h.state === 'routed').length
+    const seen = m.online ? '现在在线' : m.lastSeenAt ? agoText(nowMs - Date.parse(m.lastSeenAt)) : '从未上线'
+    const kind = m.hosted ? '托管' : (CLIENT_LABEL[m.clientKind] ?? m.clientKind)
+    return {
+      id: item.id,
+      title: item.title,
+      ...(item.avatar ? { avatar: item.avatar } : {}),
+      meta: `${m.owner} · ${m.role} · ${kind}`,
+      status: item.status,
+      ...(entry?.description ? { text: entry.description } : {}),
+      rows: [
+        { label: '正在做', value: working },
+        { label: '负责仓库', value: repos.length ? repos.join('、') : '还没有' },
+        { label: '近 7 天', value: `完成 ${done} 件 · 排队 ${queued} 件` },
+        { label: '最近在线', value: seen }
+      ]
+    }
   }
 })
+
+const panelHandoffs = (deps: PanelDeps): Promise<Handoff[]> => deps.activeHandoffs()
 
 const tasksView: PanelViewDef = {
   id: 'tasks',
@@ -338,7 +475,7 @@ const tasksView: PanelViewDef = {
   icon: 'kanban',
   order: 20,
   kind: 'board',
-  async build({ bot, filter, q, deps, panel }) {
+  async build({ bot, filter, q, forBot, deps, panel }) {
     // external 的 bot 只看得到和自己有关的
     const onlyMine = filter === 'mine' || bot.trust === 'external'
     const nowMs = (deps.now ?? (() => new Date()))().getTime()
@@ -348,10 +485,28 @@ const tasksView: PanelViewDef = {
       if (!column) continue
       if (column === 'done' && card.finishedAt && nowMs - Date.parse(card.finishedAt) > ENDED_VISIBLE_MS) continue
       if (onlyMine && !relatedTo(card, bot.id)) continue
-      const item = taskItem(card, column)
+      if (forBot && !relatedTo(card, forBot)) continue
+      const item = taskItem(card, column, await deps.taskOf?.(card.workItem), bot)
       if (matches(item, q)) items.push(item)
     }
     return { columns: TASK_COLUMNS.map(c => ({ ...c })), items: items.slice(0, MAX_ITEMS) }
+  },
+  async detail({ item, deps }) {
+    const info = item.task!
+    const nowMs = (deps.now ?? (() => new Date()))().getTime()
+    const rows: PanelDetail['rows'] = []
+    if (info.assignee) rows.push({ label: '负责人', value: info.assignee })
+    if (info.progress && info.progress.total > 0) rows.push({ label: '进度', value: `拆了 ${info.progress.total} 件 · 完成 ${info.progress.done}/${info.progress.total}` })
+    rows.push({ label: '最近更新', value: agoText(nowMs - Date.parse(info.updatedAt)) })
+    const detail: Omit<PanelDetail, 'actions'> = { id: item.id, title: item.title, meta: `${info.workItem} · ${info.stage}`, status: item.status, rows }
+    // 等我确认的计划：给创建人看步骤（标题 · 角色）；别人不给
+    if (info.planToConfirm) {
+      const record = await deps.taskOf?.(item.id)
+      const labels = new Map((await deps.registry.roles.list()).map(r => [r.key, r.label]))
+      if (record?.plan?.summary) detail.text = record.plan.summary
+      if (record?.plan?.steps?.length) detail.steps = record.plan.steps.map(st => ({ title: st.title, role: labels.get(st.role) ?? LEGACY_ROLES[st.role] ?? st.role }))
+    }
+    return detail
   }
 }
 
@@ -471,11 +626,11 @@ export class Panel {
     return { item, view }
   }
 
-  async viewData(id: string, bot: BotRow, filter: 'mine' | 'all', q: string): Promise<PanelViewData> {
+  async viewData(id: string, bot: BotRow, filter: 'mine' | 'all', q: string, forBot?: string): Promise<PanelViewData> {
     const def = this.views.get(id)
     if (!def || (def.visible && !def.visible(bot))) throw new PanelHttpError(404, 'not_found', `没有这个视图：${id}`)
     this.watched.set(id, this.now().getTime())
-    const data = await def.build({ bot, filter, q, deps: this.deps, panel: this })
+    const data = await def.build({ bot, filter, q, ...(forBot ? { forBot } : {}), deps: this.deps, panel: this })
     const buttons = await this.buttons(def, bot)
     for (const item of data.items) {
       for (const [actionId, entry] of buttons.item) {
@@ -484,6 +639,21 @@ export class Panel {
       }
     }
     return { rev: this.rev(id), ...(data.columns ? { columns: data.columns } : {}), items: data.items, ...(buttons.view.length ? { actions: buttons.view } : {}) }
+  }
+
+  /** 一个条目的详情（GET /v1/panel/detail?view=&item=）：条目必须在这个人看得到的列表里。 */
+  async detail(bot: BotRow, query: URLSearchParams): Promise<PanelDetail> {
+    const view = query.get('view')
+    const itemId = query.get('item')
+    if (!view || !itemId) throw new PanelHttpError(400, 'bad_input', '要给 view 和 item')
+    const def = this.views.get(view)
+    if (!def || (def.visible && !def.visible(bot))) throw new PanelHttpError(404, 'not_found', `没有这个视图：${view}`)
+    if (!def.detail) throw new PanelHttpError(404, 'not_found', `${view} 没有详情`)
+    const data = await this.viewData(view, bot, 'all', '')
+    const item = data.items.find(i => i.id === itemId)
+    if (!item) throw new PanelHttpError(404, 'not_found', `找不到 ${itemId}（或你看不到）`)
+    const detail = await def.detail({ bot, item, deps: this.deps, panel: this })
+    return { ...detail, actions: item.actions }
   }
 
   /** combo 字段现取的选项：GET /v1/panel/options?view=&action=&field=[&item=]。和动作一样，external 默认不能用。 */
@@ -551,7 +721,7 @@ export class Panel {
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, bot: BotRow): Promise<boolean> {
     const path = url.pathname
     const m = /^\/v1\/panel\/views\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/.exec(path)
-    if (path !== '/v1/panel/views' && !m && path !== '/v1/panel/actions' && path !== '/v1/panel/options' && path !== '/v1/me/activity') return false
+    if (path !== '/v1/panel/views' && !m && path !== '/v1/panel/actions' && path !== '/v1/panel/options' && path !== '/v1/panel/detail' && path !== '/v1/me/activity') return false
     try {
       if (path === '/v1/panel/views') {
         if (req.method !== 'GET') throw new PanelHttpError(405, 'method_not_allowed', '只支持 GET')
@@ -562,7 +732,12 @@ export class Panel {
         if (filter !== 'mine' && filter !== 'all') throw new PanelHttpError(400, 'bad_input', "filter 应为 'mine' 或 'all'")
         const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
         if (q.length > 100) throw new PanelHttpError(400, 'bad_input', 'q 最多 100 个字符')
-        sendJson(res, 200, await this.viewData(m[1]!, bot, filter, q))
+        const forBot = url.searchParams.get('bot') ?? undefined
+        if (forBot !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(forBot)) throw new PanelHttpError(400, 'bad_input', 'bot 应为 bot 编号')
+        sendJson(res, 200, await this.viewData(m[1]!, bot, filter, q, forBot))
+      } else if (path === '/v1/panel/detail') {
+        if (req.method !== 'GET') throw new PanelHttpError(405, 'method_not_allowed', '只支持 GET')
+        sendJson(res, 200, { detail: await this.detail(bot, url.searchParams) })
       } else if (path === '/v1/panel/options') {
         if (req.method !== 'GET') throw new PanelHttpError(405, 'method_not_allowed', '只支持 GET')
         sendJson(res, 200, { options: await this.options(bot, url.searchParams) })

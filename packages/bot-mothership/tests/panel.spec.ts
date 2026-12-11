@@ -293,7 +293,8 @@ describe('任务视图', () => {
     const t = await f.add('li-dev', 'dev', 'local', 'lilei')
     f.data.cards = [card({ workItem: 'M-1', externalUrl: 'https://example.com/x' })]
     const item = (await f.get(t, '/v1/panel/views/tasks')).body.items[0]
-    expect(Object.keys(item).sort()).toEqual(['actions', 'badges', 'column', 'id', 'link', 'status', 'subtitle', 'title'])
+    expect(Object.keys(item).sort()).toEqual(['actions', 'badges', 'column', 'id', 'link', 'status', 'subtitle', 'task', 'title'])
+    expect(Object.keys(item.task).sort()).toEqual(['stage', 'updatedAt', 'workItem']) // 结构化信息也只有编号、阶段、时间（有负责人才多一项）
     expect(item.link).toBe('https://example.com/x')
   })
 })

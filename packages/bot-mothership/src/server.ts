@@ -366,7 +366,29 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   })
   const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
-  const panel = createPanel({ registry, directory, audit, boardCards: () => adminHandler.boardCards(), activeHandoffs: () => collab.handoffs.list({ active: true }), now })
+  const panel = createPanel({
+    registry,
+    directory,
+    audit,
+    boardCards: () => adminHandler.boardCards(),
+    activeHandoffs: () => collab.handoffs.list({ active: true }),
+    handoffsOf: id => collab.handoffs.list({ assignee: id }),
+    reposOf: async id => (await botRepos.view(id)).effective,
+    taskOf: async workItem => {
+      const t = await tasks.get(workItem)
+      if (!t) return undefined
+      return {
+        id: t.id,
+        title: t.title,
+        parentId: t.parentId,
+        state: t.state,
+        createdBy: t.createdBy,
+        ...(t.parentId ? {} : { progress: await tasks.progress(t.id) }),
+        plan: t.plan ? { ...(t.plan.summary ? { summary: t.plan.summary } : {}), steps: (t.plan.steps ?? []).map(st => ({ title: st.title, role: st.role })) } : null
+      }
+    },
+    now
+  })
   configurePanelActions({ collab, mailbox, now })
   // 右侧栏的按钮是成员自己的 bot 在点：本机 bot 代表它的主人（任务的创建人才能确认 / 驳回；管理员走后台）；托管 bot（总管自己）不行，总管不能批准自己交的计划。
   // 右侧栏没有计划详情页，所以确认的是「点的这一刻」的那一版计划（planHash 由这里取现在的）；要逐条看计划的，在后台「任务」页确认。

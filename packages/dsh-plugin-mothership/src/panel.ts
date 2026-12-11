@@ -8,7 +8,8 @@ import { admit, isRemoteHost, readJson, send } from './web.ts'
  *
  *   GET  /plugins-config/mothership-panel/state                         { available, reason?, revs }  便宜：不碰网络（页面每几秒问一次，只看 rev 变没变）
  *   GET  /plugins-config/mothership-panel/views                         视图清单（母舰按身份给）
- *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=           一个视图的数据 { rev, columns?, items, actions? }
+ *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=&bot=      一个视图的数据 { rev, columns?, items, actions? }（bot = 只看和这个 bot 有关的任务）
+ *   GET  /plugins-config/mothership-panel/detail?view=&item=             一个条目的详情 { detail }（只有元数据）
  *   POST /plugins-config/mothership-panel/action                        { view, item?, action, input }：点按钮
  *   GET  /plugins-config/mothership-panel/options?view=&action=&field=&item=   combo 字段打开表单时现取的选项 { options: [{ value, label }] }
  *
@@ -17,7 +18,7 @@ import { admit, isRemoteHost, readJson, send } from './web.ts'
  */
 
 export const PANEL_PREFIX = '/plugins-config/mothership-panel'
-export const PANEL_ROUTES = ['state', 'views', 'view', 'action', 'options'] as const
+export const PANEL_ROUTES = ['state', 'views', 'view', 'action', 'options', 'detail'] as const
 export type PanelRouteName = (typeof PANEL_ROUTES)[number]
 
 export interface PanelResponse {
@@ -110,11 +111,17 @@ export class PanelHost {
     return this.call('GET', '/v1/panel/views')
   }
 
-  view(id: string, filter: string, q: string): Promise<PanelResponse> {
+  view(id: string, filter: string, q: string, bot?: string): Promise<PanelResponse> {
     if (!VIEW_ID.test(id)) return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '视图编号不对。' } })
     const query = new URLSearchParams({ filter: filter === 'mine' ? 'mine' : 'all' })
     if (q) query.set('q', q.slice(0, 100))
+    if (bot && NAME_ID.test(bot)) query.set('bot', bot)
     return this.call('GET', `/v1/panel/views/${id}?${query}`)
+  }
+
+  detail(view: string, item: string): Promise<PanelResponse> {
+    if (!NAME_ID.test(view) || !item || item.length > 120) return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '参数不对。' } })
+    return this.call('GET', `/v1/panel/detail?${new URLSearchParams({ view, item })}`)
   }
 
   options(view: string, action: string, field: string, item: string | undefined): Promise<PanelResponse> {
@@ -150,7 +157,12 @@ export function panelRouteHandler(name: PanelRouteName, host: PanelHost, hostGat
         }
         if (name === 'view') {
           const q = new URL(req.url ?? '/', 'http://x').searchParams
-          const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '')
+          const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '', q.get('bot') ?? undefined)
+          return send(res, r.status, r.value)
+        }
+        if (name === 'detail') {
+          const q = new URL(req.url ?? '/', 'http://x').searchParams
+          const r = await host.detail(q.get('view') ?? '', q.get('item') ?? '')
           return send(res, r.status, r.value)
         }
         if (name === 'options') {

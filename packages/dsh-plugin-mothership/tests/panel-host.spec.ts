@@ -77,6 +77,20 @@ describe('PanelHost：转给母舰', () => {
     expect(src.calls[4]).toEqual({ method: 'POST', path: '/v1/panel/actions', body: { view: 'tasks', action: 'task.new', input: { title: 'T' } } })
   })
 
+  it('任务视图可以按 bot 筛（bot=<编号>，不合法的不发给母舰）；详情走 GET /v1/panel/detail', async () => {
+    const src = makeSource()
+    const host = new PanelHost({ source: () => src, features: async () => ['panel'] })
+    await host.view('tasks', 'all', '', 'zhang-dev')
+    await host.view('tasks', 'all', '', '../x')
+    await host.detail('members', 'zhang-dev')
+    expect(src.calls[0]).toEqual({ method: 'GET', path: '/v1/panel/views/tasks?filter=all&bot=zhang-dev' })
+    expect(src.calls[1]).toEqual({ method: 'GET', path: '/v1/panel/views/tasks?filter=all' })
+    expect(src.calls[2]).toEqual({ method: 'GET', path: '/v1/panel/detail?view=members&item=zhang-dev' })
+    expect((await host.detail('../x', 'a')).status).toBe(400)
+    expect((await host.detail('members', 'x'.repeat(121))).status).toBe(400)
+    expect(src.calls).toHaveLength(3)
+  })
+
   it('combo 的选项：问母舰 GET /v1/panel/options；编号不合法 = 400（不发给母舰）', async () => {
     const src = makeSource()
     const host = new PanelHost({ source: () => src, features: async () => ['panel'] })
@@ -136,6 +150,15 @@ describe('路由：围栏和「接入母舰」页面一样严', () => {
     expect(JSON.parse((await send('GET', `${PANEL_PREFIX}/view?id=tasks&filter=mine`)).text)).toEqual({ ok: true, path: '/v1/panel/views/tasks?filter=mine' })
     expect((await send('POST', `${PANEL_PREFIX}/state`, { headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(405)
     expect((await send('GET', `${PANEL_PREFIX}/action`)).status).toBe(405)
+  })
+
+  it('GET detail 走本机路由转给母舰；view 带 bot 也转', async () => {
+    const src = makeSource()
+    const { send } = await start(src)
+    expect((await send('GET', `${PANEL_PREFIX}/detail?view=members&item=zhang`)).status).toBe(200)
+    expect(src.calls.at(-1)).toMatchObject({ method: 'GET', path: '/v1/panel/detail?view=members&item=zhang' })
+    await send('GET', `${PANEL_PREFIX}/view?id=tasks&filter=all&bot=zhang`)
+    expect(src.calls.at(-1)).toMatchObject({ path: '/v1/panel/views/tasks?filter=all&bot=zhang' })
   })
 
   it('GET options 走本机路由转给母舰；方法不对 405', async () => {
