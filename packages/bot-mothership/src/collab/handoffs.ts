@@ -47,6 +47,11 @@ export class HandoffService {
   private readonly now: () => Date
   /** 母舰启动时装上，见 DispatchFacts。 */
   dispatch?: DispatchFacts
+  /**
+   * 母舰装上：这个 id 是不是一个状态正常（没吊销、没停用、令牌没过期）的 bot。
+   * 即时指派时，bot 不在任何环节的名单里（例如 assistant、qa 这类没有环节的角色）也可以放行，承办方不带 role；不装 = 只认名单里的 bot（和以前一样）。
+   */
+  knownBot?: (id: string) => Promise<boolean>
 
   constructor(store: ArtifactStore, audit: AuditLog, config: CollabConfig, now: () => Date = () => new Date()) {
     this.store = store
@@ -84,7 +89,7 @@ export class HandoffService {
     } else {
       if (!input.to) throw new CollabError('BAD_INPUT', '即时触发需要 to（指派给谁）')
       const role = input.to.kind === 'bot' ? this.roleOfBot(input.to.id) : undefined
-      if (input.to.kind === 'bot' && !role) throw new CollabError('UNKNOWN_BOT', `${input.to.id} 不在任何角色的 bot 名单里`)
+      if (input.to.kind === 'bot' && !role && !(await this.knownBot?.(input.to.id))) throw new CollabError('UNKNOWN_BOT', `${input.to.id} 不在任何角色的 bot 名单里`)
       const round = await this.store.currentRound(project, input.workItem)
       decision = {
         id: `RD-instant-${now.getTime().toString(36)}`,

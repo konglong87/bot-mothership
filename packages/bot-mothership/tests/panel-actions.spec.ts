@@ -102,6 +102,15 @@ describe('handoff.assign：成员视图每个条目上的「交给他」', () =>
     expect(await f.rig.m.collab.store.content(doc)).toContain('帮我测一下登录页的验证码')
   })
 
+  it('交给个人助手（assistant 角色，没有协作环节）的 bot 也行', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-asst', 'assistant', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-asst', action: 'handoff.assign', input: { text: '测一下' } })
+    expect(r.status).toBe(200)
+    expect((await f.rig.m.collab.handoffs.get(r.body.data.handoffId)).assignee).toMatchObject({ kind: 'bot', id: 'li-asst' })
+  })
+
   it('带了已有的工作项编号：doc 和交接都放在那个工作项下，不新建', async () => {
     const f = await startFixture()
     const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
