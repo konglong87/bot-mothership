@@ -447,3 +447,43 @@ describe('按钮动作 POST /v1/panel/actions', () => {
     offs.forEach(o => o())
   })
 })
+
+describe('options / detail 的 3 秒短缓存（按 bot + 参数）', () => {
+  it('同一个 bot 同样的参数 3 秒内只算一次；换参数、换 bot、过了 3 秒或视图 bump 之后重算', async () => {
+    const f = await startPanel()
+    const t1 = await f.add('li-dev', 'dev', 'local', 'lilei')
+    const t2 = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    let runs = 0
+    const off = registerPanelAction('test.cached', async () => ({ ok: true }), { view: 'members', label: '缓存测试', options: { who: async () => (runs++, [{ value: 'a', label: 'A' }]) } })
+    const get = (t: string, item: string) => f.get(t, `/v1/panel/options?view=members&action=test.cached&field=who&item=${item}`)
+    try {
+      expect((await get(t1, 'zhang-dev')).body.options).toEqual([{ value: 'a', label: 'A' }])
+      await get(t1, 'zhang-dev')
+      expect(runs).toBe(1)
+      await get(t1, 'li-dev') // 换参数
+      await get(t2, 'li-dev') // 换 bot
+      expect(runs).toBe(3)
+      f.rig.clock.ms += 3500
+      await get(t1, 'zhang-dev')
+      expect(runs).toBe(4)
+      await f.post(t1, '/v1/panel/actions', { view: 'members', action: 'test.cached', item: 'zhang-dev', input: {} }) // 动作成功会 bump 视图
+      await get(t1, 'zhang-dev')
+      expect(runs).toBe(5)
+    } finally {
+      off()
+    }
+  })
+
+  it('detail 也一样：同一个人同一个条目 3 秒内不重算整个列表', async () => {
+    const f = await startPanel()
+    const t = await f.add('li-dev', 'dev', 'local', 'lilei')
+    await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.get(t, '/v1/panel/detail?view=members&item=zhang-dev')
+    const before = f.calls.handoffs
+    await f.get(t, '/v1/panel/detail?view=members&item=zhang-dev')
+    expect(f.calls.handoffs).toBe(before)
+    f.rig.clock.ms += 3500
+    await f.get(t, '/v1/panel/detail?view=members&item=zhang-dev')
+    expect(f.calls.handoffs).toBeGreaterThan(before)
+  })
+})

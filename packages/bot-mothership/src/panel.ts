@@ -534,6 +534,8 @@ export class Panel {
   private readonly seq = new Map<string, number>()
   private readonly fingerprints = new Map<string, string>()
   private readonly watched = new Map<string, number>()
+  /** options / detail 的短缓存（按 bot + 参数）：每打开一次表单 / 详情不要把整个看板重算一遍；bump 会清掉。 */
+  private readonly short = new Map<string, { at: number; value: unknown }>()
   private cards: { at: number; value: WorkItemCard[] } | undefined
   private handoffs: { at: number; value: Handoff[] } | undefined
   private timer: NodeJS.Timeout | undefined
@@ -571,9 +573,20 @@ export class Panel {
     return this.handoffs.value
   }
 
+  private async memo<T>(key: string, compute: () => Promise<T>): Promise<T> {
+    const t = this.now().getTime()
+    const hit = this.short.get(key)
+    if (hit && t - hit.at < CACHE_MS) return hit.value as T
+    const value = await compute()
+    if (this.short.size >= 200) for (const [k, v] of this.short) if (t - v.at >= CACHE_MS) this.short.delete(k)
+    this.short.set(key, { at: t, value })
+    return value
+  }
+
   /** 视图变了：作废缓存、rev 加一、推 view 事件。 */
   async bump(id: string): Promise<void> {
     if (!this.views.has(id)) return
+    this.short.clear()
     this.cards = undefined
     this.handoffs = undefined
     this.seq.set(id, (this.seq.get(id) ?? 0) + 1)
@@ -653,7 +666,11 @@ export class Panel {
   }
 
   /** 一个条目的详情（GET /v1/panel/detail?view=&item=）：条目必须在这个人看得到的列表里。 */
-  async detail(bot: BotRow, query: URLSearchParams): Promise<PanelDetail> {
+  detail(bot: BotRow, query: URLSearchParams): Promise<PanelDetail> {
+    return this.memo(`detail|${bot.id}|${[...query].sort().join('&')}`, () => this.computeDetail(bot, query))
+  }
+
+  private async computeDetail(bot: BotRow, query: URLSearchParams): Promise<PanelDetail> {
     const view = query.get('view')
     const itemId = query.get('item')
     if (!view || !itemId) throw new PanelHttpError(400, 'bad_input', '要给 view 和 item')
@@ -668,7 +685,11 @@ export class Panel {
   }
 
   /** combo 字段现取的选项：GET /v1/panel/options?view=&action=&field=[&item=]。和动作一样，external 默认不能用。 */
-  async options(bot: BotRow, query: URLSearchParams): Promise<PanelOption[]> {
+  options(bot: BotRow, query: URLSearchParams): Promise<PanelOption[]> {
+    return this.memo(`options|${bot.id}|${[...query].sort().join('&')}`, () => this.computeOptions(bot, query))
+  }
+
+  private async computeOptions(bot: BotRow, query: URLSearchParams): Promise<PanelOption[]> {
     const view = query.get('view')
     const action = query.get('action')
     const field = query.get('field')
