@@ -7,7 +7,7 @@
       "name": "mothership",
       "source": "./packages/claude-code-mothership",
       "description": "Connect Claude Code (terminal or desktop app) to a bot-mothership: messages, hand-offs, files, team memory. 让 Claude Code 接入母舰。",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "license": "Apache-2.0",
       "keywords": ["mothership", "multi-agent", "mcp"]
     }
