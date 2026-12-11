@@ -278,6 +278,44 @@ describe('标签页', () => {
     await vi.waitFor(() => expect($('[role="status"]')?.textContent).toBe('已创建'))
   })
 
+  it('「发消息」表单：文本框 + 勾选框（默认不勾）；不勾发 needReply:false，勾上发 true；成功后显示母舰的话', async () => {
+    const h = fakeHost({ members: { rev: 'b.1', items: [item({ id: 'li-dev', title: '小李的开发', actions: [{ id: 'message.send', label: '发消息', form: { fields: [{ id: 'text', label: '想对他说什么', type: 'textarea', required: true }, { id: 'needReply', label: '需要他回复（回复会回到你的 bot）', type: 'checkbox' }] } }] })] }, action: { status: 200, body: { ok: true, message: '已发给他，等他回复' } } })
+    await mount(loadTab().Body)
+    await vi.waitFor(() => expect($('[data-item="li-dev"]')).not.toBeNull())
+    const send = async (check) => {
+      await click($('[data-item="li-dev"] [data-action="message.send"]'))
+      const form = $('[data-testid="form"]')
+      const box = form.querySelector('input[type="checkbox"]')
+      expect(box.checked).toBe(false)
+      expect(form.querySelector('label[for="' + box.id + '"]').textContent).toContain('需要他回复')
+      await typeInto(form.querySelector('textarea'), '  下午三点开会  ')
+      if (check) await click(box)
+      await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+      await vi.waitFor(() => expect($('[data-testid="form"]')).toBeNull())
+    }
+    await send(false)
+    await send(true)
+    expect(h.calls.filter(c => c.name === 'action').map(c => c.body)).toEqual([
+      { view: 'members', item: 'li-dev', action: 'message.send', input: { text: '下午三点开会', needReply: false } },
+      { view: 'members', item: 'li-dev', action: 'message.send', input: { text: '下午三点开会', needReply: true } },
+    ])
+    await vi.waitFor(() => expect($('[role="status"]')?.textContent).toBe('已发给他，等他回复'))
+  })
+
+  it('不认识的字段类型（以后母舰新加的）退回成普通文本框，必填照样管用，值照样发出去', async () => {
+    const h = fakeHost({ members: { rev: 'b.1', items: [item({ id: 'li-dev', title: '小李的开发', actions: [{ id: 'x.do', label: '做点事', form: { fields: [{ id: 'who', label: '谁', type: 'quantum-picker', required: true }] } }] })] } })
+    await mount(loadTab().Body)
+    await vi.waitFor(() => expect($('[data-item="li-dev"]')).not.toBeNull())
+    await click($('[data-item="li-dev"] [data-action="x.do"]'))
+    const form = $('[data-testid="form"]')
+    const box = form.querySelector('input')
+    expect(box.type).toBe('text')
+    expect(form.querySelector('button[type="submit"]').disabled).toBe(true)
+    await typeInto(box, '小王')
+    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    await vi.waitFor(() => expect(h.calls.find(c => c.name === 'action')?.body.input).toEqual({ who: '小王' }))
+  })
+
   it('「谁来做」是成员清单：勾选的 bot 编号发给母舰；母舰拒绝时表单留着并显示原因', async () => {
     const h = fakeHost({ action: { status: 400, body: { error: 'no_lead', message: '还没有总管' } } })
     await mount(loadTab().Body)

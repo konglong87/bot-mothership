@@ -1,6 +1,7 @@
 // Modified for this project.
 // The generic form: builds its fields from a FormSpec { fields: [{ id, label, type, required?, options? }] }.
-// Field types: text, textarea, url, select, bots (a checklist of members). Submitting hands the values to onSubmit.
+// Field types: text, textarea, url, select, bots (a checklist of members), checkbox. Any other type (one a newer mothership adds)
+// falls back to a plain text box. Submitting hands the values to onSubmit.
 import React from 'react';
 import css from './panel.module.css';
 
@@ -36,6 +37,14 @@ function Field({ field, value, members, t, onChange }) {
       </select>
     );
   } else if (field.type === 'bots') control = <BotsField field={field} value={value} members={members} t={t} onChange={onChange} />;
+  else if (field.type === 'checkbox') {
+    return (
+      <div className={css.checkField}>
+        <input id={id} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
+        <label htmlFor={id}>{field.label}</label>
+      </div>
+    );
+  }
   else control = <input id={id} className={css.input} type={field.type === 'url' ? 'url' : 'text'} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
   return (
     <div className={css.field}>
@@ -70,6 +79,7 @@ export function ActionForm({ title, spec, loadMembers, t, onCancel, onSubmit }) 
     for (const f of fields) {
       const v = values[f.id];
       if (f.type === 'bots') input[f.id] = Array.isArray(v) ? v : [];
+      else if (f.type === 'checkbox') input[f.id] = v === true;
       else if (typeof v === 'string' && v.trim() !== '') input[f.id] = v.trim();
     }
     setPending(true);

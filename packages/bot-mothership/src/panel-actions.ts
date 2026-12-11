@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import type { Collab } from './collab/collab.ts'
+import type { Mailbox } from './mailbox.ts'
 import { CollabError, formatRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { BotRow } from './model.ts'
@@ -10,6 +11,7 @@ import type { PanelActionContext, PanelActionResult } from './panel.ts'
  * 右侧栏的两个派活按钮（1.0 L3）。被 import 时就在 panel.ts 里登记好（模块级）：
  *   handoff.assign   成员视图每个条目上的「交给他」：开一个工作项（或用已有的）、把要做的事放进一份 doc、给他开一个即时交接，效果等同 handoff_create。
  *   task.new         任务视图顶部的「新建任务」：选了 bot = 建工作项 + doc + 每个 bot 一个交接；没选 = 交给总管（setLeadTaskCreator 装上的钩子，没装就 no_lead）。
+ * 另有 message.send（1.1）：成员卡片上的「发消息」，见文件末尾。
  * 两个动作 external 都不能用；都写审计（谁、交给谁、哪个工作项和交接），审计里不放正文。
  *
  * 动作要碰协作层（产物和交接），panel.ts 的依赖里没有它，所以集成时要调一次 configurePanelActions({ collab })。
@@ -17,6 +19,8 @@ import type { PanelActionContext, PanelActionResult } from './panel.ts'
 
 export interface PanelActionsWiring {
   collab: Collab
+  /** 「发消息」走它的 ask / notify；不给 = message.send 返回 not_ready。 */
+  mailbox?: Mailbox
   /** 派活前刷新「角色名单」（server 的 refreshRoles），新注册的 bot 才带得上角色；不给就不刷。 */
   refreshRoles?: () => Promise<void>
   now?: () => Date
@@ -238,5 +242,42 @@ registerPanelAction(
         { id: 'bots', label: '谁来做（不选 = 交给总管）', type: 'bots' }
       ]
     }
+  }
+)
+
+// ---------- message.send ----------
+
+/** 勾选框的值：新插件传布尔；老插件不认识 checkbox，会把它当文本框，传来字符串 "true" 也算勾了。 */
+const truthy = (v: unknown): boolean => v === true || v === 'true'
+
+registerPanelAction(
+  'message.send',
+  async ctx => {
+    const w = wiring
+    if (!w?.mailbox) return NOT_READY
+    if (ctx.view !== 'members') return fail('bad_input', '这个动作只能从成员视图来')
+    // 目标认点的那张卡片（item）；没有 item 才看 input.botId
+    const target = ctx.item ?? (typeof ctx.input.botId === 'string' ? ctx.input.botId : undefined)
+    if (!target) return fail('bad_input', '要指定发给谁（点成员卡片上的按钮）')
+    const text = ctx.input.text
+    if (typeof text !== 'string' || text.trim() === '') return fail('bad_input', '要写消息内容')
+    if (target === ctx.bot.id) return fail('self_send', '不能给自己发消息')
+    if (!(await ctx.deps.directory.get(ctx.bot, target))) return fail('unknown_bot', `找不到 ${target}（或你看不到他）`)
+    const needReply = truthy(ctx.input.needReply)
+    // 长度上限、勿扰 / 屏蔽 / 白名单、限流、熔断都由邮箱把关（和 ask / notify 一样）；被拒就把它的话原样抛回去
+    const e = await w.mailbox.send({ kind: 'bot', id: ctx.bot.id }, { kind: needReply ? 'ask' : 'notify', to: target, body: text }, ctx.actor)
+    await audit(ctx, 'panel.message.send', { target, needReply, messageId: e.id })
+    return { ok: true, message: needReply ? '已发给他，等他回复' : '已发给他', data: { id: e.id, to: target, kind: needReply ? 'ask' : 'notify' } }
+  },
+  {
+    view: 'members',
+    label: '发消息',
+    form: {
+      fields: [
+        { id: 'text', label: '想对他说什么', type: 'textarea', required: true },
+        { id: 'needReply', label: '需要他回复（回复会回到你的 bot）', type: 'checkbox' }
+      ]
+    },
+    when: (item, { bot }) => item.id !== bot.id
   }
 )

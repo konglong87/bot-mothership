@@ -26,7 +26,7 @@ import type { Registry } from './registry.ts'
 // ---------- 对外的形状 ----------
 
 export type PanelStatusKind = 'online' | 'offline' | 'busy' | 'waiting' | 'done' | 'failed' | 'todo'
-export type PanelFieldType = 'text' | 'textarea' | 'url' | 'bots' | 'select'
+export type PanelFieldType = 'text' | 'textarea' | 'url' | 'bots' | 'select' | 'checkbox' | 'combo'
 export interface PanelField {
   id: string
   label: string

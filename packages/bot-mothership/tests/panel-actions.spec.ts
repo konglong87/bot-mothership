@@ -32,7 +32,7 @@ beforeEach(() => setLeadTaskCreator(undefined))
 async function startFixture(wire = true): Promise<Fixture> {
   const rig = await startRig()
   const panel = createPanel({ registry: rig.m.registry, directory: rig.m.directory, audit: rig.m.audit, boardCards: async () => [], activeHandoffs: async () => [], now: () => new Date(rig.clock.ms) })
-  if (wire) configurePanelActions({ collab: rig.m.collab, refreshRoles: () => rig.m.refreshRoles(), now: () => new Date(rig.clock.ms) })
+  if (wire) configurePanelActions({ collab: rig.m.collab, mailbox: rig.m.mailbox, refreshRoles: () => rig.m.refreshRoles(), now: () => new Date(rig.clock.ms) })
   const events: Array<{ id: string; rev: string }> = []
   panel.events.on('view', e => events.push(e))
   const http: Server = createServer((req, res) => {
@@ -78,9 +78,10 @@ describe('handoff.assign：成员视图每个条目上的「交给他」', () =>
     const r = await f.get(t, '/v1/panel/views/members')
     const byId = Object.fromEntries(r.body.items.map((i: any) => [i.id, i]))
     expect(byId['zhang-dev'].actions).toEqual([])
-    expect(byId['li-dev'].actions).toHaveLength(1)
-    expect(byId['li-dev'].actions[0]).toMatchObject({ id: 'handoff.assign', label: '交给他' })
-    expect(byId['li-dev'].actions[0].form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
+    expect(byId['li-dev'].actions.map((a: any) => a.id).sort()).toEqual(['handoff.assign', 'message.send'])
+    const assign = byId['li-dev'].actions.find((a: any) => a.id === 'handoff.assign')
+    expect(assign).toMatchObject({ label: '交给他' })
+    expect(assign.form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
       ['text', 'textarea', true],
       ['workItem', 'text', false]
     ])
@@ -486,5 +487,133 @@ describe('task.new：任务视图顶部的「新建任务」', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0]).toMatchObject({ lead: true, bots: [] })
     expect(f.audit()).not.toContain('机密')
+  })
+})
+
+describe('message.send：成员卡片上的「发消息」', () => {
+  const ctxOf = (id: string) => ({ actor: { kind: 'bot' as const, id } })
+  const send = (f: Fixture, token: string, item: string | undefined, input: Record<string, unknown>) => f.post(token, '/v1/panel/actions', { view: 'members', ...(item ? { item } : {}), action: 'message.send', input })
+
+  it('别人的卡片上有「发消息」：一个文本框（必填）+ 勾选框「需要他回复」；自己那张没有', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const byId = Object.fromEntries((await f.get(t, '/v1/panel/views/members')).body.items.map((i: any) => [i.id, i]))
+    expect(byId['zhang-dev'].actions.map((a: any) => a.id)).toEqual([])
+    const button = byId['li-dev'].actions.find((a: any) => a.id === 'message.send')
+    expect(button).toMatchObject({ label: '发消息' })
+    expect(button.form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
+      ['text', 'textarea', true],
+      ['needReply', 'checkbox', false]
+    ])
+    expect(button.form.fields[1].label).toContain('需要他回复')
+  })
+
+  it('不勾「需要回复」（默认）：走 notify，对方收件箱里是一条通知，发件人是点按钮的 bot', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await send(f, t, 'li-dev', { text: '下午三点站会' })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ ok: true, data: { kind: 'notify', to: 'li-dev' } })
+    const got = await f.rig.m.mailbox.pull('li-dev', ctxOf('li-dev'))
+    expect(got).toHaveLength(1)
+    expect(got[0]).toMatchObject({ kind: 'notify', from: 'bot:zhang-dev', body: '下午三点站会' })
+  })
+
+  it('勾了「需要回复」：走 ask；对方 answer 以后，回答回到发送者的收件箱', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await send(f, t, 'li-dev', { text: '登录页什么时候能好？', needReply: true })
+    expect(r.status).toBe(200)
+    expect(r.body.data).toMatchObject({ kind: 'ask', to: 'li-dev' })
+    const [ask] = await f.rig.m.mailbox.pull('li-dev', ctxOf('li-dev'))
+    expect(ask).toMatchObject({ kind: 'ask', from: 'bot:zhang-dev', body: '登录页什么时候能好？' })
+    await f.rig.m.mailbox.send({ kind: 'bot', id: 'li-dev' }, { kind: 'answer', replyTo: ask!.id, body: '明天下午' }, ctxOf('li-dev'))
+    const back = await f.rig.m.mailbox.pull('zhang-dev', ctxOf('zhang-dev'))
+    expect(back).toHaveLength(1)
+    expect(back[0]).toMatchObject({ kind: 'answer', from: 'bot:li-dev', body: '明天下午' })
+  })
+
+  it('老插件把勾选框当文本框传来的 "true" 也算要回复；别的字符串、false 都算不要', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    expect((await send(f, t, 'li-dev', { text: '一', needReply: 'true' })).body.data.kind).toBe('ask')
+    expect((await send(f, t, 'li-dev', { text: '二', needReply: '随便写点什么' })).body.data.kind).toBe('notify')
+    expect((await send(f, t, 'li-dev', { text: '三', needReply: false })).body.data.kind).toBe('notify')
+  })
+
+  it('目标认 item；没有 item 时认 input.botId；两个都给以 item 为准', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.add('wang-dev', 'dev', 'local', 'wangwu')
+    expect((await send(f, t, undefined, { botId: 'li-dev', text: 'A' })).body.data.to).toBe('li-dev')
+    expect((await send(f, t, 'wang-dev', { botId: 'li-dev', text: 'B' })).body.data.to).toBe('wang-dev')
+    expect((await send(f, t, undefined, { text: 'C' })).status).toBe(400)
+  })
+
+  it('不能发给自己（400 self_send）；找不到 / 看不见的 bot = 400 unknown_bot；什么都没发出去', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const r = await send(f, t, 'zhang-dev', { text: '自言自语' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toBe('self_send')
+    expect((await send(f, t, 'nobody', { text: '你好' })).body.error).toBe('unknown_bot')
+    expect(await f.rig.m.mailbox.pull('zhang-dev', ctxOf('zhang-dev'))).toEqual([])
+  })
+
+  it('正文为空、不是字符串、超过 ask / notify 的上限（1000 字）= 400；边界 1000 字可以', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    for (const text of ['', '   ', 5, undefined]) expect((await send(f, t, 'li-dev', { text })).status, String(text)).toBe(400)
+    const tooLong = await send(f, t, 'li-dev', { text: '长'.repeat(1001) })
+    expect(tooLong.status).toBe(400)
+    expect(tooLong.body.error).toBe('BODY_TOO_LONG')
+    expect((await send(f, t, 'li-dev', { text: '长'.repeat(1000) })).status).toBe(200)
+  })
+
+  it('external 的 bot：成员卡片上没有按钮，直接调也是 403；external 的 bot 可以当收件人', async () => {
+    const f = await startFixture()
+    const ext = await f.add('ext-bot', 'dev', 'external', 'partner')
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    expect((await send(f, ext, 'zhang-dev', { text: '你好' })).status).toBe(403)
+    expect((await send(f, t, 'ext-bot', { text: '你好' })).status).toBe(200)
+  })
+
+  it('对方设了「不接收消息」：原样把对方的话（错误码和说明）还给发送者，不当成成功', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.rig.m.mailbox.settings.set('li-dev', { accept: 'none' })
+    const r = await send(f, t, 'li-dev', { text: '在吗' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toBe('RECIPIENT_NOT_ACCEPTING')
+    expect(r.body.message).toContain('不接收')
+  })
+
+  it('审计：panel.message.send 记发给谁、要不要回复、消息编号；整份审计里找不到正文', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await send(f, t, 'li-dev', { text: '机密正文-粉色大象', needReply: true })
+    await f.rig.m.audit.flush()
+    const entries = (await f.rig.m.collab.audit.read()).filter(e => e.kind === ('panel.message.send' as never))
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ actor: { kind: 'bot', id: 'zhang-dev' }, target: 'li-dev', needReply: true, messageId: r.body.data.id })
+    expect(f.audit()).not.toContain('机密正文-粉色大象')
+  })
+
+  it('没接线（没有 mailbox）= 400 not_ready，不崩', async () => {
+    const f = await startFixture(false)
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    configurePanelActions({ collab: f.rig.m.collab })
+    const r = await send(f, t, 'li-dev', { text: '你好' })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toBe('not_ready')
   })
 })
