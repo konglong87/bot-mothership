@@ -31,6 +31,35 @@ export interface DirectoryFilter {
 }
 
 const MAX_RESULTS = 200
+const MAX_NAME = 100
+/** 按名字找人最多给几个候选。 */
+const MAX_CANDIDATES = 10
+
+/** 按名字找人的结果：match 只在「唯一、不会认错」时给；否则让 bot 带着 candidates 去问人，不要猜。 */
+export interface DirectoryFindResult {
+  /** match = 找到唯一的一个；ambiguous = 有重名 / 都不精确，要问人；none = 没找到。 */
+  status: 'match' | 'ambiguous' | 'none'
+  match?: DirectoryEntry
+  /** 排好序的候选：精确的在前，同分在线的在前，再按显示名。最多 10 个。 */
+  candidates: DirectoryEntry[]
+  /** 给 bot 看的下一步提示。 */
+  message: string
+}
+
+const norm = (s: string): string => s.toLowerCase().replace(/\s+/g, '')
+
+/** 一个名字和一个字段的匹配分：精确 > 前缀 > 包含；没命中 0。字段权重：显示名 / 编号 > 主人 > 角色。 */
+function fieldScore(query: string, value: string, weight: { exact: number; prefix: number; sub: number }): { score: number; exact: boolean } {
+  const v = norm(value)
+  if (v === '') return { score: 0, exact: false }
+  if (v === query) return { score: weight.exact, exact: true }
+  if (v.startsWith(query)) return { score: weight.prefix, exact: false }
+  if (v.includes(query)) return { score: weight.sub, exact: false }
+  return { score: 0, exact: false }
+}
+const NAME_W = { exact: 100, prefix: 60, sub: 50 }
+const OWNER_W = { exact: 90, prefix: 55, sub: 45 }
+const ROLE_W = { exact: 70, prefix: 40, sub: 30 }
 
 /**
  * 名录：谁在、是谁的、干什么的、在不在线。
@@ -68,5 +97,30 @@ export class Directory {
       if (bots.length >= MAX_RESULTS) break
     }
     return { bots }
+  }
+
+  /**
+   * 按名字找人（「做完了 @李四 测一下」）：在显示名、编号、主人名、角色名里模糊匹配。
+   * 可见范围和 list 一样（external 只看到自己和 hosted bot；隐藏的看不到），并且不把发起人自己算进去（不能交给自己）。
+   * 精确命中的只有一个 → match；没有精确的、但总共只有一个候选 → match；其余（重名、都是模糊的）→ ambiguous，不猜；没有 → none。
+   */
+  async find(requester: BotRow, name: string): Promise<DirectoryFindResult> {
+    const query = norm(name.trim().replace(/^@+/, ''))
+    if (query === '' || name.length > MAX_NAME) throw new CollabError('BAD_INPUT', `name 要是 1～${MAX_NAME} 个字符（显示名、主人名或角色名）`)
+    const scored: Array<{ entry: DirectoryEntry; score: number; exact: boolean }> = []
+    for (const entry of (await this.list(requester)).bots) {
+      if (entry.id === requester.id) continue
+      const hits = [fieldScore(query, entry.displayName, NAME_W), fieldScore(query, entry.id, NAME_W), fieldScore(query, entry.ownerName, OWNER_W), fieldScore(query, entry.owner, OWNER_W), fieldScore(query, entry.role.label, ROLE_W), fieldScore(query, entry.role.key, ROLE_W)]
+      const score = Math.max(...hits.map(h => h.score))
+      if (score > 0) scored.push({ entry, score, exact: hits.some(h => h.exact) })
+    }
+    scored.sort((a, b) => b.score - a.score || Number(b.entry.online) - Number(a.entry.online) || a.entry.displayName.localeCompare(b.entry.displayName) || a.entry.id.localeCompare(b.entry.id))
+    const candidates = scored.slice(0, MAX_CANDIDATES).map(s => s.entry)
+    if (scored.length === 0) return { status: 'none', candidates: [], message: `没找到叫「${name.trim()}」的 bot（只看显示名、主人名、角色名；external 只能看见自己和 hosted bot）。请问用户是哪一位，或换个名字再试；不要猜。` }
+    const exact = scored.filter(s => s.exact)
+    const pick = exact.length === 1 ? exact[0] : exact.length === 0 && scored.length === 1 ? scored[0] : undefined
+    if (pick) return { status: 'match', match: pick.entry, candidates, message: `找到了：${pick.entry.displayName}（${pick.entry.id}，主人 ${pick.entry.ownerName}，${pick.entry.role.label}，${pick.entry.online ? '在线' : '离线'}）。` }
+    const list = candidates.map(c => `${c.displayName}（${c.id}，主人 ${c.ownerName}，${c.role.label}）`).join('；')
+    return { status: 'ambiguous', candidates, message: `有 ${scored.length} 个都对得上「${name.trim()}」：${list}。不要猜：把这几位列给用户，问他要的是哪一位，得到明确答复再用 handoff_create 派活。` }
   }
 }

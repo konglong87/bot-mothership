@@ -1,0 +1,396 @@
+import { readFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CollabError } from '../src/collab/types.ts'
+import { configurePanelActions, setLeadTaskCreator } from '../src/panel-actions.ts'
+import { createPanel } from '../src/panel.ts'
+import type { Panel } from '../src/panel.ts'
+import type { BotRole, Trust } from '../src/model.ts'
+import { api, startRig } from './helpers.ts'
+import type { Rig } from './helpers.ts'
+
+interface Fixture {
+  rig: Rig
+  panel: Panel
+  events: Array<{ id: string; rev: string }>
+  get: (token: string, path: string) => Promise<{ status: number; body: any }>
+  post: (token: string, path: string, body?: unknown) => Promise<{ status: number; body: any }>
+  add: (id: string, role: BotRole, trust: Trust, owner: string, displayName?: string) => Promise<string>
+  audit: () => string
+}
+
+const closers: Array<() => Promise<void> | void> = []
+afterEach(async () => {
+  setLeadTaskCreator(undefined)
+  while (closers.length) await closers.pop()!()
+})
+beforeEach(() => setLeadTaskCreator(undefined))
+
+/** 真的母舰（注册表、名录、协作层、审计）+ 只装着 panel 的小 HTTP 服务（不改 server.ts）。看板卡片和交接用空数据：这里测的是动作，不是视图。 */
+async function startFixture(wire = true): Promise<Fixture> {
+  const rig = await startRig()
+  const panel = createPanel({ registry: rig.m.registry, directory: rig.m.directory, audit: rig.m.audit, boardCards: async () => [], activeHandoffs: async () => [], now: () => new Date(rig.clock.ms) })
+  if (wire) configurePanelActions({ collab: rig.m.collab, now: () => new Date(rig.clock.ms) })
+  const events: Array<{ id: string; rev: string }> = []
+  panel.events.on('view', e => events.push(e))
+  const http: Server = createServer((req, res) => {
+    void (async () => {
+      const auth = await rig.m.registry.authenticate(/^Bearer +(\S+)$/i.exec(req.headers.authorization ?? '')?.[1])
+      if (!auth.ok) return void res.writeHead(401).end()
+      const handled = await panel.handle(req, res, new URL(req.url ?? '/', 'http://x'), auth.bot)
+      if (!handled) res.writeHead(404).end()
+    })().catch(() => res.writeHead(500).end())
+  })
+  await new Promise<void>(r => http.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(http.address() as AddressInfo).port}`
+  closers.push(async () => {
+    panel.close()
+    await new Promise<void>(r => http.close(() => r()))
+  })
+  const call = async (method: string, token: string, path: string, body?: unknown) => {
+    const res = await fetch(base + path, { method, headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) })
+    const text = await res.text()
+    return { status: res.status, body: text ? JSON.parse(text) : undefined }
+  }
+  return {
+    rig,
+    panel,
+    events,
+    get: (t, p) => call('GET', t, p),
+    post: (t, p, b) => call('POST', t, p, b ?? {}),
+    add: async (id, role, trust, owner, displayName) => {
+      const { token } = await rig.m.registry.register({ id, owner, role, trust, ...(displayName ? { displayName } : {}) })
+      rig.tokens.set(id, token)
+      await rig.m.refreshRoles() // 交接要认角色名单里的 bot
+      return token
+    },
+    audit: () => readFileSync(rig.m.collab.config.auditPath, 'utf8')
+  }
+}
+
+describe('handoff.assign：成员视图每个条目上的「交给他」', () => {
+  it('每个条目上都有按钮和表单，只有「自己」那一条没有', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan', '张三的开发')
+    await f.add('li-dev', 'dev', 'local', 'lisi', '李四的开发')
+    const r = await f.get(t, '/v1/panel/views/members')
+    const byId = Object.fromEntries(r.body.items.map((i: any) => [i.id, i]))
+    expect(byId['zhang-dev'].actions).toEqual([])
+    expect(byId['li-dev'].actions).toHaveLength(1)
+    expect(byId['li-dev'].actions[0]).toMatchObject({ id: 'handoff.assign', label: '交给他' })
+    expect(byId['li-dev'].actions[0].form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
+      ['text', 'textarea', true],
+      ['workItem', 'text', false]
+    ])
+  })
+
+  it('交给他：开一个工作项、一份 doc（正文在里面）、一个即时交接派给他；交接只带引用', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '帮我测一下登录页的验证码' } })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ ok: true })
+    const { workItem, handoffId, ref } = r.body.data
+    expect(workItem).toMatch(/^TK-/)
+    const h = await f.rig.m.collab.handoffs.get(handoffId)
+    expect(h).toMatchObject({ workItem, trigger: 'instant', assignee: { kind: 'bot', id: 'li-dev' }, createdBy: { kind: 'bot', id: 'zhang-dev' }, state: 'routed', artifactRefs: [ref] })
+    const doc = await f.rig.m.collab.store.findByRef(ref)
+    expect(doc).toMatchObject({ type: 'doc', workItem, author: { kind: 'bot', id: 'zhang-dev' } })
+    expect(await f.rig.m.collab.store.content(doc)).toContain('帮我测一下登录页的验证码')
+  })
+
+  it('交给个人助手（assistant 角色，没有协作环节）的 bot 也行', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-asst', 'assistant', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-asst', action: 'handoff.assign', input: { text: '测一下' } })
+    expect(r.status).toBe(200)
+    expect((await f.rig.m.collab.handoffs.get(r.body.data.handoffId)).assignee).toMatchObject({ kind: 'bot', id: 'li-asst' })
+  })
+
+  it('带了已有的工作项编号：doc 和交接都放在那个工作项下，不新建', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.rig.m.collab.store.put({ actor: { kind: 'bot', id: 'zhang-dev' } }, { project: 'p1', workItem: 'REQ-0001', type: 'doc', content: '背景' })
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '接着做', workItem: 'REQ-0001' } })
+    expect(r.status).toBe(200)
+    expect(r.body.data.workItem).toBe('REQ-0001')
+    const h = await f.rig.m.collab.handoffs.get(r.body.data.handoffId)
+    expect(h).toMatchObject({ workItem: 'REQ-0001', project: 'p1' })
+    expect((await f.rig.m.collab.store.findByRef(r.body.data.ref)).project).toBe('p1')
+  })
+
+  it('工作项编号不存在 = 400 WORK_ITEM_NOT_FOUND，什么都没建', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '做', workItem: 'NOPE-1' } })
+    expect(r.status).toBe(400)
+    expect(r.body.error).toBe('WORK_ITEM_NOT_FOUND')
+    expect(await f.rig.m.collab.handoffs.list({})).toEqual([])
+  })
+
+  it('交给自己被拒：400 self_assign，没有交接、没有文件', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'zhang-dev', action: 'handoff.assign', input: { text: '自己做' } })
+    expect(r.status).toBe(400)
+    expect(r.body).toMatchObject({ error: 'self_assign' })
+    expect(await f.rig.m.collab.handoffs.list({})).toEqual([])
+    expect(await f.rig.m.collab.store.list({})).toEqual([])
+  })
+
+  it('botId 写在 input 里也行（和约定的输入一致）；item 和 input.botId 都没有 = 400', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const ok = await f.post(t, '/v1/panel/actions', { view: 'members', action: 'handoff.assign', input: { botId: 'li-dev', text: '做' } })
+    expect(ok.status).toBe(200)
+    const bad = await f.post(t, '/v1/panel/actions', { view: 'members', action: 'handoff.assign', input: { text: '做' } })
+    expect(bad).toMatchObject({ status: 400, body: { error: 'bad_input' } })
+  })
+
+  it('找不到的 bot、看不见的 bot（名录里隐藏）= 400 unknown_bot', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.rig.m.mailbox.settings.set('li-dev', { directory: 'hidden' })
+    for (const item of ['nobody', 'li-dev']) {
+      const r = await f.post(t, '/v1/panel/actions', { view: 'members', item, action: 'handoff.assign', input: { text: '做' } })
+      expect(r).toMatchObject({ status: 400, body: { error: 'unknown_bot' } })
+    }
+  })
+
+  it('正文为空、太长 = 400 bad_input', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    for (const text of ['', '   ', 'x'.repeat(20_001), 5]) {
+      const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text } })
+      expect(r).toMatchObject({ status: 400, body: { error: 'bad_input' } })
+    }
+  })
+
+  it('external 的 bot：成员视图上没有按钮，直接调动作 = 403', async () => {
+    const f = await startFixture()
+    const e = await f.add('ext-cc', 'dev', 'external', 'guest')
+    await f.add('lead-bot', 'dev', 'hosted', 'team', '总管')
+    const view = await f.get(e, '/v1/panel/views/members')
+    expect(view.body.items.every((i: any) => i.actions.length === 0)).toBe(true)
+    const r = await f.post(e, '/v1/panel/actions', { view: 'members', item: 'lead-bot', action: 'handoff.assign', input: { text: '做' } })
+    expect(r.status).toBe(403)
+    expect(await f.rig.m.collab.handoffs.list({})).toEqual([])
+  })
+
+  it('成功后 members 和 tasks 视图都刷新（推 view 事件）', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.get(t, '/v1/panel/views/members')
+    await f.get(t, '/v1/panel/views/tasks')
+    f.events.length = 0
+    await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '做' } })
+    expect(f.events.map(e => e.id).sort()).toEqual(['members', 'tasks'])
+  })
+
+  it('审计：有记录（谁、交给谁、哪个工作项和交接），但整份审计里找不到正文', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const secret = '内部口令-蓝色海豚-不该进审计'
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: secret } })
+    await f.rig.m.audit.flush()
+    const entries = (await f.rig.m.collab.audit.read()).filter(e => e.kind === ('panel.handoff.assign' as never))
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ actor: { kind: 'bot', id: 'zhang-dev' }, target: 'li-dev', workItem: r.body.data.workItem, handoffId: r.body.data.handoffId })
+    expect(f.audit()).not.toContain(secret)
+  })
+
+  it('被拒的也写审计（原因码），同样不放正文', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.post(t, '/v1/panel/actions', { view: 'members', item: 'zhang-dev', action: 'handoff.assign', input: { text: '内部口令-自己做' } })
+    await f.rig.m.audit.flush()
+    const denied = (await f.rig.m.collab.audit.read()).filter(e => e.kind === ('panel.handoff.assign.denied' as never))
+    expect(denied).toHaveLength(1)
+    expect(denied[0]).toMatchObject({ code: 'self_assign', target: 'zhang-dev' })
+    expect(f.audit()).not.toContain('内部口令-自己做')
+  })
+
+  it('没有接线（configurePanelActions 没调）= 400 not_ready，不崩', async () => {
+    const f = await startFixture(false)
+    configurePanelActions(undefined)
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '做' } })
+    expect(r).toMatchObject({ status: 400, body: { error: 'not_ready' } })
+  })
+})
+
+describe('task.new：任务视图顶部的「新建任务」', () => {
+  it('任务视图有视图级按钮和表单（标题、说明、链接、选 bot）', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const r = await f.get(t, '/v1/panel/views/tasks')
+    expect(r.body.actions).toHaveLength(1)
+    expect(r.body.actions[0]).toMatchObject({ id: 'task.new', label: '新建任务' })
+    expect(r.body.actions[0].form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
+      ['title', 'text', true],
+      ['text', 'textarea', false],
+      ['link', 'url', false],
+      ['bots', 'bots', false]
+    ])
+  })
+
+  it('bots 为空且没有总管钩子：400 no_lead，消息「还没有总管 bot」，什么都没建', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出', text: '要 CSV', bots: [] } })
+    expect(r.status).toBe(400)
+    expect(r.body).toEqual({ error: 'no_lead', message: '还没有总管 bot' })
+    expect(await f.rig.m.collab.store.list({})).toEqual([])
+    await f.rig.m.audit.flush()
+    expect((await f.rig.m.collab.audit.read()).some(e => e.kind === ('panel.task.new.denied' as never) && (e as any).code === 'no_lead')).toBe(true)
+  })
+
+  it('不给 bots 字段也算「不选人」：同样 no_lead', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出' } })
+    expect(r.body.error).toBe('no_lead')
+  })
+
+  it('bots 为空且设了总管钩子：调钩子（带标题、说明、链接和发起人），它的结果原样返回，tasks 视图刷新', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    const seen: any[] = []
+    setLeadTaskCreator(async input => {
+      seen.push(input)
+      return { ok: true, message: '已交给总管', data: { taskId: 'T-0001' } }
+    })
+    await f.get(t, '/v1/panel/views/tasks')
+    f.events.length = 0
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出', text: '要 CSV', link: 'https://example.com/doc/1', bots: [] } })
+    expect(r.status).toBe(200)
+    expect(r.body).toMatchObject({ ok: true, message: '已交给总管', data: { taskId: 'T-0001' } })
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toMatchObject({ title: '做个导出', text: '要 CSV', link: 'https://example.com/doc/1', bot: { id: 'zhang-dev' }, actor: { actor: { kind: 'bot', id: 'zhang-dev' } } })
+    expect(f.events.map(e => e.id)).toContain('tasks')
+    expect(await f.rig.m.collab.store.list({})).toEqual([]) // 总管那边自己建，这里不建
+  })
+
+  it('总管钩子返回失败：原样变成 400 {error, message}', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    setLeadTaskCreator(async () => ({ ok: false, code: 'lead_offline', message: '总管不在线' }))
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: 'x' } })
+    expect(r).toMatchObject({ status: 400, body: { error: 'lead_offline', message: '总管不在线' } })
+  })
+
+  it('选了 bot：建一个工作项、一份 doc（标题 + 说明 + 链接），给每个选中的 bot 各开一个交接；tasks 视图刷新', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.add('wang-dev', 'dev', 'local', 'wangwu')
+    await f.get(t, '/v1/panel/views/tasks')
+    f.events.length = 0
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出', text: '要 CSV，UTF-8', link: 'https://example.com/doc/1', bots: ['li-dev', 'wang-dev', 'li-dev'] } })
+    expect(r.status).toBe(200)
+    const { workItem, ref, handoffs } = r.body.data
+    expect(handoffs).toHaveLength(2) // 重复选同一个 bot 只开一个
+    const hs = await Promise.all(handoffs.map((id: string) => f.rig.m.collab.handoffs.get(id)))
+    expect(hs.map((h: any) => h.assignee.id).sort()).toEqual(['li-dev', 'wang-dev'])
+    for (const h of hs) expect(h).toMatchObject({ workItem, trigger: 'instant', state: 'routed', artifactRefs: [ref] })
+    const doc = await f.rig.m.collab.store.findByRef(ref)
+    const body = await f.rig.m.collab.store.content(doc)
+    expect(body).toContain('做个导出')
+    expect(body).toContain('要 CSV，UTF-8')
+    expect(body).toContain('https://example.com/doc/1')
+    expect(f.events.map(e => e.id)).toContain('tasks')
+  })
+
+  it('选的 bot 里有找不到的：400 unknown_bot，一个都不建（不会开一半）', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: 'x', bots: ['li-dev', 'nobody'] } })
+    expect(r).toMatchObject({ status: 400, body: { error: 'unknown_bot' } })
+    expect(await f.rig.m.collab.store.list({})).toEqual([])
+    expect(await f.rig.m.collab.handoffs.list({})).toEqual([])
+  })
+
+  it('有的交接开不成：成功的照常开，返回里列出失败的；全都开不成 = 把第一个错误原样给出', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.add('wang-dev', 'dev', 'local', 'wangwu')
+    const real = f.rig.m.collab.handoffs.create.bind(f.rig.m.collab.handoffs)
+    const spy = vi.spyOn(f.rig.m.collab.handoffs, 'create').mockImplementation(async (ctx, input) => {
+      if (input.to?.id === 'wang-dev') throw new CollabError('UNKNOWN_BOT', 'wang-dev 不在任何角色的 bot 名单里')
+      return real(ctx, input)
+    })
+    const some = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: 'x', bots: ['li-dev', 'wang-dev'] } })
+    expect(some.status).toBe(200)
+    expect(some.body.data.handoffs).toHaveLength(1)
+    expect(some.body.data.failed).toEqual([{ bot: 'wang-dev', code: 'UNKNOWN_BOT' }])
+    const none = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: 'x', bots: ['wang-dev'] } })
+    expect(none).toMatchObject({ status: 400, body: { error: 'UNKNOWN_BOT' } })
+    spy.mockRestore()
+  })
+
+  it('标题为空、太长，链接不是 http(s)，bots 不是数组 = 400 bad_input', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const bads: Array<Record<string, unknown>> = [{ title: '' }, { title: '  ' }, { title: 'x'.repeat(101) }, { title: 'x', link: 'javascript:alert(1)' }, { title: 'x', link: 'ftp://a/b' }, { title: 'x', bots: 'li-dev' }, { title: 'x', bots: ['li-dev', 5] }, { title: 'x', text: 'y'.repeat(20_001) }]
+    for (const input of bads) expect(await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input })).toMatchObject({ status: 400, body: { error: 'bad_input' } })
+  })
+
+  it('external 的 bot：任务视图上没有「新建任务」，直接调 = 403', async () => {
+    const f = await startFixture()
+    const e = await f.add('ext-cc', 'dev', 'external', 'guest')
+    const view = await f.get(e, '/v1/panel/views/tasks')
+    expect(view.body.actions).toBeUndefined()
+    expect((await f.post(e, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: 'x' } })).status).toBe(403)
+  })
+
+  it('真的看板（admin 的 work-items）上能看到新建的工作项', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出', bots: ['li-dev'] } })
+    const admin = (await f.rig.m.adminTokens.create('lilei')).token
+    const board = await api(f.rig, 'GET', '/admin/v1/work-items', { token: admin })
+    const card = JSON.stringify(board.body).includes(r.body.data.workItem)
+    expect(card).toBe(true)
+  })
+
+  it('审计：记工作项、选了谁、开了哪些交接；整份审计里找不到标题和说明的正文', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '机密标题-紫色大象', text: '机密说明-绿色长颈鹿', bots: ['li-dev'] } })
+    await f.rig.m.audit.flush()
+    const entries = (await f.rig.m.collab.audit.read()).filter(e => e.kind === ('panel.task.new' as never))
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ actor: { kind: 'bot', id: 'zhang-dev' }, workItem: r.body.data.workItem, bots: ['li-dev'], handoffs: r.body.data.handoffs, lead: false })
+    expect(f.audit()).not.toContain('机密说明-绿色长颈鹿')
+    expect(f.audit()).not.toContain('机密标题-紫色大象')
+  })
+
+  it('交给总管也写审计（lead: true），不放正文', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    setLeadTaskCreator(async () => ({ ok: true }))
+    await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '机密标题-紫色大象', text: '机密说明-绿色长颈鹿' } })
+    await f.rig.m.audit.flush()
+    const entries = (await f.rig.m.collab.audit.read()).filter(e => e.kind === ('panel.task.new' as never))
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({ lead: true, bots: [] })
+    expect(f.audit()).not.toContain('机密')
+  })
+})
