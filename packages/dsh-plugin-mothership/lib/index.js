@@ -12,6 +12,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
 import { PluginStore } from "./store.js";
+import { TEAM_PROMPT } from "./team-prompt.js";
 /**
  * DSH 母舰插件（cordis 插件）：跟着 DSH 一起启停。profile 的 cordis.patch.yml 里在 `- insert:` 下加一行（见 cordis.patch.yml 和 README）。
  * 每个绑定一个常驻运行器：推送长连接（占租约）→ 唤醒 / 通知；令牌续期；个人记忆备份；团队记忆双向同步。
@@ -149,6 +150,17 @@ export function apply(ctx, rawConfig) {
         const web = ctx.webServer;
         ctx.effect(() => routes(web), 'mothership: connect routes');
     }
+    // 团队协作说明：接入了母舰（有绑定）才带，没接入是空的
+    const registerTeamPrompt = (c) => {
+        if (typeof c.effect !== 'function' || !c.systemPrompt)
+            return;
+        const sp = c.systemPrompt;
+        c.effect(() => sp.section({ name: 'mothership-team', order: 200, interpolate: false, text: () => (effectiveConfig(cfg, store) ? TEAM_PROMPT : '') }), 'mothership: team prompt');
+    };
+    if (typeof ctx.inject === 'function')
+        ctx.inject(['systemPrompt'], c => registerTeamPrompt(c));
+    else
+        registerTeamPrompt(ctx);
     const start = () => {
         stoppedAll = false;
         launch();

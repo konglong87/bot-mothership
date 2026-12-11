@@ -16,6 +16,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { PluginStore } from './store.ts'
+import { TEAM_PROMPT } from './team-prompt.ts'
 import type { Log } from './types.ts'
 
 /**
@@ -58,6 +59,8 @@ interface CordisContext {
   inject?: (deps: string[], callback: (ctx: CordisContext) => void | (() => void)) => unknown
   get?: (name: string) => unknown
   webServer?: WebServerLike
+  /** DSH 的系统提示服务：有就登记一段团队协作说明。 */
+  systemPrompt?: { section: (s: { name: string; order: number; interpolate?: boolean; text: () => string }) => () => void }
 }
 
 const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/
@@ -171,6 +174,15 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     const web = ctx.webServer
     ctx.effect(() => routes(web), 'mothership: connect routes')
   }
+
+  // 团队协作说明：接入了母舰（有绑定）才带，没接入是空的
+  const registerTeamPrompt = (c: CordisContext) => {
+    if (typeof c.effect !== 'function' || !c.systemPrompt) return
+    const sp = c.systemPrompt
+    c.effect(() => sp.section({ name: 'mothership-team', order: 200, interpolate: false, text: () => (effectiveConfig(cfg, store) ? TEAM_PROMPT : '') }), 'mothership: team prompt')
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['systemPrompt'], c => registerTeamPrompt(c))
+  else registerTeamPrompt(ctx)
 
   const start = () => {
     stoppedAll = false

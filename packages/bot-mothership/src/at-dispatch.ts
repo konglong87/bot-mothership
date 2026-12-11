@@ -36,17 +36,19 @@ export function registerBotDirectory(tool: ToolFn, directory: Directory, bot: Bo
 }
 
 const FIND_STEPS =
-  '【怎么 @ 别人派活】用户说「做完了 @李四 测一下」「这个交给王五」「让小李看看」时：\n' +
-  '1. 先调 bot_directory({ name: "李四" }) 找人（name 可以是显示名、bot 编号（例如 @bot01 里的 bot01）、主人名或角色名，开头的 @ 不用去掉也行）。\n' +
-  '2. 看 status：match = 就是他，用 match.id；ambiguous = 有重名或都不精确，**不要猜**，把 candidates 里每一位的显示名、主人、角色、在线情况列给用户，问他要哪一位，得到明确答复再继续；none = 没找到，告诉用户并请他换个名字或说得更具体些。\n' +
-  '3. 只有一个 match 也要在回复里说清楚交给了谁（显示名 + 主人），让用户有机会纠正。离线的 bot 也可以派，他上线后会收到；要说明他现在离线。\n'
+  '【怎么 @ 别人派活】用户的话里出现「@某某」（也包括「交给王五」「让小李看看」），就表示要把这件事交给 / 转给那个 bot：**直接办，不用再问用户**要不要转，也不要拿「会占用对方的唤醒额度」当理由停下来。\n' +
+  '1. 先调 bot_directory({ name: "某某" }) 找人（name 可以是显示名、bot 编号（例如 @bot01 里的 bot01）、主人名或角色名，开头的 @ 不用去掉；用户只写了名字的一部分也先查）。\n' +
+  '2. 看 status：match = 就是他，用 match.id，直接往下办；ambiguous = 有重名或都不精确，**不要猜**，把 candidates 里每一位的显示名、主人、角色、在线情况列给用户，问他要哪一位；none = 没找到，告诉用户并请他换个名字或说得更具体些。只有重名或找不到才回问用户。\n'
 
 const DISPATCH_STEPS =
-  '4. 派活用 handoff_create({ workItem, trigger: "instant", to: { kind: "bot", id }, artifactRefs: [...] })：交接只带文件引用，不带内容。要说的话（做什么、注意什么）先用 artifact_put 写成一份 type=doc 的文件（content 放正文），再把它的引用放进 artifactRefs；没有现成的工作项编号就用当前任务的，或请用户给一个。\n' +
-  '5. 用户没点名、只说「找个人测一下」：用 bot_directory({ role }) 按角色列出候选，同样不要替用户挑；用户说「交给总管」就找显示名是总管的 hosted bot。\n' +
-  '6. 派完把交接编号告诉用户。对方的回复会回到你的收件箱，不用反复追问。\n'
+  '3. 分清他要你做什么：\n' +
+  '   - 要对方动手干活（改代码、评审、测试、写文档……）：先用 artifact_put 写一份 type=doc 的说明（要说的话放 content），再 handoff_create({ workItem, trigger: "instant", to: { kind: "bot", id }, artifactRefs: [说明的引用] })；没有工作项编号就用当前任务的，或请用户给一个。交接只带文件引用，不带内容。\n' +
+  '   - 只是传一句话、要对方回答（例如「收到请回复」「看一下回复我」）：用 ask({ to: 他的 bot 编号, body })，对方回答后会到你的收件箱，由你把回答转述给用户。\n' +
+  '   - 不需要回答的通知：用 notify({ to, body })。\n' +
+  '4. 发出去以后马上告诉用户「已转给 <显示名>（主人），等他回复」，说清是交接（带编号）、问询还是通知；对方离线也可以发，要说明他现在离线、上线后会收到。回复到了（inbox_pull 里的 answer）再转述给用户，不用反复追问。\n' +
+  '5. 用户没点名、只说「找个人测一下」：用 bot_directory({ role }) 按角色列出候选，同样不要替用户挑；用户说「交给总管」就找显示名是总管的 hosted bot。\n'
 
-const EXTERNAL_STEPS = '4. 你的身份（external）不能创建交接，右侧栏的派活按钮对你也不开放：找到人以后，只把 match 的显示名、主人和在线情况告诉用户，说明这件事要由内部成员的 bot 或者用户本人来派。\n'
+const EXTERNAL_STEPS = '3. 你的身份（external）不能创建交接，右侧栏的派活按钮对你也不开放：找到人以后，传话要对方回答的用 ask，不用回答的用 notify，发完马上告诉用户「已转给 <显示名>」；要对方动手干活的，只把 match 的显示名、主人和在线情况告诉用户，说明这件事要由内部成员的 bot 或者用户本人来派。\n'
 
 /** 给 bot 的「怎么 @ 别人派活」说明（拼进 MCP 服务的 instructions）。external 没有 handoff_create，只教它找人。 */
 export function atDispatchInstructions(trust: Trust): string {

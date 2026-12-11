@@ -41,4 +41,36 @@ describe('「@名字 帮我……」：bot 能按 MCP 说明找到人并派活',
     expect(handoff.isError).toBe(false)
     expect((await rig.m.collab.handoffs.get(handoff.data.id)).assignee).toMatchObject({ kind: 'bot', id: 'bot01' })
   })
+
+  it('说明的规则：看到「@名字」就直接办不用再问；分清派活（handoff_create）、传话要回答（ask，回答后转述）、不用回答（notify）；发完马上告诉用户；说明里没有写死的真名', async () => {
+    const { zhang } = await setup()
+    const text = zhang.client.getInstructions() ?? ''
+    expect(text).toContain('不用再问')
+    expect(text).toMatch(/handoff_create/)
+    expect(text).toMatch(/\bask\b/)
+    expect(text).toMatch(/\bnotify\b/)
+    expect(text).toContain('转述')
+    expect(text).toContain('收到请回复')
+    expect(text).toContain('已转给')
+    expect(text).not.toMatch(/zhang-dev/i)
+  })
+
+  it('两条路都走得通：「@名字 收到请回复」→ ask，对方 answer 后回答回到我；「@名字 去改登录页」→ handoff_create。（这里验证工具链路和说明文字，不是模型的判断）', async () => {
+    const { rig, zhang } = await setup()
+    const bot01 = await connect(rig, rig.tokens.get('bot01')!)
+    const found = (await zhang.call('bot_directory', { name: '@bot01' })).data
+    expect(found.status).toBe('match')
+    const ask = await zhang.call('ask', { to: found.match.id, body: '收到请回复' })
+    expect(ask.isError).toBe(false)
+    const got = (await bot01.call('inbox_pull', { limit: 5 })).data.messages.find((m: { kind: string }) => m.kind === 'ask')
+    expect(got).toMatchObject({ kind: 'ask', from: 'bot:zhang-dev', body: '收到请回复' })
+    await bot01.call('answer', { replyTo: got.id, body: '收到' })
+    const back = (await zhang.call('inbox_pull', { limit: 5 })).data.messages.find((m: { kind: string }) => m.kind === 'answer')
+    expect(back).toMatchObject({ from: 'bot:bot01', body: '收到' })
+    const doc = await zhang.call('artifact_put', { project: 'tasks', workItem: 'TK-2', type: 'doc', content: '把登录页的校验改一下' })
+    const h = await zhang.call('handoff_create', { workItem: 'TK-2', trigger: 'instant', to: { kind: 'bot', id: found.match.id }, artifactRefs: [doc.data.ref] })
+    expect(h.isError).toBe(false)
+    const n = await zhang.call('notify', { to: found.match.id, body: '今晚发版' })
+    expect(n.isError).toBe(false)
+  })
 })

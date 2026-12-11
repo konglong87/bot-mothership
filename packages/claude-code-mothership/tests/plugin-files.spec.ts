@@ -63,4 +63,11 @@ describe('plugin files', () => {
     expect(t).toContain('answer')
     expect(t).toContain('artifact_share')
   })
+
+  it('skill: "@name" means hand it over, no second question; dispatch vs ask vs notify; tell the user right away', () => {
+    const t = readFileSync(join(root, 'skills/mothership/SKILL.md'), 'utf8')
+    expect(t).toContain('不用再问用户')
+    for (const w of ['bot_directory', 'handoff_create', 'ask', 'notify', 'ambiguous', '转述', '已转给']) expect(t).toContain(w)
+    expect(t).not.toMatch(/zhang-dev/i)
+  })
 })
