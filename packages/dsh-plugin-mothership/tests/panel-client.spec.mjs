@@ -120,13 +120,13 @@ const typeInto = (el, value) => act(async () => {
 })
 
 describe('登记：运行时检测', () => {
-  it('有原生右侧栏：登记标签页类型（「母舰」标题和 guide 入口）、主体、标题；不放退回方案；老的「接入母舰」页面照旧', () => {
+  it('有原生右侧栏：登记标签页类型（「母舰」标题和 guide 入口）、主体、标题；左侧栏入口和主页面仍然在（DS Bot 界面里找不到右侧栏入口）；老的「接入母舰」页面照旧', () => {
     const { registered, types } = loadTab()
     expect(types).toHaveLength(1)
     expect(types[0]).toMatchObject({ id: 'mothership:panel', kind: 'mothership-panel', priority: 'extension' })
     expect(types[0].title()).toBe('母舰')
     expect(types[0].guide[0].title()).toBe('母舰')
-    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
   })
 
   it('没有原生右侧栏（老宿主）：退回到侧栏入口 + 主页面，不登记标签页，也不报错', () => {
@@ -146,7 +146,7 @@ describe('登记：运行时检测', () => {
     expect(registered.sort()).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect'])
   })
 
-  it('原生右侧栏稍后才出现：先放退回方案，出现时撤掉；它又没了再放回来', () => {
+  it('原生右侧栏稍后才出现：左侧入口一直在；原生标签页出现时加上，没了就撤掉', () => {
     Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true })
     let definition
     window.__ModuleLoader__ = { load: def => (definition = def) }
@@ -161,7 +161,7 @@ describe('登记：运行时检测', () => {
     expect(panelKeys()).toEqual(['main|mothership-panel', 'sidebar.panellist|mothership-panel'])
     const gone = appear({ get: () => ({ register: () => () => {} }) }) // 原生右侧栏出现
     host.open()
-    expect(panelKeys()).toEqual(['sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(panelKeys()).toEqual(['main|mothership-panel', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
     gone() // 它没了
     host.open()
     expect(panelKeys()).toEqual(['main|mothership-panel', 'sidebar.panellist|mothership-panel'])

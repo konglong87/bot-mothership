@@ -29,6 +29,8 @@
 
 成员：启动 DSH，在侧栏打开「接入母舰」（插件默认打开，不用改配置文件）。想用配置文件和命令行登录的技术人员，看 `dsh-plugin-mothership` 的 README（在 [GitHub 仓库](https://github.com/konglong87/bot-mothership) 的 `packages/dsh-plugin-mothership/`）。管理员再看 `dsh-plugin-mothership-admin` 的 README。
 
+**1.0 起的「母舰」面板（成员在线 / 忙、任务看板）**：DS Bot 界面里从左侧栏的「母舰」进入；DSH 原界面里也可以用右侧栏。
+
 ## 给团队预置母舰地址（打包的人）
 
 重新打包时加参数，地址就写进成员插件包，成员装完页面默认用它（「申请加入」不用再填地址）：
@@ -77,6 +79,8 @@ This folder contains the two plugin packages (`.tgz`), `install.sh` and `SHA256S
 The script verifies the files, copies the packages to `~/.dsh/plugin-packages/` (so deleting this folder later is harmless) and runs `dsh plugin --profile <profile> add file:<path>` for each. It changes nothing else.
 
 **After installing**: members start DSH and open "Connect to Mothership" in the sidebar (the plugin is enabled by default; no config file needed). Technical members who prefer the patch file and command-line login: see the README of `dsh-plugin-mothership` (in the [GitHub repository](https://github.com/konglong87/bot-mothership) under `packages/dsh-plugin-mothership/`); administrators also read the README of `dsh-plugin-mothership-admin`.
+
+**The "Mothership" panel from 1.0 (who is online or busy, task board)**: in DS Bot's own screens open "Mothership" in the left sidebar; in DSH's original screens the right sidebar works too.
 
 **Preset the mothership address (whoever builds the package)**: add `--mothership-url https://your-mothership` to `node release/build-installer.mjs`; the address is written into the member plugin and the page uses it by default. Without the flag there is no preset (nothing is hard-coded in the open-source repository).
 

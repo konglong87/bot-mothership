@@ -1553,31 +1553,16 @@ var __plugin = (() => {
   var FALLBACK_ID = "mothership-panel";
   function registerPanel(ctx) {
     if (typeof ctx.inject !== "function") return;
-    let fallback = null;
-    const addFallback = () => {
-      if (fallback) return;
-      fallback = [
+    {
+      [
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: FALLBACK_ID }, TabBody))
       ];
-    };
-    const dropFallback = () => {
-      if (!fallback) return;
-      for (const d of fallback.reverse()) {
-        try {
-          d();
-        } catch {
-        }
-      }
-      fallback = null;
-    };
-    let native = false;
+    }
     {
       ctx.inject(["sidebarRightTabs"], (injected) => {
         const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
         if (!tabs) return void 0;
-        native = true;
-        dropFallback();
         const title = () => panelText().tab;
         const disposeType = tabs.register({
           id: NATIVE_ID,
@@ -1591,7 +1576,6 @@ var __plugin = (() => {
           ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: NATIVE_ID, inject: () => ({}) }, () => import_react9.default.createElement("span", null, title())))
         ];
         return () => {
-          native = false;
           for (const d of disposers.reverse()) {
             try {
               d();
@@ -1602,11 +1586,9 @@ var __plugin = (() => {
             disposeType();
           } catch {
           }
-          addFallback();
         };
       });
     }
-    if (!native) addFallback();
   }
 
   // client-src/entry.js

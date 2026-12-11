@@ -22,34 +22,26 @@ const FALLBACK_ID = 'mothership-panel';
 
 /**
  * Where the panel lives, decided at run time:
- *  - the host has the native right sidebar (`ctx.sidebarRightTabs`): a tab type "母舰" + its body + its title there;
- *  - it does not (older host): a sidebar entry plus a main page, showing the very same panel.
- * The fallback is added up front and taken away the moment the native sidebar shows up (and comes back if it goes away).
+ *  - always: a left sidebar entry (sidebar.panellist) plus a main page, showing the panel. DS Bot's own screens have no visible
+ *    entry for the native right sidebar, so this one stays even when the native sidebar is available;
+ *  - when the host also has the native right sidebar (`ctx.sidebarRightTabs`): a tab type "母舰" + its body + its title there as well.
+ * Both show the very same panel.
  */
 export function registerPanel(ctx) {
   // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
   if (typeof ctx.inject !== 'function') return;
-  let fallback = null;
-  const addFallback = () => {
-    if (fallback) return;
-    fallback = [
+  // The left entry is registered once and never taken away.
+  {
+    [
       ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
       ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: FALLBACK_ID }, TabBody)),
     ];
-  };
-  const dropFallback = () => {
-    if (!fallback) return;
-    for (const d of fallback.reverse()) { try { d(); } catch { /* already gone */ } }
-    fallback = null;
-  };
+  }
 
-  let native = false;
   {
     ctx.inject(['sidebarRightTabs'], (injected) => {
       const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
       if (!tabs) return undefined;
-      native = true;
-      dropFallback();
       const title = () => panelText().tab;
       const disposeType = tabs.register({
         id: NATIVE_ID,
@@ -63,12 +55,9 @@ export function registerPanel(ctx) {
         ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: NATIVE_ID, inject: () => ({}) }, () => React.createElement('span', null, title()))),
       ];
       return () => {
-        native = false;
         for (const d of disposers.reverse()) { try { d(); } catch { /* already gone */ } }
         try { disposeType(); } catch { /* already gone */ }
-        addFallback();
       };
     });
   }
-  if (!native) addFallback();
 }

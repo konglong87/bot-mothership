@@ -17,6 +17,7 @@
 - **老插件（0.8.8、0.9.0）连 1.0 母舰照常工作**：接口只增不改（例如 `/v1/me/settings` 多了 `snapshot` 字段）。新功能要把插件也升到 1.0.0。
 - 升级插件后，DS Bot 需要完全退出再打开一次，并在「设置 → 插件」里重新批准。
 - 要用总管：在 bot 基座上建一个角色为 `lead`、信任等级为 `hosted` 的 bot，并在「接力设置」里给仓库加「端」标签（`backend` / `web` / `app`）、开启接力。
+- 「母舰」面板：DS Bot 界面里从左侧栏的「母舰」进入；DSH 原界面里也可以用右侧栏。
 - 右侧栏的「确认计划」按点击时的那一版计划确认；想先逐条看计划，请在后台「任务」页确认。
 
 ## 安装
@@ -44,6 +45,7 @@
 - **Plugins 0.8.8 and 0.9.0 keep working against a 1.0 mothership**: the API only grows (for example `/v1/me/settings` gains `snapshot`). New features need the 1.0.0 plugin too.
 - After upgrading the plugin, quit DS Bot completely and reopen it, then approve the plugin again under Settings → Plugins.
 - To use the lead: create a bot with role `lead` and trust level `hosted` on the bot base, tag repos with an end tag (`backend` / `web` / `app`) and enable relay for them in the relay settings.
+- The "Mothership" panel: in DS Bot's own screens open "Mothership" in the left sidebar; in DSH's original screens the right sidebar works too.
 - The sidebar "Confirm plan" button confirms the version of the plan current at the click; to read the plan step by step first, confirm it on the admin "Tasks" page.
 
 ## Installing
