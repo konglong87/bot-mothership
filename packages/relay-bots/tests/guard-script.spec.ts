@@ -71,12 +71,13 @@ function put(path: string, body: string): void {
   chmodSync(path, 0o755)
 }
 const unit = (r: string): string => `relay-${r}.service`
-const setState = (r: string, active: string, extra: { status?: string; result?: string } = {}): void => {
+const setState = (r: string, active: string, extra: { status?: string; result?: string; pre?: string } = {}): void => {
   const s = join(t.fake, 'state')
   mkdirSync(s, { recursive: true })
   writeFileSync(join(s, `${unit(r)}.active`), active)
   if (extra.status !== undefined) writeFileSync(join(s, `${unit(r)}.ExecMainStatus`), extra.status)
   if (extra.result !== undefined) writeFileSync(join(s, `${unit(r)}.Result`), extra.result)
+  if (extra.pre !== undefined) writeFileSync(join(s, `${unit(r)}.ExecStartPre`), extra.pre)
 }
 const stateOf = (r: string): string => readFileSync(join(t.fake, 'state', `${unit(r)}.active`), 'utf8').trim()
 const calls = (): string[] => (existsSync(join(t.fake, 'calls.log')) ? readFileSync(join(t.fake, 'calls.log'), 'utf8').split('\n').filter(Boolean) : [])
@@ -153,6 +154,13 @@ describe('relay-guard.sh：守卫恢复闸门挡住的服务', () => {
     expect(resetFailed('test')).toBe(true)
     expect(started('test')).toBe(true)
     expect(stateOf('test')).toBe('active')
+  })
+
+  it('2b 老单元把闸门放在 ExecStartPre：主进程状态是 0，但 ExecStartPre 的 status=75：同样处理', async () => {
+    setState('gate', 'failed', { status: '0', result: 'exit-code', pre: '{ path=/x/relay-gate-check.sh ; argv[]=/x/relay-gate-check.sh start ; ignore_errors=no ; code=exited ; status=75 }' })
+    await guardOnce()
+    expect(started('gate')).toBe(true)
+    expect(stateOf('gate')).toBe('active')
   })
 
   it('3 退出码 1 但不是 start-limit-hit：守卫不管，交给 systemd 自己的重启', async () => {

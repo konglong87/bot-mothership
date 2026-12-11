@@ -26,7 +26,9 @@ while true; do
   for r in $ROLES; do
     if [ ! -e "$FLAGDIR/$r" ] && [ "$(systemctl is-active "$(unit "$r")" 2>/dev/null)" = failed ]; then
       xs=$(systemctl show -p ExecMainStatus --value "$(unit "$r")" 2>/dev/null); res=$(systemctl show -p Result --value "$(unit "$r")" 2>/dev/null)
-      if [ "$xs" = 75 ] || [ "$res" = start-limit-hit ]; then
+      # 老版本单元把闸门放在 ExecStartPre：被拒时主进程根本没跑，75 记在 ExecStartPre 的 status= 里
+      pre=$(systemctl show -p ExecStartPre --value "$(unit "$r")" 2>/dev/null)
+      if [ "$xs" = 75 ] || [ "$res" = start-limit-hit ] || [[ "$pre" == *"status=75"* ]]; then
         log "$r 停在 failed（退出码 ${xs:-?}，结果 ${res:-?}），交给守卫按闸门恢复"
         date +%s > "$FLAGDIR/$r"
       fi
