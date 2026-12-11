@@ -26,7 +26,7 @@ describe('设置页：新 bot 默认值（名录可见范围）', () => {
   }
 
   it('显示一项「新 bot 默认名录可见范围」：三个选项、当前值、默认值；写清只影响之后新注册的 bot，已有的不变', () => {
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '提示词记录', '新 bot 自动接入', '主人的显示名'])
+    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '提示词记录', '品牌名', '新 bot 自动接入', '主人的显示名'])
     expect($(`label[for="${select().id}"]`).textContent).toBe('新 bot 默认名录可见范围')
     expect($$('option', select()).map(o => [o.value, o.textContent])).toEqual([['team', '团队可见'], ['role', '只给同角色'], ['hidden', '隐藏']])
     expect(select().value).toBe('team')

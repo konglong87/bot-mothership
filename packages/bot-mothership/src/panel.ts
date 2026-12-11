@@ -76,6 +76,8 @@ export interface PanelMemberInfo {
 /** 任务条目上的结构化信息（1.1，只加不改）。 */
 export interface PanelTaskInfo {
   workItem: string
+  /** 任务树里的任务才有：干净的标题（item.title 是给老插件看的，父任务后面带「（n / m 个子任务完成）」）。 */
+  title?: string
   /** 阶段的显示名（接力里的合并部署带具体哪一步）。 */
   stage: string
   updatedAt: string
@@ -338,12 +340,12 @@ function taskItem(card: WorkItemCard, column: string, record?: PanelTaskRecord, 
   const planToConfirm = !!record && !record.parentId && record.state === 'awaiting_confirm' && !!viewer && record.createdBy === `person:${viewer.owner}`
   const item: PanelItem = {
     id: card.workItem,
-    title: record?.title || card.title || card.workItem,
+    title: card.title || card.workItem,
     subtitle: [card.workItem, who].filter(Boolean).join(' · '),
     column,
     status: { kind: COLUMN_STATUS[column] ?? 'todo', label: card.status.label, ...(column === 'doing' ? { busy: true } : {}) },
     badges,
-    task: { workItem: card.workItem, stage, updatedAt: card.updatedAt, ...(who ? { assignee: who } : {}), ...(record && !record.parentId && record.progress ? { progress: record.progress } : {}), ...(planToConfirm ? { planToConfirm: true } : {}) },
+    task: { workItem: card.workItem, stage, updatedAt: card.updatedAt, ...(record ? { title: record.title } : {}), ...(who ? { assignee: who } : {}), ...(record && !record.parentId && record.progress ? { progress: record.progress } : {}), ...(planToConfirm ? { planToConfirm: true } : {}) },
     actions: []
   }
   if (card.status.reason) item.note = card.status.reason
@@ -500,7 +502,7 @@ const tasksView: PanelViewDef = {
     if (info.assignee) rows.push({ label: '负责人', value: info.assignee })
     if (info.progress && info.progress.total > 0) rows.push({ label: '进度', value: `拆了 ${info.progress.total} 件 · 完成 ${info.progress.done}/${info.progress.total}` })
     rows.push({ label: '最近更新', value: agoText(nowMs - Date.parse(info.updatedAt)) })
-    const detail: Omit<PanelDetail, 'actions'> = { id: item.id, title: item.title, meta: `${info.workItem} · ${info.stage}`, status: item.status, rows }
+    const detail: Omit<PanelDetail, 'actions'> = { id: item.id, title: info.title ?? item.title, meta: `${info.workItem} · ${info.stage}`, status: item.status, rows }
     // 等我确认的计划：给创建人看步骤（标题 · 角色）；别人不给
     if (info.planToConfirm) {
       const record = await deps.taskOf?.(item.id)

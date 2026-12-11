@@ -75,7 +75,7 @@ function TaskDetail({ item, t, controller, view, onClose, onPress, disabled }) {
       <div className={css.modal} role="dialog" aria-label={item.title} data-testid="task-detail">
         <div className={css.detailHeader}>
           <div className={css.detailHeadText}>
-            <h2 className={css.modalTitle}>{item.title}</h2>
+            <h2 className={css.modalTitle}>{item.task.title || item.title}</h2>
             <div className={css.detailMeta}>{(d && d.meta) || `${item.task.workItem} · ${item.task.stage}`}</div>
           </div>
           <Status status={item.status} />

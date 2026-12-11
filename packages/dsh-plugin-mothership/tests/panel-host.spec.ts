@@ -55,9 +55,9 @@ describe('PanelHost：品牌名', () => {
 
   it('fetchPublicInfo：一次请求同时拿 features 和 name；格式不对给空', async () => {
     const ok = (body: unknown) => (async () => ({ ok: true, json: async () => body })) as unknown as typeof fetch
-    expect(await fetchPublicInfo('http://m/', ok({ name: '星河协作台', features: ['panel', 7] }))).toEqual({ name: '星河协作台', features: ['panel'] })
-    expect(await fetchPublicInfo('http://m', ok({ features: 'x' }))).toEqual({ features: [] })
-    expect(await fetchPublicInfo('http://m', (async () => ({ ok: false })) as unknown as typeof fetch)).toEqual({ features: [] })
+    expect(await fetchPublicInfo('http://mothership.test/', ok({ name: '星河协作台', features: ['panel', 7] }))).toEqual({ name: '星河协作台', features: ['panel'] })
+    expect(await fetchPublicInfo('http://mothership.test', ok({ features: 'x' }))).toEqual({ features: [] })
+    expect(await fetchPublicInfo('http://mothership.test', (async () => ({ ok: false })) as unknown as typeof fetch)).toEqual({ features: [] })
   })
 })
 

@@ -35,7 +35,7 @@ function TaskCardInner({ item, t, now, onOpen, onPress, disabled }) {
         <span className={css.stageTag} data-testid="task-stage">{task.stage}</span>
         <span className={css.taskUpdated} data-testid="task-updated">{t.ago(now - Date.parse(task.updatedAt))}</span>
       </div>
-      <div className={css.taskTitle} data-testid="task-title" title={item.title}>{item.title}</div>
+      <div className={css.taskTitle} data-testid="task-title" title={task.title || item.title}>{task.title || item.title}</div>
       {line ? <div className={css.taskProgress} data-testid="task-progress">{line}</div> : null}
       {task.planToConfirm || item.actions.length ? (
         <div className={css.taskButtons}>

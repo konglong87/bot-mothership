@@ -93,7 +93,7 @@ describe('成员列表：新增的结构化信息（旧字段原样保留）', (
 describe('任务列表：新增的结构化信息', () => {
   const creatorTask = (over: Record<string, unknown> = {}) => ({ id: 'TK-1', title: '登录改版', parentId: null, state: 'running', createdBy: 'person:lilei', progress: { done: 1, total: 3 }, plan: null, ...over }) as never
 
-  it('每张卡片带 task：阶段、更新时间、负责人；任务树的父任务多一条进度，标题去掉「（n / m 个子任务完成）」后缀', async () => {
+  it('每张卡片带 task：阶段、更新时间、负责人；任务树的父任务多一条进度，老字段 title 照旧带「（n / m 个子任务完成）」，task.title 是干净的标题', async () => {
     const f = await start()
     const t = await f.add('li-dev', 'dev', 'local', 'lilei')
     f.data.cards = [
@@ -102,7 +102,7 @@ describe('任务列表：新增的结构化信息', () => {
     ]
     f.data.tasks['TK-1'] = creatorTask()
     const by = Object.fromEntries((await f.get(t, '/v1/panel/views/tasks')).body.items.map((i: any) => [i.id, i]))
-    expect(by['TK-1']).toMatchObject({ title: '登录改版', subtitle: 'TK-1 · 李雷', task: { workItem: 'TK-1', stage: '开发', updatedAt: '2026-12-02T03:04:05.000Z', assignee: '李雷', progress: { done: 1, total: 3 } } })
+    expect(by['TK-1']).toMatchObject({ title: '登录改版（1 / 3 个子任务完成）', subtitle: 'TK-1 · 李雷', task: { workItem: 'TK-1', title: '登录改版', stage: '开发', updatedAt: '2026-12-02T03:04:05.000Z', assignee: '李雷', progress: { done: 1, total: 3 } } })
     expect(by['B-1'].task).toMatchObject({ workItem: 'B-1', stage: '审核' })
     expect(by['B-1'].task.progress).toBeUndefined()
   })

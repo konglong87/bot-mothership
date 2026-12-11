@@ -485,7 +485,7 @@ describe('1.1 卡片：成员、任务、详情', () => {
   ] };
   const task = (over, t) => item({ column: 'doing', status: { kind: 'busy', label: '进行中', busy: true }, badges: [{ text: '开发', tone: 'info' }], ...over, task: { workItem: over.id, stage: '开发', updatedAt: iso(5 * 60000), ...t } });
   const NEW_TASKS = { rev: 'n.1', columns: COLUMNS, items: [
-    task({ id: 'TK-1', title: '登录改版', subtitle: 'TK-1 · 李雷' }, { assignee: '李雷', progress: { done: 1, total: 3 } }),
+    task({ id: 'TK-1', title: '登录改版（1 / 3 个子任务完成）', subtitle: 'TK-1 · 李雷' }, { title: '登录改版', assignee: '李雷', progress: { done: 1, total: 3 } }), // 老字段 title 带进度后缀，新字段 task.title 是干净的
     task({ id: 'TK-2', title: '支付重构', column: 'waiting', status: { kind: 'waiting', label: '等你确认' }, actions: [{ id: 'task.plan.confirm', label: '确认计划', confirm: '确认以后母舰就按这份计划派活。' }] }, { stage: '设计', planToConfirm: true, progress: { done: 0, total: 0 } }),
     task({ id: 'TK-3', title: '修个小 bug', column: 'doing' }, { stage: '审核' }),
     task({ id: 'TK-4', title: '上个月的活', column: 'done', status: { kind: 'done', label: '完成' } }, { stage: '完成' }),
