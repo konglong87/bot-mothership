@@ -3,7 +3,7 @@
 import React from 'react';
 import css from './panel.module.css';
 
-export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, danger, onCancel, onConfirm }) {
+export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, danger, disabled, onCancel, onConfirm }) {
   return (
     <div className={css.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
       <div className={css.modal} role="alertdialog" aria-label={title}>
@@ -11,7 +11,7 @@ export function ConfirmDialog({ title, message, confirmLabel, cancelLabel, dange
         <p className={css.confirmMessage}>{message}</p>
         <footer className={css.modalFooter}>
           <button type="button" className={css.ghostButton} onClick={onCancel}>{cancelLabel}</button>
-          <button type="button" className={danger ? css.dangerButton : css.primaryButton} onClick={onConfirm}>{confirmLabel}</button>
+          <button type="button" className={danger ? css.dangerButton : css.primaryButton} onClick={onConfirm} disabled={!!disabled}>{confirmLabel}</button>
         </footer>
       </div>
     </div>

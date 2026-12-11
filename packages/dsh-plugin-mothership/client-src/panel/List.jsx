@@ -3,7 +3,7 @@ import React from 'react';
 import { ActionButtons, Avatar, Badges, Status } from './Common.jsx';
 import css from './panel.module.css';
 
-export function List({ items, t, onOpen, onPress }) {
+export function List({ items, t, onOpen, onPress, disabled }) {
   if (!items.length) return <p className={css.message}>{t.empty}</p>;
   return (
     <div className={css.list} data-testid="list">
@@ -23,7 +23,7 @@ export function List({ items, t, onOpen, onPress }) {
             <span className={css.rowTitle}>{item.title}</span>
             {item.subtitle ? <span className={css.rowSub}>{item.subtitle}</span> : null}
             {item.badges.length ? <span className={css.rowBadges}><Badges badges={item.badges} /></span> : null}
-            {item.actions.length ? <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} className={css.cardActions} /> : null}
+            {item.actions.length ? <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} className={css.cardActions} disabled={disabled} /> : null}
           </span>
           <Status status={item.status} />
         </div>

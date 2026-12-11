@@ -4,7 +4,7 @@ import React from 'react';
 import { ActionButtons, Badges, Status } from './Common.jsx';
 import css from './panel.module.css';
 
-function CardInner({ item, onOpen, onPress }) {
+function CardInner({ item, onOpen, onPress, disabled }) {
   return (
     <div
       className={css.card}
@@ -23,7 +23,7 @@ function CardInner({ item, onOpen, onPress }) {
         <Badges badges={item.badges} />
         <Status status={item.status} />
       </span>
-      <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} className={css.cardActions} />
+      <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} className={css.cardActions} disabled={disabled} />
     </div>
   );
 }

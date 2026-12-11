@@ -1,5 +1,4 @@
-// Registers the right-sidebar tab "母舰". The native right sidebar is DSH's own (`ctx.sidebarRightTabs` + the
-// `sidebar.right.pane.tab` slot); it is only there on newer hosts, so everything waits for the service to appear.
+// Registers the "母舰" panel: in the host's native right sidebar when it has one, otherwise as a sidebar entry + main page.
 import React from 'react';
 import { Panel } from './Panel.jsx';
 import { createController } from './controller.js';
@@ -19,27 +18,55 @@ function TabBody() {
   return React.createElement(Panel, { controller });
 }
 
-/** Wait for the native right sidebar, then register the tab type, its body and its title. */
-export function registerPanelTab(ctx) {
-  if (typeof ctx.inject !== 'function') return;
-  ctx.inject(['sidebarRightTabs'], (injected) => {
-    const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
-    if (!tabs) return undefined;
-    const title = () => panelText().tab;
-    const disposeType = tabs.register({
-      id: NATIVE_ID,
-      kind: 'mothership-panel',
-      priority: 'extension',
-      title,
-      guide: [{ order: 90, title, icon: (props) => React.createElement(Icon, { size: (props && props.size) || 16 }) }],
-    });
-    const disposers = [
-      ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: NATIVE_ID, inject: (sessionId) => ({ sessionId }) }, TabBody)),
-      ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: NATIVE_ID, inject: () => ({}) }, () => React.createElement('span', null, title()))),
+const FALLBACK_ID = 'mothership-panel';
+
+/**
+ * Where the panel lives, decided at run time:
+ *  - the host has the native right sidebar (`ctx.sidebarRightTabs`): a tab type "母舰" + its body + its title there;
+ *  - it does not (older host): a sidebar entry plus a main page, showing the very same panel.
+ * The fallback is added up front and taken away the moment the native sidebar shows up (and comes back if it goes away).
+ */
+export function registerPanel(ctx) {
+  let fallback = null;
+  const addFallback = () => {
+    if (fallback) return;
+    fallback = [
+      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
+      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: FALLBACK_ID }, TabBody)),
     ];
-    return () => {
-      for (const d of disposers.reverse()) { try { d(); } catch { /* already gone */ } }
-      try { disposeType(); } catch { /* already gone */ }
-    };
-  });
+  };
+  const dropFallback = () => {
+    if (!fallback) return;
+    for (const d of fallback.reverse()) { try { d(); } catch { /* already gone */ } }
+    fallback = null;
+  };
+
+  let native = false;
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['sidebarRightTabs'], (injected) => {
+      const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
+      if (!tabs) return undefined;
+      native = true;
+      dropFallback();
+      const title = () => panelText().tab;
+      const disposeType = tabs.register({
+        id: NATIVE_ID,
+        kind: 'mothership-panel',
+        priority: 'extension',
+        title,
+        guide: [{ order: 90, title, icon: (props) => React.createElement(Icon, { size: (props && props.size) || 16 }) }],
+      });
+      const disposers = [
+        ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: NATIVE_ID, inject: (sessionId) => ({ sessionId }) }, TabBody)),
+        ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({ name: 'sidebar.right.pane.tab.title', key: NATIVE_ID, inject: () => ({}) }, () => React.createElement('span', null, title()))),
+      ];
+      return () => {
+        native = false;
+        for (const d of disposers.reverse()) { try { d(); } catch { /* already gone */ } }
+        try { disposeType(); } catch { /* already gone */ }
+        addFallback();
+      };
+    });
+  }
+  if (!native) addFallback();
 }

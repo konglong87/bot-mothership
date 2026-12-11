@@ -4,7 +4,7 @@ import React from 'react';
 import { ActionButtons, Badges, Status } from './Common.jsx';
 import css from './panel.module.css';
 
-export function Detail({ item, t, onClose, onPress }) {
+export function Detail({ item, t, onClose, onPress, disabled }) {
   return (
     <div className={css.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <div className={css.modal} role="dialog" aria-label={item.title} data-testid="detail">
@@ -22,7 +22,7 @@ export function Detail({ item, t, onClose, onPress }) {
         ) : null}
         {item.link ? <a className={css.linkButton} href={item.link} target="_blank" rel="noreferrer noopener">{t.openLink}</a> : null}
         <footer className={css.modalFooter}>
-          <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} primary />
+          <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} primary disabled={disabled} />
           <button type="button" className={css.ghostButton} onClick={onClose}>{t.close}</button>
         </footer>
       </div>

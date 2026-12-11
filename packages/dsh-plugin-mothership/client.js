@@ -1038,6 +1038,7 @@ var __plugin = (() => {
     const [values, setValues] = import_react.default.useState({});
     const [members, setMembers] = import_react.default.useState(null);
     const [pending, setPending] = import_react.default.useState(false);
+    const sending = import_react.default.useRef(false);
     const [error, setError] = import_react.default.useState("");
     const needsMembers = fields.some((f) => f.type === "bots");
     import_react.default.useEffect(() => {
@@ -1053,7 +1054,8 @@ var __plugin = (() => {
     const missing = fields.some((f) => f.required && !filled(f, values[f.id]));
     const submit = async (event) => {
       event.preventDefault();
-      if (missing || pending) return;
+      if (missing || pending || sending.current) return;
+      sending.current = true;
       const input = {};
       for (const f of fields) {
         const v = values[f.id];
@@ -1063,8 +1065,9 @@ var __plugin = (() => {
       setPending(true);
       setError("");
       const r = await onSubmit(input);
+      sending.current = false;
       setPending(false);
-      if (!r.ok) setError(r.message || t.failed);
+      if (!r.ok && !r.skipped) setError(r.message || t.failed);
     };
     return /* @__PURE__ */ import_react.default.createElement("div", { className: panel_default.modalBackdrop, onMouseDown: (event) => {
       if (event.target === event.currentTarget) onCancel();
@@ -1090,7 +1093,7 @@ var __plugin = (() => {
     const letter = [...item.title || "?"][0];
     return /* @__PURE__ */ import_react2.default.createElement("span", { className: panel_default.avatar, "aria-hidden": "true" }, item.avatar ? /* @__PURE__ */ import_react2.default.createElement("img", { src: item.avatar, alt: "" }) : letter);
   }
-  function ActionButtons({ actions, onPress, primary, className }) {
+  function ActionButtons({ actions, onPress, primary, className, disabled }) {
     if (!actions || !actions.length) return null;
     return /* @__PURE__ */ import_react2.default.createElement("span", { className }, actions.map((a) => /* @__PURE__ */ import_react2.default.createElement(
       "button",
@@ -1099,6 +1102,7 @@ var __plugin = (() => {
         type: "button",
         className: primary ? panel_default.primaryButton : panel_default.ghostButton,
         "data-action": a.id,
+        disabled: !!disabled,
         onClick: (event) => {
           event.stopPropagation();
           onPress(a);
@@ -1109,7 +1113,7 @@ var __plugin = (() => {
   }
 
   // client-src/panel/Card.jsx
-  function CardInner({ item, onOpen, onPress }) {
+  function CardInner({ item, onOpen, onPress, disabled }) {
     return /* @__PURE__ */ import_react3.default.createElement(
       "div",
       {
@@ -1131,38 +1135,38 @@ var __plugin = (() => {
       /* @__PURE__ */ import_react3.default.createElement("span", { className: panel_default.cardTitle }, item.title),
       item.subtitle ? /* @__PURE__ */ import_react3.default.createElement("span", { className: panel_default.cardSub }, item.subtitle) : null,
       /* @__PURE__ */ import_react3.default.createElement("span", { className: panel_default.cardMeta }, /* @__PURE__ */ import_react3.default.createElement(Badges, { badges: item.badges }), /* @__PURE__ */ import_react3.default.createElement(Status, { status: item.status })),
-      /* @__PURE__ */ import_react3.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), className: panel_default.cardActions })
+      /* @__PURE__ */ import_react3.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), className: panel_default.cardActions, disabled })
     );
   }
   var Card = import_react3.default.memo(CardInner);
 
   // client-src/panel/Board.jsx
-  function Board({ columns, items, t, onOpen, onPress }) {
+  function Board({ columns, items, t, onOpen, onPress, disabled }) {
     return /* @__PURE__ */ import_react4.default.createElement("div", { className: panel_default.columns, "data-testid": "board" }, columns.map((column) => {
       const cards = items.filter((item) => item.column === column.id);
-      return /* @__PURE__ */ import_react4.default.createElement("section", { key: column.id, className: panel_default.column, "data-column": column.id, "data-testid": "column" }, /* @__PURE__ */ import_react4.default.createElement("header", { className: panel_default.columnHeader }, /* @__PURE__ */ import_react4.default.createElement("span", { className: panel_default.statusDot, "data-column": column.id, "aria-hidden": "true" }), /* @__PURE__ */ import_react4.default.createElement("h3", { className: panel_default.columnTitle }, column.title), /* @__PURE__ */ import_react4.default.createElement("span", { className: panel_default.columnCount }, cards.length)), /* @__PURE__ */ import_react4.default.createElement("div", { className: panel_default.cards }, cards.map((item) => /* @__PURE__ */ import_react4.default.createElement(Card, { key: item.id, item, onOpen, onPress })), cards.length === 0 ? /* @__PURE__ */ import_react4.default.createElement("div", { className: panel_default.columnEmpty }, t.columnEmpty) : null));
+      return /* @__PURE__ */ import_react4.default.createElement("section", { key: column.id, className: panel_default.column, "data-column": column.id, "data-testid": "column" }, /* @__PURE__ */ import_react4.default.createElement("header", { className: panel_default.columnHeader }, /* @__PURE__ */ import_react4.default.createElement("span", { className: panel_default.statusDot, "data-column": column.id, "aria-hidden": "true" }), /* @__PURE__ */ import_react4.default.createElement("h3", { className: panel_default.columnTitle }, column.title), /* @__PURE__ */ import_react4.default.createElement("span", { className: panel_default.columnCount }, cards.length)), /* @__PURE__ */ import_react4.default.createElement("div", { className: panel_default.cards }, cards.map((item) => /* @__PURE__ */ import_react4.default.createElement(Card, { key: item.id, item, onOpen, onPress, disabled })), cards.length === 0 ? /* @__PURE__ */ import_react4.default.createElement("div", { className: panel_default.columnEmpty }, t.columnEmpty) : null));
     }));
   }
 
   // client-src/panel/ConfirmDialog.jsx
   var import_react5 = __toESM(__require("react"), 1);
-  function ConfirmDialog({ title, message, confirmLabel, cancelLabel, danger, onCancel, onConfirm }) {
+  function ConfirmDialog({ title, message, confirmLabel, cancelLabel, danger, disabled, onCancel, onConfirm }) {
     return /* @__PURE__ */ import_react5.default.createElement("div", { className: panel_default.modalBackdrop, onMouseDown: (event) => {
       if (event.target === event.currentTarget) onCancel();
-    } }, /* @__PURE__ */ import_react5.default.createElement("div", { className: panel_default.modal, role: "alertdialog", "aria-label": title }, /* @__PURE__ */ import_react5.default.createElement("h2", { className: panel_default.modalTitle }, title), /* @__PURE__ */ import_react5.default.createElement("p", { className: panel_default.confirmMessage }, message), /* @__PURE__ */ import_react5.default.createElement("footer", { className: panel_default.modalFooter }, /* @__PURE__ */ import_react5.default.createElement("button", { type: "button", className: panel_default.ghostButton, onClick: onCancel }, cancelLabel), /* @__PURE__ */ import_react5.default.createElement("button", { type: "button", className: danger ? panel_default.dangerButton : panel_default.primaryButton, onClick: onConfirm }, confirmLabel))));
+    } }, /* @__PURE__ */ import_react5.default.createElement("div", { className: panel_default.modal, role: "alertdialog", "aria-label": title }, /* @__PURE__ */ import_react5.default.createElement("h2", { className: panel_default.modalTitle }, title), /* @__PURE__ */ import_react5.default.createElement("p", { className: panel_default.confirmMessage }, message), /* @__PURE__ */ import_react5.default.createElement("footer", { className: panel_default.modalFooter }, /* @__PURE__ */ import_react5.default.createElement("button", { type: "button", className: panel_default.ghostButton, onClick: onCancel }, cancelLabel), /* @__PURE__ */ import_react5.default.createElement("button", { type: "button", className: danger ? panel_default.dangerButton : panel_default.primaryButton, onClick: onConfirm, disabled: !!disabled }, confirmLabel))));
   }
 
   // client-src/panel/Detail.jsx
   var import_react6 = __toESM(__require("react"), 1);
-  function Detail({ item, t, onClose, onPress }) {
+  function Detail({ item, t, onClose, onPress, disabled }) {
     return /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.modalBackdrop, onMouseDown: (event) => {
       if (event.target === event.currentTarget) onClose();
-    } }, /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.modal, role: "dialog", "aria-label": item.title, "data-testid": "detail" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.detailHeader }, /* @__PURE__ */ import_react6.default.createElement("h2", { className: panel_default.modalTitle, style: { flex: 1 } }, item.title), /* @__PURE__ */ import_react6.default.createElement(Status, { status: item.status })), item.subtitle ? /* @__PURE__ */ import_react6.default.createElement("p", { className: panel_default.detailText }, item.subtitle) : null, item.badges.length ? /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.rowBadges }, /* @__PURE__ */ import_react6.default.createElement(Badges, { badges: item.badges })) : null, item.note ? /* @__PURE__ */ import_react6.default.createElement("section", { className: panel_default.detailSection }, /* @__PURE__ */ import_react6.default.createElement("h4", null, t.note), /* @__PURE__ */ import_react6.default.createElement("p", { className: panel_default.detailText }, item.note)) : null, item.link ? /* @__PURE__ */ import_react6.default.createElement("a", { className: panel_default.linkButton, href: item.link, target: "_blank", rel: "noreferrer noopener" }, t.openLink) : null, /* @__PURE__ */ import_react6.default.createElement("footer", { className: panel_default.modalFooter }, /* @__PURE__ */ import_react6.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), primary: true }), /* @__PURE__ */ import_react6.default.createElement("button", { type: "button", className: panel_default.ghostButton, onClick: onClose }, t.close))));
+    } }, /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.modal, role: "dialog", "aria-label": item.title, "data-testid": "detail" }, /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.detailHeader }, /* @__PURE__ */ import_react6.default.createElement("h2", { className: panel_default.modalTitle, style: { flex: 1 } }, item.title), /* @__PURE__ */ import_react6.default.createElement(Status, { status: item.status })), item.subtitle ? /* @__PURE__ */ import_react6.default.createElement("p", { className: panel_default.detailText }, item.subtitle) : null, item.badges.length ? /* @__PURE__ */ import_react6.default.createElement("div", { className: panel_default.rowBadges }, /* @__PURE__ */ import_react6.default.createElement(Badges, { badges: item.badges })) : null, item.note ? /* @__PURE__ */ import_react6.default.createElement("section", { className: panel_default.detailSection }, /* @__PURE__ */ import_react6.default.createElement("h4", null, t.note), /* @__PURE__ */ import_react6.default.createElement("p", { className: panel_default.detailText }, item.note)) : null, item.link ? /* @__PURE__ */ import_react6.default.createElement("a", { className: panel_default.linkButton, href: item.link, target: "_blank", rel: "noreferrer noopener" }, t.openLink) : null, /* @__PURE__ */ import_react6.default.createElement("footer", { className: panel_default.modalFooter }, /* @__PURE__ */ import_react6.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), primary: true, disabled }), /* @__PURE__ */ import_react6.default.createElement("button", { type: "button", className: panel_default.ghostButton, onClick: onClose }, t.close))));
   }
 
   // client-src/panel/List.jsx
   var import_react7 = __toESM(__require("react"), 1);
-  function List({ items, t, onOpen, onPress }) {
+  function List({ items, t, onOpen, onPress, disabled }) {
     if (!items.length) return /* @__PURE__ */ import_react7.default.createElement("p", { className: panel_default.message }, t.empty);
     return /* @__PURE__ */ import_react7.default.createElement("div", { className: panel_default.list, "data-testid": "list" }, items.map((item) => /* @__PURE__ */ import_react7.default.createElement(
       "div",
@@ -1182,7 +1186,7 @@ var __plugin = (() => {
         }
       },
       /* @__PURE__ */ import_react7.default.createElement(Avatar, { item }),
-      /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowText }, /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowTitle }, item.title), item.subtitle ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowSub }, item.subtitle) : null, item.badges.length ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowBadges }, /* @__PURE__ */ import_react7.default.createElement(Badges, { badges: item.badges })) : null, item.actions.length ? /* @__PURE__ */ import_react7.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), className: panel_default.cardActions }) : null),
+      /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowText }, /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowTitle }, item.title), item.subtitle ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowSub }, item.subtitle) : null, item.badges.length ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.rowBadges }, /* @__PURE__ */ import_react7.default.createElement(Badges, { badges: item.badges })) : null, item.actions.length ? /* @__PURE__ */ import_react7.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), className: panel_default.cardActions, disabled }) : null),
       /* @__PURE__ */ import_react7.default.createElement(Status, { status: item.status })
     )));
   }
@@ -1270,6 +1274,8 @@ var __plugin = (() => {
     const [openId, setOpenId] = import_react8.default.useState("");
     const [search, setSearch] = import_react8.default.useState("");
     const root = import_react8.default.useRef(null);
+    const [busy, setBusy] = import_react8.default.useState(false);
+    const busyRef = import_react8.default.useRef(false);
     import_react8.default.useEffect(() => {
       const off = controller.subscribe(() => setState(controller.getState()));
       controller.start();
@@ -1303,7 +1309,17 @@ var __plugin = (() => {
     const view = state.views.find((v) => v.id === state.active);
     const data = state.data && state.data.id === state.active ? state.data : null;
     const opened = data && openId ? data.items.find((i) => i.id === openId) : null;
-    const run = (item, action, input) => controller.act({ view: state.active, item: item ? item.id : void 0, action: action.id, input });
+    const run = async (item, action, input) => {
+      if (busyRef.current) return { ok: false, message: "", skipped: true };
+      busyRef.current = true;
+      setBusy(true);
+      try {
+        return await controller.act({ view: state.active, item: item ? item.id : void 0, action: action.id, input });
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    };
     const press = (item, action) => {
       if (action.form && action.form.fields && action.form.fields.length) setDialog({ kind: "form", item, action });
       else if (action.confirm) setDialog({ kind: "confirm", item, action });
@@ -1315,9 +1331,9 @@ var __plugin = (() => {
     else if (!view) body = /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else if (!data) body = /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else {
-      body = view.kind === "board" ? /* @__PURE__ */ import_react8.default.createElement(Board, { columns: data.columns || [], items: data.items, t, onOpen: (i) => setOpenId(i.id), onPress: press }) : /* @__PURE__ */ import_react8.default.createElement(List, { items: data.items, t, onOpen: (i) => setOpenId(i.id), onPress: press });
+      body = view.kind === "board" ? /* @__PURE__ */ import_react8.default.createElement(Board, { columns: data.columns || [], items: data.items, t, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy }) : /* @__PURE__ */ import_react8.default.createElement(List, { items: data.items, t, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy });
     }
-    return /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => /* @__PURE__ */ import_react8.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": v.id === state.active, "data-view": v.id, onClick: () => controller.select(v.id) }, v.title))), /* @__PURE__ */ import_react8.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), state.phase === "ready" && view ? /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react8.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react8.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), /* @__PURE__ */ import_react8.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), data && data.actions ? /* @__PURE__ */ import_react8.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true }) : null) : null, state.note ? /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.note, role: "status" }, state.note) : null, state.error && data ? /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react8.default.createElement(Detail, { item: opened, t, onClose: () => setOpenId(""), onPress: press }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react8.default.createElement(
+    return /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => /* @__PURE__ */ import_react8.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": v.id === state.active, "data-view": v.id, onClick: () => controller.select(v.id) }, v.title))), /* @__PURE__ */ import_react8.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), state.phase === "ready" && view ? /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react8.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react8.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), /* @__PURE__ */ import_react8.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), data && data.actions ? /* @__PURE__ */ import_react8.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true, disabled: busy }) : null) : null, state.note ? /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.note, role: "status" }, state.note) : null, state.error && data ? /* @__PURE__ */ import_react8.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react8.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react8.default.createElement(Detail, { item: opened, t, onClose: () => setOpenId(""), onPress: press, disabled: busy }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react8.default.createElement(
       ActionForm,
       {
         title: dialog.action.label,
@@ -1338,6 +1354,7 @@ var __plugin = (() => {
         message: dialog.action.confirm,
         confirmLabel: dialog.action.label,
         cancelLabel: t.cancel,
+        disabled: busy,
         onCancel: () => setDialog(null),
         onConfirm: () => {
           const { item, action } = dialog;
@@ -1506,36 +1523,62 @@ var __plugin = (() => {
     const controller = import_react9.default.useMemo(() => createController(), []);
     return import_react9.default.createElement(Panel, { controller });
   }
-  function registerPanelTab(ctx) {
-    if (typeof ctx.inject !== "function") return;
-    ctx.inject(["sidebarRightTabs"], (injected) => {
-      const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
-      if (!tabs) return void 0;
-      const title = () => panelText().tab;
-      const disposeType = tabs.register({
-        id: NATIVE_ID,
-        kind: "mothership-panel",
-        priority: "extension",
-        title,
-        guide: [{ order: 90, title, icon: (props) => import_react9.default.createElement(Icon, { size: props && props.size || 16 }) }]
-      });
-      const disposers = [
-        ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: NATIVE_ID, inject: (sessionId) => ({ sessionId }) }, TabBody)),
-        ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: NATIVE_ID, inject: () => ({}) }, () => import_react9.default.createElement("span", null, title())))
+  var FALLBACK_ID = "mothership-panel";
+  function registerPanel(ctx) {
+    let fallback = null;
+    const addFallback = () => {
+      if (fallback) return;
+      fallback = [
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
+        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: FALLBACK_ID }, TabBody))
       ];
-      return () => {
-        for (const d of disposers.reverse()) {
-          try {
-            d();
-          } catch {
-          }
-        }
+    };
+    const dropFallback = () => {
+      if (!fallback) return;
+      for (const d of fallback.reverse()) {
         try {
-          disposeType();
+          d();
         } catch {
         }
-      };
-    });
+      }
+      fallback = null;
+    };
+    let native = false;
+    if (typeof ctx.inject === "function") {
+      ctx.inject(["sidebarRightTabs"], (injected) => {
+        const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
+        if (!tabs) return void 0;
+        native = true;
+        dropFallback();
+        const title = () => panelText().tab;
+        const disposeType = tabs.register({
+          id: NATIVE_ID,
+          kind: "mothership-panel",
+          priority: "extension",
+          title,
+          guide: [{ order: 90, title, icon: (props) => import_react9.default.createElement(Icon, { size: props && props.size || 16 }) }]
+        });
+        const disposers = [
+          ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: NATIVE_ID, inject: (sessionId) => ({ sessionId }) }, TabBody)),
+          ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: NATIVE_ID, inject: () => ({}) }, () => import_react9.default.createElement("span", null, title())))
+        ];
+        return () => {
+          native = false;
+          for (const d of disposers.reverse()) {
+            try {
+              d();
+            } catch {
+            }
+          }
+          try {
+            disposeType();
+          } catch {
+          }
+          addFallback();
+        };
+      });
+    }
+    if (!native) addFallback();
   }
 
   // client-src/entry.js
@@ -1553,7 +1596,7 @@ var __plugin = (() => {
         name: "main",
         key: PANEL_ID
       }, Page));
-      registerPanelTab(ctx);
+      registerPanel(ctx);
     }
   };
   return __toCommonJS(entry_exports);

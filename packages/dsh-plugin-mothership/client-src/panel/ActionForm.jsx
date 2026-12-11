@@ -52,6 +52,7 @@ export function ActionForm({ title, spec, loadMembers, t, onCancel, onSubmit }) 
   const [values, setValues] = React.useState({});
   const [members, setMembers] = React.useState(null);
   const [pending, setPending] = React.useState(false);
+  const sending = React.useRef(false); // set in the same tick as the click, so a double click cannot send twice
   const [error, setError] = React.useState('');
   const needsMembers = fields.some((f) => f.type === 'bots');
   React.useEffect(() => {
@@ -63,7 +64,8 @@ export function ActionForm({ title, spec, loadMembers, t, onCancel, onSubmit }) 
   const missing = fields.some((f) => f.required && !filled(f, values[f.id]));
   const submit = async (event) => {
     event.preventDefault();
-    if (missing || pending) return;
+    if (missing || pending || sending.current) return;
+    sending.current = true;
     const input = {};
     for (const f of fields) {
       const v = values[f.id];
@@ -73,8 +75,9 @@ export function ActionForm({ title, spec, loadMembers, t, onCancel, onSubmit }) 
     setPending(true);
     setError('');
     const r = await onSubmit(input);
+    sending.current = false;
     setPending(false);
-    if (!r.ok) setError(r.message || t.failed);
+    if (!r.ok && !r.skipped) setError(r.message || t.failed);
   };
   return (
     <div className={css.modalBackdrop} onMouseDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>

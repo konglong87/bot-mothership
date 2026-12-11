@@ -1,6 +1,6 @@
 import React from 'react';
 import { PANEL_ID, createConnectPage, pick } from './connect-page.js';
-import { registerPanelTab } from './panel/index.js';
+import { registerPanel } from './panel/index.js';
 
 /** The plugin object the host loads: the "接入母舰" page (sidebar entry + main panel). */
 export default {
@@ -13,6 +13,6 @@ export default {
     ctx.slots.inject('main', () => ctx.slots.register({
       name: 'main', key: PANEL_ID,
     }, Page));
-    registerPanelTab(ctx);
+    registerPanel(ctx);
   },
 };

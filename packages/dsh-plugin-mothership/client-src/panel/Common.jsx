@@ -26,7 +26,7 @@ export function Avatar({ item }) {
 }
 
 /** The buttons of one item (or of the whole view); a click is handed to onPress(action). */
-export function ActionButtons({ actions, onPress, primary, className }) {
+export function ActionButtons({ actions, onPress, primary, className, disabled }) {
   if (!actions || !actions.length) return null;
   return (
     <span className={className}>
@@ -36,6 +36,7 @@ export function ActionButtons({ actions, onPress, primary, className }) {
           type="button"
           className={primary ? css.primaryButton : css.ghostButton}
           data-action={a.id}
+          disabled={!!disabled}
           onClick={(event) => { event.stopPropagation(); onPress(a); }}
         >
           {a.label}

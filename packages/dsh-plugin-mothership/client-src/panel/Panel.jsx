@@ -19,6 +19,8 @@ export function Panel({ controller }) {
   const [openId, setOpenId] = React.useState('');
   const [search, setSearch] = React.useState('');
   const root = React.useRef(null);
+  const [busy, setBusy] = React.useState(false); // a button press is in flight: every button waits
+  const busyRef = React.useRef(false);
 
   React.useEffect(() => {
     const off = controller.subscribe(() => setState(controller.getState()));
@@ -53,7 +55,17 @@ export function Panel({ controller }) {
   const data = state.data && state.data.id === state.active ? state.data : null;
   const opened = data && openId ? data.items.find((i) => i.id === openId) : null;
 
-  const run = (item, action, input) => controller.act({ view: state.active, item: item ? item.id : undefined, action: action.id, input });
+  const run = async (item, action, input) => {
+    if (busyRef.current) return { ok: false, message: '', skipped: true };
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      return await controller.act({ view: state.active, item: item ? item.id : undefined, action: action.id, input });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
   const press = (item, action) => {
     if (action.form && action.form.fields && action.form.fields.length) setDialog({ kind: 'form', item, action });
     else if (action.confirm) setDialog({ kind: 'confirm', item, action });
@@ -67,8 +79,8 @@ export function Panel({ controller }) {
   else if (!data) body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
   else {
     body = view.kind === 'board'
-      ? <Board columns={data.columns || []} items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} />
-      : <List items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} />;
+      ? <Board columns={data.columns || []} items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />
+      : <List items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />;
   }
 
   return (
@@ -89,13 +101,13 @@ export function Panel({ controller }) {
             ))}
           </span>
           <input className={css.search} type="search" placeholder={t.search} aria-label={t.search} value={search} onChange={(e) => setSearch(e.target.value)} />
-          {data && data.actions ? <ActionButtons actions={data.actions} onPress={(a) => press(null, a)} primary /> : null}
+          {data && data.actions ? <ActionButtons actions={data.actions} onPress={(a) => press(null, a)} primary disabled={busy} /> : null}
         </div>
       ) : null}
       {state.note ? <p className={css.note} role="status">{state.note}</p> : null}
       {state.error && data ? <p className={css.banner} role="status">{t.loadFailed}</p> : null}
       <div className={css.body}>{body}</div>
-      {opened && !dialog ? <Detail item={opened} t={t} onClose={() => setOpenId('')} onPress={press} /> : null}
+      {opened && !dialog ? <Detail item={opened} t={t} onClose={() => setOpenId('')} onPress={press} disabled={busy} /> : null}
       {dialog && dialog.kind === 'form' ? (
         <ActionForm
           title={dialog.action.label}
@@ -112,6 +124,7 @@ export function Panel({ controller }) {
           message={dialog.action.confirm}
           confirmLabel={dialog.action.label}
           cancelLabel={t.cancel}
+          disabled={busy}
           onCancel={() => setDialog(null)}
           onConfirm={() => { const { item, action } = dialog; setDialog(null); void run(item, action, {}); }}
         />

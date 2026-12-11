@@ -43,23 +43,54 @@ function fakeHost(over = {}) {
   return { calls, world }
 }
 
-/** 加载 client.js，用带原生右侧栏的假 ctx 起来，返回登记的标签页主体组件。 */
-function loadTab({ lang = 'zh-CN' } = {}) {
+/** 当前还登记着的槽（撤销过的不算）。 */
+const keysOf = (registered) => Object.keys(registered).filter(k => registered[k]).sort()
+
+/**
+ * 假的宿主 ctx：slots.inject 登记「槽开了就调 make」，返回的撤销函数会撤掉 make 登记的东西；
+ * native = true 时 ctx.inject 马上给出原生右侧栏的标签页登记表，false = 老宿主（没有这个服务）。
+ */
+function makeCtx({ native }) {
+  const registered = {}
+  const types = []
+  const entries = []
+  const ctx = {
+    slots: {
+      inject: (name, make) => {
+        const entry = { make, active: true, dispose: undefined }
+        entries.push(entry)
+        return () => {
+          entry.active = false
+          if (entry.dispose) entry.dispose()
+          entry.dispose = undefined
+        }
+      },
+      register: (opts, component) => {
+        const key = `${opts.name}|${opts.key ?? opts.id}`
+        registered[key] = component
+        return () => {
+          registered[key] = undefined
+        }
+      },
+    },
+    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => (types.push(def), () => {}) } : undefined) }),
+  }
+  const open = () => { for (const e of entries) if (e.active && !e.dispose) e.dispose = e.make() }
+  return { ctx, registered, types, open }
+}
+
+/** 加载 client.js 并 apply；返回登记结果和面板组件（原生右侧栏的标签页，或退回方案的主页面）。 */
+function loadTab({ lang = 'zh-CN', native = true } = {}) {
   Object.defineProperty(navigator, 'language', { value: lang, configurable: true })
   let definition
   window.__ModuleLoader__ = { load: def => (definition = def) }
   new Function(source)()
   const plugin = definition.factory(id => require_(id))
-  const makers = []
-  const registered = {}
-  const types = []
-  const ctx = {
-    slots: { inject: (name, make) => (makers.push(make), () => {}), register: (opts, component) => ((registered[`${opts.name}|${opts.key ?? opts.id}`] = component), () => {}) },
-    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' ? { register: def => (types.push(def), () => {}) } : undefined) }),
-  }
-  plugin.apply(ctx)
-  for (const make of makers) make()
-  return { registered, types, Body: registered['sidebar.right.pane.tab|mothership:panel'] }
+  const host = makeCtx({ native })
+  plugin.apply(host.ctx)
+  host.open()
+  const Body = host.registered['sidebar.right.pane.tab|mothership:panel'] ?? host.registered['main|mothership-panel']
+  return { registered: host.registered, types: host.types, Body }
 }
 
 let root
@@ -88,25 +119,64 @@ const typeInto = (el, value) => act(async () => {
   el.dispatchEvent(new Event('input', { bubbles: true }))
 })
 
-describe('登记', () => {
-  it('在原生右侧栏登记一个标签页类型（带「母舰」标题和 guide 入口）、主体、标题；老的「接入母舰」页面照旧', () => {
+describe('登记：运行时检测', () => {
+  it('有原生右侧栏：登记标签页类型（「母舰」标题和 guide 入口）、主体、标题；不放退回方案；老的「接入母舰」页面照旧', () => {
     const { registered, types } = loadTab()
     expect(types).toHaveLength(1)
     expect(types[0]).toMatchObject({ id: 'mothership:panel', kind: 'mothership-panel', priority: 'extension' })
     expect(types[0].title()).toBe('母舰')
     expect(types[0].guide[0].title()).toBe('母舰')
-    expect(Object.keys(registered).sort()).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
   })
 
-  it('没有原生右侧栏（老 DSH）：不登记标签页，也不报错', () => {
+  it('没有原生右侧栏（老宿主）：退回到侧栏入口 + 主页面，不登记标签页，也不报错', () => {
+    const { registered, types } = loadTab({ native: false })
+    expect(types).toEqual([])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel'])
+  })
+
+  it('宿主没有 ctx.inject 这个方法（更老）：同样退回', () => {
     Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true })
     let definition
     window.__ModuleLoader__ = { load: def => (definition = def) }
     new Function(source)()
     const plugin = definition.factory(id => require_(id))
     const registered = []
-    plugin.apply({ slots: { inject: (n, make) => make(), register: opts => registered.push(`${opts.name}|${opts.key ?? opts.id}`) }, inject: (deps, cb) => cb({ get: () => undefined }) })
-    expect(registered.sort()).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect'])
+    plugin.apply({ slots: { inject: (n, make) => make(), register: opts => registered.push(`${opts.name}|${opts.key ?? opts.id}`) } })
+    expect(registered.sort()).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel'])
+  })
+
+  it('原生右侧栏稍后才出现：先放退回方案，出现时撤掉；它又没了再放回来', () => {
+    Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true })
+    let definition
+    window.__ModuleLoader__ = { load: def => (definition = def) }
+    new Function(source)()
+    const plugin = definition.factory(id => require_(id))
+    const host = makeCtx({ native: false })
+    let appear
+    host.ctx.inject = (deps, cb) => { appear = cb }
+    plugin.apply(host.ctx)
+    host.open()
+    const panelKeys = () => keysOf(host.registered).filter(k => k.includes('mothership-panel') || k.includes('mothership:panel'))
+    expect(panelKeys()).toEqual(['main|mothership-panel', 'sidebar.panellist|mothership-panel'])
+    const gone = appear({ get: () => ({ register: () => () => {} }) }) // 原生右侧栏出现
+    host.open()
+    expect(panelKeys()).toEqual(['sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    gone() // 它没了
+    host.open()
+    expect(panelKeys()).toEqual(['main|mothership-panel', 'sidebar.panellist|mothership-panel'])
+  })
+
+  it('退回方案里的面板和原生标签页里的一样能用', async () => {
+    fakeHost()
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+    expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员', '任务'])
+  })
+
+  it('打包出来的 client.js 和源码一致（忘了重新打包会在这里报）', async () => {
+    const { execFileSync } = await import('node:child_process')
+    expect(() => execFileSync('node', ['scripts/build-client.mjs', '--check'], { cwd: join(import.meta.dirname, '..'), stdio: 'pipe' })).not.toThrow()
   })
 })
 
@@ -218,6 +288,39 @@ describe('标签页', () => {
     await click($('[data-item="REQ-1"] [data-action="task.cancel"]'))
     await click([...$('[role="alertdialog"]').querySelectorAll('button')].find(b => b.textContent === '撤回'))
     await vi.waitFor(() => expect(h.calls.find(c => c.name === 'action')?.body).toEqual({ view: 'tasks', item: 'REQ-1', action: 'task.cancel', input: {} }))
+  })
+
+  it('请求没回来之前，表单和按钮都不能再点：连点两下只发一份', async () => {
+    const h = fakeHost()
+    let release
+    const gate = new Promise(r => (release = r))
+    const base = globalThis.fetch
+    let sent = 0 // 真正发出去的按钮请求（还没等到回答的也算）
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes('/action')) {
+        sent += 1
+        await gate
+      }
+      return base(input, init)
+    })
+    await mount(loadTab().Body)
+    await click($('[data-view="tasks"]'))
+    await vi.waitFor(() => expect($('[data-action="task.new"]')).not.toBeNull())
+    await click($('[data-action="task.new"]'))
+    const form = $('[data-testid="form"]')
+    await typeInto(form.querySelector('input[type="text"]'), '修登录')
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) // 同一刻再点一次
+    })
+    expect(form.querySelector('button[type="submit"]').disabled).toBe(true)
+    expect($('[data-item="REQ-1"] [data-action="task.cancel"]').disabled).toBe(true) // 别的按钮也在等
+    expect(sent).toBe(1)
+    await act(async () => release())
+    await vi.waitFor(() => expect($('[data-testid="form"]')).toBeNull())
+    expect(sent).toBe(1)
+    expect(h.calls.filter(c => c.name === 'action')).toHaveLength(1)
+    await vi.waitFor(() => expect($('[data-item="REQ-1"] [data-action="task.cancel"]').disabled).toBe(false))
   })
 
   it('英文界面', async () => {
