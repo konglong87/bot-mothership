@@ -167,6 +167,8 @@ export class DeviceLogin {
   private readonly now: () => Date
 
   private readonly people: People
+  /** 同一个主人的自动批准排队（见 tryAutoApprove）。 */
+  private readonly autoLocks = new Map<string, Promise<void>>()
 
   constructor(store: MothershipStore, registry: Registry, audit: MothershipAudit, now: () => Date = () => new Date(), limits: Partial<DeviceLimits> = {}) {
     this.store = store
@@ -322,23 +324,48 @@ export class DeviceLogin {
     const auth = await this.registry.authenticate(sponsorToken)
     if (!auth.ok) return decline('bad_sponsor_token')
     const sponsor = auth.bot
+    if (auth.viaGrace) return decline('sponsor_token_rotating', sponsor) // 正在轮换的旧令牌（宽限期里）：可能是已经泄露的那一个，不能拿它作保
+    if (sponsor.trust === 'external') return decline('sponsor_external', sponsor) // 外部接入方不能替别人批出 local 的 bot
     const settings = await readJoinSettings(this.store)
     if (settings.sameOwnerPolicy !== 'auto') return decline('policy_manual', sponsor)
     const ownerName = (await this.registry.ownerNames()).get(sponsor.owner)
     if (row.applicantName !== ownerName && row.applicantName !== sponsor.owner) return decline('owner_mismatch', sponsor)
-    const bots = await this.store.bots.list()
-    if (bots.filter(b => b.owner === sponsor.owner && b.status === 'active').length >= settings.sameOwnerMax) return decline('limit', sponsor)
-    const role = row.role ?? sponsor.role
+    if (row.role && row.role !== sponsor.role) return decline('role_differs', sponsor) // 角色只能和发起人一样，想换别的要管理员定
+    const role = sponsor.role
     if (await this.registry.roles.isCritical(role)) return decline('role_needs_admin', sponsor) // 关键链路角色只能托管 bot，要管理员定
-    const botId = row.wantBotId && !bots.some(b => b.id === row.wantBotId) ? row.wantBotId : await suggestBotId(sponsor.owner, async id => bots.some(b => b.id === id))
+    // 同一个主人的自动批准一个一个来；数名额、起编号、注册 bot 在同一个事务里做（并发的申请不会超过上限，也拿不到同一个编号）
+    const lock = this.autoLocks.get(sponsor.owner) ?? Promise.resolve()
+    const run = lock.then(() => this.autoRegister(row, sponsor, role, settings.sameOwnerMax))
+    this.autoLocks.set(sponsor.owner, run.then(() => undefined, () => undefined))
+    let outcome: { bot: BotRow } | { fail: string }
     try {
-      const r = await this.approve(row.userCode, { botId, owner: sponsor.owner, role, trust: 'local', by: `auto:${sponsor.id}` }, ctxOf(sponsor.id))
-      void this.audit.append('join.auto_approved', ctxOf(sponsor.id), { request: row.id, bot: r.bot.id, sponsor: sponsor.id, owner: sponsor.owner, role: r.bot.role, remote })
-      return true
+      outcome = await run
     } catch (error) {
       if (!(error instanceof CollabError)) throw error
       return decline(`approve_failed:${error.code}`, sponsor)
     }
+    if ('fail' in outcome) return decline(outcome.fail, sponsor)
+    void this.audit.append('device.approve', ctxOf(sponsor.id), { request: row.id, userCode: row.userCode, bot: outcome.bot.id, owner: outcome.bot.owner, role: outcome.bot.role, trust: outcome.bot.trust, rotated: false, localBotId: row.localBotId, auto: true })
+    void this.audit.append('bot.register', ctxOf(sponsor.id), { bot: outcome.bot.id, owner: outcome.bot.owner, role: outcome.bot.role, trust: outcome.bot.trust, expiresAt: outcome.bot.expiresAt, via: 'device-auto' })
+    void this.audit.append('join.auto_approved', ctxOf(sponsor.id), { request: row.id, bot: outcome.bot.id, sponsor: sponsor.id, owner: sponsor.owner, role: outcome.bot.role, remote })
+    return true
+  }
+
+  /** 自动路径只会「新注册」：编号由母舰按主人起、在事务里确认没人用；永远不走换发令牌（approve() 才会换发）。 */
+  private async autoRegister(row: DeviceRequestRow, sponsor: BotRow, role: string, max: number): Promise<{ bot: BotRow } | { fail: string }> {
+    const nowMs = this.now().getTime()
+    return this.store.transaction(async tx => {
+      const cur = await tx.devices.getByUserCode(row.userCode)
+      if (!cur || cur.status !== 'pending' || Date.parse(cur.expiresAt) <= nowMs) return { fail: 'request_not_pending' }
+      const bots = await tx.bots.list()
+      if (bots.filter(b => b.owner === sponsor.owner && b.status === 'active').length >= max) return { fail: 'limit' }
+      const botId = await suggestBotId(sponsor.owner, async id => bots.some(b => b.id === id))
+      await this.people.ensure(sponsor.owner, undefined, tx)
+      const { bot, token } = await this.registry.register({ id: botId, owner: sponsor.owner, role, trust: 'local', displayName: row.displayName, ...(row.description ? { description: row.description } : {}), ...(row.avatar ? { avatar: row.avatar } : {}), clientKind: row.clientKind }, tx)
+      const deadline = Math.max(Date.parse(cur.expiresAt), nowMs + this.limits.deliveryGraceMs)
+      await tx.devices.update(cur.id, { status: 'approved', decidedBy: `auto:${sponsor.id}`, decidedAt: new Date(nowMs).toISOString(), botId: bot.id, tokenPending: token, expiresAt: new Date(deadline).toISOString() })
+      return { bot }
+    })
   }
 
   /** 通知管理员收件箱：有新的加入申请（失败不影响申请）。 */

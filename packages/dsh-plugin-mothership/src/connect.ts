@@ -570,9 +570,10 @@ export function createConnector(deps: ConnectorDeps): Connector {
   async function autoJoin(): Promise<AutoJoinOutcome> {
     if (store.loadApproval()) return 'busy'
     const url = baseUrl()
+    const sameUrl = (a: string) => a.replace(/\/+$/, '') === url.replace(/\/+$/, '')
     const sponsor = bound()
       .map(b => store.loadCredentials(b.localBotId))
-      .find(c => c?.token && !c.revokedAt)
+      .find(c => c?.token && !c.revokedAt && sameUrl(c.mothershipUrl) && (!c.expiresAt || Date.parse(c.expiresAt) > now()))
     if (!url || !sponsor) return 'no-sponsor'
     const st = store.loadAutoJoin()
     const skip = new Set([...st.optOut, ...st.attempted])

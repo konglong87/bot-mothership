@@ -17,6 +17,8 @@ const setup = async (over: Parameters<typeof startRig>[0] = {}) => {
   await rig.add('li-ds', 'dev', 'local', 'lilei')
   await rig.add('zhang-design', 'design', 'local', 'zhangsan')
   const snaps = new MemorySnapshots({ collab: rig.m.collab, store: rig.m.store, audit: rig.m.audit, now: () => new Date(rig.clock.ms) })
+  // 集成时 server.ts 的 access 里要加这一行（见交接说明）；这里模拟接好以后的样子
+  rig.m.collab.access = { ...rig.m.collab.access!, trustOf: async id => (await rig.m.registry.get(id))?.trust }
   return { rig, snaps }
 }
 const bot = async (rig: Rig, id: string) => (await rig.m.registry.get(id))!
@@ -174,3 +176,79 @@ describe('记忆快照：接口和设置', () => {
     expect(splitSettingsPatch(null)).toEqual({ rest: null })
   })
 })
+
+describe('记忆快照：复核补的', () => {
+  const DAY = 86_400_000
+
+  it('external 的 bot 读不到 team 快照（要有 trustOf 才能判断；没接 trustOf 时对别人的 bot 一律不给，宁可少给）', async () => {
+    const { rig, snaps } = await setup()
+    await rig.add('ext-bot', 'dev', 'external', 'wangwu')
+    await snaps.put(await bot(rig, 'li-dev'), '2026-12-01', body({ visibility: 'team', markdown: '团队可看' }))
+    const c = rig.m.collab
+    const read = (ctx: Ctx) => readArtifact(c, ctx, 'MEM-li-dev', 'memory', { latest: true })
+    // 没接 trustOf：别人的 bot 不给，作者本人和人照常
+    const original = c.access
+    c.access = { ownerOf: original!.ownerOf, sentTo: original!.sentTo }
+    await expect(read(botCtx('zhang-design'))).rejects.toMatchObject({ code: 'NOT_VISIBLE' })
+    expect((await read(botCtx('li-dev'))).content).toBe('团队可看')
+    expect((await read(personCtx('zhangsan'))).content).toBe('团队可看')
+    // 接上 trustOf：local 的能读，external 的不行（列表里也看不到）
+    c.access = { ...original!, trustOf: async id => (await rig.m.registry.get(id))?.trust }
+    expect((await read(botCtx('zhang-design'))).content).toBe('团队可看')
+    await expect(read(botCtx('ext-bot'))).rejects.toMatchObject({ code: 'NOT_VISIBLE' })
+    expect(await listArtifacts(c, botCtx('ext-bot'), { type: 'memory' })).toHaveLength(0)
+    expect(await listArtifacts(c, botCtx('zhang-design'), { type: 'memory' })).toHaveLength(1)
+  })
+
+  it('别的 bot 不能占用快照的工作项：project 是 memory 或 workItem 以 MEM- 开头，类型不是 memory 的一律拒绝；受害者照常能交', async () => {
+    const { rig, snaps } = await setup()
+    const store = rig.m.collab.store
+    await expect(store.put(botCtx('zhang-design'), { project: 'p', workItem: 'MEM-li-dev', type: 'doc', content: '占坑' })).rejects.toMatchObject({ code: 'BAD_CONTENT' })
+    await expect(store.put(botCtx('zhang-design'), { project: 'memory', workItem: 'WI-1', type: 'doc', content: '占坑' })).rejects.toMatchObject({ code: 'BAD_CONTENT' })
+    await expect(store.put(botCtx('zhang-design'), { project: 'memory', workItem: 'MEM-zhang-design', type: 'doc', content: '占坑' })).rejects.toMatchObject({ code: 'BAD_CONTENT' })
+    expect((await snaps.put(await bot(rig, 'li-dev'), '2026-12-01', body())).ref).toBe('MEM-li-dev/memory@v1')
+  })
+
+  it('路径里的日期编码坏了（%E0%A4%A）：回 400，不抛', async () => {
+    const { rig, snaps } = await setup()
+    const r = await handleMemorySnapshotRequest({ snapshots: snaps }, { method: 'PUT', path: '/v1/me/memory-snapshots/%E0%A4%A', bot: await bot(rig, 'li-dev'), body: body() })
+    expect(r).toMatchObject({ status: 400, body: { error: 'bad_request' } })
+  })
+
+  it('日期只收最近 7 天（含今天，到明天为止）', async () => {
+    const { rig, snaps } = await setup()
+    const li = await bot(rig, 'li-dev')
+    await expect(snaps.put(li, '2026-11-23', body())).rejects.toMatchObject({ code: 'BAD_INPUT' }) // 8 天前
+    expect((await snaps.put(li, '2026-11-24', body())).date).toBe('2026-11-24') // 7 天前
+    expect((await snaps.put(li, '2026-12-02', body())).date).toBe('2026-12-02') // 明天
+  })
+
+  it('每个 bot 每天最多交 20 次：第 21 次 429；别的 bot 不受影响；过了一天又能交', async () => {
+    const { rig, snaps } = await setup()
+    const li = await bot(rig, 'li-dev')
+    const deps = { snapshots: snaps }
+    const put = (b: typeof li) => handleMemorySnapshotRequest(deps, { method: 'PUT', path: '/v1/me/memory-snapshots/2026-12-01', bot: b, body: body() })
+    for (let i = 0; i < 20; i += 1) expect((await put(li))!.status).toBe(200)
+    expect(await put(li)).toMatchObject({ status: 429, body: { error: 'rate_limited' } })
+    expect((await put(await bot(rig, 'zhang-design')))!.status).toBe(200)
+    rig.clock.ms += DAY + 1000
+    expect((await put(li))!.status).toBe(200)
+  })
+
+  it('旧版本只留最近 30 天：交新快照时，日期早于 30 天前的版本（含旧的 superseded）被删掉', async () => {
+    const { rig, snaps } = await setup()
+    const li = await bot(rig, 'li-dev')
+    await snaps.put(li, '2026-12-01', body({ markdown: '老的' }))
+    await snaps.put(li, '2026-12-01', body({ markdown: '老的第二版' }))
+    rig.clock.ms += 20 * DAY
+    await snaps.put(li, '2026-12-21', body({ markdown: '二十天后' }))
+    expect((await snaps.list('li-dev')).map(s => s.date)).toEqual(['2026-12-21', '2026-12-01']) // 还没满 30 天，都在
+    rig.clock.ms += 11 * DAY // 12-01 已经是 31 天前
+    await snaps.put(li, '2026-12-31', body({ markdown: '三十一天后' }))
+    expect((await snaps.list('li-dev')).map(s => s.date)).toEqual(['2026-12-31', '2026-12-21'])
+    const left = await rig.m.collab.store.list({ workItem: 'MEM-li-dev', type: 'memory' })
+    expect(left.map(m => m.summary?.slice(0, 10)).sort()).toEqual(['2026-12-21', '2026-12-31']) // 文件也真删了（包括被取代的那份）
+    expect((await rig.m.collab.store.content(left.find(m => m.summary?.startsWith('2026-12-31'))!))).toBe('三十一天后')
+  })
+})
+

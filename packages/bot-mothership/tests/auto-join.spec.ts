@@ -138,3 +138,57 @@ describe('自动接入设置（join.sameOwnerPolicy / join.sameOwnerMax）', () 
     expect(await rig.m.store.systemSettings.get('join.sameOwnerPolicy')).toBeUndefined()
   })
 })
+
+describe('自动批准的安全边界（复核补的）', () => {
+  it('发起人是 external：不自动批准（不能借 external 的令牌把新 bot 批成 local）；写 sponsor_external', async () => {
+    const { rig } = await setup()
+    const ext = await rig.add('li-ext', 'dev', 'external', 'lilei')
+    const r = await start(rig, { sponsorToken: ext })
+    expect(r.body.autoApproved).toBeUndefined()
+    expect(await pendingCount(rig)).toBe(1)
+    expect((await auditRows(rig)).find(e => e.kind === 'join.auto_declined')).toMatchObject({ reason: 'sponsor_external', sponsor: 'li-ext' })
+    expect(await rig.m.registry.get('lilei-bot')).toBeUndefined()
+  })
+
+  it('发起人的令牌正在宽限期（刚换发，旧令牌还能用几分钟）：不自动批准；新令牌可以', async () => {
+    const { rig, sponsor } = await setup()
+    const swapped = await rig.m.registry.rotateToken('li-dev', { graceMs: 600_000 })
+    const old = await start(rig, { sponsorToken: sponsor })
+    expect(old.body.autoApproved).toBeUndefined()
+    expect((await auditRows(rig)).find(e => e.kind === 'join.auto_declined')).toMatchObject({ reason: 'sponsor_token_rotating' })
+    const fresh = await start(rig, { sponsorToken: swapped!.token, localBotId: 'ds-3' })
+    expect(fresh.body.autoApproved).toBe(true)
+  })
+
+  it('并发申请不会超过上限：上限 3、已经有 1 个，同时来 5 个申请，只批 2 个，其余等管理员；新 bot 编号互不相同', async () => {
+    const { rig, sponsor, settings } = await setup()
+    await settings.update('boss', { sameOwnerMax: 3 }, undefined, adminCtx)
+    const rs = await Promise.all([1, 2, 3, 4, 5].map(n => start(rig, { sponsorToken: sponsor, localBotId: `ds-${n}` })))
+    expect(rs.every(r => r.status === 200)).toBe(true)
+    expect(rs.filter(r => r.body.autoApproved).length).toBe(2)
+    const mine = (await rig.m.registry.list()).filter(b => b.owner === 'lilei' && b.status === 'active')
+    expect(mine).toHaveLength(3)
+    expect(await pendingCount(rig)).toBe(3)
+    const got = await Promise.all(rs.filter(r => r.body.autoApproved).map(r => poll(rig, r.body.deviceCode)))
+    expect(new Set(got.map(g => g.body.botId)).size).toBe(2)
+  })
+
+  it('自动路径永远不换发令牌：申请里指定的 wantBotId 是已有 bot 的编号也不理，母舰自己起新编号；已有 bot 的令牌照常能用', async () => {
+    const { rig, sponsor } = await setup()
+    const r = await start(rig, { sponsorToken: sponsor, wantBotId: 'li-dev' })
+    expect(r.body.autoApproved).toBe(true)
+    const got = await poll(rig, r.body.deviceCode)
+    expect(got.body.botId).toBe('lilei-bot')
+    expect((await api(rig, 'GET', '/v1/me', { token: sponsor })).status).toBe(200) // 发起人的令牌没被换掉
+    expect((await rig.m.registry.get('li-dev'))!.id).toBe('li-dev')
+  })
+
+  it('申请里的角色和发起人不一样：不自动批准，转管理员（role_differs）', async () => {
+    const { rig, sponsor } = await setup()
+    const r = await start(rig, { sponsorToken: sponsor, profile: { displayName: '想当设计', role: 'design' } })
+    expect(r.body.autoApproved).toBeUndefined()
+    expect(await pendingCount(rig)).toBe(1)
+    expect((await auditRows(rig)).find(e => e.kind === 'join.auto_declined')).toMatchObject({ reason: 'role_differs' })
+  })
+})
+

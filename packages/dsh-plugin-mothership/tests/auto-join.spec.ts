@@ -132,6 +132,20 @@ describe('新 bot 自动接入：发起申请', () => {
   })
 })
 
+describe('挑发起人（复核补的）', () => {
+  it('只挑母舰地址和现在一样、而且没过期的令牌；都不合格就当没有发起人', async () => {
+    const { e, connector } = await setup()
+    const cred = e.store.loadCredentials(BOT.localId)!
+    e.store.saveCredentials({ ...cred, expiresAt: new Date(Date.now() - 1000).toISOString() })
+    expect(await connector.autoJoin()).toBe('no-sponsor')
+    e.store.saveCredentials({ ...cred, mothershipUrl: 'https://other.example.com' })
+    expect(await connector.autoJoin()).toBe('no-sponsor')
+    e.store.saveCredentials({ ...cred, expiresAt: new Date(Date.now() + 86_400_000).toISOString() })
+    expect(await connector.autoJoin()).toBe('applied')
+    expect(applies(e)[0]).toMatchObject({ sponsorToken: cred.token })
+  })
+})
+
 describe('startAutoJoin：定时器', () => {
   it('隔一段时间调一次；上一次没跑完不重叠；出错只记日志不崩；停了就不调', async () => {
     let calls = 0
