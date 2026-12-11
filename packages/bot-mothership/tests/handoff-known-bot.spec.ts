@@ -35,7 +35,7 @@ describe('即时指派：没有环节的角色的 bot 也能当承办方（known
 
   it('lead 角色（step 为空，后台新加的角色）的 bot：能指派', async () => {
     const rig = await setup()
-    await rig.m.registry.roles.add({ key: 'lead', label: '总管', step: null })
+    expect((await rig.m.registry.roles.list()).some(r => r.key === 'lead')).toBe(true) // 迁移 22 带的角色，step 为空
     await reg(rig, 'lead-bot', 'lead', 'hosted')
     expect((await assign(rig, 'lead-bot')).assignee.id).toBe('lead-bot')
   })

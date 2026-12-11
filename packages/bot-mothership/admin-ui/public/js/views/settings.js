@@ -1,6 +1,7 @@
 import { reasonField, runAction } from '../actions.js'
 import { fmtTime, h } from '../dom.js'
 import { asyncPanel, badge, button, section } from '../ui.js'
+import { joinSettingsForm } from './join-settings.js'
 import { peopleTable } from './people.js'
 
 const GROUPS = [
@@ -379,7 +380,7 @@ export default {
     }
 
     reload = asyncPanel(host, async () => {
-      const [limits, newBot, viewing, wake, promptLog, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/viewing'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('people')])
+      const [limits, newBot, viewing, wake, promptLog, joinData, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/viewing'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('settings/join'), ctx.api.get('people')])
       return h(
         'div',
         { class: 'settings-page' },
@@ -388,6 +389,7 @@ export default {
         section('查看正文（测试期）', {}, viewingForm(viewing)),
         section('派单与唤醒预算', {}, wakeForm(wake)),
         section('提示词记录', {}, promptLogForm(promptLog)),
+        section('新 bot 自动接入', {}, joinSettingsForm(ctx, joinData, opts => reload(opts))),
         section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))
       )
     })

@@ -22,7 +22,7 @@ describe('角色清单（18.4）', () => {
     const bot = await rig.add('li-fe', 'frontend')
     const r = await api(rig, 'GET', '/v1/roles', { token: bot })
     expect(r.status).toBe(200)
-    expect(r.body.roles.map((x: { key: string }) => x.key)).toEqual(['product', 'ui-design', 'frontend', 'backend', 'qa', 'review', 'assistant'])
+    expect(r.body.roles.map((x: { key: string }) => x.key)).toEqual(['product', 'ui-design', 'frontend', 'backend', 'qa', 'review', 'assistant', 'lead'])
     expect(r.body.roles[0]).toEqual({ key: 'product', label: '产品', description: '写需求、定优先级' })
     expect((await api(rig, 'GET', '/v1/roles')).status).toBe(401)
     expect((await api(rig, 'POST', '/v1/roles', { token: bot, body: {} })).status).toBe(405)

@@ -246,12 +246,13 @@ describe('task.new：任务视图顶部的「新建任务」', () => {
     ])
   })
 
-  it('bots 为空且没有总管钩子：400 no_lead，消息「还没有总管 bot」，什么都没建', async () => {
+  it('bots 为空且没有在线的总管：400 no_lead，什么都没建', async () => {
     const f = await startFixture()
     const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
     const r = await f.post(t, '/v1/panel/actions', { view: 'tasks', action: 'task.new', input: { title: '做个导出', text: '要 CSV', bots: [] } })
     expect(r.status).toBe(400)
-    expect(r.body).toEqual({ error: 'no_lead', message: '还没有总管 bot' })
+    expect(r.body).toMatchObject({ error: 'no_lead' })
+    expect(r.body.message).toContain('总管')
     expect(await f.rig.m.collab.store.list({})).toEqual([])
     await f.rig.m.audit.flush()
     expect((await f.rig.m.collab.audit.read()).some(e => e.kind === ('panel.task.new.denied' as never) && (e as any).code === 'no_lead')).toBe(true)

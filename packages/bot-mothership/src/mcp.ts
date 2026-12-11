@@ -6,6 +6,10 @@ import { BOT_TOOL_NAMES, SnapshotShape, createMcpServer, toolKit } from './colla
 import { CollabError, formatRef } from './collab/types.ts'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { Directory } from './directory.ts'
+import { registerBotDirectory } from './at-dispatch.ts'
+import { isLeadBot, registerTaskTools } from './collab/task-tools.ts'
+import type { TaskService } from './collab/tasks.ts'
+import { LEAD_INSTRUCTIONS } from './task-guide.ts'
 import type { Profiles } from './profile.ts'
 import type { Registry } from './registry.ts'
 import type { Social } from './social.ts'
@@ -22,6 +26,7 @@ export interface McpDeps {
   profiles: Profiles
   registry: Registry
   teamMemory: TeamMemory
+  tasks: TaskService
 }
 
 /**
@@ -77,7 +82,7 @@ const sentStatus = (e: Envelope) => (e.delivery === 'queued_dnd' ? { status: 'qu
  */
 export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: string; version?: string }): McpServer {
   // 无状态模式下每个请求都是新的服务实例，拿不到 initialize 里的客户端信息；用注册表里记下的补上，审计才有 client 字段。
-  const kit = { allow: (name: string) => !DENIED_TOOLS[bot.trust].includes(name), ...(client ? { client } : {}) }
+  const kit = { allow: (name: string) => !DENIED_TOOLS[bot.trust].includes(name), ...(client ? { client } : {}), ...(isLeadBot(bot) ? { extraInstructions: LEAD_INSTRUCTIONS } : {}) }
   const server = createMcpServer(deps.collab, bot.id, kit)
   const { tool, ctx } = toolKit(server, bot.id, kit)
   const self = { kind: 'bot' as const, id: bot.id }
@@ -109,10 +114,12 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
 
   tool(
     'ask',
-    '向另一个 bot（或人）问一个问题，一问一答。对方用 answer 回复；到期（默认 1 小时，最长 7 天）没回答，会转给你的主人。同一工作项里和同一个 bot 来回超过 6 条会熔断。',
-    { to, body, workItem: z.string().optional(), refs, causedBy, deadlineSeconds: z.number().int().min(60).max(7 * 86_400).optional(), idempotencyKey },
+    '向另一个 bot（或人）问一个问题，一问一答。对方用 answer 回复；到期（默认 1 小时，最长 7 天）没回答，会转给你的主人。同一工作项里和同一个 bot 来回超过 6 条会熔断。你在做某个任务的子任务时，问题默认问这个任务的组长：to 写 lead（或不写），workItem 填子任务编号；组长拿不准会转给人。',
+    { to: to.optional(), body, workItem: z.string().optional(), refs, causedBy, deadlineSeconds: z.number().int().min(60).max(7 * 86_400).optional(), idempotencyKey },
     async a => {
-      const e = await deps.mailbox.send(self, { kind: 'ask', ...a }, ctx())
+      const target = await deps.tasks.resolveAskTarget(a.workItem ?? '', a.to)
+      const e = await deps.mailbox.send(self, { kind: 'ask', ...a, to: target }, ctx())
+      if (a.workItem) await deps.tasks.recordAsk({ workItem: a.workItem, from: bot.id, messageId: e.id }).catch(() => false) // 只记事件，记不上也不影响提问
       return { id: e.id, to: e.to, hop: e.hop, deadline: e.deadline, ...sentStatus(e), ...(e.duplicate ? { duplicate: true } : {}) }
     }
   )
@@ -173,12 +180,7 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     }
   )
 
-  tool(
-    'bot_directory',
-    '名录：列出母舰里可用的 bot（id、显示名 displayName、头像 avatar、主人、角色 role{key,label}、信任等级、说明 description、是否在线、最后在线时间）。可以按角色、主人、关键词（id / 显示名 / 说明 / 主人）筛选。不含已吊销的；external 只看到自己和 hosted bot。',
-    { role: z.string().max(32).optional().describe('角色清单里的 key，例如 frontend'), owner: z.string().max(64).optional(), q: z.string().max(100).optional() },
-    async a => deps.directory.list(bot, a)
-  )
+  registerBotDirectory(tool, deps.directory, bot)
 
   tool(
     'team_memory_propose',
@@ -271,6 +273,8 @@ export function buildMcpServer(deps: McpDeps, bot: BotRow, client?: { name: stri
     { botId: z.string(), reason: z.string().min(1).max(300) },
     async (a, cx) => deps.social.report(bot, a.botId, a.reason, cx)
   )
+
+  registerTaskTools(tool, deps.tasks, bot) // 只有托管的总管（角色 lead）才会装上这六个工具
 
   return server
 }

@@ -436,11 +436,11 @@ describe('按钮动作 POST /v1/panel/actions', () => {
       registerPanelAction('test.new', () => undefined, { view: 'tasks', level: 'view', label: '新建任务', form: { fields: [{ id: 'title', label: '标题', type: 'text' }, { id: 'bots', label: '谁来做', type: 'bots' }] } })
     ]
     const members = (await f.get(t, '/v1/panel/views/members')).body
-    expect(members.items.find((i: any) => i.id === 'zhang-dev').actions).toEqual([{ id: 'test.assign', label: '交给他', form }])
-    expect(members.items.find((i: any) => i.id === 'li-dev').actions).toEqual([])
+    expect(members.items.find((i: any) => i.id === 'zhang-dev').actions.filter((a: any) => a.id.startsWith('test.'))).toEqual([{ id: 'test.assign', label: '交给他', form }])
+    expect(members.items.find((i: any) => i.id === 'li-dev').actions.filter((a: any) => a.id.startsWith('test.'))).toEqual([])
     expect(members.actions).toBeUndefined()
     const tasks = (await f.get(t, '/v1/panel/views/tasks')).body
-    expect(tasks.actions).toEqual([{ id: 'test.new', label: '新建任务', form: { fields: [{ id: 'title', label: '标题', type: 'text' }, { id: 'bots', label: '谁来做', type: 'bots' }] } }])
+    expect(tasks.actions.filter((a: any) => a.id.startsWith('test.'))).toEqual([{ id: 'test.new', label: '新建任务', form: { fields: [{ id: 'title', label: '标题', type: 'text' }, { id: 'bots', label: '谁来做', type: 'bots' }] } }])
     expect((await f.get(ext, '/v1/panel/views/tasks')).body.actions).toBeUndefined()
     offs.forEach(o => o())
   })

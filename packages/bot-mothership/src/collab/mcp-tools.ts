@@ -1,3 +1,4 @@
+import { atDispatchInstructions } from '../at-dispatch.ts'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { listArtifacts, readArtifact, routeAfterPut } from './collab.ts'
@@ -37,6 +38,8 @@ export const SnapshotShape = z.object({
 export interface ToolKitOptions {
   /** 返回 false 的工具根本不注册（tools/list 里没有，调用是 Tool not found）。服务端强制，不是提示词。 */
   allow?: (toolName: string) => boolean
+  /** 拼在 MCP 说明最后的一段（例如总管的说明）。 */
+  extraInstructions?: string
   /** 客户端自报的名字和版本。无状态模式下拿不到 initialize 里的，由调用方补上，审计才有 client 字段。 */
   client?: { name: string; version?: string }
 }
@@ -65,7 +68,8 @@ export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions
 
 /** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
 export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
-  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, c.config.reqGate.enabled ? { instructions: REQ_GATE_INSTRUCTIONS } : undefined)
+  const instructions = [c.config.reqGate.enabled ? REQ_GATE_INSTRUCTIONS : '', atDispatchInstructions(!opts.allow || opts.allow('handoff_create') ? 'local' : 'external'), opts.extraInstructions ?? ''].filter(Boolean).join('\n\n')
+  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, { instructions })
   const { tool } = toolKit(server, actorId, opts)
 
   tool(

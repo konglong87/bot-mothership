@@ -16,7 +16,6 @@ export interface Note {
 export function newDb(): DatabaseSync {
   const db = new DatabaseSync(':memory:')
   for (const m of MIGRATIONS) db.exec(m.sql)
-  db.exec(MIGRATION_1_0_SQL_L4)
   return db
 }
 

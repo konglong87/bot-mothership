@@ -790,7 +790,7 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     it(
       'roles：迁移带的默认清单（按添加顺序）、增、改、删；key 重复 → StoreConflictError；update / delete 返回有没有这个 key',
       withStore(async s => {
-        expect((await s.roles.list()).map(r => r.key)).toEqual(['product', 'ui-design', 'frontend', 'backend', 'qa', 'review', 'assistant'])
+        expect((await s.roles.list()).map(r => r.key)).toEqual(['product', 'ui-design', 'frontend', 'backend', 'qa', 'review', 'assistant', 'lead'])
         expect(await s.roles.get('frontend')).toEqual({ key: 'frontend', label: '前端', description: '写页面和交互代码', step: 'dev' })
         expect(await s.roles.get('nope')).toBeUndefined()
         await s.roles.insert({ key: 'data', label: '数据', description: '', step: null })

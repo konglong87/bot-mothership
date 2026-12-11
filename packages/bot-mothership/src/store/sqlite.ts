@@ -5,6 +5,7 @@ import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
+import { MIGRATION_1_0_SQL_L4 } from '../collab/tasks.ts'
 import { StoreConflictError } from './types.ts'
 import type { AdminRepo, BotRepo, BotRepoRepo, RoleRepo, RoleRequestRepo, SettingsRepo, BroadcastRepo, DeviceRepo, JournalRepo, LeaseRepo, LimitRepo, MessageRepo, MothershipStore, PromptRepo, PromptSummaryRepo, InviteRepo, InviteRow, InviteUseRow, NewTeamEntry, PeopleRepo, PersonRow, RelayEventRepo, ReportRepo, SystemSettingRow, SystemSettingsRepo, TeamMemoryRepo, Tx } from './types.ts'
 
@@ -579,6 +580,11 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         PRIMARY KEY (bot_id, repo)
       );
     `
+  },
+  {
+    // 1.0.0：任务树（总管、子任务、事件）和 lead 角色。21 号留给交付卡（0.9.1）。
+    version: 22,
+    sql: MIGRATION_1_0_SQL_L4
   }
 ]
 
@@ -2053,6 +2059,16 @@ export class SqliteStore implements MothershipStore {
         throw error
       }
     }
+  }
+
+  /** 给任务服务用：同一个连接和同一条串行链（和 transaction 排队，不会插进别人的事务里）。 */
+  get rawDb(): DatabaseSync {
+    return this.db
+  }
+
+  /** 排进母舰的串行链里执行一段只含同步数据库语句的代码。 */
+  runExclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.exclusive(work)
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {

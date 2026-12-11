@@ -44,6 +44,15 @@ import type { SummaryConfig } from './prompt-summary.ts'
 import { Social } from './social.ts'
 import type { Limits } from './mailbox.ts'
 import { buildMcpServer, toolsFor } from './mcp.ts'
+import { MemorySnapshots, handleMemorySnapshotRequest, splitSettingsPatch } from './memory-snapshots.ts'
+import { JoinSettings } from './join-settings.ts'
+import { createPanel } from './panel.ts'
+import { registerPanelAction } from './panel.ts'
+import { configurePanelActions, setLeadTaskCreator } from './panel-actions.ts'
+import { TaskService } from './collab/tasks.ts'
+import { LEAD_TOOL_NAMES, candidatesFromDispatch, isLeadBot, leadsFromRegistry, taskPanelActions } from './collab/task-tools.ts'
+import { effectiveTemplates } from './collab/templates.ts'
+import { reposFromRelayTags } from './task-repos.ts'
 import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS, usable } from './registry.ts'
@@ -90,6 +99,8 @@ export interface MothershipOptions {
   sweepIntervalMs?: number
   /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
   promptMaintainMs?: number
+  /** 任务树后台扫描间隔（毫秒，默认 10 秒）。 */
+  taskTickMs?: number
   /** 每周总结用的模型接口（OpenAI 兼容）。不给就读环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL；false = 不用模型（只出统计摘要）。密钥不会进日志、审计、周报。 */
   promptSummary?: SummaryConfig | false
   /** 总结用的 fetch（测试里注入）。 */
@@ -155,6 +166,7 @@ export interface Mothership {
   relayHub: RelayHub
   attachments: Attachments
   heartbeats: Heartbeats
+  tasks: TaskService
   /** 把注册表里各角色的 bot 同步进协作层配置（路由和交接权限都读它）。 */
   refreshRoles: () => Promise<void>
   close: () => Promise<void>
@@ -329,7 +341,45 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
-  const adminHandler = createAdminHandler({ clientIp, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const memorySnapshots = new MemorySnapshots({ collab, store, audit, now })
+  const joinSettings = new JoinSettings(store, audit, now)
+  if (!(store instanceof SqliteStore)) throw new Error('任务树要用母舰自己的 SQLite 库（SqliteStore）')
+  const taskTemplates = async () => effectiveTemplates((await store.systemSettings.get('tasks.templates'))?.value)
+  const tasks = new TaskService({
+    db: store.rawDb,
+    collab,
+    now,
+    candidates: candidatesFromDispatch(dispatchFacts({ store, registry, mailbox })),
+    notify: (to, text, workItem) => mailbox.systemNotify({ kind: to.kind, id: to.id }, text, workItem, SYSTEM).then(() => undefined),
+    repos: reposFromRelayTags(relaySettings), // 「端」标签：接力设置里给仓库加的 backend / web / app
+    templates: taskTemplates
+  })
+  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
+  const panel = createPanel({ registry, directory, audit, boardCards: () => adminHandler.boardCards(), activeHandoffs: () => collab.handoffs.list({ active: true }), now })
+  configurePanelActions({ collab, now })
+  // 右侧栏的按钮是成员自己的 bot 在点：本机 bot 代表它的主人确认或驳回；托管 bot（总管自己）不行，总管不能批准自己交的计划
+  for (const [id, fn] of Object.entries(taskPanelActions(tasks))) {
+    registerPanelAction(id, async ({ bot, item, input }) => ({ ok: true, data: await fn({ actor: bot.trust === 'local' ? { kind: 'person', id: bot.owner } : { kind: 'bot', id: bot.id }, ...(item ? { item } : {}), input }) }), {
+      view: 'tasks',
+      label: id === 'task.plan.confirm' ? '确认计划' : id === 'task.plan.reject' ? '驳回计划' : '放行',
+      ...(id === 'task.plan.reject' ? { form: { fields: [{ id: 'reason', label: '驳回理由', type: 'textarea' as const, required: true }] } } : {}),
+      when: async it => {
+        const t = await tasks.get(it.id)
+        return id === 'task.gate.confirm' ? !!t?.parentId : t?.state === 'awaiting_confirm'
+      }
+    })
+  }
+  setLeadTaskCreator(async ({ title, text, link, bot }) => {
+    try {
+      const t = await tasks.createForLead({ title, text, ...(link ? { link } : {}), createdBy: `person:${bot.owner}`, leads: await leadsFromRegistry(registry)() })
+      return { ok: true, message: `已交给总管 ${t.leadBot}，任务 ${t.id}`, data: { taskId: t.id, lead: t.leadBot } }
+    } catch (error) {
+      if (error instanceof CollabError && error.code.toLowerCase() === 'no_lead') return { ok: false, code: 'no_lead', message: error.message }
+      throw error
+    }
+  })
+  panel.start()
   await teamMemory.initAnnounce()
   await mailbox.settings.load()
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
@@ -380,7 +430,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
     const fresh = await registry.mustGet(bot.id)
     const client = fresh.clientName ? { name: fresh.clientName, ...(fresh.clientVersion ? { version: fresh.clientVersion } : {}) } : undefined
-    const allowed = toolsFor(fresh.trust)
+    const allowed = [...toolsFor(fresh.trust), ...(isLeadBot(fresh) ? LEAD_TOOL_NAMES : [])]
     for (const c of calls) {
       if (c?.method === 'tools/call' && c.params?.name && !allowed.includes(c.params.name)) {
         void audit.append('tool.denied', { actor: { kind: 'bot', id: bot.id }, ...(client ? { client } : {}) }, { tool: c.params.name, trust: fresh.trust })
@@ -388,7 +438,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory, tasks }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()
@@ -680,7 +730,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 公开信息（不用令牌）：插件在接入页先问这个，知道这个母舰叫什么、有哪些角色、开不开放申请。只有这四项，没有 bot、没有人。 */
   async function handlePublicInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION }, { 'cache-control': 'no-store' })
+    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION, features: ['panel', 'memory-snapshot', 'auto-join', 'tasks'] }, { 'cache-control': 'no-store' })
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -746,9 +796,14 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
 
   /** 收发设置：GET 看、PATCH 改（只改自己的；管理员在后台可以覆盖）。 */
   async function handleSettings(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
-    if (req.method === 'GET') return json(res, 200, await social.getSettings(bot.id))
+    const withSnapshot = async (base: unknown) => ({ ...(base as object), snapshot: await memorySnapshots.settings(bot.id) })
+    if (req.method === 'GET') return json(res, 200, await withSnapshot(await social.getSettings(bot.id)))
     if (req.method !== 'PATCH') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, PATCH' })
-    json(res, 200, await social.setSettings(bot.id, await readJson(req, MAX_PUBLIC_BODY_BYTES), { actor: { kind: 'bot', id: bot.id } }))
+    const ctx = { actor: { kind: 'bot' as const, id: bot.id } }
+    const { snapshot, rest } = splitSettingsPatch(await readJson(req, MAX_PUBLIC_BODY_BYTES))
+    if (snapshot !== undefined) await memorySnapshots.patchSettings(bot.id, snapshot, ctx) // 不合法 → CollabError BAD_INPUT → 400
+    const hasRest = rest !== null && typeof rest === 'object' && Object.keys(rest as object).length > 0
+    json(res, 200, await withSnapshot(hasRest || snapshot === undefined ? await social.setSettings(bot.id, rest, ctx) : await social.getSettings(bot.id)))
   }
 
   /** 成员改自己的昵称、头像、简介：直接生效、写审计，不用批准。 */
@@ -1087,6 +1142,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/roles') return await handleRoles(req, res)
         if (url.pathname === '/v1/branding') return await handleBranding(req, res)
         if (url.pathname === '/v1/me/settings') return await handleSettings(req, res, bot)
+        if (url.pathname.startsWith('/v1/me/memory-snapshots/')) {
+          const r = await handleMemorySnapshotRequest({ snapshots: memorySnapshots }, { method: req.method ?? 'GET', path: url.pathname, bot, body: req.method === 'PUT' ? await readJson(req, 160 * 1024) : undefined })
+          if (r) return json(res, r.status, r.body)
+        }
+        if (await panel.handle(req, res, url, bot)) return
         if (url.pathname === '/v1/me/wakes') return await handleWakeReport(req, res, bot)
         if (url.pathname === '/v1/me/profile') return await handleProfile(req, res, bot)
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
@@ -1141,6 +1201,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     )
   ]
   // 接力环节超时：bot 改派、服务转人（见 collab/relay.ts relaySweep）
+  // 任务树：派发到点的子任务、门铃、卡住检测
+  timers.push(setInterval(() => void tasks.tick().catch(error => console.error(`[mothership] 任务：${(error as Error).message}`)), opts.taskTickMs ?? 10_000))
   if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void Promise.all([promptLog.maintain(), promptSummaries.maintain()]).catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
   for (const t of timers) t.unref()
 
@@ -1171,9 +1233,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     relayHub,
     attachments,
     heartbeats,
+    tasks,
     refreshRoles,
     close: async () => {
       for (const t of timers) clearInterval(t)
+      panel.close()
       for (const c of pushConns.values()) {
         endReasons.set(c.res, 'mothership-stop')
         c.res.end()

@@ -12,6 +12,9 @@ import { GATE_KINDS, GATE_STATES } from './collab/relay-gates.ts'
 import type { RelayHub } from './relay-hub.ts'
 import type { Attachments } from './attachments.ts'
 import type { Heartbeats } from './heartbeats.ts'
+import type { JoinSettings } from './join-settings.ts'
+import type { TaskService } from './collab/tasks.ts'
+import { adminTasksRoute } from './collab/task-tools.ts'
 import type { RelaySettings } from './relay-settings.ts'
 import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
@@ -77,6 +80,10 @@ export interface AdminDeps {
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
   viewSettings: ViewSettings
+  joinSettings: JoinSettings
+  /** 任务树（总管、子任务）和流程模板（内置 + 后台覆盖）。 */
+  tasks: TaskService
+  taskTemplates: () => Promise<unknown>
   people: People
   invites: Invites
   /** 对外的母舰地址（邀请链接用）；不填就按请求的 Host 推出来。 */
@@ -599,7 +606,13 @@ export function createAdminHandler(d: AdminDeps) {
     const picked = [...groups.entries()].sort((a, b) => b[1].recent.localeCompare(a[1].recent)).slice(0, BOARD_SCAN_MAX)
     const bc = await boardContext()
     const cards: WorkItemCard[] = []
-    for (const [workItem, g] of picked) cards.push((await deriveBoardItem(bc, g.project, workItem, g.manifests)).card)
+    for (const [workItem, g] of picked) {
+      const card = (await deriveBoardItem(bc, g.project, workItem, g.manifests)).card
+      // 任务树里的工作项：标题用任务标题；父任务带「n / m 个子任务完成」
+      const task = await d.tasks.get(workItem)
+      if (task) card.title = task.parentId ? task.title : `${task.title}（${(await d.tasks.progress(task.id)).label}）`
+      cards.push(card)
+    }
     return cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.workItem.localeCompare(b.workItem))
   }
 
@@ -1035,6 +1048,27 @@ export function createAdminHandler(d: AdminDeps) {
       const reason = str(b.reason)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       return { ok: true, ...(await d.viewSettings.reset(admin, reason || undefined, ctx)) }
+    }
+
+    // ---------- 设置：新 bot 自动接入 ----------
+    if (is('GET', 'settings', 'join')) return d.joinSettings.view()
+    if (is('PATCH', 'settings', 'join')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.joinSettings.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'join', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.joinSettings.reset(admin, reason || undefined, ctx)) }
+    }
+
+    // ---------- 任务：任务树、计划确认 / 驳回、流程模板 ----------
+    if (seg[0] === 'tasks' || seg[0] === 'task-templates') {
+      const out = await adminTasksRoute(d.tasks, d.taskTemplates, method, path, q, method === 'POST' ? await readJsonBody(req) : undefined, admin)
+      if (out !== undefined) return out
     }
 
     // ---------- 设置：新 bot 默认值（只影响之后新注册的 bot） ----------
@@ -1549,7 +1583,7 @@ export function createAdminHandler(d: AdminDeps) {
   }
 
   /** 处理 /admin 和 /admin/*；不是这些路径返回 false。 */
-  return async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+  const handle = async function handle(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
     const p = url.pathname
     if (p !== '/admin' && !p.startsWith('/admin/')) return false
     if (p === '/admin') {
@@ -1595,4 +1629,5 @@ export function createAdminHandler(d: AdminDeps) {
     }
     return true
   }
+  return Object.assign(handle, { boardCards }) // 右侧栏的视图要用看板卡片
 }
