@@ -980,7 +980,7 @@ export async function startFakeAdmin(options = {}) {
   const brandCfg = { name: BRAND_DEFAULT, updatedAt: null, updatedBy: null }
   const brandView = () => ({
     settings: [{ key: 'name', label: '团队名（品牌名）', value: brandCfg.name, default: BRAND_DEFAULT, overridden: brandCfg.name !== BRAND_DEFAULT }],
-    note: '会显示在管理后台标题、成员侧栏的入口和面板标题上。后台马上用新名字；成员的 DS Bot 里约半分钟内跟着变（点面板的刷新马上变）。',
+    note: '会显示在管理后台标题、成员侧栏的入口和面板标题上。改完马上生效，成员的插件下次刷新时跟着变。',
     updatedAt: brandCfg.updatedAt,
     updatedBy: brandCfg.updatedBy
   })

@@ -16,7 +16,7 @@
 
 ## 修复（续）
 
-- **改了品牌名，侧栏入口和右侧栏标签不跟着变**：宿主只在登记时读一次名字，所以名字变了（后台改名、或刚取到）就撤掉旧登记、用新名字重新登记（左侧入口和右侧栏标签类型都是）。插件还会每隔二十秒自己问一次名字；面板里点刷新则马上重问（不用缓存）。后台「设置 → 品牌名」卡片的文字改成「约半分钟内成员那边自动跟着变，点面板刷新马上变」，不再写「下次刷新」。
+- **改了品牌名，侧栏入口和右侧栏标签不跟着变**：宿主只在登记时读一次名字，所以名字变了（后台改名、或刚取到）就撤掉旧登记、用新名字重新登记（左侧入口和右侧栏标签类型都是）。插件还会每隔二十秒自己问一次名字；面板里点刷新则马上重问（不用缓存）。后台「设置 → 品牌名」卡片上的说明文字这一版没动（1.1.2 的设置页重构会一起改）。
 
 ## 升级
 
@@ -47,7 +47,7 @@
 
 ## Fixes (continued)
 
-- **Renaming the team did not rename the sidebar entry or the right-sidebar tab**: the host reads a name once, at registration, so a changed name (renamed in admin, or just fetched) now disposes the old registration and registers again with the new name (the left entry and the right-sidebar tab type). The plugin also asks for the name every twenty seconds by itself, and the panel's refresh button asks at once (no cache). The admin "Settings → Brand name" card now says members see the change within about half a minute (immediately on a panel refresh), not "next refresh".
+- **Renaming the team did not rename the sidebar entry or the right-sidebar tab**: the host reads a name once, at registration, so a changed name (renamed in admin, or just fetched) now disposes the old registration and registers again with the new name (the left entry and the right-sidebar tab type). The plugin also asks for the name every twenty seconds by itself, and the panel's refresh button asks at once (no cache). The explanatory text on the admin "Settings → Brand name" card is unchanged in this release (the 1.1.2 Settings restructure will update it).
 
 ## Upgrading
 

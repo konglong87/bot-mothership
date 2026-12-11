@@ -4,7 +4,7 @@ import { badge, button } from '../ui.js'
 
 /**
  * 「设置」页的一张卡片：品牌名（团队名）。
- * 名字会显示在后台标题、成员侧栏的入口和面板标题上；存数据库，优先于配置文件。后台马上用新名字；成员的 DS Bot 里约半分钟内自动跟着变（点面板的刷新马上变），不用重启。
+ * 名字会显示在后台标题、成员侧栏的入口和面板标题上；存数据库，优先于配置文件，改完马上生效，不用重启。
  * 第一期只改名字；botTerm、logo、主色调还在配置文件 mothership.branding 里配。
  * 接口：GET settings/branding、PATCH settings/branding { values: { name }, reason? }、POST settings/branding/reset。
  */
@@ -32,7 +32,7 @@ export function brandingSettingsForm(ctx, data, reload) {
     saveButton.disabled = true
     try {
       const r = await ctx.api.patch('settings/branding', { values: { name: next }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
-      ctx.toast(r.changed.length ? '已保存。成员的 DS Bot 里约半分钟内跟着变（点面板的刷新马上变）' : '没有变化')
+      ctx.toast(r.changed.length ? '已保存，马上生效' : '没有变化')
       reload({ silent: true })
     } catch (e) {
       error.textContent = e.message
@@ -42,7 +42,7 @@ export function brandingSettingsForm(ctx, data, reload) {
   resetAll.addEventListener('click', async () => {
     const done = await runAction(ctx, {
       title: '恢复默认：品牌名',
-      intro: `恢复成「${name.default}」（配置文件里写的名字；没写就是「母舰」），成员那边约半分钟内跟着变，写进审计（admin.settings.updated）。`,
+      intro: `恢复成「${name.default}」（配置文件里写的名字；没写就是「母舰」），马上生效，写进审计（admin.settings.updated）。`,
       fields: [reasonField()],
       confirmLabel: '恢复默认',
       path: 'settings/branding/reset',
@@ -55,7 +55,7 @@ export function brandingSettingsForm(ctx, data, reload) {
   return h(
     'div',
     { class: 'join-form' },
-    h('p', { class: 'muted intro' }, '给这个团队的协作台起个名字（例如「XX AI 团队」）。它会显示在后台的标题、成员 DS Bot 侧栏里原来叫「母舰」的入口和右侧栏标签上；改完约半分钟内成员那边自动跟着变，成员点面板里的刷新就是马上变，不用重启 App。'),
+    h('p', { class: 'muted intro' }, '给这个团队的协作台起个名字（例如「XX AI 团队」）。它会显示在后台的标题、成员 DS Bot 侧栏里原来叫「母舰」的入口和右侧栏标签上；成员的插件下次刷新时跟着变，不用重启。'),
     h(
       'div',
       { class: 'setting-group' },
