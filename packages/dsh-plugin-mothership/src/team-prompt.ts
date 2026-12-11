@@ -33,8 +33,8 @@ export function withTeamPrompt<T>(assembly: T): T {
 
 /**
  * `system-prompt/assemble` 的监听：先拿后面的结果，再按需加说明段。**整段不许抛**——这个监听在每一轮对话的路上，
- * 抛出来整轮对话就失败了。出任何错都返回能返回的（next() 的结果；next() 自己抛了就返回收到的 assembly），
- * 同一种错误只写一条日志。
+ * 抛出来整轮对话就失败了。我们自己的部分（判断、注入）出错就返回 next() 的结果；next() 自己抛的错记一条日志后原样抛回去（不是我们造成的，
+ * 吞掉会让对话带着不完整的系统提示继续跑）。同一种错误只写一条日志。
  */
 export function teamPromptListener(o: { enabled: () => boolean; log: (entry: Record<string, unknown>) => void }) {
   const seen = new Set<string>()
@@ -54,8 +54,8 @@ export function teamPromptListener(o: { enabled: () => boolean; log: (entry: Rec
     try {
       result = await next()
     } catch (error) {
-      report('next', error)
-      return assembly
+      report('next', error) // 下游的错不是我们造成的：记一条日志，原样抛回去（吞掉会让对话带着不完整的系统提示继续跑）
+      throw error
     }
     try {
       return o.enabled() ? withTeamPrompt(result) : result

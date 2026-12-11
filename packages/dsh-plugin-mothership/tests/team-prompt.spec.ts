@@ -107,12 +107,13 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
       expect(logs).toEqual([])
     })
 
-    it('next() 抛错：不往外抛，返回收到的 assembly，写一条日志；同一种错误只记一次，不同的错误各记一次', async () => {
+    it('next() 抛错（下游的错，不是我们造成的）：原样抛回去（同一个错误对象），写一条日志；同一种错误只记一次，不同的错误各记一次', async () => {
       const { listener, logs } = mk()
       const a = assembly()
-      for (let i = 0; i < 3; i++) expect(await listener(a, {}, async () => { throw new Error('下游监听坏了') })).toBe(a)
+      const boom = new Error('下游监听坏了')
+      for (let i = 0; i < 3; i++) await expect(listener(a, {}, async () => { throw boom })).rejects.toBe(boom)
       expect(logs).toEqual([{ ev: 'team-prompt.failed', stage: 'next', reason: '下游监听坏了' }])
-      expect(await listener(a, {}, async () => { throw 'plain string' })).toBe(a)
+      await expect(listener(a, {}, async () => { throw 'plain string' })).rejects.toBe('plain string')
       expect(logs).toHaveLength(2)
       expect(JSON.stringify(logs)).not.toMatch(/mst_|token/i)
     })
@@ -128,7 +129,8 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     it('连日志函数自己抛错也不影响结果', async () => {
       const listener = teamPromptListener({ enabled: () => true, log: () => { throw new Error('log broke') } })
       const a = assembly()
-      expect(await listener(a, {}, async () => { throw new Error('x') })).toBe(a)
+      const boom = new Error('x')
+      await expect(listener(a, {}, async () => { throw boom })).rejects.toBe(boom) // 抛回去的是下游原来的错，不是日志函数的错
     })
   })
 
@@ -149,7 +151,7 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect(await names(assembly())).toEqual(['base', 'mothership-team'])
     expect(await names({ sections: [{ name: 'base' }] })).toEqual(['base', 'mothership-team']) // 没有 tools 的装配（bot 会话里就是这样）
     await expect(listener({ tools: undefined }, {}, async () => ({ tools: undefined }))).resolves.toEqual({ tools: undefined })
-    await expect(listener(assembly(), {}, async () => { throw new Error('boom') })).resolves.toBeTruthy()
+    await expect(listener(assembly(), {}, async () => { throw new Error('boom') })).rejects.toThrow('boom') // 下游的错原样抛出
   })
 
   it('没有接入母舰（配置里没有绑定、也没有页面接入的记录）：什么都不加', async () => {
