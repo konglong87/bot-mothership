@@ -1089,7 +1089,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         const version = intParam(url, 'version', 1)
         const selector = version ? { version } : p.get('which') === 'latest' ? { latest: true as const } : { latestConfirmed: true as const }
         const r = await readArtifact(collab, who, workItem, type.data, selector, p.get('project') ?? undefined)
-        return json(res, 200, { ref: `${r.manifest.workItem}/${r.manifest.type}@v${r.manifest.version}`, manifest: r.manifest, content: r.content })
+        return json(res, 200, { ref: `${r.manifest.workItem}/${r.manifest.type}@v${r.manifest.version}`, manifest: r.manifest, content: r.content, ...(r.readable !== undefined ? { readable: r.readable } : {}) })
       }
       json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
     } catch (error) {

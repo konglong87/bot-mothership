@@ -16,6 +16,9 @@ export const REQ_GATE_TOOL_NAMES = ['req_check_get', 'req_check_submit', 'req_ga
 /** 需求门禁开着时，母舰在 MCP 说明里下发给每个接入的 bot 的提示（完整指引用 req_gate_guide 读）：需求人员不用给 bot 装任何 Skill。 */
 export const REQ_GATE_INSTRUCTIONS = '【需求门禁已开启】写需求的 bot：先调 req_gate_guide 读完整指引（怎么问、每条规则标来源、怎么提交、检查出问题后怎么和指示人处理）；提交 requirement 时用 artifact_put 带上 instructor（指导你的人）和 transcript（完整对话记录），确认只能由指示人本人在后台做。需求检查员：收到检查交接后用 req_check_get 领说明、req_check_submit 交结果，做事步骤用 req_gate_guide(role="checker") 读。'
 
+/** 读到带 readable 的文件（测试规格）时的提示：加在 MCP 说明里，所有接入的 bot 都看得到。 */
+export const READABLE_INSTRUCTIONS = '【读到测试规格时】artifact_get 返回里有 readable（中文清单）：给人看时用 readable；只有人要求看原文 / JSON 时，才贴原来的 content。'
+
 const text = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value, null, 2) }] })
 
 const failure = (error: unknown) => {
@@ -68,7 +71,7 @@ export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions
 
 /** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
 export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
-  const instructions = [...(c.config.reqGate.enabled ? [REQ_GATE_INSTRUCTIONS] : []), atDispatchInstructions(!opts.allow || opts.allow('handoff_create') ? 'local' : 'external'), ...(opts.instructions ?? [])]
+  const instructions = [READABLE_INSTRUCTIONS, ...(c.config.reqGate.enabled ? [REQ_GATE_INSTRUCTIONS] : []), atDispatchInstructions(!opts.allow || opts.allow('handoff_create') ? 'local' : 'external'), ...(opts.instructions ?? [])]
   const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, { instructions: instructions.join('\n\n') })
   const { tool } = toolKit(server, actorId, opts)
 
@@ -105,7 +108,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
 
   tool(
     'artifact_get',
-    '读共享空间里的一个文件（有内容副本的，返回里的 snapshot.content 是 Markdown 内容；snapshot.available=false 表示你没有读内容的权限，只能看标题、摘要、来源链接）。如果文件只有来源链接、没有内容副本，你又打不开链接：不要编造内容，回复对方说明打不开的原因（需要登录或权限），请对方附一份 Markdown 内容副本（artifact_share 的 snapshot）。给 ref（如 REQ-P001/requirement@v2）读指定版本；或给 workItem + type，用 which 取最新版本（latest）或最新已确认版本（latest_confirmed，默认）。草稿只有作者和被交接授权的 bot 能读。',
+    '读共享空间里的一个文件（有内容副本的，返回里的 snapshot.content 是 Markdown 内容；snapshot.available=false 表示你没有读内容的权限，只能看标题、摘要、来源链接）。如果文件只有来源链接、没有内容副本，你又打不开链接：不要编造内容，回复对方说明打不开的原因（需要登录或权限），请对方附一份 Markdown 内容副本（artifact_share 的 snapshot）。给 ref（如 REQ-P001/requirement@v2）读指定版本；或给 workItem + type，用 which 取最新版本（latest）或最新已确认版本（latest_confirmed，默认）。草稿只有作者和被交接授权的 bot 能读。如果返回里有 readable（测试规格：内容是 JSON，母舰在旁边给了一份中文清单），给人看时念 readable；只有人明确要看原文 / JSON 时，才贴原来的 content。',
     {
       ref: RefSchema.optional(),
       workItem: z.string().optional(),

@@ -9,6 +9,12 @@ const repoRoot = join(root, '..', '..')
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8')) as Record<string, any>
 
 describe('plugin files', () => {
+  it('main skill tells the bot to show `readable` to people and paste the JSON only on request', () => {
+    const md = readFileSync(join(root, 'skills', 'mothership', 'SKILL.md'), 'utf8')
+    expect(md).toContain('`readable`')
+    expect(md).toContain('原文 / JSON')
+  })
+
   it('versions agree: package.json, version.ts, plugin.json, marketplace.json', () => {
     const plugin = json(join(root, '.claude-plugin', 'plugin.json'))
     const market = json(join(repoRoot, '.claude-plugin', 'marketplace.json'))

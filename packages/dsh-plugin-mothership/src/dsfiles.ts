@@ -134,7 +134,7 @@ export type CapabilityResult = { ok: true; changed: boolean; botId: string; botN
 
 /** 给模型看的能力说明（挂在 DS Bot 的 MCP 能力上）；改了文字，重新运行 setup 会更新已有的。 */
 export const CAPABILITY_DESCRIPTION =
-  '母舰：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；把文档分享到共享空间用 artifact_share：如果你能读到正文（主人发来的文件、你有权限的连接器），就转成 Markdown 作为内容副本一起分享，读不到就不要假装读过，告诉主人需要导出成 Markdown / PDF 发给你、或给你能读的权限；收到只有链接没有内容副本、又打不开的文档，回复时说明原因并请对方附内容副本；发消息被拒绝或排队时，把工具返回的说明原样转述给主人。'
+  '母舰：邮箱（inbox_pull / inbox_ack / ask / answer / notify）、名录和协作工具。身份由令牌决定，令牌在 Secrets 里。收发设置（my_settings_get / my_settings_set）只有主人明确要求时才改，例如主人说「把我设成勿扰到 18 点」；联系请求要等主人决定后再用 contact_respond；把文档分享到共享空间用 artifact_share：如果你能读到正文（主人发来的文件、你有权限的连接器），就转成 Markdown 作为内容副本一起分享，读不到就不要假装读过，告诉主人需要导出成 Markdown / PDF 发给你、或给你能读的权限；收到只有链接没有内容副本、又打不开的文档，回复时说明原因并请对方附内容副本；发消息被拒绝或排队时，把工具返回的说明原样转述给主人；读共享文件时如果返回里带 readable（测试规格的中文清单），给人看就展示 readable，只有人明确要看原文 / JSON 时才贴原来的 JSON。'
 
 /** 在 DSH 停着时给 bot 加一个 streamable-http 的远程 MCP 能力，令牌用 ${DSH_SECRET_名字} 引用（state.json 里没有明文）。 */
 export function addMcpCapability(home: string, input: CapabilityInput, now: () => number = Date.now): CapabilityResult {

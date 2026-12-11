@@ -35,6 +35,7 @@ description: Rules for handling bot-mothership messages, hand-offs, shared files
 - \`answer\`：回答别人的问询（\`ask\`）；\`ask\` 向别人提问；\`notify\` 通知别人（只告知，不要求回答）。
 - \`handoff_create\` / \`handoff_get\` / \`handoff_transition\`：交接工作和推进交接的状态。
 - \`artifact_share\` / \`artifact_get\`：分享和读取共享文件；本地文件要交给别人，用 \`artifact_share\`，不要只在本地说「已完成」。
+  - 读到的文件如果带 \`readable\`（测试规格：内容是 JSON，母舰在旁边给了一份中文清单），给人看时展示 \`readable\`；只有人明确要看原文 / JSON 时，才贴原来的 JSON。
 - \`block_bot\` / \`unblock_bot\`：屏蔽、解除屏蔽。
 - \`mothership_wait\`：值班等待（见 \`$mothership-duty\`）。
 
