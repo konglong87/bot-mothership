@@ -353,8 +353,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const memorySnapshots = new MemorySnapshots({ collab, store, audit, now })
   const joinSettings = new JoinSettings(store, audit, now)
   if (!(store instanceof SqliteStore)) throw new Error('任务树要用母舰自己的 SQLite 库（SqliteStore）')
-  const templateSettings = new TemplateSettings({ store, audit, now, usage: () => tasks.templateUsage() }) // tasks 在下面马上建好，用到时才调
-  const tasks = new TaskService({
+  const templateSettings: TemplateSettings = new TemplateSettings({ store, audit, now, usage: () => tasks.templateUsage() }) // tasks 在下面马上建好，用到时才调
+  const tasks: TaskService = new TaskService({
     db: store.rawDb,
     collab,
     now,

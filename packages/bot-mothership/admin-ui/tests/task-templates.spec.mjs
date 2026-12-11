@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { copyId } from '../public/js/views/task-templates.js'
 import { layoutFlow } from '../public/js/views/task-template-flow.js'
@@ -25,8 +27,13 @@ async function openList() {
   await env.view('task-templates')
   await waitFor(() => $$('.tpl-card').length > 0)
 }
+/** 切到 #/task-templates/<编号>（页面的 data-view 还是 task-templates，所以不用 env.view）。 */
+async function goto(path) {
+  env.app.navigate(path)
+  await waitFor(() => $('.view-body[data-view="task-templates"]') && !$('.loading', $('.view-body[data-view="task-templates"]')))
+}
 async function openEditor(id) {
-  await env.view(`task-templates/${id}`)
+  await goto(`task-templates/${id}`)
   await waitFor(() => $('.tpl-edit .tpl-step'))
 }
 const visible = el => el && !el.hidden
@@ -377,7 +384,7 @@ describe('流程模板页：编辑页', () => {
   })
 
   it('新建：先空白，不满屏红字；编号不合法标红；填好保存 → 建出来并跳到它的编辑页', async () => {
-    await env.view('task-templates/new')
+    await goto('task-templates/new')
     await waitFor(() => $('.tpl-edit .tpl-step'))
     expect($('#tpl-id').hasAttribute('readonly')).toBe(false)
     expect($$('.tpl-error').every(e => e.textContent === '')).toBe(true)
@@ -406,7 +413,7 @@ describe('流程模板页：编辑页', () => {
     expect(rows()).toHaveLength(20)
     expect(byText('button', '＋ 加一步').disabled).toBe(true)
     expect($('.panel-actions', $('.tpl-steps-panel')).textContent).toBe('20 / 20')
-    await env.view('task-templates/ghost')
+    await goto('task-templates/ghost')
     await waitFor(() => $('.error-panel'))
     expect($('.error-panel').textContent).toContain('没有流程模板「ghost」')
   })
@@ -420,7 +427,7 @@ describe('流程模板页：编辑页', () => {
 })
 
 describe('窄屏、暗色靠样式', () => {
-  const css = readFileSync(new URL('../public/style.css', import.meta.url), 'utf8')
+  const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../public/style.css'), 'utf8')
   it('窄屏（900 以下）：左右两栏改成上下排，保存栏、步骤行都能折行；颜色全用变量（暗色自动跟）', () => {
     const tail = css.slice(css.indexOf('流程模板（1.2.0）'))
     expect(tail).toMatch(/@media \(max-width: 900px\) \{\s*\.tpl-layout \{\s*grid-template-columns: 1fr;/)

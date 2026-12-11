@@ -40,14 +40,14 @@ describe('GET /task-templates：内置四个 + 状态字段', () => {
   })
 
   it('不是管理员不能看也不能改（bot 令牌、没有令牌：401 / 403）', async () => {
-    const { rig, botToken } = await setup()
+    const { rig, botToken, admin } = await setup()
     for (const token of [botToken, undefined]) {
       for (const [method, path] of [['GET', 'task-templates'], ['PUT', 'task-templates/my-flow'], ['POST', 'task-templates/bugfix/disable'], ['POST', 'task-templates/bugfix/restore'], ['DELETE', 'task-templates/my-flow']] as const) {
         const r = await api(rig, method, `/admin/v1/${path}`, { ...(token ? { token } : {}), ...(method === 'PUT' ? { body: flow() } : {}) })
         expect([401, 403], `${method} ${path}`).toContain(r.status)
       }
     }
-    expect((await listOf(rig, (await rig.m.adminTokens.create('lilei')).token)).length).toBe(4)
+    expect((await listOf(rig, admin)).length).toBe(4)
   })
 })
 
@@ -289,7 +289,7 @@ describe('审计：记改前改后的摘要和理由，不记正文', () => {
     const rows = ((await rig.m.audit.read()) as unknown as Array<Record<string, any>>).filter(e => e.kind === 'admin.settings.updated' && e.section === 'task-templates')
     expect(rows.map(e => `${e.action}:${e.id}`)).toEqual(['create:doc-flow', 'save:doc-flow', 'disable:doc-flow', 'disable:bugfix', 'enable:bugfix', 'delete:doc-flow'])
     expect(rows[1]).toMatchObject({ admin: 'lilei', reason: '加评审', before: { name: '资料流程', steps: 2, enabled: true }, after: { name: '资料流程二', steps: 3, enabled: true } })
-    expect(rows[1].before.digest).not.toBe(rows[1].after.digest)
+    expect(rows[1]!.before.digest).not.toBe(rows[1]!.after.digest)
     expect(rows[0]).toMatchObject({ before: null, after: { steps: 2 } })
     expect(rows[2]).toMatchObject({ reason: '先停一下', after: { enabled: false } })
     expect(rows[5]).toMatchObject({ after: null })

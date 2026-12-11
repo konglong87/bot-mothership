@@ -103,7 +103,9 @@ export function diffDrafts(a, b) {
     field(`${s.uid}:required`, `${who} 的必需`, o.required ? '必需' : '可选', s.required ? '必需' : '可选')
     field(`${s.uid}:gate`, `${who} 的关卡`, GATE_LABEL[o.gate], GATE_LABEL[s.gate])
     field(`${s.uid}:perRepo`, `${who} 按仓库拆`, o.perRepo ? '是' : '否', s.perRepo ? '是' : '否')
-    field(`${s.uid}:after`, `${who} 要等`, afterText(o, a.steps), afterText(s, b.steps))
+    // 要等的是同一批步骤（只是被等的步骤改了名）不算改动：按步骤的 uid 比
+    const uidsOf = (x, list) => x.after.map(id => list.find(y => y.id === id)?.uid ?? id).sort().join()
+    if (uidsOf(o, a.steps) !== uidsOf(s, b.steps)) out.push({ key: `${s.uid}:after`, label: `${who} 要等`, before: afterText(o, a.steps), after: afterText(s, b.steps) })
   }
   for (const o of a.steps) if (!b.steps.some(s => s.uid === o.uid)) out.push({ key: `del:${o.uid}`, label: `删除步骤${names.get(o.uid)}`, before: `${ROLE_LABEL[o.role] ?? o.role} · ${ARTIFACT_LABEL[o.artifact] ?? o.artifact}`, after: '' })
   const keptA = a.steps.filter(s => b.steps.some(x => x.uid === s.uid)).map(s => s.uid)
