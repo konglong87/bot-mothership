@@ -37,6 +37,7 @@ function fakeHost(over = {}) {
     else if (name === 'views') reply = { status: 200, body: { views: VIEWS } }
     else if (name === 'view') reply = { status: 200, body: world[u.searchParams.get('id')] }
     else if (name === 'action') reply = world.action
+    else if (name === 'detail') reply = world.detail ?? { status: 404, body: {} }
     else if (name === 'options') reply = world.options ?? { status: 200, body: { options: [] } }
     else reply = { status: 404, body: {} }
     return { ok: reply.status < 400, status: reply.status, json: async () => reply.body }
@@ -172,7 +173,7 @@ describe('登记：运行时检测', () => {
     fakeHost()
     await mount(loadTab({ native: false }).Body)
     await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
-    expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员', '任务'])
+    await vi.waitFor(() => expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员 2', '任务 2']))
   })
 
   it('打包出来的 client.js 和源码一致（忘了重新打包会在这里报）', async () => {
@@ -216,7 +217,7 @@ describe('标签页', () => {
     fakeHost()
     await mount(loadTab().Body)
     await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
-    expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员', '任务'])
+    await vi.waitFor(() => expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员 2', '任务 2']))
     expect($$('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
     expect(container.querySelector('button button')).toBeNull() // 行里有按钮，行自己不能是按钮（按钮套按钮是无效的 HTML）
     const busy = $('[data-item="li-dev"]')
@@ -468,3 +469,186 @@ describe('标签页', () => {
     expect($('[data-filter="mine"]').textContent).toBe('Mine')
   })
 })
+
+describe('1.1 卡片：成员、任务、详情', () => {
+  const NOW = Date.now();
+  const iso = (msAgo) => new Date(NOW - msAgo).toISOString();
+  const MSG = { id: 'message.send', label: '发消息', form: { fields: [{ id: 'text', label: '想对他说什么', type: 'textarea', required: true, placeholder: '写点什么……' }, { id: 'needReply', label: '需要他回复（回复会回到你的 bot）', type: 'checkbox' }] } };
+  const ASSIGN = { id: 'handoff.assign', label: '交给他', form: { fields: [{ id: 'text', label: '要做什么', type: 'textarea', required: true }, { id: 'workItem', label: '关联的任务', type: 'combo' }] } };
+  const member = (over, m) => item({ badges: [{ text: '开发' }], actions: [MSG, ASSIGN], ...over, member: { owner: '李雷', role: '开发', clientKind: 'ds-bot', hosted: false, self: false, online: true, lastSeenAt: null, ...m } });
+  const NEW_MEMBERS = { rev: 'n.1', items: [
+    member({ id: 'busy-bot', title: '小李的开发', status: { kind: 'busy', label: '忙', busy: true } }, { working: { workItem: 'REQ-12', step: '方案评审', since: iso(8 * 60000) } }),
+    member({ id: 'idle-bot', title: '小王的测试', status: { kind: 'online', label: '在线' } }, { owner: '王五', role: '测试' }),
+    member({ id: 'host-bot', title: '总管', status: { kind: 'online', label: '在线' } }, { owner: '李雷', role: '总管', hosted: true, clientKind: 'other' }),
+    member({ id: 'off-bot', title: '小张的后端', status: { kind: 'offline', label: '离线' } }, { owner: '张三', role: '后端', online: false, lastSeenAt: iso(2 * 3600000) }),
+    member({ id: 'me', title: '我自己的 bot', status: { kind: 'online', label: '在线' }, actions: [] }, { self: true }),
+  ] };
+  const task = (over, t) => item({ column: 'doing', status: { kind: 'busy', label: '进行中', busy: true }, badges: [{ text: '开发', tone: 'info' }], ...over, task: { workItem: over.id, stage: '开发', updatedAt: iso(5 * 60000), ...t } });
+  const NEW_TASKS = { rev: 'n.1', columns: COLUMNS, items: [
+    task({ id: 'TK-1', title: '登录改版', subtitle: 'TK-1 · 李雷' }, { assignee: '李雷', progress: { done: 1, total: 3 } }),
+    task({ id: 'TK-2', title: '支付重构', column: 'waiting', status: { kind: 'waiting', label: '等你确认' }, actions: [{ id: 'task.plan.confirm', label: '确认计划', confirm: '确认以后母舰就按这份计划派活。' }] }, { stage: '设计', planToConfirm: true, progress: { done: 0, total: 0 } }),
+    task({ id: 'TK-3', title: '修个小 bug', column: 'doing' }, { stage: '审核' }),
+    task({ id: 'TK-4', title: '上个月的活', column: 'done', status: { kind: 'done', label: '完成' } }, { stage: '完成' }),
+  ] };
+  const DETAIL_MEMBER = { detail: { id: 'busy-bot', title: '小李的开发', meta: '李雷 · 开发 · DS Bot', status: { kind: 'busy', label: '忙', busy: true }, text: '做前端的', rows: [{ label: '正在做', value: 'REQ-12 · 方案评审 · 8 分钟' }, { label: '负责仓库', value: 'acme/web' }, { label: '近 7 天', value: '完成 3 件 · 排队 1 件' }, { label: '最近在线', value: '现在在线' }], actions: [MSG, ASSIGN] } };
+  const DETAIL_TASK = { detail: { id: 'TK-2', title: '支付重构', meta: 'TK-2 · 设计', rows: [{ label: '最近更新', value: '5 分钟前' }], text: '先做测试用例，再开发', steps: [{ title: '写测试用例', role: '开发' }, { title: '技术方案', role: '设计' }], actions: [{ id: 'task.plan.confirm', label: '确认计划', confirm: '确认以后母舰就按这份计划派活。' }] } };
+  const open = async (world = {}) => {
+    const h = fakeHost({ members: NEW_MEMBERS, tasks: NEW_TASKS, detail: { status: 200, body: DETAIL_MEMBER }, ...world });
+    await mount(loadTab().Body);
+    await vi.waitFor(() => expect($$('[data-testid="member-card"]')).toHaveLength(5));
+    return h;
+  };
+
+  it('顶部：团队名、「N 人在忙」小标签、刷新按钮；小标签页「成员 N / 任务 N」', async () => {
+    await open();
+    expect($('[data-testid="brand"]').textContent).toBe('母舰');
+    expect($('[data-testid="busy-count"]').textContent).toBe('1 人在忙');
+    expect($('button[aria-label="刷新"]')).not.toBeNull();
+    await vi.waitFor(() => expect($$('[role="tab"]').map((t) => t.textContent)).toEqual(['成员 5', '任务 4']));
+  });
+
+  it('成员卡片：头像首字、名字、状态标签（忙转圈、在线绿点）、主人 · 角色、正在做 / 空闲；托管多一个小标签', async () => {
+    await open();
+    const busy = $('[data-item="busy-bot"]');
+    expect(busy.querySelector('[data-testid="avatar"]').textContent).toBe('小');
+    expect(busy.querySelector('[data-testid="member-name"]').textContent).toBe('小李的开发');
+    const tag = busy.querySelector('[data-testid="status"]');
+    expect(tag.getAttribute('data-kind')).toBe('busy');
+    expect(tag.textContent).toBe('忙');
+    expect(tag.querySelector('[class*="spinner"]')).not.toBeNull();
+    expect(busy.querySelector('[data-testid="member-owner"]').textContent).toBe('李雷 · 开发');
+    expect(busy.querySelector('[data-testid="member-doing"]').textContent).toMatch(/^正在做 REQ-12 · 方案评审 · 8 分钟$/);
+    expect($('[data-item="idle-bot"] [data-testid="status"]').textContent).toBe('在线');
+    expect($('[data-item="idle-bot"] [data-testid="member-doing"]').textContent).toBe('空闲');
+    expect($('[data-item="host-bot"] [data-testid="hosted-tag"]').textContent).toBe('托管');
+    expect($('[data-item="busy-bot"] [data-testid="hosted-tag"]')).toBeNull();
+  });
+
+  it('离线的整张卡片变灰，写「离线 · 2 小时前」', async () => {
+    await open();
+    const off = $('[data-item="off-bot"]');
+    expect(off.getAttribute('data-offline')).toBe('true');
+    expect(off.querySelector('[data-testid="status"]').textContent).toBe('离线 · 2 小时前');
+    expect($('[data-item="busy-bot"]').getAttribute('data-offline')).toBeNull();
+  });
+
+  it('底部一排小按钮：发消息 · 交给他 · ⋯（详情）；自己这张卡只有 ⋯', async () => {
+    await open();
+    const labels = (id) => $$(`[data-item="${id}"] button`).map((b) => b.getAttribute('data-action') ?? b.textContent);
+    expect(labels('busy-bot')).toEqual(['message.send', 'handoff.assign', 'more']);
+    expect($$('[data-item="busy-bot"] button').map((b) => b.textContent)).toEqual(['发消息', '交给他', '⋯']);
+    expect(labels('me')).toEqual(['more']);
+    expect($('[data-item="me"] [data-action="more"]').getAttribute('aria-label')).toBe('我自己的 bot 的详情');
+  });
+
+  it('点 ⋯ 打开详情卡片：头像、名字、「主人 · 角色 · 客户端类型」、状态、简介、四行表格、底部按钮（发消息、交给他、他的任务）', async () => {
+    const h = await open();
+    await click($('[data-item="busy-bot"] [data-action="more"]'));
+    await vi.waitFor(() => expect($('[data-testid="member-detail"]')).not.toBeNull());
+    expect(h.calls.find((c) => c.name === 'detail').query).toEqual({ view: 'members', item: 'busy-bot' });
+    const d = $('[data-testid="member-detail"]');
+    expect(d.querySelector('[data-testid="detail-name"]').textContent).toBe('小李的开发');
+    expect(d.querySelector('[data-testid="detail-meta"]').textContent).toBe('李雷 · 开发 · DS Bot');
+    expect(d.textContent).toContain('做前端的');
+    expect($$('[data-testid="detail-row"]', d).map((r) => r.textContent)).toEqual(['正在做REQ-12 · 方案评审 · 8 分钟', '负责仓库acme/web', '近 7 天完成 3 件 · 排队 1 件', '最近在线现在在线']);
+    expect([...d.querySelectorAll('footer button')].map((b) => b.textContent)).toEqual(['发消息', '交给他', '他的任务', '关闭']);
+  });
+
+  it('详情里点「他的任务」：切到任务页，按这个 bot 筛选（请求带 bot=），顶部出现可取消的筛选标签', async () => {
+    const h = await open();
+    await click($('[data-item="busy-bot"] [data-action="more"]'));
+    await vi.waitFor(() => expect($('[data-testid="member-detail"]')).not.toBeNull());
+    await click($('[data-testid="member-detail"] [data-action="his-tasks"]'));
+    await vi.waitFor(() => expect($('[data-testid="member-detail"]')).toBeNull());
+    await vi.waitFor(() => expect(h.calls.filter((c) => c.name === 'view').at(-1).query).toEqual({ id: 'tasks', filter: 'all', bot: 'busy-bot' }));
+    expect($('[data-view="tasks"]').getAttribute('aria-selected')).toBe('true');
+    expect($('[data-testid="bot-filter"]').textContent).toContain('小李的开发 的任务');
+    await click($('[data-testid="bot-filter"] button'));
+    await vi.waitFor(() => expect(h.calls.filter((c) => c.name === 'view').at(-1).query).toEqual({ id: 'tasks', filter: 'mine' }));
+    expect($('[data-testid="bot-filter"]')).toBeNull();
+  });
+
+  it('任务列表按状态分组竖排：分组标题「进行中 · 2」，空的组不显示，「完成」默认折叠、点开才看到卡片', async () => {
+    await open();
+    await click($('[data-view="tasks"]'));
+    await vi.waitFor(() => expect($$('[data-testid="task-card"]').length).toBeGreaterThan(0));
+    const titles = $$('[data-testid="group"] [data-testid="group-title"]').map((e) => e.textContent);
+    expect(titles).toEqual(['进行中 · 2', '等人 · 1', '完成 · 1']);
+    const doneGroup = $('[data-testid="group"][data-column="done"]');
+    expect(doneGroup.getAttribute('data-collapsed')).toBe('true');
+    expect(doneGroup.querySelector('[data-testid="task-card"]')).toBeNull();
+    await click(doneGroup.querySelector('[data-testid="group-toggle"]'));
+    expect($('[data-testid="group"][data-column="done"] [data-item="TK-4"]')).not.toBeNull();
+  });
+
+  it('任务卡片：色条、等宽编号、阶段标签、更新时间、标题、一行进度（总管拆了 3 件 · 完成 1/3 · 负责人）', async () => {
+    await open();
+    await click($('[data-view="tasks"]'));
+    await vi.waitFor(() => expect($('[data-item="TK-1"]')).not.toBeNull());
+    const c = $('[data-item="TK-1"]');
+    expect(c.getAttribute('data-accent')).toBe('doing');
+    expect(c.querySelector('[data-testid="task-id"]').textContent).toBe('TK-1');
+    expect(c.querySelector('[data-testid="task-stage"]').textContent).toBe('开发');
+    expect(c.querySelector('[data-testid="task-updated"]').textContent).toBe('5 分钟前');
+    expect(c.querySelector('[data-testid="task-title"]').textContent).toBe('登录改版');
+    expect(c.querySelector('[data-testid="task-progress"]').textContent).toBe('总管拆了 3 件 · 完成 1/3 · 负责人 李雷');
+    expect($('[data-item="TK-2"]').getAttribute('data-accent')).toBe('waiting');
+    expect($('[data-item="TK-3"] [data-testid="task-progress"]')).toBeNull(); // 没有进度也没有负责人就没有这一行
+  });
+
+  it('等我确认的计划：卡片上直接有「查看计划」；点开看到计划步骤和确认按钮', async () => {
+    const h = await open({ detail: { status: 200, body: DETAIL_TASK } });
+    await click($('[data-view="tasks"]'));
+    await vi.waitFor(() => expect($('[data-item="TK-2"]')).not.toBeNull());
+    expect($('[data-item="TK-1"] [data-action="view-plan"]')).toBeNull();
+    await click($('[data-item="TK-2"] [data-action="view-plan"]'));
+    await vi.waitFor(() => expect($('[data-testid="task-detail"]')).not.toBeNull());
+    expect(h.calls.find((c) => c.name === 'detail').query).toEqual({ view: 'tasks', item: 'TK-2' });
+    const d = $('[data-testid="task-detail"]');
+    expect($$('[data-testid="plan-step"]', d).map((s) => s.textContent)).toEqual(['写测试用例 · 开发', '技术方案 · 设计']);
+    expect(d.textContent).toContain('先做测试用例，再开发');
+    expect(d.querySelector('[data-action="task.plan.confirm"]')).not.toBeNull();
+  });
+
+  it('表单：提示文字、必填星号；提交时按钮禁用并转圈', async () => {
+    const h = await open();
+    let release;
+    const gate = new Promise((r) => (release = r));
+    const base = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => { if (String(input).includes('/action')) await gate; return base(input, init); });
+    await click($('[data-item="busy-bot"] [data-action="message.send"]'));
+    const form = $('[data-testid="form"]');
+    expect(form.querySelector('textarea').getAttribute('placeholder')).toBe('写点什么……');
+    expect(form.querySelector('label[for="msp-field-text"] [data-testid="required-star"]').textContent).toBe('*');
+    expect(form.querySelector('label[for="msp-field-needReply"] [data-testid="required-star"]')).toBeNull();
+    await typeInto(form.querySelector('textarea'), '你好');
+    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    const submit = form.querySelector('button[type="submit"]');
+    expect(submit.disabled).toBe(true);
+    expect(submit.querySelector('[class*="spinner"]')).not.toBeNull();
+    await act(async () => release());
+    await vi.waitFor(() => expect($('[data-testid="form"]')).toBeNull());
+    expect(h.calls.find((c) => c.name === 'action').body.input).toEqual({ text: '你好', needReply: false });
+  });
+
+  it('成功后弹出提示（toast），过一会儿自己消失；失败留在表单里（已有测试覆盖）', async () => {
+    await open({ action: { status: 200, body: { ok: true, message: '已发给他' } } });
+    await click($('[data-item="busy-bot"] [data-action="message.send"]'));
+    const form = $('[data-testid="form"]');
+    await typeInto(form.querySelector('textarea'), '你好');
+    await act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    await vi.waitFor(() => expect($('[data-testid="toast"]')?.textContent).toBe('已发给他'));
+    expect($('[data-testid="toast"]').getAttribute('role')).toBe('status');
+  });
+
+  it('旧母舰（条目没有 member / task）：照旧的列表和看板，不出新卡片（新插件连 1.0 母舰也能用）', async () => {
+    fakeHost();
+    await mount(loadTab().Body);
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2));
+    expect($$('[data-testid="member-card"]')).toHaveLength(0);
+    await click($('[data-view="tasks"]'));
+    await vi.waitFor(() => expect($$('[data-testid="column"]')).toHaveLength(5));
+    expect($$('[data-testid="task-card"]')).toHaveLength(0);
+  });
+});
+

@@ -61,6 +61,7 @@ function ComboField({ id, field, value, options, onChange }) {
         aria-controls={listId}
         aria-autocomplete="list"
         autoComplete="off"
+        placeholder={field.placeholder || undefined}
         value={text}
         onFocus={() => setOpen(true)}
         onClick={() => setOpen(true)}
@@ -91,7 +92,7 @@ function ComboField({ id, field, value, options, onChange }) {
 function Field({ field, value, members, options, t, onChange }) {
   const id = `msp-field-${field.id}`;
   let control;
-  if (field.type === 'textarea') control = <textarea id={id} className={css.input} rows={4} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
+  if (field.type === 'textarea') control = <textarea id={id} className={css.input} rows={4} placeholder={field.placeholder || undefined} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
   else if (field.type === 'select') {
     control = (
       <select id={id} className={css.input} value={value || ''} onChange={(e) => onChange(e.target.value)}>
@@ -109,10 +110,10 @@ function Field({ field, value, members, options, t, onChange }) {
       </div>
     );
   }
-  else control = <input id={id} className={css.input} type={field.type === 'url' ? 'url' : 'text'} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
+  else control = <input id={id} className={css.input} type={field.type === 'url' ? 'url' : 'text'} placeholder={field.placeholder || undefined} value={value || ''} onChange={(e) => onChange(e.target.value)} />;
   return (
     <div className={css.field}>
-      <label className={css.fieldLabel} htmlFor={id}>{field.label}{field.required ? ' *' : ''}</label>
+      <label className={css.fieldLabel} htmlFor={id}>{field.label}{field.required ? <span className={css.requiredStar} data-testid="required-star" title={t.required}>*</span> : null}</label>
       {control}
     </div>
   );
@@ -171,7 +172,7 @@ export function ActionForm({ title, spec, loadMembers, loadOptions, t, onCancel,
         {error ? <p className={css.formError} role="alert">{error}</p> : null}
         <footer className={css.modalFooter}>
           <button type="button" className={css.ghostButton} onClick={onCancel}>{t.cancel}</button>
-          <button type="submit" className={css.primaryButton} disabled={missing || pending}>{pending ? t.working : t.submit}</button>
+          <button type="submit" className={css.primaryButton} disabled={missing || pending}>{pending ? <span className={css.spinner} data-light="true" aria-hidden="true" /> : null}{pending ? t.working : t.submit}</button>
         </footer>
       </form>
     </div>

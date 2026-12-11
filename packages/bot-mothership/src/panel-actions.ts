@@ -163,8 +163,8 @@ registerPanelAction(
     label: '交给他',
     form: {
       fields: [
-        { id: 'text', label: '要做什么', type: 'textarea', required: true },
-        { id: 'workItem', label: '关联的任务（可不选，不选就新建一个）', type: 'combo' }
+        { id: 'text', label: '要做什么', type: 'textarea', required: true, placeholder: '写清楚要他做什么、做到什么程度……' },
+        { id: 'workItem', label: '关联的任务（可不选，不选就新建一个）', type: 'combo', placeholder: '输入编号，或从下拉里选' }
       ]
     },
     options: { workItem: workItemOptions },
@@ -248,9 +248,9 @@ registerPanelAction(
     label: '新建任务',
     form: {
       fields: [
-        { id: 'title', label: '标题', type: 'text', required: true },
-        { id: 'text', label: '说明', type: 'textarea' },
-        { id: 'link', label: '链接', type: 'url' },
+        { id: 'title', label: '标题', type: 'text', required: true, placeholder: '一句话说清楚要做什么' },
+        { id: 'text', label: '说明', type: 'textarea', placeholder: '补充说明（可不写）' },
+        { id: 'link', label: '链接', type: 'url', placeholder: 'https://……（可不填）' },
         { id: 'bots', label: '谁来做（不选 = 交给总管）', type: 'bots' }
       ]
     }
@@ -286,7 +286,7 @@ registerPanelAction(
     label: '发消息',
     form: {
       fields: [
-        { id: 'text', label: '想对他说什么', type: 'textarea', required: true },
+        { id: 'text', label: '想对他说什么', type: 'textarea', required: true, placeholder: '写点什么……' },
         { id: 'needReply', label: '需要他回复（回复会回到你的 bot）', type: 'checkbox' }
       ]
     },

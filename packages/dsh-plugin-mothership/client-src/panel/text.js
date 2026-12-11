@@ -32,6 +32,31 @@ const TEXT = {
     confirmTitle: '请确认',
     busyLabel: '忙',
     columns: '列',
+    // 1.1 cards
+    busyCount: (n) => `${n} 人在忙`,
+    hosted: '托管',
+    offlineAgo: (ago) => `离线 · ${ago}`,
+    offline: '离线',
+    online: '在线',
+    busyTag: '忙',
+    doing: '正在做',
+    idle: '空闲',
+    onTask: '在忙',
+    more: '详情',
+    moreLabel: (name) => `${name} 的详情`,
+    hisTasks: '他的任务',
+    hisTasksOf: (name) => `${name} 的任务`,
+    clearFilter: '取消筛选',
+    viewPlan: '查看计划',
+    planSteps: '计划步骤',
+    assignee: '负责人',
+    breakdown: (n) => `总管拆了 ${n} 件`,
+    progress: (done, total) => `完成 ${done}/${total}`,
+    groups: { doing: '进行中', waiting: '等人', todo: '待办', failed: '失败', done: '完成' },
+    expand: '展开',
+    collapse: '收起',
+    ago: (ms) => agoZh(ms),
+    span: (ms) => spanZh(ms),
   },
   en: {
     tab: 'Mothership',
@@ -65,8 +90,64 @@ const TEXT = {
     confirmTitle: 'Please confirm',
     busyLabel: 'Busy',
     columns: 'Columns',
+    busyCount: (n) => `${n} busy`,
+    hosted: 'Hosted',
+    offlineAgo: (ago) => `Offline · ${ago}`,
+    offline: 'Offline',
+    online: 'Online',
+    busyTag: 'Busy',
+    doing: 'Working on',
+    idle: 'Idle',
+    onTask: 'Busy',
+    more: 'Details',
+    moreLabel: (name) => `Details of ${name}`,
+    hisTasks: 'Their tasks',
+    hisTasksOf: (name) => `Tasks of ${name}`,
+    clearFilter: 'Clear filter',
+    viewPlan: 'View plan',
+    planSteps: 'Plan steps',
+    assignee: 'Owner',
+    breakdown: (n) => `Lead split it into ${n}`,
+    progress: (done, total) => `${done}/${total} done`,
+    groups: { doing: 'In progress', waiting: 'Waiting', todo: 'To do', failed: 'Failed', done: 'Done' },
+    expand: 'Expand',
+    collapse: 'Collapse',
+    ago: (ms) => agoEn(ms),
+    span: (ms) => spanEn(ms),
   },
 };
+
+const MIN = 60000;
+function spanZh(ms) {
+  const m = Math.floor(ms / MIN);
+  if (m < 1) return '不到 1 分钟';
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} 小时 ${m % 60} 分钟` : `${h} 小时`;
+  return `${Math.floor(h / 24)} 天`;
+}
+function agoZh(ms) {
+  const m = Math.floor(ms / MIN);
+  if (m < 1) return '刚刚';
+  if (m < 60) return `${m} 分钟前`;
+  if (m < 1440) return `${Math.floor(m / 60)} 小时前`;
+  return `${Math.floor(m / 1440)} 天前`;
+}
+function spanEn(ms) {
+  const m = Math.floor(ms / MIN);
+  if (m < 1) return '<1 min';
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  return `${Math.floor(h / 24)} d`;
+}
+function agoEn(ms) {
+  const m = Math.floor(ms / MIN);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m} min ago`;
+  if (m < 1440) return `${Math.floor(m / 60)} h ago`;
+  return `${Math.floor(m / 1440)} d ago`;
+}
 
 // The team's own name for the product (set in the mothership's admin settings). When it is known it replaces the word
 // "Mothership" in the sidebar entry, the right-sidebar tab and the panel title; the rest of the texts stay as they are.

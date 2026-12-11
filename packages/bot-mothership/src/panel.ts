@@ -34,6 +34,8 @@ export interface PanelField {
   label: string
   type: PanelFieldType
   required?: boolean
+  /** 输入框里的提示文字（老插件不认识就不显示）。 */
+  placeholder?: string
   /** select 的选项；combo 的选项不在这里：打开表单时用 GET /v1/panel/options 现取（见 PanelActionMeta.options）。 */
   options?: PanelOption[]
 }

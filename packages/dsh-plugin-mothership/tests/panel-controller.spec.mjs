@@ -96,17 +96,50 @@ describe('面板的数据层', () => {
     c.stop()
   })
 
-  it('一直没有推送：每 30 秒兜底刷新一次', async () => {
+  it('一直没有推送：每 30 秒兜底刷新一次（打开着的视图；别的标签页只更新它们的数字）', async () => {
     const f = fakeCall()
     const c = createController({ call: f.call, pollMs: 3000, slowMs: 30_000 })
     c.start()
     await vi.advanceTimersByTimeAsync(0)
-    const before = f.count('view')
+    const opened = () => f.calls.filter(x => x.name === 'view' && x.query.id === 'members').length
+    const before = opened()
     await vi.advanceTimersByTimeAsync(27_000)
-    expect(f.count('view')).toBe(before)
+    expect(opened()).toBe(before)
     await vi.advanceTimersByTimeAsync(6000)
-    expect(f.count('view')).toBe(before + 1)
+    expect(opened()).toBe(before + 1)
     c.stop()
+  })
+
+  it('没打开的标签页也要有数字：读一次它的数据只取个数（不动打开着的内容）；母舰说它变了再读', async () => {
+    const f = fakeCall()
+    f.world.data.tasks = { rev: 'b.0', columns: [], items: [{ id: 't1', status: { kind: 'busy' } }, { id: 't2', status: { kind: 'todo' } }] }
+    const c = createController({ call: f.call })
+    await c.sync()
+    expect(c.getState().counts).toEqual({ members: { n: 1, busy: 0, id: 'members' }, tasks: { n: 2, busy: 1, id: 'tasks' } })
+    expect(c.getState().data.id).toBe('members')
+    const reads = () => f.calls.filter(x => x.name === 'view' && x.query.id === 'tasks').length
+    await c.sync()
+    expect(reads()).toBe(1) // 没变就不再读
+    f.world.revs = { tasks: 'b.1' }
+    await c.sync()
+    expect(reads()).toBe(2)
+  })
+
+  it('「他的任务」：切到任务标签并按这个 bot 筛选（请求带 bot，范围是全部）；取消筛选回到原来的；换标签页也取消', async () => {
+    const f = fakeCall()
+    const c = createController({ call: f.call })
+    await c.sync()
+    c.showTasksOf('zhang', '张三的开发')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(c.getState()).toMatchObject({ active: 'tasks', botFilter: { id: 'zhang', name: '张三的开发' } })
+    expect(f.calls.filter(x => x.name === 'view').at(-1).query).toEqual({ id: 'tasks', filter: 'all', q: '', bot: 'zhang' })
+    c.clearBotFilter()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(c.getState().botFilter).toBeNull()
+    expect(f.calls.filter(x => x.name === 'view').at(-1).query).toMatchObject({ id: 'tasks', filter: 'mine' })
+    c.showTasksOf('zhang', '张三的开发')
+    c.select('members')
+    expect(c.getState().botFilter).toBeNull()
   })
 
   it('按钮：成功后带上母舰的话并刷新当前视图；失败给出母舰的说明', async () => {

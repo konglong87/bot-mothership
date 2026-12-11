@@ -98,7 +98,7 @@ describe('PanelHost：转给母舰', () => {
     await host.options('members', 'handoff.assign', 'workItem', undefined)
     expect(src.calls[0]).toEqual({ method: 'GET', path: '/v1/panel/options?view=members&action=handoff.assign&field=workItem&item=li-dev' })
     expect(src.calls[1]).toEqual({ method: 'GET', path: '/v1/panel/options?view=members&action=handoff.assign&field=workItem' })
-    for (const bad of [['../x', 'a.b', 'f', undefined], ['members', 'a b', 'f', undefined], ['members', 'a.b', 'f/g', undefined], ['members', 'a.b', 'f', 'x'.repeat(121)]] as const) expect((await host.options(...bad)).status).toBe(400)
+    for (const bad of [['../x', 'a.b', 'f', undefined], ['members', 'a b', 'f', undefined], ['members', 'a.b', 'f/g', undefined], ['members', 'a.b', 'f', 'x'.repeat(121)]] as const) expect((await host.options(bad[0], bad[1], bad[2], bad[3])).status).toBe(400)
     expect(src.calls).toHaveLength(2)
   })
 

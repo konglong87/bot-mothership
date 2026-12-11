@@ -21,6 +21,11 @@ export function Panel({ controller }) {
   const root = React.useRef(null);
   const [busy, setBusy] = React.useState(false); // a button press is in flight: every button waits
   const busyRef = React.useRef(false);
+  const [now, setNow] = React.useState(() => Date.now()); // relative times ("8 min") move on by themselves
+  React.useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   React.useEffect(() => {
     const off = controller.subscribe(() => setState(controller.getState()));
@@ -51,6 +56,7 @@ export function Panel({ controller }) {
     return () => clearTimeout(timer);
   }, [state.note]);
 
+  const busyCount = state.counts.members ? state.counts.members.busy : 0;
   const view = state.views.find((v) => v.id === state.active);
   const data = state.data && state.data.id === state.active ? state.data : null;
   const opened = data && openId ? data.items.find((i) => i.id === openId) : null;
@@ -79,20 +85,27 @@ export function Panel({ controller }) {
   else if (!data) body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
   else {
     body = view.kind === 'board'
-      ? <Board columns={data.columns || []} items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />
-      : <List items={data.items} t={t} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />;
+      ? <Board columns={data.columns || []} items={data.items} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />
+      : <List items={data.items} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />;
   }
 
   return (
     <div className={css.root} ref={root} data-testid="mothership-panel">
       <div className={css.header}>
         <span className={css.brand} data-testid="brand">{t.title}</span>
-        <div className={css.viewTabs} role="tablist" aria-label={t.title}>
-          {state.views.map((v) => (
-            <button key={v.id} type="button" role="tab" className={css.viewTab} aria-selected={v.id === state.active} data-view={v.id} onClick={() => controller.select(v.id)}>{v.title}</button>
-          ))}
-        </div>
+        {busyCount > 0 ? <span className={css.busyChip} data-testid="busy-count">{t.busyCount(busyCount)}</span> : null}
+        <span className={css.headerSpacer} />
         <button type="button" className={css.iconButton} aria-label={t.refresh} title={t.refresh} onClick={() => controller.refresh()}>↻</button>
+      </div>
+      <div className={css.viewTabs} role="tablist" aria-label={t.title}>
+        {state.views.map((v) => {
+          const c = state.counts[v.id];
+          return (
+            <button key={v.id} type="button" role="tab" className={css.viewTab} aria-selected={v.id === state.active} data-view={v.id} onClick={() => controller.select(v.id)}>
+              {c ? `${v.title} ${c.n}` : v.title}
+            </button>
+          );
+        })}
       </div>
       {state.phase === 'ready' && view ? (
         <div className={css.toolbar}>
@@ -105,10 +118,16 @@ export function Panel({ controller }) {
           {data && data.actions ? <ActionButtons actions={data.actions} onPress={(a) => press(null, a)} primary disabled={busy} /> : null}
         </div>
       ) : null}
-      {state.note ? <p className={css.note} role="status">{state.note}</p> : null}
+      {state.botFilter && state.active === 'tasks' ? (
+        <div className={css.filterChip} data-testid="bot-filter">
+          <span>{t.hisTasksOf(state.botFilter.name)}</span>
+          <button type="button" aria-label={t.clearFilter} title={t.clearFilter} onClick={() => controller.clearBotFilter()}>×</button>
+        </div>
+      ) : null}
+      {state.note ? <p className={css.toast} role="status" data-testid="toast">{state.note}</p> : null}
       {state.error && data ? <p className={css.banner} role="status">{t.loadFailed}</p> : null}
       <div className={css.body}>{body}</div>
-      {opened && !dialog ? <Detail item={opened} t={t} onClose={() => setOpenId('')} onPress={press} disabled={busy} /> : null}
+      {opened && !dialog ? <Detail item={opened} t={t} controller={controller} view={state.active} onClose={() => setOpenId('')} onPress={press} disabled={busy} /> : null}
       {dialog && dialog.kind === 'form' ? (
         <ActionForm
           title={dialog.action.label}
