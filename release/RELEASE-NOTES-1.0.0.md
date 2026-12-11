@@ -13,7 +13,7 @@
 
 ## 升级
 
-- 数据库迁移 **22**（建 `tasks`、`task_events` 两张表，加 `lead` 角色）。升级前请备份数据库；降级需要用升级前的备份。
+- 数据库迁移 **22**（建 `tasks`、`task_events` 两张表，加 `lead` 角色），在 0.9.1 的迁移 21（交付卡）之后。**迁移 22 之后不能直接退回 0.9.x**（旧版本不认识更新的数据库版本，会拒绝启动）：升级前先备份数据库，要退回就恢复这份备份。
 - **老插件（0.8.8、0.9.0）连 1.0 母舰照常工作**：接口只增不改（例如 `/v1/me/settings` 多了 `snapshot` 字段）。新功能要把插件也升到 1.0.0。
 - 升级插件后，DS Bot 需要完全退出再打开一次，并在「设置 → 插件」里重新批准。
 - 要用总管：在 bot 基座上建一个角色为 `lead`、信任等级为 `hosted` 的 bot，并在「接力设置」里给仓库加「端」标签（`backend` / `web` / `app`）、开启接力。
@@ -40,7 +40,7 @@
 
 ## Upgrading
 
-- Database migration **22** (tables `tasks` and `task_events`, plus the `lead` role). Back up the database first; rolling back means restoring that backup.
+- Database migration **22** (tables `tasks` and `task_events`, plus the `lead` role), applied after 0.9.1's migration 21 (delivery cards). **After migration 22 you cannot simply go back to 0.9.x** (older versions refuse to start on a newer database version): back up the database before upgrading, and to roll back restore that backup.
 - **Plugins 0.8.8 and 0.9.0 keep working against a 1.0 mothership**: the API only grows (for example `/v1/me/settings` gains `snapshot`). New features need the 1.0.0 plugin too.
 - After upgrading the plugin, quit DS Bot completely and reopen it, then approve the plugin again under Settings → Plugins.
 - To use the lead: create a bot with role `lead` and trust level `hosted` on the bot base, tag repos with an end tag (`backend` / `web` / `app`) and enable relay for them in the relay settings.
