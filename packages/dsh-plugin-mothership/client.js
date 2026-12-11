@@ -1525,6 +1525,7 @@ var __plugin = (() => {
   }
   var FALLBACK_ID = "mothership-panel";
   function registerPanel(ctx) {
+    if (typeof ctx.inject !== "function") return;
     let fallback = null;
     const addFallback = () => {
       if (fallback) return;
@@ -1544,7 +1545,7 @@ var __plugin = (() => {
       fallback = null;
     };
     let native = false;
-    if (typeof ctx.inject === "function") {
+    {
       ctx.inject(["sidebarRightTabs"], (injected) => {
         const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
         if (!tabs) return void 0;

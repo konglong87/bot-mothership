@@ -27,6 +27,8 @@ const FALLBACK_ID = 'mothership-panel';
  * The fallback is added up front and taken away the moment the native sidebar shows up (and comes back if it goes away).
  */
 export function registerPanel(ctx) {
+  // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
+  if (typeof ctx.inject !== 'function') return;
   let fallback = null;
   const addFallback = () => {
     if (fallback) return;
@@ -42,7 +44,7 @@ export function registerPanel(ctx) {
   };
 
   let native = false;
-  if (typeof ctx.inject === 'function') {
+  {
     ctx.inject(['sidebarRightTabs'], (injected) => {
       const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
       if (!tabs) return undefined;

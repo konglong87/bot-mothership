@@ -135,7 +135,7 @@ describe('登记：运行时检测', () => {
     expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel'])
   })
 
-  it('宿主没有 ctx.inject 这个方法（更老）：同样退回', () => {
+  it('没有 ctx.inject 的不是真宿主（只有槽）：只放「接入母舰」，不放面板', () => {
     Object.defineProperty(navigator, 'language', { value: 'zh-CN', configurable: true })
     let definition
     window.__ModuleLoader__ = { load: def => (definition = def) }
@@ -143,7 +143,7 @@ describe('登记：运行时检测', () => {
     const plugin = definition.factory(id => require_(id))
     const registered = []
     plugin.apply({ slots: { inject: (n, make) => make(), register: opts => registered.push(`${opts.name}|${opts.key ?? opts.id}`) } })
-    expect(registered.sort()).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel'])
+    expect(registered.sort()).toEqual(['main|mothership-connect', 'sidebar.panellist|mothership-connect'])
   })
 
   it('原生右侧栏稍后才出现：先放退回方案，出现时撤掉；它又没了再放回来', () => {
