@@ -55,7 +55,7 @@ import { effectiveTemplates } from './collab/templates.ts'
 import { reposFromRelayTags } from './task-repos.ts'
 import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
-import { Registry, TOKEN_GRACE_MS, usable } from './registry.ts'
+import { Registry, TOKEN_GRACE_MS } from './registry.ts'
 import { RelaySettings } from './relay-settings.ts'
 import { ServiceTokens } from './service-auth.ts'
 import type { ServiceCap } from './service-auth.ts'
@@ -289,7 +289,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const summaryConfig = opts.promptSummary === false ? undefined : (opts.promptSummary ?? summaryConfigFromEnv(process.env))
   const dispatcher = new HandoffDispatcher(collab, mailbox, registry)
   collab.handoffs.dispatch = dispatchFacts({ store, registry, mailbox }) // 同角色多个 bot 时按在线、手上的活、轮流来挑（见 collab/router.ts pickAssignee）
-  collab.handoffs.knownBot = async id => { const b = await registry.get(id); return !!b && usable(b, now().getTime()) } // 没有环节的角色（assistant、qa、lead）的 bot 也能被即时指派；吊销、停用、令牌过期的不行
+  collab.handoffs.knownBot = async id => { const b = await registry.getUsable(id); return !!b && b.trust !== 'external' } // 没有环节的角色（assistant、qa、lead）的 bot 也能被即时指派；吊销、停用、令牌过期、external 的不行
   // 接力引擎给负责人的通知（测试环境已验收、关卡待确认、转人……）进后台收件箱
   collab.relay.notify = async (person, text, workItem, ctx) => {
     await mailbox.systemNotify({ kind: 'person', id: person }, text, workItem, ctx)

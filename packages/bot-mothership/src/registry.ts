@@ -168,6 +168,12 @@ export class Registry {
     return this.store.bots.get(id)
   }
 
+  /** 按 id 取一个能用的 bot（没吊销、没停用、令牌没过期）；不是就返回 undefined。 */
+  async getUsable(id: string): Promise<BotRow | undefined> {
+    const bot = await this.store.bots.get(id)
+    return bot && usable(bot, this.now().getTime()) ? bot : undefined
+  }
+
   async mustGet(id: string): Promise<BotRow> {
     const bot = await this.store.bots.get(id)
     if (!bot) throw new CollabError('UNKNOWN_BOT', `没有这个 bot：${id}`)

@@ -62,6 +62,14 @@ describe('即时指派：没有环节的角色的 bot 也能当承办方（known
     await expect(assign(rig, 'old')).rejects.toMatchObject({ code: 'UNKNOWN_BOT' })
   })
 
+  it('external 的 bot（即使角色是 assistant）：UNKNOWN_BOT，交接不会派到外部', async () => {
+    const rig = await setup()
+    await reg(rig, 'ext-asst', 'assistant', 'external')
+    await reg(rig, 'ext-qa', 'qa', 'external')
+    await expect(assign(rig, 'ext-asst')).rejects.toMatchObject({ code: 'UNKNOWN_BOT' })
+    await expect(assign(rig, 'ext-qa')).rejects.toMatchObject({ code: 'UNKNOWN_BOT' })
+  })
+
   it('不装钩子 = 和以前一样：assistant 仍是 UNKNOWN_BOT，dev 角色的 bot 照常', async () => {
     const rig = await setup()
     await reg(rig, 'li-asst', 'assistant')
