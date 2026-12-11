@@ -81,7 +81,9 @@ export class RelaySettings {
     const p = patch as Record<string, unknown>
     const known = new Set(['enabled', 'testBranch', 'env', 'gates', 'rounds', 'routedTimeoutSec', 'people', 'reminders', 'unattended', 'mrUrlTemplate', 'commitUrlTemplate', 'tags'])
     for (const k of Object.keys(p)) if (!known.has(k)) throw bad(`不认识的设置项：${k}`)
-    const current: Record<string, unknown> = { ...((await relayRepos(this.collab))[repo] ?? {}) }
+    // 有生效交付卡的仓库：测试分支 / 环境归卡管，这里不收（改卡去「仓库交付设置」）；算合并基础时也不套卡，免得把卡上的值写进覆盖里
+    if ((await this.collab.relay.cards?.())?.[repo] && ('testBranch' in p || 'env' in p)) throw new CollabError('CARD_MANAGED', `仓库 ${repo} 有生效的交付卡：测试分支和测试环境在「仓库交付设置」里改，这里不收`)
+    const current: Record<string, unknown> = { ...((await relayRepos(this.collab, { cards: false }))[repo] ?? {}) }
     const merged: Record<string, unknown> = { ...current }
     for (const [k, v] of Object.entries(p)) {
       if ((k === 'gates' || k === 'rounds' || k === 'people' || k === 'reminders' || k === 'unattended') && v && typeof v === 'object' && !Array.isArray(v)) merged[k] = { ...(current[k] as object | undefined), ...(v as object) }
@@ -92,7 +94,7 @@ export class RelaySettings {
     if (p.routedTimeoutSec === null) delete merged.routedTimeoutSec // null = 回到全局 timeoutMinutes
     const parsed = RelayRepoSchema.safeParse(merged)
     if (!parsed.success) throw bad(`设置不合法：${parsed.error.issues.map(i => `${i.path.join('.') || '(根)'}：${i.message}`).join('；')}`)
-    const before = (await relayRepos(this.collab))[repo]
+    const before = (await relayRepos(this.collab, { cards: false }))[repo]
     this.overrides = { ...this.overrides, [repo]: parsed.data }
     await this.commit(admin)
     if (JSON.stringify(before?.tags ?? []) !== JSON.stringify(parsed.data.tags ?? [])) this.onTagsChange?.()

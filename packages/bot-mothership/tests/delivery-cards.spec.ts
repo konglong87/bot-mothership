@@ -216,6 +216,21 @@ describe('交付卡：谁能做什么', () => {
     expect((await s.rig.m.store.deliveryCards.get(REPO, 1))!.content).toEqual(card())
   })
 
+  it('有卡的仓库：后台 PATCH 接力设置改测试分支 / 环境 → 409 card_managed；改别的项不会把卡上的值写进管理员覆盖（卡停用后不残留）', async () => {
+    const s = await setup()
+    await adm(s, 'POST', 'delivery-cards/confirm', { repo: REPO, rev: await draftReady(s) }, s.bob)
+    for (const settings of [{ testBranch: 'x-test' }, { env: 'x-env' }]) {
+      const r = await adm(s, 'PATCH', 'settings/relay', { repo: REPO, settings })
+      expect(r.status).toBe(409)
+      expect(r.body.error).toBe('card_managed')
+    }
+    expect((await adm(s, 'PATCH', 'settings/relay', { repo: REPO, settings: { gates: { deploy: 'human' } } })).body.ok).toBe(true)
+    const stored = (await s.rig.m.store.systemSettings.get('relay.repos'))!.value as Record<string, { testBranch: string; env: string; gates: { deploy: string } }>
+    expect(stored[REPO]).toMatchObject({ testBranch: 'old-test', env: 'old-env', gates: { deploy: 'human' } })
+    // 页面上看到的仍是卡上的值
+    expect((await adm(s, 'GET', 'settings/relay')).body.repos[0]).toMatchObject({ testBranch: 'dev-test', env: 'acme-test', card: { rev: 1 } })
+  })
+
   it('驳回要理由；驳回后不能确认', async () => {
     const s = await setup()
     await draftReady(s)

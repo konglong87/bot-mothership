@@ -83,10 +83,12 @@ export async function relayRepo(c: Collab, repo: string): Promise<RelayRepoConfi
   return RelayRepoSchema.parse(card ? { ...(raw as object), testBranch: card.testBranch, env: card.env } : raw)
 }
 
-export async function relayRepos(c: Collab): Promise<Record<string, RelayRepoConfig>> {
+/** opts.cards = false：不套交付卡（只看配置文件 + 后台改过的设置）。后台保存接力设置时用它，免得把卡上的值写进管理员覆盖里。 */
+export async function relayRepos(c: Collab, opts: { cards?: boolean } = {}): Promise<Record<string, RelayRepoConfig>> {
   const out: Record<string, RelayRepoConfig> = {}
   for (const [repo, cfg] of Object.entries(c.config.relay.repos)) out[repo] = RelayRepoSchema.parse(cfg)
   for (const [repo, cfg] of Object.entries((await c.relay.settings?.()) ?? {})) out[repo] = RelayRepoSchema.parse(cfg)
+  if (opts.cards === false) return out
   // 有生效的交付卡：测试分支和测试环境以卡为准（母舰和 relay-bots 读同一张卡，不会对不上）
   for (const [repo, card] of Object.entries((await c.relay.cards?.()) ?? {})) if (out[repo]) out[repo] = RelayRepoSchema.parse({ ...out[repo], testBranch: card.testBranch, env: card.env })
   return out

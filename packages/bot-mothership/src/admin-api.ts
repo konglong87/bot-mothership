@@ -148,6 +148,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   NOT_CANCELLABLE: [409, 'conflict'],
   STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
   CARD_NOT_FOUND: [404, 'not_found'],
+  CARD_MANAGED: [409, 'card_managed'],
   CARD_CONFLICT: [409, 'card_conflict'],
   CARD_NOT_READY: [409, 'card_not_ready'],
   CARD_BAD_CONTENT: [400, 'card_bad_content'],

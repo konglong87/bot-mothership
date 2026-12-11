@@ -427,7 +427,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `POST /admin/v1/delivery-cards/reject` `{ repo, rev, reason }`：驳回；`reason` 至少 2 个字，否则 400 `reason_required`。写审计 `card.reject`。
 - `POST /admin/v1/delivery-cards/rollback` `{ repo, toRev?, reason }` → `{ ok, repo, rev, from }`：把以前生效过（`retired`）的版本复制成新版本，马上生效（救急，不等校验），之后补跑在线校验，不过就标 `postCheckFailed`；`toRev` 不给 = 最近一个被取代的版本；没走完的草稿作废。`reason` 至少 2 个字。写审计 `card.rollback`。
 - `POST /admin/v1/delivery-cards/import` `{ cards: [卡内容…] }`（`relay-bot card export` 的输出；1～50 张）→ `{ results: [{ repo, ok, rev?, error?, problems? }] }`：每张建一份草稿，逐个返回结果，一张不合格不影响别的。
-- `GET /admin/v1/settings/relay` 的每个仓库多一项 `card: { rev } | null`：有生效的卡就以卡为准，「接力设置」页的测试分支、测试环境只读，保存时不再提交这两项。
+- `GET /admin/v1/settings/relay` 的每个仓库多一项 `card: { rev } | null`：有生效的卡就以卡为准，「接力设置」页的测试分支、测试环境只读，保存时不再提交这两项。对有卡的仓库，`PATCH /admin/v1/settings/relay` 带 `testBranch` 或 `env` 会返回 409 `card_managed`（这两项归卡管）；改别的项时，也不会把卡上的值写进后台的覆盖设置。
 
 ## 交接
 
