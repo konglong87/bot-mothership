@@ -137,6 +137,15 @@ describe('快照任务', () => {
     expect(await tick(job)).toBe('submitted') // 母舰升级后自动恢复
   })
 
+  it('两次同时触发（周期任务和上线那次撞在一起）：只交一份', async () => {
+    const now = { value: at(11, 21, 5) }
+    const { job } = await setup(now)
+    env!.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: 'x' })
+    const [a, b] = await Promise.all([tick(job), tick(job)])
+    expect([a, b]).toEqual(['submitted', 'submitted']) // 后来的拿到同一次的结果
+    expect(env!.ms.snapshots(BOT.mother)).toHaveLength(1)
+  })
+
   it('交失败（500）：抛出去让上层记日志，状态不变，下次再试', async () => {
     const now = { value: at(11, 21, 5) }
     const { job } = await setup(now)

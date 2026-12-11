@@ -77,33 +77,42 @@ export function createSnapshotJob(d: SnapshotJobDeps): { tick: (dsBotId: string)
     return value
   }
 
+  /** 同时只跑一次：周期任务和「上线」触发的那次撞在一起时，后来的等前一次的结果（不然两次都看到「还没交」，各交一份）。 */
+  let running: Promise<SnapshotOutcome> | undefined
+  const run = async (dsBotId: string): Promise<SnapshotOutcome> => {
+    const cfg = await settings()
+    if (!cfg) return 'unsupported' // 母舰太旧：没有这个功能
+    if (!cfg.enabled) return 'disabled'
+    const state = d.store.loadSnapshotState(d.stateKey)
+    const date = dueSlot(now(), cfg.at, state.lastDate)
+    if (!date) return 'not-due'
+    const snap = buildSnapshot(date, await d.ds.botMemory(dsBotId))
+    // 空的、或和上一份一样：不交，只记下这一天处理过了（今天不会再算一遍）
+    if (snap.entries === 0 || snap.hash === state.lastHash) {
+      d.store.saveSnapshotState(d.stateKey, { ...state, lastDate: date })
+      return 'unchanged'
+    }
+    try {
+      await d.mothership.snapshotPut(d.getToken(), date, { markdown: snap.markdown, entries: snap.entries })
+    } catch (error) {
+      if (error instanceof HttpFailure && error.status === 404) {
+        cached = undefined // 母舰升级后马上重新问
+        log({ ev: 'memory.snapshot.unsupported', hint: '母舰没有记忆快照接口（404），暂不交快照' })
+        return 'unsupported'
+      }
+      throw error
+    }
+    d.store.saveSnapshotState(d.stateKey, { lastDate: date, lastHash: snap.hash })
+    log({ ev: 'memory.snapshot.submitted', date, entries: snap.entries })
+    return 'submitted'
+  }
+
   return {
-    async tick(dsBotId) {
-      const cfg = await settings()
-      if (!cfg) return 'unsupported' // 母舰太旧：没有这个功能
-      if (!cfg.enabled) return 'disabled'
-      const state = d.store.loadSnapshotState(d.stateKey)
-      const date = dueSlot(now(), cfg.at, state.lastDate)
-      if (!date) return 'not-due'
-      const snap = buildSnapshot(date, await d.ds.botMemory(dsBotId))
-      // 空的、或和上一份一样：不交，只记下这一天处理过了（今天不会再算一遍）
-      if (snap.entries === 0 || snap.hash === state.lastHash) {
-        d.store.saveSnapshotState(d.stateKey, { ...state, lastDate: date })
-        return 'unchanged'
-      }
-      try {
-        await d.mothership.snapshotPut(d.getToken(), date, { markdown: snap.markdown, entries: snap.entries })
-      } catch (error) {
-        if (error instanceof HttpFailure && error.status === 404) {
-          cached = undefined // 母舰升级后马上重新问
-          log({ ev: 'memory.snapshot.unsupported', hint: '母舰没有记忆快照接口（404），暂不交快照' })
-          return 'unsupported'
-        }
-        throw error
-      }
-      d.store.saveSnapshotState(d.stateKey, { lastDate: date, lastHash: snap.hash })
-      log({ ev: 'memory.snapshot.submitted', date, entries: snap.entries })
-      return 'submitted'
+    tick(dsBotId) {
+      running ??= run(dsBotId).finally(() => {
+        running = undefined
+      })
+      return running
     }
   }
 }
