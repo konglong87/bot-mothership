@@ -72,6 +72,18 @@ describe('3 失败的子任务能恢复，总管 / 人能重试', () => {
     expect((await r.svc.get('T-0001.1'))!.state).toBe('done')
   })
 
+  it('recordAsk：只有任务的参与者（子任务承办人、创建人）发的 ask 才记成事件，局外人的不记', async () => {
+    const r = rig()
+    const t = await submitB(r, ['group/api'])
+    await confirmPlan(r, t.id)
+    const h = await lastHandoff(r, 'T-0001.1')
+    const worker = h.assignee.id
+    expect(await r.svc.recordAsk({ workItem: 'T-0001.1', from: 'rando-bot', messageId: 'MSG-1' })).toBe(false)
+    expect(await r.svc.recordAsk({ workItem: 'T-0001.1', from: worker, messageId: 'MSG-2' })).toBe(true)
+    expect(await r.svc.recordAsk({ workItem: t.id, from: 'alice', messageId: 'MSG-3' })).toBe(true) // 创建人（person:alice）
+    expect((await kindsOf(r, t.id)).filter(k => k === 'ask')).toHaveLength(2)
+  })
+
   it('失败 → 重试 → 新交接再被取消：旧的 failed 交接还在，也要写 child_cancelled', async () => {
     const r = rig()
     const t = await submitB(r, ['group/api'])
@@ -205,7 +217,7 @@ describe('6 门铃已响的位置存在库里，重启不再重复响', () => {
     let fail = true
     const svc = new TaskService({ db: r.db, collab: r.collab, now: () => new Date(r.clock.ms), candidates: async () => [], notify: async (to, text, w) => { if (fail) throw new Error('down'); r.notes.push({ to, text, workItem: w }) }, repos: staticRepos(REPOS), templates: async () => effectiveTemplates(undefined) })
     const t = await svc.create({ title: 'T', lead: 'lead-1', createdBy: 'person:alice' })
-    await svc.recordAsk({ workItem: t.id, from: 'dev-1', messageId: 'M' })
+    await svc.recordAsk({ workItem: t.id, from: 'alice', messageId: 'M' })
     r.advance(31)
     await svc.tick().catch(() => undefined)
     expect(r.notes).toHaveLength(0)
@@ -220,7 +232,7 @@ describe('7 事件清理', () => {
     const r = rig()
     const t1 = await r.svc.create({ title: 'done', lead: 'lead-1', createdBy: 'person:alice' })
     const t2 = await r.svc.create({ title: 'live', lead: 'lead-1', createdBy: 'person:alice' })
-    for (const t of [t1, t2]) await r.svc.recordAsk({ workItem: t.id, from: 'dev-1', messageId: 'M' })
+    for (const t of [t1, t2]) await r.svc.recordAsk({ workItem: t.id, from: 'alice', messageId: 'M' })
     await r.svc.close('lead-1', t1.id, 'cancelled', '不做了')
     r.advance(31)
     await r.svc.tick()
@@ -234,7 +246,7 @@ describe('7 事件清理', () => {
   it('不到 30 天的不删', async () => {
     const r = rig()
     const t = await r.svc.create({ title: 'done', lead: 'lead-1', createdBy: 'person:alice' })
-    await r.svc.recordAsk({ workItem: t.id, from: 'dev-1', messageId: 'M' })
+    await r.svc.recordAsk({ workItem: t.id, from: 'alice', messageId: 'M' })
     await r.svc.close('lead-1', t.id, 'cancelled', '不做了')
     r.advance(29 * 86400)
     expect((await r.svc.tick()).purged).toBe(0)
@@ -245,7 +257,7 @@ describe('8 task_get 只标实际返回的事件为已看，并告诉还剩多�
   it('250 条未读：先返回 200，remaining 50；再读返回 50，remaining 0', async () => {
     const r = rig()
     const t = await r.svc.create({ title: 'x', lead: 'lead-1', createdBy: 'person:a' })
-    for (let i = 0; i < 250; i++) await r.svc.recordAsk({ workItem: t.id, from: 'dev-1', messageId: `m${i}` })
+    for (let i = 0; i < 250; i++) await r.svc.recordAsk({ workItem: t.id, from: 'a', messageId: `m${i}` })
     const v1 = await r.svc.view('lead-1', t.id)
     expect(v1.events).toHaveLength(200)
     expect(v1.remaining).toBe(50)

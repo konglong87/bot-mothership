@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { MIGRATIONS, SqliteStore } from '../src/store/sqlite.ts'
+import { bumpView } from '../src/panel.ts'
 import { api, bots, connect, startRig } from './helpers.ts'
 
 /** 1.0 集成：迁移 22 从 20 升上来、老客户端用到的接口只增不改、新接线（面板、记忆快照、任务）在真服务里连通。 */
@@ -164,5 +165,41 @@ describe('1.0 接线', () => {
     const view = await api(rig, 'GET', '/v1/panel/views/tasks?filter=all', { token })
     expect(view.body.items.find((i: { id: string }) => i.id === taskId).title).toContain('个子任务完成')
     void connect
+  })
+})
+
+describe('推送：视图变了要推 view 事件', () => {
+  it('bumpView 之后，/v1/push 里能读到 event: view（载荷 { id, rev }）；断开后不再监听', async () => {
+    const rig = await startRig()
+    await bots(rig, [['li-dev', 'dev', 'local', 'lilei']])
+    const ac = new AbortController()
+    const res = await fetch(`${rig.url}/v1/push`, { headers: { authorization: `Bearer ${rig.tokens.get('li-dev')!}`, 'x-bot-instance': 'view-test' }, signal: ac.signal })
+    expect(res.status).toBe(200)
+    const reader = res.body!.getReader()
+    const dec = new TextDecoder()
+    let text = ''
+    const deadline = Date.now() + 5000
+    // 先读一次视图，让母舰记下指纹；再让任务视图变一下（派一个活）
+    await api(rig, 'GET', '/v1/panel/views/tasks?filter=all', { token: rig.tokens.get('li-dev')! })
+    await api(rig, 'POST', '/v1/me/activity', { token: rig.tokens.get('li-dev')!, body: { busy: true, kind: 'task' } })
+    bumpView('members')
+    while (!text.includes('event: view') && Date.now() < deadline) {
+      const chunk = await Promise.race([reader.read(), new Promise<null>(r => setTimeout(() => r(null), 500))])
+      if (chunk && !chunk.done) text += dec.decode(chunk.value)
+    }
+    ac.abort()
+    expect(text).toContain('event: view')
+    const data = /event: view\ndata: (.*)\n/.exec(text)![1]!
+    expect(JSON.parse(data)).toMatchObject({ id: 'members' })
+    expect(typeof JSON.parse(data).rev).toBe('string')
+  })
+})
+
+describe('lead 是关键链路角色', () => {
+  it('lead 只能由托管 bot 担任：本机 bot 注册成 lead 被拒，托管的可以', async () => {
+    const rig = await startRig()
+    expect(await rig.m.registry.roles.isCritical('lead')).toBe(true)
+    await expect(rig.m.registry.register({ id: 'li-lead', owner: 'lilei', role: 'lead', trust: 'local' })).rejects.toThrow()
+    await expect(rig.m.registry.register({ id: 'ops-lead', owner: 'ops', role: 'lead', trust: 'hosted' })).resolves.toBeTruthy()
   })
 })

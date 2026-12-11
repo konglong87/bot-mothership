@@ -47,10 +47,10 @@ export class Roles {
     return (await this.get(key, tx))?.step ?? null
   }
 
-  /** 关键链路角色（审核、需求检查）只能由托管 bot 担任：key 是 review / req_review，或清单里标明担任这两个环节。 */
+  /** 关键链路角色（审核、需求检查、总管）只能由托管 bot 担任：key 是 review / req_review / lead，或清单里标明担任这两个环节。 */
   async isCritical(key: string, tx?: Tx): Promise<boolean> {
     const step = await this.stepOf(key, tx)
-    return key === 'review' || key === 'req_review' || step === 'review' || step === 'req_review'
+    return key === 'review' || key === 'req_review' || key === 'lead' || step === 'review' || step === 'req_review'
   }
 
   /** 担任某个环节的所有角色 key（清单里标了这个环节的，加上同名的旧版角色）。 */

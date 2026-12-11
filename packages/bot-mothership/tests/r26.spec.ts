@@ -682,3 +682,32 @@ describe('迁移 v20（团队记忆适用范围）', () => {
     }
   })
 })
+
+describe('迁移 v21（仓库交付卡）', () => {
+  it('从 v20 的老库升上来：老数据不动；新表 delivery_cards 可用，每个仓库只能有一个生效版本、一份没走完的草稿', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'r26-mig21-'))
+    try {
+      const path = join(dir, 'old.db')
+      const db = new DatabaseSync(path)
+      for (const m of MIGRATIONS.filter(x => x.version <= 20)) {
+        db.exec(m.sql)
+        db.exec(`PRAGMA user_version = ${m.version}`)
+      }
+      db.prepare("INSERT INTO team_memory_entries (space, op, entry_key, topic, text, author, approved_by, proposal_id, via, at, scope_json) VALUES ('team', 'add', 'TM-1', '规范', '老条目', 'person:lilei', 'person:lilei', 'TMP-old', 'li-dev', '2026-01-01T00:00:00.000Z', NULL)").run()
+      db.close()
+      const store = new SqliteStore(path)
+      expect((await store.teamMemory.entriesSince('team', 0, 10)).map(e => e.text)).toEqual(['老条目'])
+      const row = { repo: 'acme/demo-app', baseRev: null, content: { repo: 'acme/demo-app' }, meta: {}, createdAt: '2026-01-02T00:00:00.000Z', updatedAt: '2026-01-02T00:00:00.000Z' }
+      expect((await store.deliveryCards.insert({ ...row, status: 'active' })).rev).toBe(1)
+      await expect(store.deliveryCards.insert({ ...row, status: 'active' })).rejects.toBeInstanceOf(StoreConflictError)
+      expect((await store.deliveryCards.insert({ ...row, status: 'checking' })).rev).toBe(2)
+      await expect(store.deliveryCards.insert({ ...row, status: 'ready' })).rejects.toBeInstanceOf(StoreConflictError)
+      await store.close()
+      const check = new DatabaseSync(path)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      check.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

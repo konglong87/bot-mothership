@@ -538,6 +538,9 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     // 团队记忆有新条目生效：只推「门铃」（space + 最新 seq），插件收到后自己拉 GET /v1/memory/team。external 不看团队记忆，也不推。
     const sendMemory = (e: { space: string; seq: number; rescope?: true }) => res.write(`event: memory\ndata: ${JSON.stringify({ space: e.space, seq: e.seq, ...(e.rescope ? { rescope: true } : {}) })}\n\n`)
     if (bot.trust !== 'external') teamMemory.events.on('memory', sendMemory)
+    // 右侧栏的视图变了：只推「哪个视图、新的 rev」，数据由插件自己再取
+    const sendView = (e: { id: string; rev: string }) => res.write(`event: view\ndata: ${JSON.stringify({ id: e.id, rev: e.rev })}\n\n`)
+    panel.events.on('view', sendView)
     // 管理员对这个 bot 做的操作（暂停 / 恢复 / 停用 / 启用）：推一条 admin 事件，插件据此在成员对话里说一句
     const sendAdmin = (e: { action: string; reason?: string; by: string; scope?: string }) => res.write(`event: admin\ndata: ${JSON.stringify({ action: e.action, ...(e.reason ? { reason: e.reason } : {}), by: e.by, ...(e.scope ? { scope: e.scope } : {}) })}\n\n`)
     mailbox.events.on(`admin:${bot.id}`, sendAdmin)
@@ -586,6 +589,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
       mailbox.events.off(`to:${bot.id}`, send)
       mailbox.events.off(`admin:${bot.id}`, sendAdmin)
       teamMemory.events.off('memory', sendMemory)
+      panel.events.off('view', sendView)
       kill.events.off('change', onKill)
       mailbox.events.off(`disconnect:${bot.id}`, onDisconnect)
       if (pushConns.get(bot.id)?.res === res) {

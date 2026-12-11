@@ -334,6 +334,10 @@ export class TaskService {
     const t = await this.get(input.workItem)
     if (!t || t.leadBot === input.from) return false
     const parent = t.parentId ?? t.id
+    // 只有任务的参与者（创建人、这个工作项上交接的承办人）发的 ask 才记成事件；局外人发的按普通 ask 处理
+    const creator = (await this.get(parent))?.createdBy.replace(/^(person|bot):/, '')
+    const workers = (await this.d.collab.handoffs.list({ workItem: input.workItem })).map(h => h.assignee.id)
+    if (input.from !== creator && !workers.includes(input.from)) return false
     const dup = this.d.db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'ask' AND data_json LIKE ?").get(parent, `%"messageId":${JSON.stringify(input.messageId)}%`)
     if (dup !== undefined) return false
     await this.addEvent(parent, 'ask', { child: t.id, from: input.from, messageId: input.messageId })
