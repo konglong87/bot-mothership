@@ -31,6 +31,10 @@ function fakeHost(over = {}) {
     const u = new URL(String(input), 'http://x/')
     const name = u.pathname.split('/mothership-panel/')[1]
     const body = init.body ? JSON.parse(init.body) : undefined
+    if (u.pathname.endsWith('/mothership-connect/status')) {
+      calls.push({ name: 'connect-status', query: {}, method: 'GET' })
+      return world.connect ? { ok: true, status: 200, json: async () => world.connect } : { ok: false, status: 404, json: async () => ({}) }
+    }
     calls.push({ name, query: Object.fromEntries(u.searchParams), method: init.method ?? 'GET', body })
     let reply
     if (name === 'state') reply = { status: 200, body: world.state }
@@ -55,6 +59,8 @@ const keysOf = (registered) => Object.keys(registered).filter(k => registered[k]
 function makeCtx({ native, triggers }) {
   const registered = {}
   const types = []
+  const log = [] // every slot registration: { key, opts, alive }
+  const typeLog = [] // every tab type registration: { def, alive }
   const entries = []
   const ctx = {
     slots: {
@@ -70,15 +76,18 @@ function makeCtx({ native, triggers }) {
       register: (opts, component) => {
         const key = `${opts.name}|${opts.key ?? opts.id}`
         registered[key] = component
+        const record = { key, opts, alive: true }
+        log.push(record)
         return () => {
+          record.alive = false
           registered[key] = undefined
         }
       },
     },
-    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => (types.push(def), () => {}) } : name === 'inputTriggers' ? triggers : undefined) }),
+    inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => { const rec = { def, alive: true }; types.push(def); typeLog.push(rec); return () => { rec.alive = false } } } : name === 'inputTriggers' ? triggers : undefined) }),
   }
   const open = () => { for (const e of entries) if (e.active && !e.dispose) e.dispose = e.make() }
-  return { ctx, registered, types, open }
+  return { ctx, registered, types, open, log, typeLog }
 }
 
 /** 加载 client.js 并 apply；返回登记结果和面板组件（原生右侧栏的标签页，或退回方案的主页面）。 */
@@ -92,7 +101,7 @@ function loadTab({ lang = 'zh-CN', native = true, triggers } = {}) {
   plugin.apply(host.ctx)
   host.open()
   const Body = host.registered['sidebar.right.pane.tab|mothership:panel'] ?? host.registered['main|mothership-panel']
-  return { registered: host.registered, types: host.types, Body }
+  return { registered: host.registered, types: host.types, Body, host }
 }
 
 let root
@@ -122,19 +131,20 @@ const typeInto = (el, value) => act(async () => {
 })
 
 describe('登记：运行时检测', () => {
-  it('有原生右侧栏：登记标签页类型（「母舰」标题和 guide 入口）、主体、标题；左侧栏入口和主页面仍然在（DS Bot 界面里找不到右侧栏入口）；老的「接入母舰」页面照旧', () => {
+  it('有原生右侧栏：登记标签页类型（「母舰」标题和 guide 入口）、主体、标题；左侧栏只有一个入口「母舰」（接入并进它的「接入」页签，不再有第二个入口）；老页面的 key 还能打开合并后的页面', () => {
     const { registered, types } = loadTab()
     expect(types).toHaveLength(1)
     expect(types[0]).toMatchObject({ id: 'mothership:panel', kind: 'mothership-panel', priority: 'extension' })
     expect(types[0].title()).toBe('母舰')
     expect(types[0].guide[0].title()).toBe('母舰')
-    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(keysOf(registered).filter(k => k.startsWith('sidebar.panellist'))).toHaveLength(1)
   })
 
   it('没有原生右侧栏（老宿主）：退回到侧栏入口 + 主页面，不登记标签页，也不报错', () => {
     const { registered, types } = loadTab({ native: false })
     expect(types).toEqual([])
-    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-connect', 'sidebar.panellist|mothership-panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-panel'])
   })
 
   it('没有 ctx.inject 的不是真宿主（只有槽）：只放「接入母舰」，不放面板', () => {
@@ -173,7 +183,7 @@ describe('登记：运行时检测', () => {
     fakeHost()
     await mount(loadTab({ native: false }).Body)
     await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
-    await vi.waitFor(() => expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员 2', '任务 2']))
+    await vi.waitFor(() => expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员 2', '任务 2', '接入']))
   })
 
   it('打包出来的 client.js 和源码一致（忘了重新打包会在这里报）', async () => {
@@ -258,6 +268,153 @@ describe('品牌名：团队名替换「母舰」', () => {
     h.world.state = { available: true, bot: 'li-dev', revs: {}, brand: 'Galaxy Desk' }
     await click($('button[aria-label="Refresh"]'))
     await vi.waitFor(() => expect($('[data-testid="brand"]')?.textContent).toBe('Galaxy Desk'))
+  })
+})
+
+describe('一个入口：成员 / 任务 / 接入 三个页签', () => {
+  const connected = (over = {}) => ({ mode: 'connected', canAdd: true, remote: false, mothershipUrl: 'https://ms.example.com', versions: { plugin: '1.1.1', dsh: '0.2.1', dsBot: '0.4.9' }, bots: [], bindings: [{ source: 'page', localBotId: 'bot-main', localBotName: '主助手', motherBotId: 'zhang-san-bot', owner: 'zhang', ownerName: '张三', role: 'dev', phase: 'online', tokenDaysLeft: 29, capability: 'ready', ...over }], ...over.status })
+  const nobody = { mode: 'pending', canAdd: false, remote: false, mothershipUrl: '', versions: { plugin: '1.1.1', dsh: '0.2.1', dsBot: '0.4.9' }, bots: [{ id: 'bot-main', name: '主助手', isMain: true }], bindings: [], defaultBotId: 'bot-main', needsApiToken: false, supportedDsBot: [], ready: true }
+  const tabs = () => $$('[role="tab"]').map(t => t.textContent)
+  const selected = () => $$('[role="tab"]').find(t => t.getAttribute('aria-selected') === 'true')?.getAttribute('data-view')
+
+  it('已经接入：三个页签，默认在「成员」；点「接入」是原来的整个接入页（地址、版本、接入另一个 bot）；点「任务」是看板；再点回「成员」', async () => {
+    fakeHost({ connect: connected() })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect(tabs()).toEqual(['成员 2', '任务 2', '接入']))
+    expect(selected()).toBe('members')
+    await click($('[data-view="connect"]'))
+    await vi.waitFor(() => expect($('[data-testid="mothership-connect-panel"]')).not.toBeNull())
+    expect(selected()).toBe('connect')
+    expect(container.textContent).toContain('https://ms.example.com')
+    expect(container.textContent).toContain('接入另一个 bot')
+    expect($('[data-testid="mothership-connect-panel"] h2')).toBeNull() // 页签已经叫「接入」，页面不再重复标题
+    expect($('[data-testid="row"]')).toBeNull()
+    await click($('[data-view="tasks"]'))
+    await vi.waitFor(() => expect($('[data-testid="mothership-connect-panel"]')).toBeNull())
+    await vi.waitFor(() => expect($$('[data-item="REQ-1"]').length).toBeGreaterThan(0))
+    expect(selected()).toBe('tasks')
+    await click($('[data-view="members"]'))
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+    expect(selected()).toBe('members')
+  })
+
+  it('还没有接入任何 bot：默认就在「接入」页签；一接入就有 bot 了的话，已经选过的页签不再被挪走', async () => {
+    const h = fakeHost({ connect: nobody, state: { available: false, reason: 'not-connected', revs: {} } })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect(selected()).toBe('connect'))
+    expect(tabs()).toEqual(['接入']) // 没接入时没有成员 / 任务可看
+    h.world.connect = connected()
+    h.world.state = { available: true, bot: 'li-dev', revs: {} }
+    await click($('button[aria-label="刷新"]') ?? $('[data-view="connect"]'))
+    expect(selected()).toBe('connect')
+  })
+
+  it('连接状态读不出来：靠面板自己的状态判断——没接入 = 「接入」，接入了 = 「成员」', async () => {
+    fakeHost({ state: { available: false, reason: 'not-connected', revs: {} } }) // 没有 world.connect：接入页的接口 404
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect(selected()).toBe('connect'))
+    await act(async () => root.unmount())
+    root = undefined
+    fakeHost()
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+    expect(selected()).toBe('members')
+  })
+
+  it('有 bot 等着重开 App：「接入」页签上有数字，不在接入页时页签下面有一行提醒「N 个 bot 等你重开 App」，点它就去接入页；重开之后（状态变了）数字和提醒都没了', async () => {
+    const h = fakeHost({ connect: connected({ capability: 'pending-restart' }) })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect($('[data-testid="connect-badge"]')?.textContent).toBe('1'))
+    expect($('[data-view="connect"]').getAttribute('title')).toBe('1 个 bot 等你重开 App')
+    expect($('[data-testid="connect-reminder"]')?.textContent).toBe('1 个 bot 等你重开 App')
+    await click($('[data-testid="connect-reminder"]'))
+    expect(selected()).toBe('connect')
+    expect($('[data-testid="connect-reminder"]')).toBeNull() // 已经在接入页了，不再提醒
+    expect($('[data-testid="connect-badge"]')).not.toBeNull()
+    h.world.connect = connected({ capability: 'ready' })
+    await act(async () => { await new Promise(r => setTimeout(r, 0)) })
+  })
+
+  it('网页版（status.remote）：提醒说「等管理员重启 DSH」；没有 bot 在等：没有数字也没有提醒', async () => {
+    fakeHost({ connect: connected({ capability: 'pending-restart', status: { remote: true } }) })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect($('[data-testid="connect-reminder"]')?.textContent).toBe('1 个 bot 等管理员重启 DSH'))
+    await act(async () => root.unmount())
+    root = undefined
+    fakeHost({ connect: connected() })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+    expect($('[data-testid="connect-badge"]')).toBeNull()
+    expect($('[data-testid="connect-reminder"]')).toBeNull()
+  })
+
+  it('右侧栏的原生标签页不变：只有成员 / 任务，没有「接入」页签', async () => {
+    fakeHost({ connect: connected() })
+    await mount(loadTab().Body)
+    await vi.waitFor(() => expect(tabs()).toEqual(['成员 2', '任务 2']))
+  })
+
+  it('停在「接入」页签时不再去母舰取成员 / 任务（节省请求）', async () => {
+    const h = fakeHost({ connect: nobody, state: { available: false, reason: 'not-connected', revs: {} } })
+    await mount(loadTab({ native: false }).Body)
+    await vi.waitFor(() => expect(selected()).toBe('connect'))
+    expect(h.calls.filter(c => c.name === 'view')).toEqual([])
+  })
+
+  it('点刷新：向 Host 一半要最新的团队名（state?fresh=1），不用缓存', async () => {
+    const h = fakeHost()
+    await mount(loadTab().Body)
+    await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+    await click($('button[aria-label="刷新"]'))
+    await vi.waitFor(() => expect(h.calls.some(c => c.name === 'state' && c.query.fresh === '1')).toBe(true))
+    expect(h.calls.filter(c => c.name === 'state')[0].query.fresh).toBeUndefined() // 平时的轮询不带
+  })
+})
+
+describe('团队名变了：左侧入口和右侧栏标签重新登记（先撤销旧的）', () => {
+  const sidebarEntries = host => host.log.filter(r => r.key === 'sidebar.panellist|mothership-panel')
+
+  it('品牌名后来才取到：左侧入口撤掉旧的、用新名字再登记一次，任何时候只有一份；右侧栏标签类型同样；名字再变再换一次', async () => {
+    const h = fakeHost({ state: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
+    const { host } = loadTab()
+    expect(sidebarEntries(host)[0].opts.label()).toBe('母舰') // 登记时还不知道名字
+    await vi.waitFor(() => expect(sidebarEntries(host).length).toBe(2))
+    expect(sidebarEntries(host).map(r => r.alive)).toEqual([false, true])
+    expect(sidebarEntries(host)[1].opts.label()).toBe('星河协作台')
+    expect(host.typeLog.map(r => r.alive)).toEqual([false, true])
+    expect(host.typeLog[1].def.title()).toBe('星河协作台')
+    host.open() // 新登记的槽（真宿主里槽开着就马上调；这个假宿主要手动开）
+    expect(host.log.filter(r => r.key === 'sidebar.right.pane.tab.title|mothership:panel').map(r => r.alive)).toEqual([false, true])
+    h.world.state = { available: true, bot: 'li-dev', revs: {}, brand: 'Galaxy Desk' }
+    await mount(host.registered['main|mothership-panel'] ? host.registered['main|mothership-panel'] : host.registered['sidebar.right.pane.tab|mothership:panel'])
+    await click($('button[aria-label="刷新"]'))
+    await vi.waitFor(() => expect(sidebarEntries(host).length).toBe(3))
+    expect(sidebarEntries(host).filter(r => r.alive)).toHaveLength(1)
+    expect(sidebarEntries(host)[2].opts.label()).toBe('Galaxy Desk')
+  })
+
+  it('没有品牌名：入口用「母舰」，不会重复登记', async () => {
+    fakeHost()
+    const { host } = loadTab()
+    await new Promise(r => setTimeout(r, 30))
+    expect(sidebarEntries(host)).toHaveLength(1)
+    expect(sidebarEntries(host)[0].opts.label()).toBe('母舰')
+  })
+
+  it('后台改了名字：不用打开面板，隔二十几秒自己去问一次，入口跟着变', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const h = fakeHost()
+      const { host } = loadTab()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(sidebarEntries(host)).toHaveLength(1)
+      h.world.state = { available: true, bot: 'li-dev', revs: {}, brand: '新名字' }
+      await vi.advanceTimersByTimeAsync(21000)
+      await vi.waitFor(() => expect(sidebarEntries(host).length).toBe(2))
+      expect(sidebarEntries(host)[1].opts.label()).toBe('新名字')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

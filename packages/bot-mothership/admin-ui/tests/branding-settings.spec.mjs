@@ -63,6 +63,18 @@ describe('设置页：品牌名卡片', () => {
     expect(name().value).toBe('母舰')
   })
 
+  it('说明里写的是「约半分钟内跟着变 / 点面板刷新马上变」，不说要重启或下次刷新；保存后的提示也一样', async () => {
+    const text = host.textContent
+    expect(text).toContain('约半分钟')
+    expect(text).toContain('刷新')
+    expect(text).not.toContain('下次刷新')
+    expect(text).not.toMatch(/需要重启|要重启|重启后/)
+    type(name(), '星河协作台')
+    save().click()
+    await waitFor(() => $('.toasts') && $('.toasts').textContent.includes('约半分钟'))
+    expect($('.toasts').textContent).toContain('点面板的刷新马上变')
+  })
+
   it('设置页本身挂了这张卡片（标题「品牌名」）', async () => {
     await env.view('settings')
     expect(pageText()).toContain('品牌名')

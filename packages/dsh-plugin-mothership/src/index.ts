@@ -117,12 +117,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   applyPendingCapability({ store, dsHome: cfg.dsHome, log })
 
   let runtime: Runtime | undefined
-  // 母舰公开信息（features、团队名）：两处要用，30 秒内只问一次
+  // 母舰公开信息（features、团队名）：两处要用，15 秒内只问一次（点面板刷新 = fresh，马上重问）
   let infoCache: { at: number; url: string; value: Promise<{ features: string[]; name?: string }> } | undefined
-  const publicInfo = async (): Promise<{ features: string[]; name?: string }> => {
+  const publicInfo = async (fresh = false): Promise<{ features: string[]; name?: string }> => {
     const url = effectiveConfig(cfg, store)?.mothershipUrl
     if (!url) return { features: [] }
-    if (!infoCache || infoCache.url !== url || Date.now() - infoCache.at > 30_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
+    if (fresh || !infoCache || infoCache.url !== url || Date.now() - infoCache.at > 15_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
     return infoCache.value
   }
   /** 右侧栏「母舰」标签页的 Host 一半（panel.ts）：用在线的第一个绑定的令牌去问母舰。 */
@@ -134,7 +134,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
       return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api }
     },
     features: async () => (await publicInfo()).features,
-    brandName: async () => (await publicInfo()).name
+    brandName: async fresh => (await publicInfo(fresh)).name
   })
   let stopping: Promise<void> = Promise.resolve()
   const launch = () => {

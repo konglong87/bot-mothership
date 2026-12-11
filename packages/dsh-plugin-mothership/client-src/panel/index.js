@@ -18,14 +18,23 @@ function TabBody() {
   return React.createElement(Panel, { controller });
 }
 
+/** The left-sidebar page: the same panel plus the 接入 tab (`connect` = { Page, fetchStatus } from the connect page). */
+const mergedBody = (connect) => function MergedBody() {
+  const controller = React.useMemo(() => createController(), []);
+  return React.createElement(Panel, { controller, connect });
+};
+
 const FALLBACK_ID = 'mothership-panel';
+/** The id the separate 接入母舰 page had (1.0.x–1.1.0). It no longer has a sidebar entry of its own; its page key still opens the merged page. */
+export const LEGACY_CONNECT_ID = 'mothership-connect';
+const BRAND_POLL_MS = 20000;
 
 /**
  * Where the panel lives, decided at run time:
  *  - always: a left sidebar entry (sidebar.panellist) plus a main page, showing the panel. DS Bot's own screens have no visible
  *    entry for the native right sidebar, so this one stays even when the native sidebar is available;
  *  - when the host also has the native right sidebar (`ctx.sidebarRightTabs`): a tab type "母舰" + its body + its title there as well.
- * Both show the very same panel.
+ * Both show the very same panel; the left one also has the 接入 tab (the whole connect page).
  */
 /** Ask the Host half (cheap, no network of its own) for the team's name once at load, so the sidebar labels are right before the panel is opened. */
 function loadBrand() {
@@ -85,24 +94,38 @@ function registerMentions(ctx) {
   });
 }
 
-export function registerPanel(ctx) {
+export function registerPanel(ctx, opts = {}) {
   // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
   if (typeof ctx.inject !== 'function') return;
+  const connect = opts.connect;
+  const MainBody = connect ? mergedBody(connect) : TabBody;
   loadBrand();
   registerMentions(ctx);
-  // The left entry is registered once and never taken away.
-  {
-    [
-      ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({ name: 'sidebar.panellist', id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
-      ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: FALLBACK_ID }, TabBody)),
-    ];
-  }
+  // The host reads a sidebar entry's label when it is registered, so a changed team name registers the entry again (dispose first, never two at once).
+  ctx.slots.inject('sidebar.panellist', () => {
+    const register = () => ctx.slots.register({ name: 'sidebar.panellist', id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon);
+    let dispose = register();
+    const off = onBrandChange(() => {
+      if (dispose) { try { dispose(); } catch { /* already gone */ } }
+      dispose = register();
+    });
+    // An admin changing the name shows up here by itself within tens of seconds, without opening the panel.
+    const timer = typeof setInterval === 'function' ? setInterval(() => { if (typeof document === 'undefined' || document.visibilityState !== 'hidden') loadBrand(); }, BRAND_POLL_MS) : undefined;
+    return () => {
+      off();
+      if (timer !== undefined) clearInterval(timer);
+      if (dispose) { try { dispose(); } catch { /* already gone */ } }
+    };
+  });
+  ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: FALLBACK_ID }, MainBody));
+  // No second entry: the old 接入母舰 entry is gone, but its page key still resolves (to the merged page) in case the host remembers it.
+  if (connect) ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: LEGACY_CONNECT_ID }, MainBody));
 
-  {
-    ctx.inject(['sidebarRightTabs'], (injected) => {
-      const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
-      if (!tabs) return undefined;
-      const title = () => panelText().tab;
+  ctx.inject(['sidebarRightTabs'], (injected) => {
+    const tabs = injected && typeof injected.get === 'function' ? injected.get('sidebarRightTabs') : undefined;
+    if (!tabs) return undefined;
+    const title = () => panelText().tab;
+    const build = () => {
       const disposeType = tabs.register({
         id: NATIVE_ID,
         kind: 'mothership-panel',
@@ -118,6 +141,10 @@ export function registerPanel(ctx) {
         for (const d of disposers.reverse()) { try { d(); } catch { /* already gone */ } }
         try { disposeType(); } catch { /* already gone */ }
       };
-    });
-  }
+    };
+    // Same for the right-sidebar tab: the host keeps the title it was given, so a new team name replaces the registration.
+    let dispose = build();
+    const off = onBrandChange(() => { dispose(); dispose = build(); });
+    return () => { off(); dispose(); };
+  });
 }

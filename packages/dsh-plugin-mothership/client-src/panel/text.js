@@ -9,7 +9,7 @@ const TEXT = {
     filterLabel: '范围',
     search: '搜索',
     loading: '正在读取……',
-    unavailableNotConnected: '这台电脑还没有接入母舰。先在侧栏的「接入母舰」里接入。',
+    unavailableNotConnected: '这台电脑还没有接入母舰。先在左侧栏的「母舰」里，打开「接入」页签接入。',
     unavailableOffline: '正在连接母舰……连上以后这里会自动出现内容。',
     unavailableUnsupported: '这个母舰的版本还不支持右侧栏。请管理员升级母舰。',
     loadFailed: '暂时读不到数据，稍后会自动再试。',
@@ -55,6 +55,9 @@ const TEXT = {
     groups: { doing: '进行中', waiting: '等人', todo: '待办', failed: '失败', done: '完成' },
     expand: '展开',
     collapse: '收起',
+    tabConnect: '接入',
+    waitingRestart: (n) => `${n} 个 bot 等你重开 App`,
+    waitingRestartWeb: (n) => `${n} 个 bot 等管理员重启 DSH`,
     // title of the group in the composer's "@" menu
     mentionGroup: (brand) => (brand ? `${brand} 成员` : '团队成员'),
     ago: (ms) => agoZh(ms),
@@ -69,7 +72,7 @@ const TEXT = {
     filterLabel: 'Scope',
     search: 'Search',
     loading: 'Loading…',
-    unavailableNotConnected: 'This computer is not connected to a mothership yet. Connect it first under "Connect to Mothership" in the sidebar.',
+    unavailableNotConnected: 'This computer is not connected to a mothership yet. Connect it first: open "Mothership" in the left sidebar and use its "Connect" tab.',
     unavailableOffline: 'Connecting to the mothership… content appears here once it is connected.',
     unavailableUnsupported: 'This mothership is too old for the right sidebar. Ask your admin to upgrade it.',
     loadFailed: 'Cannot read the data right now; it will retry by itself.',
@@ -114,6 +117,9 @@ const TEXT = {
     groups: { doing: 'In progress', waiting: 'Waiting', todo: 'To do', failed: 'Failed', done: 'Done' },
     expand: 'Expand',
     collapse: 'Collapse',
+    tabConnect: 'Connect',
+    waitingRestart: (n) => `${n} bot${n === 1 ? '' : 's'} waiting for you to reopen the app`,
+    waitingRestartWeb: (n) => `${n} bot${n === 1 ? '' : 's'} waiting for the admin to restart DSH`,
     mentionGroup: (brand) => (brand ? `${brand} members` : 'Team members'),
     ago: (ms) => agoEn(ms),
     span: (ms) => spanEn(ms),
@@ -169,5 +175,5 @@ export const getBrand = () => brand;
 export const panelText = () => {
   const lang = (typeof navigator !== 'undefined' && navigator.language) || 'en';
   const base = lang.toLowerCase().startsWith('zh') ? TEXT.zh : TEXT.en;
-  return brand ? { ...base, tab: brand, title: brand } : base;
+  return brand ? { ...base, tab: brand, title: brand, unavailableNotConnected: base.unavailableNotConnected.replace('「母舰」', `「${brand}」`).replace('"Mothership"', `"${brand}"`) } : base;
 };
