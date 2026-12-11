@@ -97,9 +97,9 @@ describe('设置页 1.1.2：分组', () => {
     expect(rowOf('rate.perDay').textContent).toContain('默认 500 条 · 范围 1～100000')
   })
 
-  it('品牌名这一项的说明：改完几十秒内生效，或者在插件面板里点刷新（不再说要重启）', () => {
+  it('品牌名这一项的说明：改完约半分钟内各成员插件跟着变，或者点面板刷新（不再说要重启）', () => {
     const desc = $('.set-desc', rowOf('name')).textContent
-    expect(desc).toContain('改完几十秒内生效，或者在插件面板里点刷新')
+    expect(desc).toContain('改完约半分钟内各成员插件跟着变，或者点面板刷新')
     expect(pageText()).not.toContain('改完要重启')
   })
 

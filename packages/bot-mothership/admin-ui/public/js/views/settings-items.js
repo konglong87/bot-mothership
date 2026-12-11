@@ -57,7 +57,7 @@ export const CARDS = [
 ]
 
 export const ITEMS = [
-  ITEM('brand', 'branding', 'name', 'text', '显示在后台标题、成员 DS Bot 侧栏的入口和面板标题上。改完几十秒内生效，或者在插件面板里点刷新。', { min: 1, max: 40, unit: '个字', placeholder: '例如：星河协作台' }),
+  ITEM('brand', 'branding', 'name', 'text', '显示在后台标题、成员 DS Bot 侧栏的入口和面板标题上。改完约半分钟内各成员插件跟着变，或者点面板刷新。', { min: 1, max: 40, unit: '个字', placeholder: '例如：星河协作台' }),
   ITEM('join', 'join', 'sameOwnerPolicy', 'segment', '成员的新 bot 用他已接入的 bot 的令牌申请加入时：自动批准，还是等管理员在「待批准」页批准。', { options: JOIN_OPTIONS }),
   ITEM('join', 'join', 'sameOwnerMax', 'number', '一个人名下最多几个 bot 能自动接入，超过的也等管理员批准。', { min: 1, max: 1000, unit: '个' }),
   ITEM('newbot', 'new-bot', 'directory', 'segment', '只影响之后新注册的 bot；已有的 bot 不变。团队可见：团队里的 bot 都看得到；只给同角色：同角色的 bot 和主人看得到；隐藏：只有主人和管理员看得到。', { restoreNote: '已有的 bot 不变。' }),

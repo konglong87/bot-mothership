@@ -62,9 +62,9 @@ describe('设置页：品牌名', () => {
     expect(name().value).toBe('母舰')
   })
 
-  it('品牌名在「团队」组里，说明写着改完几十秒内生效', () => {
+  it('品牌名在「团队」组里，说明写着改完约半分钟内各成员插件跟着变', () => {
     expect($('.settings-pane[data-pane="team"]').contains(row())).toBe(true)
     expect($$('.setting-group h3', $('.settings-pane[data-pane="team"]')).map(e => e.textContent)).toContain('品牌名')
-    expect(row().textContent).toContain('几十秒内生效')
+    expect(row().textContent).toContain('约半分钟内各成员插件跟着变')
   })
 })
