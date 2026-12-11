@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply } from '../src/index.ts'
-import { TEAM_PROMPT, withTeamPrompt } from '../src/team-prompt.ts'
+import { TEAM_PROMPT, teamPromptListener, withTeamPrompt } from '../src/team-prompt.ts'
 import { BOT, makeEnv } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
@@ -42,27 +42,97 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect([...TEAM_PROMPT].length).toBeLessThan(900)
   })
 
-  const assembly = (tools: string[]) => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [], tools: tools.map(name => ({ name })), variables: {} })
-
-  it('这个会话的工具表里有母舰的 bot_directory（原名或带 mcp__<能力名>__ 前缀）才加说明段；没有就原样返回，不加完整说明', () => {
-    for (const name of ['bot_directory', 'mcp__mothership__bot_directory', 'mothership:bot_directory']) {
-      const out = withTeamPrompt(assembly(['read', name]) as never) as ReturnType<typeof assembly>
-      expect(out.sections.map(x => x.name), name).toEqual(['base', 'mothership-team'])
-      expect((out.sections[1] as { text: string }).text).toBe(TEAM_PROMPT)
-    }
-    const none = assembly(['read', 'bash', 'web_search'])
-    expect(withTeamPrompt(none as never)).toBe(none) // 「DSH Agent」下面新建的普通会话：没有母舰的工具
-    expect((withTeamPrompt(assembly([]) as never) as ReturnType<typeof assembly>).sections).toHaveLength(1)
-    const lookalike = assembly(['my_bot_directory_tool', 'bot_directory_x'])
-    expect(withTeamPrompt(lookalike as never)).toBe(lookalike)
-    // 说明里也没有「去读密钥 / 自己写客户端」这种话
-    expect(TEAM_PROMPT).not.toMatch(/secrets|密钥|令牌|MCP 客户端/)
+  it('第一句是条件：只有工具里有 bot_directory（母舰）才照下面做；没有就告诉用户这个会话没接入团队、请到左侧他的 bot 对话里再 @ 成员，不要自己找令牌、也不要自己写客户端', () => {
+    const lines = TEAM_PROMPT.split('\n')
+    expect(lines[0]).toBe('【团队协作（母舰）】')
+    expect(lines[1]).toBe('只有当你的工具里有 bot_directory（母舰）时才按下面做；没有的话，告诉用户这个会话没接入团队，请到左侧他的 bot 对话里再 @ 成员，不要自己去找令牌、也不要自己写客户端。')
+    // 后面的规则还在
+    expect(lines[2]).toContain('「@某某」')
+    expect(lines.slice(3).join('\n')).toContain('先调 bot_directory')
   })
 
-  it('apply：接了母舰才登记 system-prompt/assemble 的监听；监听按工具表决定加不加；没接入母舰什么都不加', async () => {
+  const assembly = () => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [], tools: [{ name: 'read' }], variables: {} })
+  type Out = { sections: Array<{ name: string; text?: string; interpolate?: boolean }> }
+
+  it('withTeamPrompt：不看工具表，每个有 sections 数组的装配都加一段（literal，不插值）；已经有了不重复加；不改原来的对象', () => {
+    const a = assembly()
+    const out = withTeamPrompt(a) as unknown as Out
+    expect(out.sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
+    expect(out.sections[1]).toEqual({ name: 'mothership-team', text: TEAM_PROMPT, interpolate: false })
+    expect(a.sections).toHaveLength(1)
+    expect(withTeamPrompt(out)).toBe(out)
+    // 没有 tools 字段、tools 是别的东西：照样加
+    for (const tools of [undefined, null, 'x', {}, 7]) {
+      const odd = { sections: [{ name: 'base', text: 'b' }], ...(tools === undefined ? {} : { tools }) }
+      expect((withTeamPrompt(odd) as unknown as Out).sections.map(x => x.name), String(tools)).toEqual(['base', 'mothership-team'])
+    }
+  })
+
+  it('withTeamPrompt：assembly 不是对象、sections 不是数组（DS Bot 的 bot 会话里装配出来的字段不齐）：不抛，原样返回同一个值', () => {
+    for (const odd of [undefined, null, 'str', 5, [], {}, { sections: undefined }, { sections: null }, { sections: 'x' }, { sections: {} }, { tools: undefined }]) {
+      expect(() => withTeamPrompt(odd)).not.toThrow()
+      expect(withTeamPrompt(odd)).toBe(odd)
+    }
+    // sections 里混着怪东西也不抛
+    const weird = { sections: [null, 3, { name: 'base' }] }
+    expect((withTeamPrompt(weird) as unknown as Out).sections.at(-1)!.name).toBe('mothership-team')
+  })
+
+  describe('teamPromptListener：永远不抛', () => {
+    const mk = (enabled: () => boolean = () => true) => {
+      const logs: Array<Record<string, unknown>> = []
+      return { logs, listener: teamPromptListener({ enabled, log: e => logs.push(e) }) }
+    }
+
+    it('正常：拿 next() 的结果加说明段；没接入（enabled 为假）原样返回 next() 的结果', async () => {
+      const a = assembly()
+      expect(((await mk().listener(a, {}, async () => a)) as Out).sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
+      const off = await mk(() => false).listener(a, {}, async () => a)
+      expect(off).toBe(a)
+    })
+
+    it('next() 返回的 assembly 没有 tools、tools 不是数组、sections 不是数组：都不抛，没有 sections 数组的原样返回', async () => {
+      const { listener, logs } = mk()
+      const noTools = { sections: [{ name: 'base', text: 'b' }], contexts: [] }
+      expect(((await listener(noTools, {}, async () => noTools)) as Out).sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
+      const badTools = { sections: [], tools: 'nope' }
+      expect(((await listener(badTools, {}, async () => badTools)) as Out).sections.map(x => x.name)).toEqual(['mothership-team'])
+      for (const bad of [{ tools: [] }, { sections: 'x', tools: [] }, { sections: null }, undefined, null, 42]) {
+        const out = await listener(bad, {}, async () => bad)
+        expect(out).toBe(bad)
+      }
+      expect(logs).toEqual([])
+    })
+
+    it('next() 抛错：不往外抛，返回收到的 assembly，写一条日志；同一种错误只记一次，不同的错误各记一次', async () => {
+      const { listener, logs } = mk()
+      const a = assembly()
+      for (let i = 0; i < 3; i++) expect(await listener(a, {}, async () => { throw new Error('下游监听坏了') })).toBe(a)
+      expect(logs).toEqual([{ ev: 'team-prompt.failed', stage: 'next', reason: '下游监听坏了' }])
+      expect(await listener(a, {}, async () => { throw 'plain string' })).toBe(a)
+      expect(logs).toHaveLength(2)
+      expect(JSON.stringify(logs)).not.toMatch(/mst_|token/i)
+    })
+
+    it('判断是否接入时抛错（enabled 抛）：不往外抛，返回 next() 的结果，写一条日志', async () => {
+      const { listener, logs } = mk(() => { throw new Error('读配置失败') })
+      const a = assembly()
+      expect(await listener(a, {}, async () => a)).toBe(a)
+      expect(await listener(a, {}, async () => a)).toBe(a)
+      expect(logs).toEqual([{ ev: 'team-prompt.failed', stage: 'inject', reason: '读配置失败' }])
+    })
+
+    it('连日志函数自己抛错也不影响结果', async () => {
+      const listener = teamPromptListener({ enabled: () => true, log: () => { throw new Error('log broke') } })
+      const a = assembly()
+      expect(await listener(a, {}, async () => { throw new Error('x') })).toBe(a)
+    })
+  })
+
+  it('apply：接了母舰才登记 system-prompt/assemble 的监听；每个会话都加（不看工具表）；监听抛不出来；没接入母舰什么都不加', async () => {
     env = await makeEnv()
     process.env.PLUGIN_TEST_DS_TOKEN = env.ds.token
-    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<{ sections: Array<{ name: string }> }>
+    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<Out | unknown>
     const listeners: Array<[string, Listener]> = []
     const ctx = {
       effect: (fn: () => () => void) => void fn(),
@@ -72,18 +142,20 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     const base = { mothershipUrl: env.ms.url, stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' }, wake: { coalesceMs: 20, waitSeconds: 0 }, memory: { team: false }, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, credentialPollMs: 40 }
     apply(ctx as never, { ...base, bindings: [{ localBotId: BOT.local, motherBotId: BOT.mother }] })
     const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
-    const run = async (tools: string[]) => (await listener(assembly(tools), {}, async () => assembly(tools))).sections.map(x => x.name)
-    expect(await run(['read', 'mcp__mothership__bot_directory'])).toEqual(['base', 'mothership-team'])
-    expect(await run(['read', 'bash'])).toEqual(['base'])
+    const names = async (a: unknown) => ((await listener(a, {}, async () => a)) as Out).sections.map(x => x.name)
+    expect(await names(assembly())).toEqual(['base', 'mothership-team'])
+    expect(await names({ sections: [{ name: 'base' }] })).toEqual(['base', 'mothership-team']) // 没有 tools 的装配（bot 会话里就是这样）
+    await expect(listener({ tools: undefined }, {}, async () => ({ tools: undefined }))).resolves.toEqual({ tools: undefined })
+    await expect(listener(assembly(), {}, async () => { throw new Error('boom') })).resolves.toBeTruthy()
   })
 
-  it('没有接入母舰（配置里没有绑定、也没有页面接入的记录）：就算工具表里碰巧有同名工具也不加', async () => {
+  it('没有接入母舰（配置里没有绑定、也没有页面接入的记录）：什么都不加', async () => {
     env = await makeEnv()
-    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<{ sections: Array<{ name: string }> }>
+    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<Out>
     const listeners: Array<[string, Listener]> = []
     const ctx = { effect: (fn: () => () => void) => void fn(), inject: (_deps: string[], cb: (c: unknown) => void) => cb(ctx), on: (event: string, fn: Listener) => (listeners.push([event, fn]), () => {}) }
     apply(ctx as never, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' } })
     const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
-    expect((await listener(assembly(['bot_directory']), {}, async () => assembly(['bot_directory']))).sections.map(x => x.name)).toEqual(['base'])
+    expect((await listener(assembly(), {}, async () => assembly())).sections.map(x => x.name)).toEqual(['base'])
   })
 })
