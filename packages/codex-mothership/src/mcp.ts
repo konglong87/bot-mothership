@@ -6,6 +6,7 @@ import { dutyTools, presence } from 'claude-code-mothership/src/duty/index.ts'
 import { createLog } from 'claude-code-mothership/src/home.ts'
 import { createProxy } from 'claude-code-mothership/src/mcp-proxy.ts'
 import { createMemory } from 'claude-code-mothership/src/memory/index.ts'
+import { teamTools } from 'claude-code-mothership/src/team.ts'
 import { codexMemoryConfig } from './memory-files.ts'
 
 /**
@@ -17,7 +18,7 @@ export async function runCodexMcp(transport: Transport = new StdioServerTranspor
   const credentials = readCredentials()
   const client = credentials ? new MothershipClient({ credentials, onTokenRefreshed: writeCredentials, reloadCredentials: readCredentials }) : null
   const mem = createMemory(codexMemoryConfig())
-  const proxy = createProxy({ client, tools: [...dutyTools(), ...mem.tools()], backgrounds: [presence, mem.sync], log: createLog('mcp') })
+  const proxy = createProxy({ client, tools: [...dutyTools(), ...mem.tools(), ...teamTools()], backgrounds: [presence, mem.sync], log: createLog('mcp') })
   await proxy.start(transport)
   await new Promise<void>(resolve => {
     process.stdin.once('end', resolve)

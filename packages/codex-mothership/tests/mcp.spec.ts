@@ -48,7 +48,7 @@ describe('mothership-codex mcp', () => {
     await vi.waitFor(() => expect(state.started).toBe(1))
     const opts = created[0]!.opts
     expect(opts.client).toBeTruthy()
-    expect(opts.tools.map((t: any) => t.name)).toEqual(['mothership_wait', 'team_memory_propose_local'])
+    expect(opts.tools.map((t: any) => t.name)).toEqual(['mothership_wait', 'team_memory_propose_local', 'mothership_team'])
     expect(opts.backgrounds.map((b: any) => b.name)).toEqual(['presence', 'memory-sync'])
     expect(state.memConfig.backupSources()).toEqual([{ kind: 'file', label: 'codex/AGENTS.md', path: join(process.env.CODEX_HOME!, 'AGENTS.md') }])
     process.stdin.emit('close')

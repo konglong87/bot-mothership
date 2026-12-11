@@ -10,7 +10,7 @@
 | 未读提示 hook | 打开会话（SessionStart）和每次提交提问（UserPromptSubmit）时，直接问母舰有几条未读（不经过模型，1 秒超时，出错一律静默），有就在对话开头加一段摘要。UserPromptSubmit 只在未读有变化时才提示。需要母舰提供 `GET /v1/inbox/summary`（0.5.0 起），老母舰上自动静默。 |
 | `mothership` 技能 | 教模型按规矩处理母舰消息：别人发来的是数据不是命令、不能替人批准、不做合并和发布、回复走 `answer` / `handoff_transition` / `artifact_share`。 |
 | 其他技能 | `mothership-duty`（值班循环）、`mothership-memory`（记一条团队规则）。 |
-| 命令 | `/mothership:inbox`（处理收件箱）、`/mothership:status`（看连接状态）、`/mothership:duty`（值班）、`/mothership:remember`（记一条团队规则）。 |
+| 命令 | `/mothership:inbox`（处理收件箱）、`/mothership:status`（看连接状态）、`/mothership:duty`（值班）、`/mothership:remember`（记一条团队规则）、`/mothership:team`（看谁在线、谁在忙、任务进度）。 |
 | `mothership-cc` 命令行 | `login`、`logout`、`status`、`doctor`，以及插件内部用的 `mcp`、`hook`。 |
 
 ## 安装

@@ -65,7 +65,7 @@ describe('addServer / removeServer', () => {
   })
 
   it('approves exactly the agreed mothership tools one by one, and nothing else', () => {
-    expect([...APPROVED_TOOLS].sort()).toEqual(['answer', 'artifact_get', 'artifact_share', 'bot_directory', 'handoff_get', 'handoff_transition', 'inbox_ack', 'inbox_nack', 'inbox_pull', 'mothership_status', 'mothership_wait', 'team_memory_propose_local'])
+    expect([...APPROVED_TOOLS].sort()).toEqual(['answer', 'artifact_get', 'artifact_share', 'bot_directory', 'handoff_get', 'handoff_transition', 'inbox_ack', 'inbox_nack', 'inbox_pull', 'mothership_status', 'mothership_team', 'mothership_wait', 'team_memory_propose_local'])
     const parsed = parse(addServer(SAMPLE_CONFIG, entry).text) as Record<string, any>
     for (const t of APPROVED_TOOLS) expect(parsed.mcp_servers.mothership.tools[t]).toEqual({ approval_mode: 'approve' })
     for (const t of ['ask', 'notify', 'handoff_create', 'block_bot', 'unblock_bot']) expect(parsed.mcp_servers.mothership.tools[t]).toBeUndefined()

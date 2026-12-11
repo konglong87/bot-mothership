@@ -47,7 +47,7 @@ describe('plugin files', () => {
   })
 
   it('skill and commands have frontmatter with a description', () => {
-    for (const f of ['skills/mothership/SKILL.md', 'commands/inbox.md', 'commands/status.md']) {
+    for (const f of ['skills/mothership/SKILL.md', 'commands/inbox.md', 'commands/status.md', 'commands/team.md']) {
       const text = readFileSync(join(root, f), 'utf8')
       expect(text.startsWith('---\n')).toBe(true)
       expect(text.split('---')[1]).toMatch(/description:/)

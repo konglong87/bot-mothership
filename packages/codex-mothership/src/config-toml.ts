@@ -21,7 +21,7 @@ export class ConfigError extends Error {}
  * Codex 的 on-request 策略下，没有注解的 MCP 工具默认每次都弹审批；这里只对 mothership 这一个服务、按工具放行。
  * 不在清单里的（ask、notify、handoff_create、block_bot、unblock_bot）继续询问；Codex 自身的沙箱和命令审批不变。
  */
-export const APPROVED_TOOLS = ['mothership_status', 'mothership_wait', 'team_memory_propose_local', 'inbox_pull', 'inbox_ack', 'inbox_nack', 'answer', 'handoff_get', 'handoff_transition', 'artifact_get', 'artifact_share', 'bot_directory'] as const
+export const APPROVED_TOOLS = ['mothership_status', 'mothership_wait', 'team_memory_propose_local', 'inbox_pull', 'inbox_ack', 'inbox_nack', 'answer', 'handoff_get', 'handoff_transition', 'artifact_get', 'artifact_share', 'bot_directory', 'mothership_team'] as const
 
 export interface McpEntry {
   command: string
