@@ -4,7 +4,6 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { LEAD_TOOL_NAMES, adminTasksRoute, isLeadBot, registerTaskTools, taskPanelActions } from '../../src/collab/task-tools.ts'
 import { toolKit } from '../../src/collab/mcp-tools.ts'
-import { effectiveTemplates } from '../../src/collab/templates.ts'
 import { LEAD_GUIDE, LEAD_INSTRUCTIONS } from '../../src/task-guide.ts'
 import { ALL_B, confirmPlan, finishChild, rig } from './task-helpers.ts'
 import type { Rig } from './task-helpers.ts'
@@ -152,7 +151,7 @@ describe('人的入口：右侧栏动作和后台接口', () => {
   it('后台接口：列表带进度、详情带子任务树、确认 / 驳回 / 放行关卡 / 重试、模板只读；不认识的路径返回 undefined', async () => {
     const r = rig()
     const { hash } = await planned(r)
-    const route = (method: string, path: string, body?: unknown) => adminTasksRoute(r.svc, async () => effectiveTemplates(undefined), method, path, new URLSearchParams(), body, 'root') as Promise<Record<string, unknown> | undefined>
+    const route = (method: string, path: string, body?: unknown) => adminTasksRoute(r.svc, method, path, new URLSearchParams(), body, 'root') as Promise<Record<string, unknown> | undefined>
     const list = (await route('GET', '/tasks'))!.tasks as Array<{ id: string; state: string; progress: { label: string } }>
     expect(list[0]).toMatchObject({ id: 'T-0001', state: 'awaiting_confirm', progress: { total: 0 } })
     await expect(route('POST', '/tasks/T-0001/reject', {})).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
@@ -168,7 +167,7 @@ describe('人的入口：右侧栏动作和后台接口', () => {
     await r.svc.tick()
     expect(await route('POST', '/tasks/T-0001/gates/T-0001.3/confirm')).toEqual({ ok: true })
     await expect(route('POST', '/tasks/T-0001/children/T-0001.1/retry')).rejects.toMatchObject({ code: 'NOT_RETRYABLE' })
-    expect(((await route('GET', '/task-templates'))!.templates as unknown[]).length).toBe(4)
+    expect(await route('GET', '/task-templates')).toBeUndefined()
     expect(await route('GET', '/relay/settings')).toBeUndefined()
     expect(await route('DELETE', '/tasks/T-0001')).toBeUndefined()
   })

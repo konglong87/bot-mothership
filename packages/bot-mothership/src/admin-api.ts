@@ -15,6 +15,8 @@ import type { Heartbeats } from './heartbeats.ts'
 import type { JoinSettings } from './join-settings.ts'
 import type { TaskService } from './collab/tasks.ts'
 import { adminTasksRoute } from './collab/task-tools.ts'
+import { adminTemplatesRoute } from './collab/template-settings.ts'
+import type { TemplateSettings } from './collab/template-settings.ts'
 import type { RelaySettings } from './relay-settings.ts'
 import type { DeliveryCards } from './delivery-cards.ts'
 import type { Collab } from './collab/collab.ts'
@@ -88,7 +90,7 @@ export interface AdminDeps {
   joinSettings: JoinSettings
   /** 任务树（总管、子任务）和流程模板（内置 + 后台覆盖）。 */
   tasks: TaskService
-  taskTemplates: () => Promise<unknown>
+  templateSettings: TemplateSettings
   people: People
   invites: Invites
   /** 对外的母舰地址（邀请链接用）；不填就按请求的 Host 推出来。 */
@@ -162,6 +164,10 @@ const CODE_STATUS: Record<string, [number, string]> = {
   PIPELINE_ACK_REQUIRED: [409, 'pipeline_ack_required'],
   NOT_CHECKABLE: [409, 'conflict'],
   REASON_REQUIRED: [400, 'reason_required'],
+  TEMPLATE_NOT_FOUND: [404, 'not_found'],
+  TEMPLATE_CONFLICT: [409, 'conflict'],
+  TEMPLATE_BUILTIN: [409, 'conflict'],
+  TEMPLATE_CUSTOM: [409, 'conflict'],
   RATE_LIMITED: [429, 'rate_limited']
 }
 
@@ -1114,8 +1120,12 @@ export function createAdminHandler(d: AdminDeps) {
     }
 
     // ---------- 任务：任务树、计划确认 / 驳回、流程模板 ----------
-    if (seg[0] === 'tasks' || seg[0] === 'task-templates') {
-      const out = await adminTasksRoute(d.tasks, d.taskTemplates, method, path, q, method === 'POST' ? await readJsonBody(req) : undefined, admin)
+    if (seg[0] === 'task-templates') {
+      const out = await adminTemplatesRoute(d.templateSettings, method, seg, await body(), admin, ctx)
+      if (out !== undefined) return out
+    }
+    if (seg[0] === 'tasks') {
+      const out = await adminTasksRoute(d.tasks, method, path, q, method === 'POST' ? await readJsonBody(req) : undefined, admin)
       if (out !== undefined) return out
     }
 

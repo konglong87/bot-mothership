@@ -140,12 +140,10 @@ export function taskPanelActions(svc: TaskService): Record<'task.plan.confirm' |
  *   POST /tasks/:id/reject    { reason }    驳回计划（理由必填）
  *   POST /tasks/:id/gates/:child/confirm    放行子任务的人工关卡
  *   POST /tasks/:id/children/:child/retry   重试失败 / 被取消的子任务
- *   GET  /task-templates                    流程模板（只读）
  */
-export async function adminTasksRoute(svc: TaskService, listTemplates: () => Promise<unknown>, method: string, path: string, query: URLSearchParams, body: unknown, admin: string): Promise<unknown | undefined> {
+export async function adminTasksRoute(svc: TaskService, method: string, path: string, query: URLSearchParams, body: unknown, admin: string): Promise<unknown | undefined> {
   const seg = path.split('/').filter(Boolean)
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>
-  if (seg[0] === 'task-templates' && seg.length === 1 && method === 'GET') return { templates: await listTemplates() }
   if (seg[0] !== 'tasks') return undefined
   if (seg.length === 1 && method === 'GET') {
     const state = query.get('state')

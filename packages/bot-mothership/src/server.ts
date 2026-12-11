@@ -52,7 +52,7 @@ import type { FormSpec } from './panel.ts'
 import { configurePanelActions, readableSummary, setLeadTaskCreator } from './panel-actions.ts'
 import { TaskService } from './collab/tasks.ts'
 import { LEAD_TOOL_NAMES, candidatesFromDispatch, isLeadBot, leadsFromRegistry, taskPanelActions } from './collab/task-tools.ts'
-import { effectiveTemplates } from './collab/templates.ts'
+import { TemplateSettings } from './collab/template-settings.ts'
 import { reposFromRelayTags } from './task-repos.ts'
 import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
@@ -353,7 +353,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const memorySnapshots = new MemorySnapshots({ collab, store, audit, now })
   const joinSettings = new JoinSettings(store, audit, now)
   if (!(store instanceof SqliteStore)) throw new Error('任务树要用母舰自己的 SQLite 库（SqliteStore）')
-  const taskTemplates = async () => effectiveTemplates((await store.systemSettings.get('tasks.templates'))?.value)
+  const templateSettings = new TemplateSettings({ store, audit, now, usage: () => tasks.templateUsage() }) // tasks 在下面马上建好，用到时才调
   const tasks = new TaskService({
     db: store.rawDb,
     collab,
@@ -361,10 +361,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     candidates: candidatesFromDispatch(dispatchFacts({ store, registry, mailbox })),
     notify: (to, text, workItem) => mailbox.systemNotify({ kind: to.kind, id: to.id }, text, workItem, SYSTEM).then(() => undefined),
     repos: reposFromRelayTags(relaySettings), // 「端」标签：接力设置里给仓库加的 backend / web / app
-    templates: taskTemplates,
+    templates: () => templateSettings.effective(),
     exclusive: fn => store.runExclusive(fn) // 任务服务的数据库写入和母舰的事务排同一条队
   })
-  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, templateSettings, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
   const panel = createPanel({
     registry,

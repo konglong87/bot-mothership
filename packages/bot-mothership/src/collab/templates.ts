@@ -1,52 +1,128 @@
-import { z } from 'zod'
-import { ArtifactTypeSchema, CollabError, SAFE_ID } from './types.ts'
+import { ARTIFACT_TYPES, CollabError, SAFE_ID } from './types.ts'
 import type { ArtifactType } from './types.ts'
 
 /**
  * 流程模板：数据，不是代码。一个模板是一串步骤，每步 = 角色 + 产物类型 + 是否必需 + 关卡 + 是否按仓库拆 + 要等哪些步骤。
- * 内置的写在这里；后台改过的存在 system_settings 的 `tasks.templates`，按 id 覆盖内置。
+ * 内置的写在这里；后台改过的存在 system_settings 的 `tasks.templates`，按 id 覆盖内置（编辑、启用 / 停用、恢复见 template-settings.ts）。
  * 模板只管到「提 MR」：开发步骤交出 mr 产物以后交给现有接力，模板里不写测试分支、流水线、环境（那些读接力设置）。
  *
  * 角色（role）用协作层的环节名（requirement / design / dev / review）：交接只能派给这些环节里的 bot（见 collab/router.ts）。
  * 关卡（gate）：human = 这一步做完要有人确认，后面的步骤才放行；auto = 做完直接放行。
  */
 
-const Id = z.string().regex(SAFE_ID)
+/** 模板里能选的角色 = 协作层的环节名（后台编辑页的下拉就是这份）。 */
+export const TEMPLATE_ROLES = ['requirement', 'design', 'dev', 'review'] as const
+export const TEMPLATE_ID = /^[a-z0-9-]{2,40}$/
+export const TEMPLATE_LIMITS = { nameMax: 40, descriptionMax: 200, stepsMax: 20, stepIdMax: 40, titleMax: 40 } as const
 
-export const TemplateStepSchema = z.object({
-  id: Id.max(40),
-  title: z.string().trim().min(1).max(60),
-  role: z.string().regex(/^[a-z][a-z0-9_-]{0,31}$/),
-  artifact: ArtifactTypeSchema,
-  required: z.boolean(),
-  gate: z.enum(['human', 'auto']),
-  perRepo: z.boolean().optional(),
-  after: z.array(Id).optional()
-})
-export type TemplateStep = z.infer<typeof TemplateStepSchema>
+export interface TemplateStep {
+  id: string
+  title: string
+  role: string
+  artifact: ArtifactType
+  required: boolean
+  gate: 'human' | 'auto'
+  perRepo?: boolean
+  after?: string[]
+}
 
-export const FlowTemplateSchema = z.object({
-  id: Id.max(40),
-  name: z.string().trim().min(1).max(60),
-  steps: z.array(TemplateStepSchema).min(1).max(20)
-})
-export type FlowTemplate = z.infer<typeof FlowTemplateSchema>
+export interface FlowTemplate {
+  id: string
+  name: string
+  description?: string
+  steps: TemplateStep[]
+  /** 只在后台停用过时才有（false）；没有 = 启用。停用后总管交计划时选不到它，已经在跑的任务照常跑。 */
+  enabled?: boolean
+  updatedAt?: string
+  updatedBy?: string
+}
 
-const bad = (message: string) => new CollabError('BAD_TEMPLATE', message)
+/** 哪里不合法：path 是 `name` / `id` / `description` / `steps` / `steps.2.after`（数字是步骤的序号，从 0 数）这样的位置，message 是给人看的话。 */
+export interface TemplateProblem {
+  path: string
+  message: string
+}
 
-/** 模板自洽：结构合法、步骤编号不重复、after 只指向前面的步骤、至少一个必需步骤。 */
-export function validateTemplate(raw: unknown): FlowTemplate {
-  const parsed = FlowTemplateSchema.safeParse(raw)
-  if (!parsed.success) throw bad(`模板格式不对：${parsed.error.issues.map(i => `${i.path.join('.') || '(根)'}：${i.message}`).join('；')}`)
-  const t = parsed.data
-  const seen = new Set<string>()
-  for (const s of t.steps) {
-    for (const a of s.after ?? []) if (!seen.has(a)) throw bad(`步骤 ${s.id} 的 after 里的 ${a} 不存在，或不在它前面`)
-    if (seen.has(s.id)) throw bad(`步骤编号重复：${s.id}`)
-    seen.add(s.id)
+/** 模板不合法：message 是第一条问题，problems 是全部问题（后台接口原样返回，编辑页按位置标红）。 */
+export class TemplateInvalid extends CollabError {
+  readonly problems: TemplateProblem[]
+  constructor(problems: TemplateProblem[]) {
+    super('BAD_TEMPLATE', `模板不合法：${problems.map(p => `${p.path || '(整体)'}：${p.message}`).join('；')}`)
+    this.problems = problems
   }
-  if (!t.steps.some(s => s.required)) throw bad('模板至少要有一个必需步骤')
-  return t
+}
+
+/** 控制字符和不可见字符（零宽、方向符、行分隔符、不换行空格）一律去掉。 */
+const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029\u00a0]/gu
+const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(INVISIBLE, '').trim() : '')
+const len = (s: string): number => [...s].length
+
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * 检查一份模板并整理成标准样子（文字去掉不可见字符、没用的字段不要），一次把所有问题都找出来。
+ * 规则：编号小写字母 / 数字 / 连字符 2～40 个字符；名称 1～40 字；步骤 1～20 个，编号不重复；
+ * 角色在 TEMPLATE_ROLES 里、产物是合法类型、关卡只能是 human / auto；after 只能指向排在前面的步骤（所以不会有循环）；
+ * 至少一个必需步骤；按仓库拆的步骤产物必须是 mr（MR 交出去以后由接力接手）。
+ */
+export function checkTemplate(raw: unknown): { template?: FlowTemplate; problems: TemplateProblem[] } {
+  const problems: TemplateProblem[] = []
+  const add = (path: string, message: string) => void problems.push({ path, message })
+  if (!isObject(raw)) return { problems: [{ path: '', message: '模板要是一个对象' }] }
+
+  const id = typeof raw.id === 'string' ? raw.id : ''
+  if (!TEMPLATE_ID.test(id)) add('id', '编号只能用小写字母、数字和连字符（-），2 到 40 个字符')
+  const name = clean(raw.name)
+  if (len(name) < 1) add('name', '名称不能为空')
+  else if (len(name) > TEMPLATE_LIMITS.nameMax) add('name', `名称最多 ${TEMPLATE_LIMITS.nameMax} 个字`)
+  const description = raw.description === undefined || raw.description === null ? '' : clean(raw.description)
+  if (raw.description !== undefined && raw.description !== null && typeof raw.description !== 'string') add('description', '说明要是文字')
+  else if (len(description) > TEMPLATE_LIMITS.descriptionMax) add('description', `说明最多 ${TEMPLATE_LIMITS.descriptionMax} 个字`)
+
+  const steps: TemplateStep[] = []
+  if (!Array.isArray(raw.steps) || raw.steps.length === 0) add('steps', '至少要有一个步骤')
+  else if (raw.steps.length > TEMPLATE_LIMITS.stepsMax) add('steps', `步骤最多 ${TEMPLATE_LIMITS.stepsMax} 个，现在有 ${raw.steps.length} 个`)
+  else {
+    const seen = new Set<string>()
+    raw.steps.forEach((r: unknown, i: number) => {
+      const at = (f: string) => `steps.${i}.${f}`
+      if (!isObject(r)) return add(`steps.${i}`, '步骤要是一个对象')
+      const sid = typeof r.id === 'string' ? r.id : ''
+      if (!SAFE_ID.test(sid) || len(sid) > TEMPLATE_LIMITS.stepIdMax) add(at('id'), `步骤编号只能用字母、数字、点、下划线、连字符，以字母或数字开头，最多 ${TEMPLATE_LIMITS.stepIdMax} 个字符`)
+      else if (seen.has(sid)) add(at('id'), `步骤编号重复：${sid}`)
+      const title = clean(r.title)
+      if (len(title) < 1) add(at('title'), '步骤名称不能为空')
+      else if (len(title) > TEMPLATE_LIMITS.titleMax) add(at('title'), `步骤名称最多 ${TEMPLATE_LIMITS.titleMax} 个字`)
+      const role = typeof r.role === 'string' ? r.role : ''
+      if (!(TEMPLATE_ROLES as readonly string[]).includes(role)) add(at('role'), `角色要从这几个里选：${TEMPLATE_ROLES.join('、')}`)
+      const artifact = typeof r.artifact === 'string' ? r.artifact : ''
+      if (!(ARTIFACT_TYPES as readonly string[]).includes(artifact)) add(at('artifact'), `产物类型不对（可选：${ARTIFACT_TYPES.join('、')}）`)
+      if (typeof r.required !== 'boolean') add(at('required'), '「必需」要写 true 或 false')
+      if (r.gate !== 'human' && r.gate !== 'auto') add(at('gate'), '关卡只能是 human（人工确认）或 auto（自动）')
+      if (r.perRepo !== undefined && typeof r.perRepo !== 'boolean') add(at('perRepo'), '「按仓库拆」要写 true 或 false')
+      if (r.perRepo === true && artifact !== 'mr') add(at('artifact'), '按仓库拆的步骤，产物必须是 MR（MR 交出去以后由接力接手）')
+      let after: string[] = []
+      if (r.after !== undefined) {
+        if (!Array.isArray(r.after) || r.after.some(a => typeof a !== 'string')) add(at('after'), '「要等」要是一串步骤编号')
+        else {
+          after = [...new Set(r.after as string[])]
+          for (const a of after) if (!seen.has(a)) add(at('after'), `要等的步骤 ${a} 不存在，或不在这一步前面（只能等排在前面的步骤）`)
+        }
+      }
+      seen.add(sid)
+      steps.push({ id: sid, title, role, artifact: artifact as ArtifactType, required: r.required === true, gate: r.gate === 'human' ? 'human' : 'auto', ...(r.perRepo === true ? { perRepo: true } : {}), ...(after.length ? { after } : {}) })
+    })
+    if (!steps.some(s => s.required)) add('steps', '模板至少要有一个必需步骤')
+  }
+  if (problems.length) return { problems }
+  return { template: { id, name, ...(description ? { description } : {}), steps }, problems }
+}
+
+/** 模板自洽：不合法就抛 BAD_TEMPLATE（带全部问题清单），合法返回整理过的模板。 */
+export function validateTemplate(raw: unknown): FlowTemplate {
+  const r = checkTemplate(raw)
+  if (!r.template) throw new TemplateInvalid(r.problems)
+  return r.template
 }
 
 const step = (s: TemplateStep): TemplateStep => s
@@ -76,18 +152,43 @@ export const BUILTIN_TEMPLATES: readonly FlowTemplate[] = [
   }
 ]
 
-/** 内置模板 + 后台覆盖（同 id 整份替换，新 id 追加；不合法的忽略；不是数组当没有）。 */
+const BUILTIN_IDS = new Set(BUILTIN_TEMPLATES.map(t => t.id))
+export const isBuiltinTemplate = (id: string): boolean => BUILTIN_IDS.has(id)
+export const builtinTemplate = (id: string): FlowTemplate | undefined => BUILTIN_TEMPLATES.find(t => t.id === id)
+
+/** 模板内容的标准写法（不带启用 / 修改人这些附加信息），用来比较「改没改过」和算摘要。 */
+export const canonicalTemplate = (t: FlowTemplate): string => JSON.stringify(checkTemplate({ id: t.id, name: t.name, description: t.description, steps: t.steps }).template ?? null)
+
+/** 计划里存的快照：当时模板的完整内容，不带启用 / 修改人。 */
+export const snapshotOf = (t: FlowTemplate): FlowTemplate => JSON.parse(canonicalTemplate(t)) as FlowTemplate
+
+const metaOf = (raw: Record<string, unknown>): Pick<FlowTemplate, 'enabled' | 'updatedAt' | 'updatedBy'> => ({
+  ...(raw.enabled === false ? { enabled: false as const } : {}),
+  ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  ...(typeof raw.updatedBy === 'string' ? { updatedBy: raw.updatedBy } : {})
+})
+
+/**
+ * 内置模板 + 后台覆盖（system_settings 的 tasks.templates，一个数组）：
+ * 带完整步骤的行 = 整份替换同 id 的内置、或者是新建的自建模板；只有 id（没有 steps）的行只给内置模板记「停用 / 谁什么时候改的」；
+ * 不合法的行忽略（用内置的）；不是数组当没有。
+ */
 export function effectiveTemplates(overrides: unknown): FlowTemplate[] {
-  const out = BUILTIN_TEMPLATES.map(t => ({ ...t }))
+  const out: FlowTemplate[] = BUILTIN_TEMPLATES.map(t => ({ ...t }))
   if (!Array.isArray(overrides)) return out
   for (const raw of overrides) {
+    if (!isObject(raw)) continue
+    const i = out.findIndex(x => x.id === raw.id)
+    if (raw.steps === undefined) {
+      if (i >= 0 && BUILTIN_IDS.has(out[i]!.id)) out[i] = { ...out[i]!, ...metaOf(raw) }
+      continue
+    }
     let t: FlowTemplate
     try {
-      t = validateTemplate(raw)
+      t = { ...validateTemplate(raw), ...metaOf(raw) }
     } catch {
       continue
     }
-    const i = out.findIndex(x => x.id === t.id)
     if (i >= 0) out[i] = t
     else out.push(t)
   }

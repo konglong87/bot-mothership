@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Collab } from './collab.ts'
 import { pickAssignee } from './router.ts'
 import type { PoolBot, Pools } from './router.ts'
-import { buildPlan } from './templates.ts'
+import { buildPlan, snapshotOf } from './templates.ts'
 import type { FlowTemplate, PlanStep, PlanStepInput } from './templates.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, SAFE_ID, formatRef } from './types.ts'
 import type { Ctx, Handoff, Manifest, Role } from './types.ts'
@@ -79,6 +79,8 @@ export interface TaskPlan {
   repos?: string[]
   summary?: string
   steps?: PlanStep[]
+  /** 交计划那一刻模板的完整内容（快照）：之后模板怎么改、停用、删除，这份计划确认、派发都按它走，不受影响。不算进计划 hash。 */
+  snapshot?: FlowTemplate
   /** 计划内容的 hash：人确认时带上它，确认的就是人看到的那一版。 */
   hash?: string
   step?: PlanStep
@@ -407,9 +409,10 @@ export class TaskService {
       if (t.state !== 'planning' && t.state !== 'awaiting_confirm') assertTransition(t.state, 'awaiting_confirm')
       const template = (await this.d.templates()).find(x => x.id === input.template)
       if (!template) throw bad('UNKNOWN_TEMPLATE', `没有流程模板 ${input.template}`)
+      if (template.enabled === false) throw bad('TEMPLATE_DISABLED', `流程模板 ${template.id}「${template.name}」已被管理员停用，请换一个（task_get 里列出的是现在能用的）`)
       const steps = buildPlan(template, { repos: input.repos, steps: input.steps, knownRepos: await this.d.repos.reposForTags([]) })
       for (const s of steps) if (s.assignee && !(await this.d.candidates(s.role)).some(c => c.id === s.assignee)) throw bad('BAD_ASSIGNEE', `${s.assignee} 不是「${s.title}」（角色 ${s.role}）现在能派的 bot`)
-      const plan: TaskPlan = { template: template.id, repos: [...new Set(input.repos)], summary: input.summary.slice(0, 1000), steps }
+      const plan: TaskPlan = { template: template.id, repos: [...new Set(input.repos)], summary: input.summary.slice(0, 1000), steps, snapshot: snapshotOf(template) }
       plan.hash = planHashOf(plan)
       await this.write(() => this.d.db.prepare('UPDATE tasks SET plan_json = ?, template = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(plan), template.id, 'awaiting_confirm', this.iso(), t.id))
       await this.audit('task.plan.submit', { actor: { kind: 'bot', id: lead } }, { taskId: t.id, template: template.id, steps: steps.length, hash: plan.hash })
@@ -447,9 +450,15 @@ export class TaskService {
         events: rows.map(e => ({ id: e.id, kind: e.kind, data: e.data, at: e.at })),
         remaining: total - rows.length,
         repos: await this.d.repos.reposForTags([]),
-        ...(planning ? { templates: (await this.d.templates()).map(t => ({ id: t.id, name: t.name, steps: t.steps.map(s => ({ id: s.id, title: s.title, role: s.role, required: s.required, gate: s.gate, perRepo: !!s.perRepo })) })) } : {})
+        ...(planning ? { templates: (await this.d.templates()).filter(t => t.enabled !== false).map(t => ({ id: t.id, name: t.name, steps: t.steps.map(s => ({ id: s.id, title: s.title, role: s.role, required: s.required, gate: s.gate, perRepo: !!s.perRepo })) })) } : {})
       }
     })
+  }
+
+  /** 每个模板被多少个任务（父任务）用来交过计划：{ 模板编号: 个数 }，后台模板页的「用过几次」。 */
+  async templateUsage(): Promise<Record<string, number>> {
+    const rows = this.d.db.prepare('SELECT template, COUNT(*) AS n FROM tasks WHERE parent_id IS NULL AND template IS NOT NULL GROUP BY template').all() as unknown as Array<{ template: string; n: number }>
+    return Object.fromEntries(rows.map(r => [r.template, Number(r.n)]))
   }
 
   /** 后台详情：任务、子任务（带交接状态）、全部事件。 */

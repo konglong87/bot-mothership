@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BUILTIN_TEMPLATES, buildPlan, effectiveTemplates, validateTemplate } from '../../src/collab/templates.ts'
+import { BUILTIN_TEMPLATES, TEMPLATE_ROLES, buildPlan, canonicalTemplate, checkTemplate, effectiveTemplates, validateTemplate } from '../../src/collab/templates.ts'
 import type { FlowTemplate } from '../../src/collab/templates.ts'
 
 const tpl = (id: string): FlowTemplate => BUILTIN_TEMPLATES.find(t => t.id === id)!
@@ -48,7 +48,7 @@ describe('内置流程模板', () => {
 })
 
 describe('validateTemplate：模板本身要自洽', () => {
-  const ok = (): FlowTemplate => ({ id: 'x', name: 'X', steps: [{ id: 'a', title: 'A', role: 'dev', artifact: 'doc', required: true, gate: 'auto' }, { id: 'b', title: 'B', role: 'dev', artifact: 'mr', required: true, gate: 'auto', after: ['a'] }] })
+  const ok = (): FlowTemplate => ({ id: 'x1', name: 'X', steps: [{ id: 'a', title: 'A', role: 'dev', artifact: 'doc', required: true, gate: 'auto' }, { id: 'b', title: 'B', role: 'dev', artifact: 'mr', required: true, gate: 'auto', after: ['a'] }] })
 
   it('步骤编号不能重复', () => {
     const t = ok()
@@ -165,5 +165,135 @@ describe('effectiveTemplates：后台改过的覆盖同 id 的内置模板', () 
   })
   it('覆盖值不是数组就当没有', () => {
     expect(effectiveTemplates({ not: 'array' } as never)).toHaveLength(4)
+  })
+})
+
+describe('checkTemplate：1.2 的校验规则，一次列出全部问题（编辑页按位置标红）', () => {
+  const ok = (): Record<string, any> => ({
+    id: 'my-flow',
+    name: '我的流程',
+    steps: [
+      { id: 'a', title: '资料', role: 'dev', artifact: 'doc', required: true, gate: 'auto' },
+      { id: 'b', title: '开发', role: 'dev', artifact: 'mr', required: true, gate: 'auto', perRepo: true, after: ['a'] }
+    ]
+  })
+  const paths = (raw: unknown) => checkTemplate(raw).problems.map(p => p.path)
+
+  it('合法的模板整理成标准样子：没用的字段不要、重复的 after 去重', () => {
+    const t = ok()
+    t.steps[1].after = ['a', 'a']
+    t.extra = '多余字段'
+    const r = checkTemplate(t)
+    expect(r.problems).toEqual([])
+    expect(r.template).toEqual({ id: 'my-flow', name: '我的流程', steps: [{ id: 'a', title: '资料', role: 'dev', artifact: 'doc', required: true, gate: 'auto' }, { id: 'b', title: '开发', role: 'dev', artifact: 'mr', required: true, gate: 'auto', perRepo: true, after: ['a'] }] })
+  })
+
+  it('编号：小写字母 / 数字 / 连字符，2～40 个字符', () => {
+    for (const id of ['A1', 'a', 'x'.repeat(41), '中文流程', 'a_b', 'a b', '', 'a.b']) {
+      const t = ok()
+      t.id = id
+      expect(paths(t), id).toEqual(['id'])
+    }
+    for (const id of ['ab', 'a-1', 'x'.repeat(40)]) {
+      const t = ok()
+      t.id = id
+      expect(paths(t), id).toEqual([])
+    }
+  })
+
+  it('名称 1～40 个字，说明最多 200 个字；步骤 1～20 个', () => {
+    expect(paths({ ...ok(), name: '' })).toEqual(['name'])
+    expect(paths({ ...ok(), name: '名'.repeat(41) })).toEqual(['name'])
+    expect(paths({ ...ok(), name: '名'.repeat(40) })).toEqual([])
+    expect(paths({ ...ok(), description: '说'.repeat(201) })).toEqual(['description'])
+    expect(paths({ ...ok(), description: '说'.repeat(200) })).toEqual([])
+    expect(paths({ ...ok(), steps: [] })).toEqual(['steps'])
+    const many = Array.from({ length: 21 }, (_, i) => ({ id: `s${i}`, title: `步${i}`, role: 'dev', artifact: 'doc', required: true, gate: 'auto' }))
+    expect(paths({ ...ok(), steps: many })).toEqual(['steps'])
+    expect(paths({ ...ok(), steps: many.slice(0, 20) })).toEqual([])
+  })
+
+  it('控制字符和不可见字符都去掉（零宽、方向符、换行、不换行空格），去完是空的就算空', () => {
+    const t = ok()
+    t.name = '我\u200b的\n流\u202e程\u00a0\ufeff'
+    t.description = '说\u2066明\r\n'
+    t.steps[0].title = '\u0000资\u200d料'
+    const r = checkTemplate(t)
+    expect(r.template).toMatchObject({ name: '我的流程', description: '说明' })
+    expect(r.template!.steps[0]!.title).toBe('资料')
+    expect(paths({ ...ok(), name: '\u200b\u200c \n' })).toEqual(['name'])
+  })
+
+  it('步骤：编号唯一；角色要在目录里；产物要是合法类型；关卡只能 human / auto', () => {
+    const dup = ok()
+    dup.steps[1].id = 'a'
+    dup.steps[1].after = []
+    expect(paths(dup)).toEqual(['steps.1.id'])
+    const role = ok()
+    role.steps[0].role = 'boss'
+    expect(paths(role)).toEqual(['steps.0.role'])
+    expect(TEMPLATE_ROLES).toEqual(['requirement', 'design', 'dev', 'review'])
+    const art = ok()
+    art.steps[0].artifact = 'nope'
+    expect(paths(art)).toEqual(['steps.0.artifact'])
+    for (const gate of ['manual', '', undefined, true]) {
+      const g = ok()
+      g.steps[0].gate = gate
+      expect(paths(g), String(gate)).toEqual(['steps.0.gate'])
+    }
+  })
+
+  it('「要等」只能指向排在前面的步骤：指向后面、自己、不存在的都标红，所以不会有循环', () => {
+    const forward = ok()
+    forward.steps[0].after = ['b']
+    expect(paths(forward)).toEqual(['steps.0.after'])
+    const self = ok()
+    self.steps[1].after = ['b']
+    expect(paths(self)).toEqual(['steps.1.after'])
+    const missing = ok()
+    missing.steps[1].after = ['zzz']
+    expect(paths(missing)).toEqual(['steps.1.after'])
+  })
+
+  it('至少一个必需步骤；按仓库拆的步骤产物必须是 MR', () => {
+    const none = ok()
+    for (const s of none.steps) s.required = false
+    expect(paths(none)).toEqual(['steps'])
+    const doc = ok()
+    doc.steps[1].artifact = 'doc'
+    const r = checkTemplate(doc)
+    expect(r.problems).toEqual([{ path: 'steps.1.artifact', message: expect.stringContaining('MR') }])
+  })
+
+  it('一次列出全部问题；validateTemplate 抛 BAD_TEMPLATE 并带上问题清单', () => {
+    const t = ok()
+    t.id = 'X'
+    t.steps[0].role = 'boss'
+    t.steps[1].after = ['zzz']
+    expect(paths(t)).toEqual(['id', 'steps.0.role', 'steps.1.after'])
+    try {
+      validateTemplate(t)
+      throw new Error('应该抛错')
+    } catch (error) {
+      expect((error as { code: string }).code).toBe('BAD_TEMPLATE')
+      expect((error as { problems: unknown[] }).problems).toHaveLength(3)
+    }
+  })
+
+  it('四个内置模板都满足新规则', () => {
+    for (const t of BUILTIN_TEMPLATES) expect(checkTemplate(t).problems, t.id).toEqual([])
+  })
+})
+
+describe('effectiveTemplates：只有编号的行 = 内置模板的停用 / 修改人记录', () => {
+  it('只有 id 的行不改内容，只带上 enabled=false 和谁什么时候改的', () => {
+    const list = effectiveTemplates([{ id: 'bugfix', enabled: false, updatedAt: '2026-12-11T01:00:00.000Z', updatedBy: 'lilei' }])
+    const bug = list.find(t => t.id === 'bugfix')!
+    expect(bug).toMatchObject({ enabled: false, updatedAt: '2026-12-11T01:00:00.000Z', updatedBy: 'lilei' })
+    expect(canonicalTemplate(bug)).toBe(canonicalTemplate(BUILTIN_TEMPLATES.find(t => t.id === 'bugfix')!))
+    expect(list).toHaveLength(4)
+  })
+  it('自建模板的行不会变成只有 id 的占位；没有 steps 的未知 id 忽略', () => {
+    expect(effectiveTemplates([{ id: 'ghost', enabled: false }])).toHaveLength(4)
   })
 })
