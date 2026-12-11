@@ -73,4 +73,29 @@ describe('「@名字 帮我……」：bot 能按 MCP 说明找到人并派活',
     const n = await zhang.call('notify', { to: found.match.id, body: '今晚发版' })
     expect(n.isError).toBe(false)
   })
+
+  it('三种情况的说明：完全一致直接办；只写了一部分但唯一命中也直接办、发完说「不对就说一声」；重名或找不到先问用户', async () => {
+    const { zhang } = await setup()
+    const text = zhang.client.getInstructions() ?? ''
+    expect(text).toContain('完全一样')
+    expect(text).toContain('不对就说一声')
+    expect(text).toContain('已转给')
+    expect(text).toMatch(/重名.*none|none.*重名/s)
+    expect(text).toContain('不要猜')
+  })
+
+  it('三种情况的名录结果：完全一致 → match；只写一部分且唯一 → match（名字和全名不一样，说明里要求说一声）；重名 → ambiguous 带多位候选；找不到 → none', async () => {
+    const { rig, zhang } = await setup()
+    await rig.add('assist-a', 'dev', 'local', 'wangwu')
+    await rig.add('assist-b', 'qa', 'local', 'zhaoliu')
+    const exact = (await zhang.call('bot_directory', { name: 'bot01' })).data
+    expect(exact).toMatchObject({ status: 'match', match: { id: 'bot01' } })
+    const partial = (await zhang.call('bot_directory', { name: '@bot0' })).data
+    expect(partial).toMatchObject({ status: 'match', match: { id: 'bot01' } })
+    expect(partial.match.id).not.toBe('bot0') // 用户写的和全名不一样
+    const dup = (await zhang.call('bot_directory', { name: 'assist' })).data
+    expect(dup.status).toBe('ambiguous')
+    expect(dup.candidates.length).toBe(2)
+    expect((await zhang.call('bot_directory', { name: '没有这个人' })).data.status).toBe('none')
+  })
 })

@@ -38,7 +38,10 @@ export function registerBotDirectory(tool: ToolFn, directory: Directory, bot: Bo
 const FIND_STEPS =
   '【怎么 @ 别人派活】用户的话里出现「@某某」（也包括「交给王五」「让小李看看」），就表示要把这件事交给 / 转给那个 bot：**直接办，不用再问用户**要不要转，也不要拿「会占用对方的唤醒额度」当理由停下来。\n' +
   '1. 先调 bot_directory({ name: "某某" }) 找人（name 可以是显示名、bot 编号（例如 @bot01 里的 bot01）、主人名或角色名，开头的 @ 不用去掉；用户只写了名字的一部分也先查）。\n' +
-  '2. 看 status：match = 就是他，用 match.id，直接往下办；ambiguous = 有重名或都不精确，**不要猜**，把 candidates 里每一位的显示名、主人、角色、在线情况列给用户，问他要哪一位；none = 没找到，告诉用户并请他换个名字或说得更具体些。只有重名或找不到才回问用户。\n'
+  '2. 看 status 和 candidates，分三种：\n' +
+  '   - 用户写的名字和 match 的显示名或编号完全一样 = 就是他，直接办；\n' +
+  '   - 只写了名字的一部分，但只有一位命中（status 为 match，或 ambiguous 但 candidates 只有一位）= 也直接办，**发完马上告诉用户「已转给 <全名>，不对就说一声」**；\n' +
+  '   - 重名（candidates 有好几位）或 none（没找到）= **不要猜**，把候选（显示名、主人、角色、在线情况）列给用户问清楚，或请他换个说法。只有这种情况才回问用户。\n'
 
 const DISPATCH_STEPS =
   '3. 分清他要你做什么：\n' +

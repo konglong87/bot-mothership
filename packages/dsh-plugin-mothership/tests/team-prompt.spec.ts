@@ -20,6 +20,13 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect(TEAM_PROMPT).toContain('不要猜')
   })
 
+  it('说明写了三种匹配情况：完全一致直接办；只写一部分但唯一命中也直接办并说「不对就说一声」；重名或找不到先问用户', () => {
+    expect(TEAM_PROMPT).toContain('完全一样')
+    expect(TEAM_PROMPT).toContain('不对就说一声')
+    expect(TEAM_PROMPT).toMatch(/重名/)
+    expect(TEAM_PROMPT).toMatch(/找不到|none/)
+  })
+
   it('说明分清三种：要对方动手干活 → handoff_create；传话要对方回答 → ask（回答后转述给用户）；不需要回答 → notify', () => {
     expect(TEAM_PROMPT).toMatch(/handoff_create/)
     expect(TEAM_PROMPT).toMatch(/\bask\b/)
