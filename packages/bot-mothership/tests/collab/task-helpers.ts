@@ -76,3 +76,9 @@ export async function finishChild(r: Rig, childId: string, opts: { gate?: boolea
 }
 
 export const childrenOf = async (r: Rig, parent: string) => r.svc.children(parent)
+
+/** 代人确认计划：带上现在计划的 hash（人看到的那一版）。默认是创建人 alice。 */
+export async function confirmPlan(r: Rig, taskId: string, by = 'alice', opts: { admin?: boolean } = {}): Promise<Task> {
+  const t = (await r.svc.get(taskId))!
+  return r.svc.confirm(taskId, by, t.plan?.hash ?? 'none', opts)
+}

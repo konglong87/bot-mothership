@@ -147,7 +147,7 @@ export function buildPlan(template: FlowTemplate, input: BuildPlanInput): PlanSt
   if (chosen.some(s => s.perRepo)) {
     if (repos.length === 0) throw new CollabError('NO_REPOS', '有按仓库拆的步骤，repos 至少要写一个仓库')
     const unknown = input.knownRepos ? repos.filter(r => !input.knownRepos!.includes(r)) : []
-    if (unknown.length) throw new CollabError('UNKNOWN_REPO', `母舰不认识这些仓库：${unknown.join('、')}（可选：${(input.knownRepos ?? []).join('、')}）`)
+    if (unknown.length) throw new CollabError('UNKNOWN_REPO', `母舰不认识这些仓库：${unknown.join('、')}。只能选开了接力的仓库（可选：${(input.knownRepos ?? []).join('、') || '现在一个都没有，请管理员先在「接力设置」里启用仓库'}）`)
   }
   const keysOf = (stepId: string, repo?: string): string[] => {
     const s = byId.get(stepId)!

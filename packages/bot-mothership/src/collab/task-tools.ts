@@ -5,8 +5,8 @@ import { CollabError } from './types.ts'
 import type { Candidate, TaskService } from './tasks.ts'
 import { LEAD_GUIDE } from '../task-guide.ts'
 
-/** 总管的六个工具：只有角色是 lead、且是托管（hosted）的 bot 才有（服务端强制：tools/list 里根本没有，调用是 Tool not found）。 */
-export const LEAD_TOOL_NAMES = ['task_guide', 'task_create', 'task_plan_submit', 'task_get', 'task_brief_update', 'task_close'] as const
+/** 总管的工具（约定的 6 个 + task_retry_child）：只有角色是 lead、且是托管（hosted）的 bot 才有（服务端强制：tools/list 里根本没有，调用是 Tool not found）。 */
+export const LEAD_TOOL_NAMES = ['task_guide', 'task_create', 'task_plan_submit', 'task_get', 'task_brief_update', 'task_close', 'task_retry_child'] as const
 
 /** 角色是 lead，并且是托管 bot。lead 不能是本机（local）或外部（external）的 bot：总管要一直在线、行为可控。 */
 export const isLeadBot = (bot: { id?: string; role: string; trust: string }): boolean => bot.role === 'lead' && bot.trust === 'hosted'
@@ -20,16 +20,17 @@ export function registerTaskTools(tool: ToolFn, svc: TaskService, bot: { id: str
   tool(
     'task_create',
     '建一个任务（状态 planning）。title 一句话说清是什么事；goal 写目标和背景（会写进简报开头）。建好后用 task_get 看可选的流程模板和仓库，再用 task_plan_submit 交计划。',
-    { title: z.string().min(1).max(120), goal: z.string().max(4000).optional(), createdBy: z.string().max(100).optional().describe('这件事是谁交给你的（人的编号），写在任务上方便追溯；不知道就不填') },
+    { title: z.string().min(1).max(120), goal: z.string().max(4000).optional() },
     async (a, cx) => {
-      const t = await svc.create({ title: a.title, ...(a.goal ? { goal: a.goal } : {}), lead: cx.actor.id, createdBy: a.createdBy ? `person:${a.createdBy}` : `bot:${cx.actor.id}` })
+      // 创建人不能由总管自己填：人交来的任务由面板动作 / 消息建好（createForLead，带真正的人）；总管自己建的，创建人就是它，计划只有管理员能确认
+      const t = await svc.create({ title: a.title, ...(a.goal ? { goal: a.goal } : {}), lead: cx.actor.id, createdBy: `bot:${cx.actor.id}` })
       return { taskId: t.id, state: t.state }
     }
   )
 
   tool(
     'task_plan_submit',
-    '交计划（任务必须是 planning，或者人还没确认时的 awaiting_confirm 可以改了重交）。母舰按模板检查：必需步骤都要在（include=true），人工关卡不能改，perRepo 的步骤按 repos 展开（repos 只能从 task_get 返回的 repos 里选）。通过后任务进入 awaiting_confirm，由人在后台或右侧栏确认；人确认后母舰才按步骤先后派活。steps 里每个要做的步骤写 { stepId, include: true }，可选步骤不写就是不做；assignee 一般不填。summary 给人看，一两句话。',
+    '交计划（任务必须是 planning，或者人还没确认时的 awaiting_confirm 可以改了重交）。母舰按模板检查：必需步骤都要在（include=true），人工关卡不能改，perRepo 的步骤按 repos 展开（repos 只能从 task_get 返回的 repos 里选：那是接力设置里开了接力的仓库，没开接力的仓库会报 UNKNOWN_REPO，要先请管理员在「接力设置」里启用）。通过后任务进入 awaiting_confirm，由人在后台或右侧栏确认；人确认后母舰才按步骤先后派活。steps 里每个要做的步骤写 { stepId, include: true }，可选步骤不写就是不做；assignee 一般不填。summary 给人看，一两句话。',
     {
       taskId: z.string(),
       template: z.string().describe('流程模板 id，例如 b-feature'),
@@ -70,6 +71,16 @@ export function registerTaskTools(tool: ToolFn, svc: TaskService, bot: { id: str
     }
   )
 
+  tool(
+    'task_retry_child',
+    '重试一个失败（failed）或被取消（cancelled）的子任务：没结束的旧交接取消，重新写说明、按角色和在线重新派。任务必须在进行中。交接失败后如果被改派、重新交付了，子任务会自己恢复，不用重试。',
+    { taskId: z.string().describe('父任务编号'), childId: z.string().describe('子任务编号，例如 T-0001.3') },
+    async (a, cx) => {
+      const k = await svc.retryChild(cx.actor.id, a.taskId, a.childId)
+      return { childId: k.id, state: k.state }
+    }
+  )
+
   return true
 }
 
@@ -77,6 +88,8 @@ export function registerTaskTools(tool: ToolFn, svc: TaskService, bot: { id: str
 
 export interface PanelCall {
   actor: { kind: 'person' | 'bot' | 'service'; id: string }
+  /** 这个人是不是管理员（由 L2 的面板动作分发层按母舰的管理员判断给）；不是创建人的普通成员，只有管理员能确认 / 驳回计划。 */
+  admin?: boolean
   /** 被点的那一项的编号（任务编号或子任务编号）。 */
   item?: string
   input: Record<string, unknown>
@@ -92,20 +105,29 @@ const mustItem = (call: PanelCall): string => {
   return call.item
 }
 
-/** 右侧栏要注册的按钮动作（L2 的 registerPanelAction(id, handler)）：确认计划、驳回计划（要理由）、放行人工关卡。 */
-export function taskPanelActions(svc: TaskService): Record<'task.plan.confirm' | 'task.plan.reject' | 'task.gate.confirm', PanelActionHandler> {
+/** 右侧栏要注册的按钮动作（L2 的 registerPanelAction(id, handler)）：确认计划（要带 planHash）、驳回计划（要理由）、放行人工关卡、重试子任务（item = 子任务编号，input.taskId = 父任务编号）。 */
+const planHashOf = (input: Record<string, unknown>): string => {
+  if (typeof input.planHash !== 'string' || !input.planHash) throw new CollabError('BAD_INPUT', '确认计划要带上你看到的那一版计划的 planHash（任务详情里的 plan.hash）')
+  return input.planHash
+}
+
+export function taskPanelActions(svc: TaskService): Record<'task.plan.confirm' | 'task.plan.reject' | 'task.gate.confirm' | 'task.child.retry', PanelActionHandler> {
   return {
     'task.plan.confirm': async c => {
-      const t = await svc.confirm(mustItem(c), mustPerson(c))
+      const t = await svc.confirm(mustItem(c), mustPerson(c), planHashOf(c.input), { admin: !!c.admin })
       return { taskId: t.id, state: t.state }
     },
     'task.plan.reject': async c => {
-      const t = await svc.reject(mustItem(c), mustPerson(c), typeof c.input.reason === 'string' ? c.input.reason : '')
+      const t = await svc.reject(mustItem(c), mustPerson(c), typeof c.input.reason === 'string' ? c.input.reason : '', { admin: !!c.admin })
       return { taskId: t.id, state: t.state }
     },
     'task.gate.confirm': async c => {
       await svc.confirmGate(mustItem(c), mustPerson(c))
       return { ok: true }
+    },
+    'task.child.retry': async c => {
+      const k = await svc.retryChildBy(typeof c.input.taskId === 'string' ? c.input.taskId : '', mustItem(c), mustPerson(c))
+      return { childId: k.id, state: k.state }
     }
   }
 }
@@ -114,9 +136,10 @@ export function taskPanelActions(svc: TaskService): Record<'task.plan.confirm' |
  * 后台接口（路径是 /admin/v1 之后的部分）；不认识的路径返回 undefined，让原来的路由继续。出错抛 CollabError（后台的错误映射照旧）。
  *   GET  /tasks[?state=]                    任务列表（带进度）
  *   GET  /tasks/:id                         详情：任务、子任务树、事件
- *   POST /tasks/:id/confirm                 确认计划
+ *   POST /tasks/:id/confirm   { planHash } 确认计划（后台操作人就是管理员；必须带上看到的那一版的 hash）
  *   POST /tasks/:id/reject    { reason }    驳回计划（理由必填）
  *   POST /tasks/:id/gates/:child/confirm    放行子任务的人工关卡
+ *   POST /tasks/:id/children/:child/retry   重试失败 / 被取消的子任务
  *   GET  /task-templates                    流程模板（只读）
  */
 export async function adminTasksRoute(svc: TaskService, listTemplates: () => Promise<unknown>, method: string, path: string, query: URLSearchParams, body: unknown, admin: string): Promise<unknown | undefined> {
@@ -134,16 +157,20 @@ export async function adminTasksRoute(svc: TaskService, listTemplates: () => Pro
   if (seg.length === 2 && method === 'GET') return svc.detail(id)
   if (method !== 'POST') return undefined
   if (seg.length === 3 && seg[2] === 'confirm') {
-    const t = await svc.confirm(id, admin)
+    const t = await svc.confirm(id, admin, planHashOf(b), { admin: true })
     return { taskId: t.id, state: t.state }
   }
   if (seg.length === 3 && seg[2] === 'reject') {
-    const t = await svc.reject(id, admin, typeof b.reason === 'string' ? b.reason : '')
+    const t = await svc.reject(id, admin, typeof b.reason === 'string' ? b.reason : '', { admin: true })
     return { taskId: t.id, state: t.state }
   }
   if (seg.length === 5 && seg[2] === 'gates' && seg[4] === 'confirm') {
     await svc.confirmGate(seg[3]!, admin)
     return { ok: true }
+  }
+  if (seg.length === 5 && seg[2] === 'children' && seg[4] === 'retry') {
+    const k = await svc.retryChildBy(id, seg[3]!, admin)
+    return { childId: k.id, state: k.state }
   }
   return undefined
 }

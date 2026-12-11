@@ -6,7 +6,7 @@ import { LEAD_TOOL_NAMES, adminTasksRoute, isLeadBot, registerTaskTools, taskPan
 import { toolKit } from '../../src/collab/mcp-tools.ts'
 import { effectiveTemplates } from '../../src/collab/templates.ts'
 import { LEAD_GUIDE, LEAD_INSTRUCTIONS } from '../../src/task-guide.ts'
-import { ALL_B, finishChild, rig } from './task-helpers.ts'
+import { ALL_B, confirmPlan, finishChild, rig } from './task-helpers.ts'
 import type { Rig } from './task-helpers.ts'
 
 const clients: Client[] = []
@@ -33,7 +33,7 @@ const call = async (c: Client, name: string, args: Record<string, unknown> = {})
   return { error: res.isError ? (body as { code: string; message: string }) : undefined, body }
 }
 
-describe('只有 lead 角色的托管 bot 能用那 6 个工具', () => {
+describe('只有 lead 角色的托管 bot 能用那几个工具', () => {
   it('isLeadBot：角色是 lead 且 hosted 才算', () => {
     expect(isLeadBot(LEAD)).toBe(true)
     expect(isLeadBot({ id: 'x', role: 'lead', trust: 'local' })).toBe(false)
@@ -41,10 +41,10 @@ describe('只有 lead 角色的托管 bot 能用那 6 个工具', () => {
     expect(isLeadBot({ id: 'x', role: 'review', trust: 'hosted' })).toBe(false)
   })
 
-  it('lead + hosted：tools/list 里正好是这 6 个', async () => {
+  it('lead + hosted：tools/list 里正好是这 7 个（约定的 6 个 + task_retry_child）', async () => {
     const c = await connect(rig(), LEAD)
     expect((await c.listTools()).tools.map(t => t.name).sort()).toEqual([...LEAD_TOOL_NAMES].sort())
-    expect(LEAD_TOOL_NAMES).toHaveLength(6)
+    expect(LEAD_TOOL_NAMES).toHaveLength(7)
   })
 
   it('lead 但不是 hosted、或者 hosted 但不是 lead：一个都没有，调用是 Tool not found', async () => {
@@ -85,7 +85,7 @@ describe('六个工具走一遍', () => {
     const got = (await call(c, 'task_get', { taskId: 'T-0001' })).body as { templates: Array<{ id: string }>; repos: string[]; task: { createdBy: string } }
     expect(got.templates.map(t => t.id)).toEqual(['b-feature', 'c-feature', 'bugfix', 'research'])
     expect(got.repos).toEqual(['group/api', 'group/web', 'group/app'])
-    expect(got.task.createdBy).toBe('person:alice')
+    expect(got.task.createdBy).toBe('bot:lead-1') // createdBy 参数被忽略：总管不能自己填「是谁交给我的」
 
     const lacking = await call(c, 'task_plan_submit', { taskId: 'T-0001', template: 'b-feature', repos: ['group/api'], steps: ALL_B.slice(1), summary: 's' })
     expect(lacking.error!.code).toBe('MISSING_REQUIRED')
@@ -118,30 +118,46 @@ describe('六个工具走一遍', () => {
 
 describe('人的入口：右侧栏动作和后台接口', () => {
   const person = { kind: 'person' as const, id: 'alice' }
-
-  it('task.plan.confirm / reject：只有人能点；驳回要理由', async () => {
-    const r = rig()
+  const planned = async (r: Rig) => {
     const c = await connect(r, LEAD)
-    await call(c, 'task_create', { title: 'T', createdBy: 'alice' })
-    await call(c, 'task_plan_submit', { taskId: 'T-0001', template: 'b-feature', repos: ['group/api'], steps: ALL_B, summary: 's' })
+    const t = await r.svc.create({ title: 'T', lead: 'lead-1', createdBy: 'person:alice' }) // 面板动作 / 消息带来的创建人
+    const sub = await call(c, 'task_plan_submit', { taskId: t.id, template: 'b-feature', repos: ['group/api'], steps: ALL_B, summary: 's' })
+    return { c, t, hash: (await r.svc.get(t.id))!.plan!.hash!, sub }
+  }
+
+  it('task.plan.confirm / reject：只有人能点；驳回要理由；确认要带计划 hash', async () => {
+    const r = rig()
+    const { c, hash } = await planned(r)
     const act = taskPanelActions(r.svc)
-    await expect(act['task.plan.confirm']({ actor: { kind: 'bot', id: 'lead-1' }, item: 'T-0001', input: {} })).rejects.toMatchObject({ code: 'PERSON_ONLY' })
+    await expect(act['task.plan.confirm']({ actor: { kind: 'bot', id: 'lead-1' }, item: 'T-0001', input: { planHash: hash } })).rejects.toMatchObject({ code: 'PERSON_ONLY' })
+    await expect(act['task.plan.confirm']({ actor: person, item: 'T-0001', input: {} })).rejects.toMatchObject({ code: 'BAD_INPUT' })
     await expect(act['task.plan.reject']({ actor: person, item: 'T-0001', input: {} })).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
     expect(await act['task.plan.reject']({ actor: person, item: 'T-0001', input: { reason: '仓库不对' } })).toEqual({ taskId: 'T-0001', state: 'planning' })
     await call(c, 'task_plan_submit', { taskId: 'T-0001', template: 'b-feature', repos: ['group/app'], steps: ALL_B, summary: 's2' })
-    expect(await act['task.plan.confirm']({ actor: person, item: 'T-0001', input: {} })).toEqual({ taskId: 'T-0001', state: 'running' })
+    const hash2 = (await r.svc.get('T-0001'))!.plan!.hash
+    await expect(act['task.plan.confirm']({ actor: person, item: 'T-0001', input: { planHash: hash } })).rejects.toMatchObject({ code: 'PLAN_CHANGED' }) // 人看的是旧的一版
+    expect(await act['task.plan.confirm']({ actor: person, item: 'T-0001', input: { planHash: hash2 } })).toEqual({ taskId: 'T-0001', state: 'running' })
   })
 
-  it('后台接口：列表带进度、详情带子任务树、确认 / 驳回 / 放行关卡、模板只读；不认识的路径返回 undefined', async () => {
+  it('不是创建人的普通成员点确认 / 驳回：FORBIDDEN；管理员可以', async () => {
     const r = rig()
-    const c = await connect(r, LEAD)
-    await call(c, 'task_create', { title: 'T', createdBy: 'alice' })
-    await call(c, 'task_plan_submit', { taskId: 'T-0001', template: 'b-feature', repos: ['group/api'], steps: ALL_B, summary: 's' })
+    const { hash } = await planned(r)
+    const act = taskPanelActions(r.svc)
+    const bob = { kind: 'person' as const, id: 'bob' }
+    await expect(act['task.plan.confirm']({ actor: bob, item: 'T-0001', input: { planHash: hash } })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(act['task.plan.reject']({ actor: bob, item: 'T-0001', input: { reason: '不行' } })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await act['task.plan.confirm']({ actor: bob, admin: true, item: 'T-0001', input: { planHash: hash } })).toEqual({ taskId: 'T-0001', state: 'running' })
+  })
+
+  it('后台接口：列表带进度、详情带子任务树、确认 / 驳回 / 放行关卡 / 重试、模板只读；不认识的路径返回 undefined', async () => {
+    const r = rig()
+    const { hash } = await planned(r)
     const route = (method: string, path: string, body?: unknown) => adminTasksRoute(r.svc, async () => effectiveTemplates(undefined), method, path, new URLSearchParams(), body, 'root') as Promise<Record<string, unknown> | undefined>
     const list = (await route('GET', '/tasks'))!.tasks as Array<{ id: string; state: string; progress: { label: string } }>
     expect(list[0]).toMatchObject({ id: 'T-0001', state: 'awaiting_confirm', progress: { total: 0 } })
     await expect(route('POST', '/tasks/T-0001/reject', {})).rejects.toMatchObject({ code: 'REASON_REQUIRED' })
-    expect(await route('POST', '/tasks/T-0001/confirm')).toEqual({ taskId: 'T-0001', state: 'running' })
+    await expect(route('POST', '/tasks/T-0001/confirm', {})).rejects.toMatchObject({ code: 'BAD_INPUT' })
+    expect(await route('POST', '/tasks/T-0001/confirm', { planHash: hash })).toEqual({ taskId: 'T-0001', state: 'running' }) // 后台操作人是管理员
     const detail = (await route('GET', '/tasks/T-0001'))! as { children: Array<{ id: string; state: string }>; progress: { label: string } }
     expect(detail.children.map(k => k.state)).toEqual(['running', 'running', 'planning', 'planning'])
     expect(detail.progress.label).toBe('0 / 4 个子任务完成')
@@ -151,6 +167,7 @@ describe('人的入口：右侧栏动作和后台接口', () => {
     await finishChild(r, 'T-0001.3', { gate: false })
     await r.svc.tick()
     expect(await route('POST', '/tasks/T-0001/gates/T-0001.3/confirm')).toEqual({ ok: true })
+    await expect(route('POST', '/tasks/T-0001/children/T-0001.1/retry')).rejects.toMatchObject({ code: 'NOT_RETRYABLE' })
     expect(((await route('GET', '/task-templates'))!.templates as unknown[]).length).toBe(4)
     expect(await route('GET', '/relay/settings')).toBeUndefined()
     expect(await route('DELETE', '/tasks/T-0001')).toBeUndefined()
