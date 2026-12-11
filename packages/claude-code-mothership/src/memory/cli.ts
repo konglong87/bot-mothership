@@ -5,6 +5,7 @@ import { listBackupFiles, restoreMemory } from './backup.ts'
 import { defaultMemoryConfig } from './config.ts'
 import type { MemoryConfig } from './config.ts'
 import { proposeTeamMemoryText } from './propose.ts'
+import { normalizeScope } from './scope.ts'
 import { readMemoryState, updateMemoryState } from './state.ts'
 import { pullTeamMemory, readLocalEntries, refreshProposals } from './team.ts'
 import { cliName, identity } from '../identity.ts'
@@ -27,7 +28,8 @@ export interface MemoryCliDeps {
 }
 
 export const memoryHelp = (): string => `用法：${cliName()} memory <子命令>
-  add <内容> [--topic <主题>]   把一条团队规则提交给母舰（人写的，直接生效）。斜杠命令 /mothership:remember 就是调它。
+  add <内容> [--topic <主题>] [--repo a,b] [--tag backend,web] [--role dev]
+                                把一条团队规则提交给母舰（人写的，直接生效）。--repo / --tag / --role 限定适用范围（同类取「或」，类之间取「并且」；都不写 = 全队）。斜杠命令 /mothership:remember 就是调它。
   backup on|off|status          个人记忆备份（默认关）。开了以后会把 ${identity().product} 的记忆文件脱敏后备份到母舰，只有你自己能取回。
   restore                       从母舰取回个人记忆备份：只写空位置；已有同名文件就另存 .restored.md，不覆盖。
   sync                          马上同步一次团队记忆（拉新条目、更新提议结果）。
@@ -77,7 +79,12 @@ export async function runMemoryCommand(args: string[], io: MemoryCliIo, deps: Me
       const client = needClient()
       if (!client) return 1
       const topic = typeof flags.get('topic') === 'string' ? (flags.get('topic') as string) : undefined
-      const r = await proposeTeamMemoryText({ client, config, text: rest.join(' '), topic, source: 'person', log })
+      const list = (name: string): string[] | undefined => {
+        const v = flags.get(name)
+        return typeof v === 'string' ? v.split(/[,，\s]+/).filter(Boolean) : undefined
+      }
+      const scope = normalizeScope({ repos: list('repo'), tags: list('tag'), roles: list('role') })
+      const r = await proposeTeamMemoryText({ client, config, text: rest.join(' '), topic, scope, source: 'person', log })
       ;(r.ok ? io.out : io.err)(r.message)
       return r.ok ? 0 : 1
     }

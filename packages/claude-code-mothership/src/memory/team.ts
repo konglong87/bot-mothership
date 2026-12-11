@@ -6,12 +6,18 @@ import { atomicWriteFileSync } from '../home.ts'
 import type { Log } from '../home.ts'
 import { teamDir } from './config.ts'
 import type { MemoryConfig } from './config.ts'
+import { listedIn, normalizeScope, scopePrefix, stripScopePrefix, withScopePrefix } from './scope.ts'
+import type { MemoryScope } from './scope.ts'
 import { readMemoryState, sha, textFp, updateMemoryState } from './state.ts'
 import type { MemoryState } from './state.ts'
 
 /**
  * 团队记忆 母舰 → 本机：按游标增量拉 `/v1/memory/team`，一条一个 md 文件写进 `<home>/team-memory/`，另有 `INDEX.md`（只放标题）和 `proposals.md`（本机提议的结果）。
  * 不碰用户自己的 CLAUDE.md / AGENTS.md。
+ *
+ * 适用范围（scope）：母舰已经按这个 bot 过滤后下发。条目文件正文前面带一行「【适用：仓库 … / 端 … / 角色 …】」（全队的不带），frontmatter 里存 scope 的 JSON；
+ * INDEX.md 按范围分组；SessionStart 放进对话的目录再按「当前所在仓库」收窄（teamMemoryIndex 的 repo 参数）。
+ * 响应里的 scopeEpoch 变了（范围变了）就从头整份重拉，拉完把本机有、整份里没有的删掉；老母舰没有 scopeEpoch，照旧增量。
  */
 
 const PAGE = 200
@@ -29,6 +35,7 @@ interface TeamEntry {
   approvedBy?: string
   at?: string
   proposalId?: string
+  scope?: MemoryScope
 }
 
 function parseEntry(raw: unknown): TeamEntry | null {
@@ -37,7 +44,7 @@ function parseEntry(raw: unknown): TeamEntry | null {
   if (typeof o.seq !== 'number' || typeof o.key !== 'string' || !o.key) return null
   if (o.op !== 'add' && o.op !== 'replace' && o.op !== 'remove') return null
   const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
-  return { seq: o.seq, op: o.op, key: o.key, ...(typeof o.topic === 'string' && o.topic ? { topic: o.topic } : {}), ...(str(o.text) ? { text: str(o.text)! } : {}), ...(str(o.by) ? { by: str(o.by)! } : {}), ...(str(o.approvedBy) ? { approvedBy: str(o.approvedBy)! } : {}), ...(str(o.at) ? { at: str(o.at)! } : {}), ...(str(o.proposalId) ? { proposalId: str(o.proposalId)! } : {}) }
+  return { seq: o.seq, op: o.op, key: o.key, ...(typeof o.topic === 'string' && o.topic ? { topic: o.topic } : {}), ...(str(o.text) ? { text: str(o.text)! } : {}), ...(str(o.by) ? { by: str(o.by)! } : {}), ...(str(o.approvedBy) ? { approvedBy: str(o.approvedBy)! } : {}), ...(str(o.at) ? { at: str(o.at)! } : {}), ...(str(o.proposalId) ? { proposalId: str(o.proposalId)! } : {}), ...(normalizeScope(o.scope) ? { scope: normalizeScope(o.scope)! } : {}) }
 }
 
 /** 母舰的 key 变成安全的文件名：只留 [A-Za-z0-9._-]；改过的再加一段指纹，免得两个 key 撞名。 */
@@ -54,8 +61,9 @@ function renderEntry(e: TeamEntry): string {
   if (e.by) head.push(`by: ${frontmatterValue(e.by)}`)
   if (e.approvedBy) head.push(`approvedBy: ${frontmatterValue(e.approvedBy)}`)
   if (e.at) head.push(`at: ${frontmatterValue(e.at)}`)
+  if (e.scope) head.push(`scope: ${JSON.stringify(e.scope)}`)
   head.push('---', '')
-  return `${head.join('\n')}${e.text ?? ''}\n`
+  return `${head.join('\n')}${withScopePrefix(e.text ?? '', e.scope)}\n`
 }
 
 export interface LocalEntry {
@@ -63,7 +71,9 @@ export interface LocalEntry {
   key: string
   seq: number
   topic?: string
+  /** 正文（带「【适用：…】」前缀，如果有范围）。 */
   text: string
+  scope?: MemoryScope
 }
 
 export function parseEntryFile(file: string, content: string): LocalEntry | null {
@@ -77,7 +87,13 @@ export function parseEntryFile(file: string, content: string): LocalEntry | null
   const key = meta.get('key')
   if (!key) return null
   const topic = meta.get('topic')
-  return { file, key, seq: Number(meta.get('seq') ?? 0) || 0, ...(topic ? { topic } : {}), text: m[2]!.replace(/\n$/, '') }
+  let scope: MemoryScope | undefined
+  try {
+    scope = normalizeScope(JSON.parse(meta.get('scope') ?? 'null'))
+  } catch {
+    scope = undefined
+  }
+  return { file, key, seq: Number(meta.get('seq') ?? 0) || 0, ...(topic ? { topic } : {}), text: m[2]!.replace(/\n$/, ''), ...(scope ? { scope } : {}) }
 }
 
 /** 读本机团队记忆目录里所有条目（坏文件跳过）。 */
@@ -104,26 +120,49 @@ export function readLocalEntries(home: string): LocalEntry[] {
 
 /** 标题：正文第一行（去掉 markdown 记号），最多 50 字；有主题就加在前面。 */
 export function entryTitle(e: { topic?: string; text: string }): string {
-  const first = e.text.split('\n').map(l => l.replace(/^[\s>#*\-]+/, '').trim()).find(Boolean) ?? '（空）'
+  const first = stripScopePrefix(e.text).split('\n').map(l => l.replace(/^[\s>#*\-]+/, '').trim()).find(Boolean) ?? '（空）'
   const chars = Array.from(first.replace(/[[\]]/g, ' ').replace(/\s+/g, ' '))
   const title = chars.length > 50 ? `${chars.slice(0, 49).join('')}…` : chars.join('')
   return e.topic ? `【${e.topic.replace(/[[\]]/g, ' ')}】${title}` : title
 }
 
+/** 目录文字：按范围分组（全队在最前，其余按「适用」文字排），每组下面是 `- [标题](文件)`。 */
+function renderIndex(entries: LocalEntry[], head: string, tail: string[] = []): string {
+  const groups = new Map<string, LocalEntry[]>()
+  for (const e of entries) {
+    const label = scopePrefix(e.scope).replace(/^【适用：|】$/g, '') || '全队'
+    groups.set(label, [...(groups.get(label) ?? []), e])
+  }
+  const labels = [...groups.keys()].sort((a, b) => (a === '全队' ? -1 : b === '全队' ? 1 : a.localeCompare(b)))
+  const lines = ['# 团队记忆目录', '', head, '']
+  for (const label of labels) {
+    lines.push(`## ${label === '全队' ? '全队' : `适用：${label}`}`)
+    for (const e of groups.get(label)!) lines.push(`- [${entryTitle(e)}](${e.file})`)
+    lines.push('')
+  }
+  lines.push(...tail)
+  return `${lines.join('\n').trimEnd()}\n`
+}
+
 function writeIndex(home: string, entries: LocalEntry[]): void {
-  const lines = ['# 团队记忆目录', '', `共 ${entries.length} 条（只列标题；要用哪条就读它的文件，文件和本目录同级）。`, '']
-  for (const e of entries) lines.push(`- [${entryTitle(e)}](${e.file})`)
-  atomicWriteFileSync(join(teamDir(home), INDEX_FILE), `${lines.join('\n')}\n`, 0o600)
+  atomicWriteFileSync(join(teamDir(home), INDEX_FILE), renderIndex(entries, `共 ${entries.length} 条（只列标题；要用哪条就读它的文件，文件和本目录同级）。`), 0o600)
 }
 
 /**
  * 给 SessionStart hook 用：团队记忆目录的前 maxBytes 字节（默认 2 KB）。超出就在整行处截断，并说明还有多少条没列。没有团队记忆返回 ''。
+ * 给了 opts.repo（当前所在仓库，认不出传 null）就按它收窄：限了某些仓库、而当前仓库不在里面的不列（见 listedIn），并说明藏了几条；不给 = 原样放 INDEX.md。
  * home 传 ccHome()（Codex 包传它自己的目录）。
  */
-export function teamMemoryIndex(home: string, maxBytes = 2048): string {
+export function teamMemoryIndex(home: string, maxBytes = 2048, opts?: { repo: string | null }): string {
   let text: string
   try {
     text = readFileSync(join(teamDir(home), INDEX_FILE), 'utf8')
+    if (opts) {
+      const all = readLocalEntries(home)
+      const shown = all.filter(e => listedIn(e.scope, opts.repo))
+      const hidden = all.length - shown.length
+      if (all.length > 0) text = renderIndex(shown, `共 ${shown.length} 条${opts.repo ? `（当前仓库 ${opts.repo}）` : ''}（只列标题；要用哪条就读它的文件，文件和本目录同级）。`, hidden > 0 ? [`另有 ${hidden} 条限定了其他仓库、这里没列；完整目录见 ${join(teamDir(home), INDEX_FILE)}`] : [])
+    }
   } catch {
     return ''
   }
@@ -151,20 +190,38 @@ export interface PullResult {
   cursor: number
 }
 
-/** 拉一轮：循环取页直到取完；每页写完文件就推进游标（中途断了下次接着来）。 */
+/** 拉一轮：循环取页直到取完；每页写完文件就推进游标（中途断了下次接着来）。范围变了（scopeEpoch 不一样）就从头整份重拉，拉完删掉整份里没有的。 */
 export async function pullTeamMemory(o: { client: MothershipClient; config: MemoryConfig; log?: Log }): Promise<PullResult> {
   const home = o.config.home()
   const dir = teamDir(home)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   let state = readMemoryState()
   const result: PullResult = { applied: 0, removed: 0, cursor: state.cursor }
+  let checked = false
+  let resync = false
+  let epoch: string | undefined
+  const seen = new Set<string>() // 整份重拉时母舰给到的 key
   for (;;) {
     const before = state.cursor
     const page = await o.client.teamMemory(state.cursor, PAGE)
+    if (!checked) {
+      checked = true
+      epoch = page.scopeEpoch
+      // 范围变了；或者第一次见到 scopeEpoch、本机却已经按老母舰的「全部」同步过：从头整份重拉
+      if (epoch !== undefined && epoch !== state.epoch && (state.epoch !== undefined || state.cursor > 0)) {
+        resync = true
+        state = await updateMemoryState(s => {
+          s.cursor = 0
+        })
+        o.log?.({ ev: 'memory.team.resync', from: readMemoryState().epoch ?? null, to: epoch })
+        continue
+      }
+    }
     const entries = page.entries.map(parseEntry).filter((e): e is TeamEntry => e !== null).sort((a, b) => a.seq - b.seq)
     for (const e of entries) {
       const path = join(dir, entryFileName(e.key))
       if (e.op === 'remove') {
+        seen.delete(e.key)
         try {
           unlinkSync(path)
           result.removed += 1
@@ -174,6 +231,7 @@ export async function pullTeamMemory(o: { client: MothershipClient; config: Memo
         continue
       }
       if (!e.text) continue
+      seen.add(e.key)
       atomicWriteFileSync(path, renderEntry(e), 0o600)
       result.applied += 1
     }
@@ -191,6 +249,21 @@ export async function pullTeamMemory(o: { client: MothershipClient; config: Memo
     result.cursor = state.cursor
     if (page.entries.length < PAGE || state.cursor <= before) break
   }
+  if (resync) {
+    // 整份里没有的 = 现在不适用了：删掉（只动母舰条目的文件：有 key 的 md）
+    for (const e of readLocalEntries(home)) {
+      if (seen.has(e.key)) continue
+      try {
+        unlinkSync(join(dir, e.file))
+        result.removed += 1
+      } catch {
+        // 已经没了
+      }
+    }
+  }
+  if (epoch !== undefined && epoch !== state.epoch) state = await updateMemoryState(s => {
+    s.epoch = epoch
+  })
   writeIndex(home, readLocalEntries(home))
   if (result.applied + result.removed > 0) o.log?.({ ev: 'memory.team.pull', applied: result.applied, removed: result.removed, cursor: result.cursor })
   return result

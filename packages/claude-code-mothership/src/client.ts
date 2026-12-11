@@ -193,17 +193,17 @@ export class MothershipClient {
     return { ok: r.ok !== false, ...(typeof r.ttlMs === 'number' ? { expiresAt: this.now() + r.ttlMs } : {}) }
   }
 
-  async teamMemory(after: number, limit: number): Promise<{ entries: unknown[]; next: number }> {
-    const r = await this.call<{ entries?: unknown[]; next?: number }>('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`)
-    return { entries: Array.isArray(r?.entries) ? r.entries : [], next: typeof r?.next === 'number' ? r.next : after }
+  async teamMemory(after: number, limit: number): Promise<{ entries: unknown[]; next: number; scopeEpoch?: string }> {
+    const r = await this.call<{ entries?: unknown[]; next?: number; scopeEpoch?: string }>('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`)
+    return { entries: Array.isArray(r?.entries) ? r.entries : [], next: typeof r?.next === 'number' ? r.next : after, ...(typeof r?.scopeEpoch === 'string' && r.scopeEpoch ? { scopeEpoch: r.scopeEpoch } : {}) }
   }
 
   /** 提议一条团队记忆（母舰按 source 决定直接生效还是进待批准）。idempotencyKey 同时用作 localRef，重试不会重复。 */
-  proposeTeamMemory(p: { text: string; topic?: string; source: 'person' | 'bot' }, idempotencyKey: string): Promise<unknown> {
+  proposeTeamMemory(p: { text: string; topic?: string; scope?: { repos?: string[]; tags?: string[]; roles?: string[] }; source: 'person' | 'bot' }, idempotencyKey: string): Promise<unknown> {
     return this.call('memory/team/proposals', '/v1/memory/team/proposals', {
       method: 'POST',
       idempotencyKey,
-      body: JSON.stringify({ space: 'team', op: 'add', text: p.text, ...(p.topic ? { topic: p.topic } : {}), source: { kind: p.source, id: this.cred.botId }, localRef: idempotencyKey })
+      body: JSON.stringify({ space: 'team', op: 'add', text: p.text, ...(p.topic ? { topic: p.topic } : {}), ...(p.scope ? { scope: p.scope } : {}), source: { kind: p.source, id: this.cred.botId }, localRef: idempotencyKey })
     })
   }
 

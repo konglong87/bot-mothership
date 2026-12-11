@@ -47,20 +47,26 @@ export interface ServerEntry {
   by?: string
   approvedBy?: string
   proposalId?: string
+  scope?: { repos?: string[]; tags?: string[]; roles?: string[] }
 }
 
 export class FakeClient {
   botId = 'bot-1'
   entries: ServerEntry[] = []
+  /** 当前的 scopeEpoch；不设 = 像老母舰那样不返回。 */
+  epoch: string | undefined
+  /** 模拟「按 bot 过滤」：返回 false 的条目不下发。 */
+  visible: ((e: ServerEntry) => boolean) | undefined
   journal: Array<Record<string, unknown> & { seq: number }> = []
   proposalStatus = new Map<string, Record<string, unknown>>()
   nextProposal: Record<string, unknown> | undefined
   proposalSeq = 0
   teamMemory = vi.fn(async (after: number, limit: number) => {
-    const e = this.entries.filter(x => x.seq > after).slice(0, limit)
-    return { entries: e as unknown[], next: e.length ? e[e.length - 1]!.seq : after }
+    const scanned = this.entries.filter(x => x.seq > after).slice(0, limit)
+    const e = scanned.filter(x => this.visible?.(x) ?? true)
+    return { entries: e as unknown[], next: scanned.length ? scanned[scanned.length - 1]!.seq : after, ...(this.epoch !== undefined ? { scopeEpoch: this.epoch } : {}) }
   })
-  proposeTeamMemory = vi.fn(async (_p: { text: string; topic?: string; source: 'person' | 'bot' }, _key: string): Promise<unknown> => {
+  proposeTeamMemory = vi.fn(async (_p: { text: string; topic?: string; scope?: { repos?: string[]; tags?: string[]; roles?: string[] }; source: 'person' | 'bot' }, _key: string): Promise<unknown> => {
     if (this.nextProposal) return this.nextProposal
     this.proposalSeq += 1
     return { proposalId: `P-${this.proposalSeq}`, status: _p.source === 'person' ? 'applied' : 'pending' }

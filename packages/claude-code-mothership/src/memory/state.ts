@@ -19,6 +19,8 @@ export interface ProposalRecord {
 export interface MemoryState {
   /** 团队记忆拉取游标（母舰的 seq）。 */
   cursor: number
+  /** 母舰上次告诉我们的 scopeEpoch（这个 bot 的角色 + 仓库集合 + 仓库标签的摘要）；变了就整份重拉。老母舰没有，就一直没有。 */
+  epoch?: string
   /** 个人记忆备份开关；默认关。 */
   backup: boolean
   /** 备份：本机文件名（备份里的名字）→ 已上传内容的指纹；也是「恢复刚写下的文件」的防回环登记。 */
@@ -34,6 +36,7 @@ export function normalizeState(v: unknown): MemoryState {
   if (!v || typeof v !== 'object') return s
   const o = v as Partial<MemoryState>
   if (typeof o.cursor === 'number' && Number.isFinite(o.cursor) && o.cursor >= 0) s.cursor = o.cursor
+  if (typeof o.epoch === 'string' && o.epoch) s.epoch = o.epoch
   if (o.backup === true) s.backup = true
   if (o.shas && typeof o.shas === 'object') s.shas = { ...o.shas }
   if (o.proposals && typeof o.proposals === 'object') s.proposals = { ...o.proposals }

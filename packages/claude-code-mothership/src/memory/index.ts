@@ -43,9 +43,16 @@ export function createMemory(config: MemoryConfig = defaultMemoryConfig()): { to
     {
       name: 'team_memory_propose_local',
       description: '把一条值得全队共享的规则、约定或经验提议成团队记忆（先在本机查有没有重复，再提交给母舰；你提议的会进「待批准」，由管理员决定）。只提议团队通用的内容；个人隐私、客户信息、密钥一律不要提。',
-      inputSchema: { text: z.string().describe('要共享的内容，一两句话，最多 500 字'), topic: z.string().optional().describe('主题（可选，最多 60 字）') },
-      async handler(args: { text: string; topic?: string }, ctx) {
-        const r = await proposeTeamMemoryText({ client: ctx.client, config, text: args.text, topic: args.topic, source: 'bot', log: createLog('memory') })
+      inputSchema: {
+        text: z.string().describe('要共享的内容，一两句话，最多 500 字'),
+        topic: z.string().optional().describe('主题（可选，最多 60 字）'),
+        scope: z
+          .object({ repos: z.array(z.string()).max(10).optional(), tags: z.array(z.string()).max(10).optional(), roles: z.array(z.string()).max(10).optional() })
+          .optional()
+          .describe('适用范围（可选）：repos 仓库名（group/repo）、tags 仓库的「端」标签（backend / web / app / client…）、roles 角色 key；同类取「或」，类之间取「并且」。只和某个仓库 / 某一端 / 某个角色有关的经验要写上；不写 = 你正在做某个仓库的活就默认那个仓库，否则全队')
+      },
+      async handler(args: { text: string; topic?: string; scope?: { repos?: string[]; tags?: string[]; roles?: string[] } }, ctx) {
+        const r = await proposeTeamMemoryText({ client: ctx.client, config, text: args.text, topic: args.topic, scope: args.scope, source: 'bot', log: createLog('memory') })
         return { text: r.message }
       }
     }

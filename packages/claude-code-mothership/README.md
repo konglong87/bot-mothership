@@ -69,6 +69,7 @@
 ## 记忆同步
 
 - **团队记忆（全队共享）**：登录后，母舰里生效的团队记忆会每 5 分钟自动同步到 `~/.config/mothership-cc/team-memory/`（一条一个文件，`INDEX.md` 是只有标题的目录）。打开会话时会把目录（最多 2 KB）放进上下文，模型用到哪条再去读哪条。**不会改你自己的 CLAUDE.md**；想每次都全量加载，可以在自己的 CLAUDE.md 里加一行引用 `team-memory/INDEX.md`。
+- **适用范围**：母舰按你这个 bot 过滤后下发（全队的 + 范围命中你的：仓库、仓库的「端」标签、角色）。每条正文前面带一行 `【适用：仓库 g/a / 端 backend / 角色 dev】`（全队的不带），`INDEX.md` 按范围分组；打开会话时放进上下文的目录再按当前所在仓库（取 git `origin` 的路径）收窄：限了其他仓库的不列，并说明藏了几条。母舰返回的 `scopeEpoch` 变了（你接了新仓库、仓库加了标签……），下一次同步会从头整份重拉并删掉不再适用的。提交时可以限定范围：`mothership-cc memory add '内容' --repo group/app --tag backend --role dev`（不写 = 全队）。
 - **提交团队规则**：输入 `/mothership:remember 规则内容`，来源记为「人」，母舰直接生效。模型觉得值得共享时会用 `team_memory_propose_local` 提议，来源记为「bot」，进后台「待批准」，结果写在 `team-memory/proposals.md`（母舰转发来的 `team_memory_propose` 在代理里是藏起来的，统一走本地这个，才能先去重）。内容里有密钥、身份证号、手机号、银行卡号时会拒绝提交（团队记忆全队可见）；单条最多 500 字。命令内容里不要出现英文单引号 `'`。
 - **个人记忆备份（默认关）**：`mothership-cc memory backup on` 打开后，会把 `~/.claude/CLAUDE.md` 和 `~/.claude/projects/*/memory/*.md` 脱敏后增量备份到母舰，只有你自己能取回。上传前在本机把密钥、身份证号、手机号、银行卡号换成 `[已隐藏]`；单个文件最大 64 KB，超了跳过；不备份对话记录。关闭：`memory backup off`（母舰上已有的备份不会删除）。
 - **换电脑恢复**：`mothership-cc memory restore` 只写空位置；已有同名文件就另存为 `.restored.md`，绝不覆盖。注意项目目录名是路径编码，换电脑后用户名不同时目录名会不一样。
