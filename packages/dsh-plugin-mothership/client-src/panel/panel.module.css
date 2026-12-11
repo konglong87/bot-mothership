@@ -791,12 +791,8 @@
 
 .combo { position: relative; }
 .comboList {
-  position: absolute;
-  z-index: 5;
-  left: 0;
-  right: 0;
-  top: 100%;
-  margin: 2px 0 0;
+  position: static;
+  margin: 4px 0 0;
   padding: 2px;
   list-style: none;
   max-height: 180px;

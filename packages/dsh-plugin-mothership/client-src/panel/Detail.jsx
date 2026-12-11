@@ -3,6 +3,7 @@
 // mothership when it opens (metadata only); anything else gets the plain detail: title, status, badges, a one-line note, a link.
 import React from 'react';
 import { ActionButtons, Avatar, Badges, Status } from './Common.jsx';
+import { sortActions } from './MemberCard.jsx';
 import css from './panel.module.css';
 
 /** Fetch the detail card of an item once; { detail, failed }. */
@@ -39,7 +40,7 @@ function Rows({ rows }) {
 function MemberDetail({ item, t, controller, view, onClose, onPress, disabled }) {
   const { detail } = useDetail(controller, view, item, true);
   const d = detail;
-  const actions = (d && d.actions) || item.actions;
+  const actions = sortActions((d && d.actions) || item.actions);
   const m = item.member;
   const meta = d && d.meta ? d.meta : `${m.owner} · ${m.role}`;
   const status = (d && d.status) || item.status;
@@ -57,7 +58,7 @@ function MemberDetail({ item, t, controller, view, onClose, onPress, disabled })
         {d && d.text ? <p className={css.detailText}>{d.text}</p> : null}
         <Rows rows={d && d.rows} />
         <footer className={css.modalFooter}>
-          <ActionButtons actions={actions} onPress={(a) => onPress(item, a)} disabled={disabled} small />
+          <ActionButtons actions={actions} onPress={(a) => onPress(item, a)} className={css.inlineActions} disabled={disabled} small />
           <button type="button" className={css.smallButton} data-action="his-tasks" onClick={() => { onClose(); controller.showTasksOf(item.id, item.title); }}>{t.hisTasks}</button>
           <button type="button" className={css.ghostButton} onClick={onClose}>{t.close}</button>
         </footer>

@@ -671,6 +671,20 @@ describe('「交给他」的关联任务：combo 字段 + 打开表单时现给�
     expect(list[1].label).toBe('REQ-01 · 第一行 第二行')
   })
 
+  it('面板建的任务（标题只在文件摘要里）：看板上标题就是编号时，用文件摘要当标题；没有摘要就只写编号', async () => {
+    const f = await startFixture(true, [card({ workItem: 'TK-1', title: 'TK-1', assignee: mine('zhang-dev') }), card({ workItem: 'TK-2', title: 'TK-2', assignee: mine('zhang-dev'), updatedAt: '2026-11-01T00:00:00.000Z' })])
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const actor = { actor: { kind: 'bot' as const, id: 'zhang-dev' } }
+    await f.rig.m.collab.store.put(actor, { project: 'tasks', workItem: 'TK-1', type: 'doc', content: '正文不会出现在选项里', summary: '登录页验证码改造' })
+    await f.rig.m.collab.store.put(actor, { project: 'tasks', workItem: 'TK-2', type: 'doc', content: '没有摘要' })
+    const list = (await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=li-dev')).body.options
+    expect(list).toEqual([
+      { value: 'TK-1', label: 'TK-1 · 登录页验证码改造' },
+      { value: 'TK-2', label: 'TK-2' }
+    ])
+  })
+
   it('没有 item（不知道对方是谁）也行：只列和我有关的；external 不能用（403）；没登记的字段 / 动作 = 404；缺参数 = 400', async () => {
     const f = await startFixture(true, [card({ workItem: 'REQ-1', title: '我的', assignee: mine('zhang-dev') }), card({ workItem: 'REQ-2', title: '他的', assignee: mine('li-dev') })])
     const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')

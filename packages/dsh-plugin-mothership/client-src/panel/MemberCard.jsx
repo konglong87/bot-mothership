@@ -6,6 +6,8 @@ import css from './panel.module.css';
 
 const ORDER = ['message.send', 'handoff.assign'];
 const rank = (a) => { const i = ORDER.indexOf(a.id); return i < 0 ? ORDER.length : i; };
+/** Send message first, then Hand over, then whatever else the mothership adds. */
+export const sortActions = (actions) => [...actions].sort((a, b) => rank(a) - rank(b));
 
 function StateTag({ item, t, now }) {
   const m = item.member;
@@ -27,7 +29,7 @@ export function MemberCard({ item, t, now, onOpen, onPress, disabled }) {
   const doing = m.working
     ? `${t.doing} ${m.working.workItem} · ${m.working.step}${m.working.since ? ` · ${t.span(now - Date.parse(m.working.since))}` : ''}`
     : item.status.kind === 'busy' ? (item.status.label === '忙' ? t.onTask : item.status.label) : t.idle;
-  const actions = [...item.actions].sort((a, b) => rank(a) - rank(b));
+  const actions = sortActions(item.actions);
   return (
     <div
       className={css.memberCard}
