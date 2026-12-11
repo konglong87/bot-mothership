@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BUILTIN_TEMPLATES } from '../../src/collab/templates.ts'
-import { ALL_B, finishChild, rig } from './task-helpers.ts'
+import { ALL_B, confirmPlan, finishChild, rig } from './task-helpers.ts'
 import type { Rig } from './task-helpers.ts'
 
 const createForLeadStub = (r: Rig, input: { title: string; text: string; createdBy: string }) => r.svc.createForLead({ ...input, leads: [{ id: 'lead-1', online: true, hosted: true }] })
@@ -26,7 +26,7 @@ describe('本机演练：B 端需求，两个仓库', () => {
     expect(await r.collab.handoffs.list({})).toHaveLength(0) // 人确认之前什么都不派
 
     // 3. 人确认
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     expect((await r.svc.progress(t.id)).label).toBe('0 / 5 个子任务完成')
 
     // 4. 前三步按先后做完（测试用例自动放行；技术方案、方案评审要人确认）
@@ -75,7 +75,7 @@ describe('本机演练：B 端需求，两个仓库', () => {
     const r = rig()
     const t = await createForLeadStub(r, { title: 'T', text: 'x', createdBy: 'person:alice' })
     await r.svc.submitPlan('lead-1', { taskId: t.id, template: 'b-feature', repos: ['group/api'], steps: ALL_B, summary: 's' })
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     r.advance(60)
     r.notes.length = 0
     const to = await r.svc.resolveAskTarget('T-0001.1', 'lead')
@@ -96,7 +96,7 @@ describe('四个内置模板都能跑通', () => {
       const r = rig()
       const t = await r.svc.create({ title: tpl.name, lead: 'lead-1', createdBy: 'person:alice' })
       await r.svc.submitPlan('lead-1', { taskId: t.id, template: tpl.id, repos: ['group/api', 'group/web'], steps: tpl.steps.map(s => ({ stepId: s.id, include: true })), summary: 's' })
-      await r.svc.confirm(t.id, 'alice')
+      await confirmPlan(r, t.id)
       const total = (await r.svc.progress(t.id)).total
       expect(total).toBe(tpl.steps.reduce((n, s) => n + (s.perRepo ? 2 : 1), 0))
       for (let round = 0; round < 12; round++) {

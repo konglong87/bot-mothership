@@ -11,7 +11,7 @@ import { asyncPanel, badge, button, dataTable, emptyState, filterBar, section } 
 
 const STATE = { planning: ['拆计划中', 'info'], awaiting_confirm: ['等人确认计划', 'warn'], running: ['进行中', 'info'], done: ['已完成', 'ok'], failed: ['失败', 'bad'], cancelled: ['已取消', 'muted'] }
 const STATE_FILTER = [['', '全部状态'], ['awaiting_confirm', '等人确认计划'], ['running', '进行中'], ['planning', '拆计划中'], ['done', '已完成'], ['failed', '失败'], ['cancelled', '已取消']]
-const EVENT = { child_done: '子任务完成', child_failed: '子任务失败', child_stuck: '子任务卡住', gate_waiting: '等人放行', ask: '有人提问', plan_rejected: '计划被驳回', all_done: '全部完成', new_task: '新任务', dispatch_failed: '派发失败', gate_confirmed: '关卡已放行' }
+const EVENT = { child_done: '子任务完成', child_failed: '子任务失败', child_stuck: '子任务卡住', child_cancelled: '子任务被取消', child_resumed: '子任务恢复', gate_waiting: '等人放行', ask: '有人提问', plan_rejected: '计划被驳回', all_done: '全部完成', new_task: '新任务', dispatch_failed: '派发失败', gate_confirmed: '关卡已放行' }
 const ARTIFACT = { requirement: '需求', design: '设计', plan: '方案', mr: 'MR', doc: '资料', review: '审核结论', merge: '合并记录', deploy: '部署记录', test: '测试结论' }
 const ROLE = { requirement: '需求', design: '设计', dev: '开发', review: '审核' }
 const HUMAN_TYPES = ['requirement', 'design', 'plan']
@@ -51,7 +51,7 @@ export default {
 
     const confirmPlan = async t => {
       const d = await ctx.api.get(`tasks/${encodeURIComponent(t.id)}`)
-      const done = await runAction(ctx, { title: `确认计划：${t.title}`, content: planContent(d.task), confirmLabel: '确认计划', path: `tasks/${encodeURIComponent(t.id)}/confirm`, buildBody: () => ({}), success: '计划已确认，母舰开始派活' })
+      const done = await runAction(ctx, { title: `确认计划：${t.title}`, content: planContent(d.task), confirmLabel: '确认计划', path: `tasks/${encodeURIComponent(t.id)}/confirm`, buildBody: () => ({ planHash: d.task.plan?.hash }), success: '计划已确认，母舰开始派活' })
       if (done) afterChange()
     }
     const rejectPlan = async t => {
@@ -60,6 +60,11 @@ export default {
     }
     const releaseGate = async (task, child) => {
       const done = await runAction(ctx, { title: `放行关卡：${child.title}${child.repo ? `（${child.repo}）` : ''}`, intro: '这一步的承办人已经交了产物，你看过没问题就放行；放行后母舰才会派后面的步骤。', confirmLabel: '放行', path: `tasks/${encodeURIComponent(task.id)}/gates/${encodeURIComponent(child.id)}/confirm`, buildBody: () => ({}), success: '已放行' })
+      if (done) afterChange()
+    }
+
+    const retryChild = async (task, child) => {
+      const done = await runAction(ctx, { title: `重试：${child.title}${child.repo ? `（${child.repo}）` : ''}`, intro: '没结束的旧交接会取消，母舰重新写说明、按角色和在线重新派。', confirmLabel: '重试', path: `tasks/${encodeURIComponent(task.id)}/children/${encodeURIComponent(child.id)}/retry`, buildBody: () => ({}), success: '已重新派' })
       if (done) afterChange()
     }
 
@@ -76,6 +81,7 @@ export default {
           {
             label: '操作',
             render: k => {
+              if (k.state === 'failed' || k.state === 'cancelled') return button('重试…', { tone: 'primary', onclick: () => retryChild(d.task, k) })
               if (!k.waitingGate) return null
               if (HUMAN_TYPES.includes(k.artifact)) return h('span', { class: 'muted' }, `在「文件」页确认这份${ARTIFACT[k.artifact]}`)
               return button('放行关卡…', { tone: 'primary', onclick: () => releaseGate(d.task, k) })
@@ -104,7 +110,7 @@ export default {
             d.task.brief ? h('pre', { class: 'task-brief' }, d.task.brief) : emptyState('总管还没有写简报'),
             h('h3', null, '事件'),
             d.events.length
-              ? h('ul', { class: 'task-events' }, [...d.events].reverse().map(e => h('li', null, badge(EVENT[e.kind] ?? e.kind, e.kind === 'child_failed' || e.kind === 'dispatch_failed' ? 'bad' : e.kind === 'child_done' || e.kind === 'all_done' ? 'ok' : e.kind === 'gate_waiting' || e.kind === 'plan_rejected' ? 'warn' : 'muted'), ' ', h('span', { class: 'muted' }, fmtTime(e.at)), e.kind === 'plan_rejected' && e.data.reason ? h('div', null, `理由：${e.data.reason}`) : e.data.child ? h('span', { class: 'muted' }, ` · ${e.data.child}`) : null)))
+              ? h('ul', { class: 'task-events' }, [...d.events].reverse().map(e => h('li', null, badge(EVENT[e.kind] ?? e.kind, e.kind === 'child_failed' || e.kind === 'dispatch_failed' || e.kind === 'child_cancelled' ? 'bad' : e.kind === 'child_done' || e.kind === 'all_done' ? 'ok' : e.kind === 'gate_waiting' || e.kind === 'plan_rejected' ? 'warn' : 'muted'), ' ', h('span', { class: 'muted' }, fmtTime(e.at)), e.kind === 'plan_rejected' && e.data.reason ? h('div', null, `理由：${e.data.reason}`) : e.data.child ? h('span', { class: 'muted' }, ` · ${e.data.child}`) : null)))
               : emptyState('还没有事件')
           )
         )

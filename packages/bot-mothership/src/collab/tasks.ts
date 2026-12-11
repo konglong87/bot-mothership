@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Collab } from './collab.ts'
 import { pickAssignee } from './router.ts'
@@ -43,9 +44,11 @@ export const MIGRATION_1_0_SQL_L4 = `
     kind TEXT NOT NULL,
     data_json TEXT NOT NULL DEFAULT '{}',
     at TEXT NOT NULL,
-    seen_by_lead INTEGER NOT NULL DEFAULT 0
+    seen_by_lead INTEGER NOT NULL DEFAULT 0,
+    rung_at TEXT
   );
   CREATE INDEX idx_task_events_task ON task_events (task_id, seen_by_lead, id);
+  CREATE INDEX idx_task_events_unrung ON task_events (rung_at, seen_by_lead);
   INSERT OR IGNORE INTO roles (key, label, description, step) VALUES ('lead', '总管', '接人的需求、选流程模板、拆计划、汇总进度；必须是托管 bot，不参与协作路由', NULL);
 `
 
@@ -76,6 +79,8 @@ export interface TaskPlan {
   repos?: string[]
   summary?: string
   steps?: PlanStep[]
+  /** 计划内容的 hash：人确认时带上它，确认的就是人看到的那一版。 */
+  hash?: string
   step?: PlanStep
   afterIds?: string[]
   waitingGate?: boolean
@@ -110,6 +115,8 @@ export const EVENT_LABEL: Record<string, string> = {
   child_done: '子任务完成',
   child_failed: '子任务失败',
   child_stuck: '子任务卡住',
+  child_cancelled: '子任务被取消',
+  child_resumed: '子任务恢复',
   gate_waiting: '等人确认',
   ask: '有人提问',
   plan_rejected: '计划被驳回',
@@ -145,10 +152,18 @@ export interface TaskDeps {
   templates(): Promise<FlowTemplate[]>
   /** 交接派出去这么久没动静算「卡住」（分钟，默认 30）。 */
   stuckMinutes?: number
+  /**
+   * 所有写库的语句都在这里面执行（集成时接到母舰存储的事务链上，免得插进别人的事务里被一起回滚）。
+   * 没给就用本服务自己的串行链（单机 / 测试）。传进去的函数里只有同步的数据库语句，不要在里面再调 exclusive。
+   */
+  exclusive?<T>(fn: () => Promise<T>): Promise<T>
 }
 
 export const BELL_WINDOW_MS = 30_000
 export const BRIEF_MAX_BYTES = 8192
+/** 已结束任务的事件保留多久。 */
+export const EVENT_KEEP_MS = 30 * 86_400_000
+export const VIEW_EVENTS_MAX = 200
 const ROUTER: Ctx = { actor: { kind: 'bot', id: 'router' } }
 
 interface TaskRow {
@@ -196,20 +211,42 @@ export interface ChildView {
   artifactRef: string | null
 }
 
+export interface Progress {
+  done: number
+  total: number
+  label: string
+}
+
+/** 计划内容的 hash（模板、仓库、展开后的步骤、说明）：同样的计划同样的 hash。 */
+export const planHashOf = (plan: Pick<TaskPlan, 'template' | 'repos' | 'steps' | 'summary'>): string => createHash('sha256').update(JSON.stringify({ template: plan.template, repos: plan.repos, steps: plan.steps, summary: plan.summary })).digest('hex').slice(0, 16)
+
+/** 人能不能确认 / 驳回这个计划：任务的创建人，或管理员。 */
+const canDecide = (t: Task, by: string, admin: boolean): boolean => admin || t.createdBy === `person:${by}`
+
 export class TaskService {
   private readonly d: TaskDeps
   private chain: Promise<unknown> = Promise.resolve()
-  /** 门铃：每个任务已经响到哪个事件（重启后没看过的事件会再响一次，无妨）。 */
-  private readonly rung = new Map<string, number>()
+  private dbChain: Promise<unknown> = Promise.resolve()
+  private lastPurge = 0
 
   constructor(deps: TaskDeps) {
     this.d = deps
   }
 
+  /** 本服务的操作串行（读—判断—写不被别的操作插进来）。 */
   private serial<T>(work: () => Promise<T>): Promise<T> {
     const run = this.chain.then(work, work)
     this.chain = run.catch(() => undefined)
     return run
+  }
+
+  /** 写库：只有同步语句，走注入的 exclusive（没有就走自己的链）。 */
+  private write<T>(fn: () => T): Promise<T> {
+    const run = async () => fn()
+    if (this.d.exclusive) return this.d.exclusive(run)
+    const p = this.dbChain.then(run, run)
+    this.dbChain = p.catch(() => undefined)
+    return p
   }
 
   private iso(): string {
@@ -249,81 +286,112 @@ export class TaskService {
     return (this.d.db.prepare(`SELECT * FROM tasks WHERE ${where.join(' AND ')} ORDER BY rowid DESC`).all(...args) as unknown as TaskRow[]).map(taskOf)
   }
 
-  async progress(parentId: string): Promise<{ done: number; total: number; label: string }> {
+  async progress(parentId: string): Promise<Progress> {
     const kids = await this.children(parentId)
     const done = kids.filter(k => k.state === 'done').length
     return { done, total: kids.length, label: `${done} / ${kids.length} 个子任务完成` }
   }
 
-  /** 干活的 bot 发的 ask 默认交给组长：子任务（或父任务）的组长；不是任务就没有。 */
+  /** 工作项（子任务或父任务）所属任务的组长；不是任务就没有。 */
   async leadFor(workItem: string): Promise<string | undefined> {
     return (await this.get(workItem))?.leadBot
   }
 
-  /** ask 的收件人：不写、或写 lead / role:lead = 这个工作项的组长；点名问别人不拦。 */
+  /** 这个工作项是不是任务（子任务或父任务）。 */
+  async isTaskWorkItem(workItem: string): Promise<boolean> {
+    return !!(await this.get(workItem))
+  }
+
+  /**
+   * ask 的收件人：不写、或写 lead / role:lead = 这个工作项的组长；点名问别人不拦。
+   * 工作项不是任务时：role:lead 原样返回（交给正常的按角色路由），没写收件人或写 lead 才报 NO_LEAD。
+   */
   async resolveAskTarget(workItem: string, to: string | undefined): Promise<string> {
     if (to !== undefined && to !== 'lead' && to !== 'role:lead') return to
     const lead = await this.leadFor(workItem)
-    if (!lead) throw bad('NO_LEAD', `工作项 ${workItem} 不属于任何任务，没有组长可问`)
-    return lead
+    if (lead) return lead
+    if (to === 'role:lead') return to
+    throw bad('NO_LEAD', `工作项 ${workItem} 不属于任何任务，没有组长可问`)
   }
 
   // ---------- 事件 ----------
 
-  private addEvent(taskId: string, kind: string, data: Record<string, unknown> = {}, seen = false): void {
-    this.d.db.prepare('INSERT INTO task_events (task_id, kind, data_json, at, seen_by_lead) VALUES (?, ?, ?, ?, ?)').run(taskId, kind, JSON.stringify(data), this.iso(), seen ? 1 : 0)
+  private async addEvent(taskId: string, kind: string, data: Record<string, unknown> = {}, opts: { seen?: boolean; rung?: boolean } = {}): Promise<void> {
+    const at = this.iso()
+    await this.write(() => this.d.db.prepare('INSERT INTO task_events (task_id, kind, data_json, at, seen_by_lead, rung_at) VALUES (?, ?, ?, ?, ?, ?)').run(taskId, kind, JSON.stringify(data), at, opts.seen ? 1 : 0, opts.rung ? at : null))
   }
 
-  private events(taskId: string, onlyUnseen: boolean, limit = 200): TaskEvent[] {
-    const rows = this.d.db.prepare(`SELECT * FROM task_events WHERE task_id = ? ${onlyUnseen ? 'AND seen_by_lead = 0' : ''} ORDER BY id DESC LIMIT ?`).all(taskId, limit) as unknown as EventRow[]
+  private events(taskId: string, limit = 200): TaskEvent[] {
+    const rows = this.d.db.prepare('SELECT * FROM task_events WHERE task_id = ? ORDER BY id DESC LIMIT ?').all(taskId, limit) as unknown as EventRow[]
     return rows.map(eventOf).reverse()
   }
 
-  /** 工作项（子任务或父任务）上有人问问题：记一条事件，让组长的门铃带上它。只记谁问的、哪个子任务、消息编号，不记正文。 */
+  /**
+   * 工作项（子任务或父任务）上有人问问题：记一条事件，让组长的门铃带上它。只记谁问的、哪个子任务、消息编号，不记正文。
+   * 组长自己发的 ask 不记（from === 组长）；同一条消息（messageId）只记一次（发送返回 duplicate 时调用方也可以直接不调）。
+   */
   async recordAsk(input: { workItem: string; from: string; messageId: string }): Promise<boolean> {
     const t = await this.get(input.workItem)
-    if (!t) return false
-    this.addEvent(t.parentId ?? t.id, 'ask', { child: t.id, from: input.from, messageId: input.messageId })
+    if (!t || t.leadBot === input.from) return false
+    const parent = t.parentId ?? t.id
+    const dup = this.d.db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'ask' AND data_json LIKE ?").get(parent, `%"messageId":${JSON.stringify(input.messageId)}%`)
+    if (dup !== undefined) return false
+    await this.addEvent(parent, 'ask', { child: t.id, from: input.from, messageId: input.messageId })
     return true
   }
 
-  /** 门铃：同一个任务 30 秒内的事件合成一条 notify 给组长；总管读过（task_get）的、已经响过的不再响。 */
+  /** 门铃：同一个任务 30 秒内的事件合成一条 notify 给组长；总管读过（task_get）的、已经响过（rung_at 存在库里，重启不丢）的不再响。 */
   private async flushBells(): Promise<number> {
     let bells = 0
-    const ids = (this.d.db.prepare('SELECT DISTINCT task_id FROM task_events WHERE seen_by_lead = 0').all() as Array<{ task_id: string }>).map(r => r.task_id)
+    const ids = (this.d.db.prepare('SELECT DISTINCT task_id FROM task_events WHERE seen_by_lead = 0 AND rung_at IS NULL').all() as Array<{ task_id: string }>).map(r => r.task_id)
     for (const id of ids) {
       const task = await this.get(id)
-      if (!task) continue
-      const after = this.rung.get(id) ?? 0
-      const fresh = this.events(id, true).filter(e => e.id > after)
-      if (fresh.length === 0) continue
+      const fresh = (this.d.db.prepare('SELECT * FROM task_events WHERE task_id = ? AND seen_by_lead = 0 AND rung_at IS NULL ORDER BY id').all(id) as unknown as EventRow[]).map(eventOf)
+      if (!task || fresh.length === 0) continue
       if (this.d.now().getTime() - Date.parse(fresh[0]!.at) < BELL_WINDOW_MS) continue
       const counts = new Map<string, number>()
       for (const e of fresh) counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1)
       const parts = [...counts].map(([k, n]) => `${EVENT_LABEL[k] ?? k}${n > 1 ? ` ×${n}` : ''}`).join('、')
-      this.rung.set(id, fresh.at(-1)!.id)
       await this.d.notify({ kind: 'bot', id: task.leadBot }, `任务 ${id}「${task.title}」有 ${fresh.length} 条新事件（${parts}）。请先用 task_get（taskId = ${id}）读简报和新事件，再处理。`, id)
+      const at = this.iso()
+      await this.write(() => this.d.db.prepare(`UPDATE task_events SET rung_at = ? WHERE id IN (${fresh.map(() => '?').join(',')})`).run(at, ...fresh.map(e => e.id)))
       bells += 1
     }
     return bells
   }
 
+  /** 已结束任务的事件超过 30 天就删（没结束的任务不动）。最多每 10 分钟做一次。 */
+  private async purge(): Promise<number> {
+    const now = this.d.now().getTime()
+    if (now - this.lastPurge < 600_000) return 0
+    this.lastPurge = now
+    const cutoff = new Date(now - EVENT_KEEP_MS).toISOString()
+    return this.write(() => Number(this.d.db.prepare("DELETE FROM task_events WHERE at < ? AND task_id IN (SELECT id FROM tasks WHERE parent_id IS NULL AND state IN ('done','failed','cancelled') AND updated_at < ?)").run(cutoff, cutoff).changes))
+  }
+
   // ---------- 总管的操作 ----------
 
-  /** 总管建一个任务（planning）。goal 会写进简报的开头。 */
+  /**
+   * 建一个任务（planning）。createdBy 是 `person:<人>` 或 `bot:<总管>`：人是谁由面板动作 / 触发这次任务的消息带来（总管不能自己填）；
+   * 总管自己建的任务创建人是它自己，计划只有管理员能确认。goal 会写进简报的开头。
+   */
   async create(input: { title: string; goal?: string; template?: string; lead: string; createdBy: string }): Promise<Task> {
     return this.serial(async () => {
       const title = input.title.trim()
       if (!title || [...title].length > 120) throw bad('BAD_INPUT', 'title 要是 1～120 个字')
       if (!SAFE_ID.test(input.lead)) throw bad('BAD_INPUT', 'lead 要是 bot 的编号')
-      const n = Number((this.d.db.prepare("SELECT MAX(CAST(SUBSTR(id, 3) AS INTEGER)) AS n FROM tasks WHERE parent_id IS NULL").get() as { n: number | null }).n ?? 0) + 1
-      const id = `T-${String(n).padStart(4, '0')}`
-      const at = this.iso()
       const brief = input.goal?.trim() ? `# 目标\n${input.goal.trim()}\n` : ''
       if (Buffer.byteLength(brief, 'utf8') > BRIEF_MAX_BYTES) throw bad('BRIEF_TOO_LARGE', `目标太长（简报最多 ${BRIEF_MAX_BYTES / 1024} KB）`)
-      this.d.db.prepare('INSERT INTO tasks (id, parent_id, title, template, lead_bot, state, repo, plan_json, brief_md, created_by, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)').run(id, title, input.template ?? null, input.lead, 'planning', brief, input.createdBy, at, at)
+      const at = this.iso()
+      const id = await this.write(() => {
+        const n = Number((this.d.db.prepare('SELECT MAX(CAST(SUBSTR(id, 3) AS INTEGER)) AS n FROM tasks WHERE parent_id IS NULL').get() as { n: number | null }).n ?? 0) + 1
+        const newId = `T-${String(n).padStart(4, '0')}`
+        this.d.db.prepare('INSERT INTO tasks (id, parent_id, title, template, lead_bot, state, repo, plan_json, brief_md, created_by, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?)').run(newId, title, input.template ?? null, input.lead, 'planning', brief, input.createdBy, at, at)
+        return newId
+      })
       await this.syncParentDoc(id)
-      await this.audit('task.create', { actor: { kind: 'bot', id: input.lead } }, { taskId: id, createdBy: input.createdBy })
+      const person = input.createdBy.startsWith('person:') ? input.createdBy.slice(7) : undefined
+      await this.audit('task.create', person ? { actor: { kind: 'person', id: person } } : { actor: { kind: 'bot', id: input.lead } }, { taskId: id, lead: input.lead })
       return (await this.get(id))!
     })
   }
@@ -338,8 +406,9 @@ export class TaskService {
       const steps = buildPlan(template, { repos: input.repos, steps: input.steps, knownRepos: await this.d.repos.reposForTags([]) })
       for (const s of steps) if (s.assignee && !(await this.d.candidates(s.role)).some(c => c.id === s.assignee)) throw bad('BAD_ASSIGNEE', `${s.assignee} 不是「${s.title}」（角色 ${s.role}）现在能派的 bot`)
       const plan: TaskPlan = { template: template.id, repos: [...new Set(input.repos)], summary: input.summary.slice(0, 1000), steps }
-      this.d.db.prepare('UPDATE tasks SET plan_json = ?, template = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(plan), template.id, 'awaiting_confirm', this.iso(), t.id)
-      await this.audit('task.plan.submit', { actor: { kind: 'bot', id: lead } }, { taskId: t.id, template: template.id, steps: steps.length })
+      plan.hash = planHashOf(plan)
+      await this.write(() => this.d.db.prepare('UPDATE tasks SET plan_json = ?, template = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(plan), template.id, 'awaiting_confirm', this.iso(), t.id))
+      await this.audit('task.plan.submit', { actor: { kind: 'bot', id: lead } }, { taskId: t.id, template: template.id, steps: steps.length, hash: plan.hash })
       const person = t.createdBy.startsWith('person:') ? t.createdBy.slice(7) : undefined
       if (person) await this.d.notify({ kind: 'person', id: person }, `任务 ${t.id}「${t.title}」的计划等你确认：${template.name}，${steps.length} 个步骤。在后台「任务」页或右侧栏确认或驳回（驳回要写理由）。`, t.id).catch(() => undefined)
       return (await this.get(t.id))!
@@ -350,24 +419,29 @@ export class TaskService {
     return this.serial(async () => {
       const t = await this.own(lead, id)
       if (Buffer.byteLength(brief, 'utf8') > BRIEF_MAX_BYTES) throw bad('BRIEF_TOO_LARGE', `简报最多 ${BRIEF_MAX_BYTES / 1024} KB（按字节算），收到 ${Buffer.byteLength(brief, 'utf8')} 字节；请精简：只留目标、拆成了什么、现在的状态、没解决的问题`)
-      this.d.db.prepare('UPDATE tasks SET brief_md = ?, updated_at = ? WHERE id = ?').run(brief, this.iso(), t.id)
+      await this.write(() => this.d.db.prepare('UPDATE tasks SET brief_md = ?, updated_at = ? WHERE id = ?').run(brief, this.iso(), t.id))
       await this.audit('task.brief.update', { actor: { kind: 'bot', id: lead } }, { taskId: t.id, bytes: Buffer.byteLength(brief, 'utf8') })
       return (await this.get(t.id))!
     })
   }
 
-  /** task_get：任务、子任务、简报、还没看过的事件（读过就标成已看）、可选仓库。 */
-  async view(lead: string, id: string): Promise<{ task: Task; children: ChildView[]; progress: { done: number; total: number; label: string }; events: Array<Pick<TaskEvent, 'id' | 'kind' | 'data' | 'at'>>; repos: string[]; templates?: Array<{ id: string; name: string; steps: Array<{ id: string; title: string; role: string; required: boolean; gate: string; perRepo: boolean }> }> }> {
+  /**
+   * task_get：任务、子任务、简报、还没看过的事件、可选仓库。
+   * 一次最多返回 200 条（最老的先给），只把实际返回的标成已看，remaining 告诉还剩多少没给。
+   */
+  async view(lead: string, id: string): Promise<{ task: Task; children: ChildView[]; progress: Progress; events: Array<Pick<TaskEvent, 'id' | 'kind' | 'data' | 'at'>>; remaining: number; repos: string[]; templates?: Array<{ id: string; name: string; steps: Array<{ id: string; title: string; role: string; required: boolean; gate: string; perRepo: boolean }> }> }> {
     return this.serial(async () => {
       const task = await this.own(lead, id)
-      const unseen = this.events(id, true)
-      if (unseen.length) this.d.db.prepare('UPDATE task_events SET seen_by_lead = 1 WHERE task_id = ? AND seen_by_lead = 0').run(id)
+      const rows = (this.d.db.prepare('SELECT * FROM task_events WHERE task_id = ? AND seen_by_lead = 0 ORDER BY id LIMIT ?').all(id, VIEW_EVENTS_MAX) as unknown as EventRow[]).map(eventOf)
+      const total = Number((this.d.db.prepare('SELECT COUNT(*) AS n FROM task_events WHERE task_id = ? AND seen_by_lead = 0').get(id) as { n: number }).n)
+      if (rows.length) await this.write(() => this.d.db.prepare(`UPDATE task_events SET seen_by_lead = 1 WHERE id IN (${rows.map(() => '?').join(',')})`).run(...rows.map(e => e.id)))
       const planning = task.state === 'planning' || task.state === 'awaiting_confirm'
       return {
         task,
         children: await this.childViews(id),
         progress: await this.progress(id),
-        events: unseen.map(e => ({ id: e.id, kind: e.kind, data: e.data, at: e.at })),
+        events: rows.map(e => ({ id: e.id, kind: e.kind, data: e.data, at: e.at })),
+        remaining: total - rows.length,
         repos: await this.d.repos.reposForTags([]),
         ...(planning ? { templates: (await this.d.templates()).map(t => ({ id: t.id, name: t.name, steps: t.steps.map(s => ({ id: s.id, title: s.title, role: s.role, required: s.required, gate: s.gate, perRepo: !!s.perRepo })) })) } : {})
       }
@@ -375,9 +449,9 @@ export class TaskService {
   }
 
   /** 后台详情：任务、子任务（带交接状态）、全部事件。 */
-  async detail(id: string): Promise<{ task: Task; children: ChildView[]; progress: { done: number; total: number; label: string }; events: TaskEvent[] }> {
+  async detail(id: string): Promise<{ task: Task; children: ChildView[]; progress: Progress; events: TaskEvent[] }> {
     const task = await this.must(id)
-    return { task, children: await this.childViews(id), progress: await this.progress(id), events: this.events(id, false, 100) }
+    return { task, children: await this.childViews(id), progress: await this.progress(id), events: this.events(id, 100) }
   }
 
   private async childViews(parentId: string): Promise<ChildView[]> {
@@ -421,10 +495,13 @@ export class TaskService {
       for (const k of kids) {
         if (k.state === 'done' || k.state === 'failed' || k.state === 'cancelled') continue
         for (const h of await this.d.collab.handoffs.list({ workItem: k.id })) if ((ACTIVE_HANDOFF as readonly string[]).includes(h.state)) await this.d.collab.handoffs.transition(ROUTER, h.id, 'cancelled', `任务 ${t.id} ${outcome === 'failed' ? '失败' : '已取消'}`.slice(0, 200)).catch(() => undefined)
-        this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('cancelled', this.iso(), k.id)
       }
     }
-    this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run(outcome, this.iso(), t.id)
+    const at = this.iso()
+    await this.write(() => {
+      if (outcome !== 'done') for (const k of kids) if (k.state !== 'done' && k.state !== 'failed' && k.state !== 'cancelled') this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('cancelled', at, k.id)
+      this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run(outcome, at, t.id)
+    })
     await this.audit('task.close', ctx, { taskId: t.id, outcome, reason: reason.slice(0, 200) })
     await this.syncParentDoc(t.id)
     return (await this.get(t.id))!
@@ -432,35 +509,44 @@ export class TaskService {
 
   // ---------- 人的操作（后台和右侧栏） ----------
 
-  /** 人确认计划：建全部子任务，按先后派没有依赖的步骤。 */
-  async confirm(id: string, by: string): Promise<Task> {
+  /**
+   * 人确认计划：必须带上他看到的那一版计划的 hash（对不上 = 总管在他看的时候又交了一版，拒绝 PLAN_CHANGED）；
+   * 只有任务的创建人或管理员（admin）能确认，别人 FORBIDDEN。确认后一次建好全部子任务，再按先后派没有依赖的步骤。
+   */
+  async confirm(id: string, by: string, planHash: string, opts: { admin?: boolean } = {}): Promise<Task> {
     return this.serial(async () => {
       const t = await this.must(id)
       assertTransition(t.state, 'running')
+      if (!canDecide(t, by, !!opts.admin)) throw bad('FORBIDDEN', `只有任务的创建人或管理员能确认计划（任务 ${id} 的创建人是 ${t.createdBy}）`)
       if (!t.plan?.steps?.length) throw bad('NO_PLAN', '任务还没有计划')
+      if (planHash !== t.plan.hash) throw bad('PLAN_CHANGED', '计划在你看过之后又变了：请刷新，看过新的一版再确认')
       const at = this.iso()
       const idOf = new Map<string, string>()
       t.plan.steps.forEach((s, i) => idOf.set(s.key, `${t.id}.${i + 1}`))
-      const ins = this.d.db.prepare('INSERT INTO tasks (id, parent_id, title, template, lead_bot, state, repo, plan_json, brief_md, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      for (const s of t.plan.steps) {
-        const cp: TaskPlan = { step: s, afterIds: s.after.map(k => idOf.get(k)!) }
-        ins.run(idOf.get(s.key)!, t.id, s.title, s.key, t.leadBot, 'planning', s.repo ?? null, JSON.stringify(cp), '', `person:${by}`, at, at)
-      }
-      this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('running', at, t.id)
-      await this.audit('task.plan.confirm', { actor: { kind: 'person', id: by } }, { taskId: t.id, children: t.plan.steps.length })
+      const steps = t.plan.steps
+      await this.write(() => {
+        const ins = this.d.db.prepare('INSERT INTO tasks (id, parent_id, title, template, lead_bot, state, repo, plan_json, brief_md, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        for (const s of steps) {
+          const cp: TaskPlan = { step: s, afterIds: s.after.map(k => idOf.get(k)!) }
+          ins.run(idOf.get(s.key)!, t.id, s.title, s.key, t.leadBot, 'planning', s.repo ?? null, JSON.stringify(cp), '', `person:${by}`, at, at)
+        }
+        this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('running', at, t.id)
+      })
+      await this.audit('task.plan.confirm', { actor: { kind: 'person', id: by } }, { taskId: t.id, children: steps.length, hash: planHash })
       await this.advance(t.id)
       return (await this.get(id))!
     })
   }
 
-  /** 人驳回计划：必须带理由；回到 planning，理由进事件，总管收到门铃后改了重交。 */
-  async reject(id: string, by: string, reason: string): Promise<Task> {
+  /** 人驳回计划：必须带理由；只有创建人或管理员；回到 planning，理由进事件，总管收到门铃后改了重交。 */
+  async reject(id: string, by: string, reason: string, opts: { admin?: boolean } = {}): Promise<Task> {
     return this.serial(async () => {
       if (!reason?.trim()) throw bad('REASON_REQUIRED', '驳回要写理由')
       const t = await this.must(id)
       assertTransition(t.state, 'planning')
-      this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('planning', this.iso(), id)
-      this.addEvent(id, 'plan_rejected', { reason: reason.trim().slice(0, 500), by })
+      if (!canDecide(t, by, !!opts.admin)) throw bad('FORBIDDEN', `只有任务的创建人或管理员能驳回计划（任务 ${id} 的创建人是 ${t.createdBy}）`)
+      await this.write(() => this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('planning', this.iso(), id))
+      await this.addEvent(id, 'plan_rejected', { reason: reason.trim().slice(0, 500), by })
       await this.audit('task.plan.reject', { actor: { kind: 'person', id: by } }, { taskId: id })
       return (await this.get(id))!
     })
@@ -472,20 +558,49 @@ export class TaskService {
       const k = await this.must(childId)
       const step = k.plan?.step
       if (!k.parentId || !step || k.state !== 'running' || step.gate !== 'human' || isHuman(step.artifact) || !(await this.workerArtifact(k))) throw bad('NO_GATE', `${childId} 现在没有等人放行的关卡（要是人工关卡、产物类型不用确认、且承办人已经交了产物）`)
-      this.addEvent(k.parentId, 'gate_confirmed', { child: childId, by }, true)
+      await this.addEvent(k.parentId, 'gate_confirmed', { child: childId, by }, { seen: true, rung: true })
       await this.audit('task.gate.confirm', { actor: { kind: 'person', id: by } }, { taskId: k.parentId, child: childId })
       await this.advance(k.parentId)
     })
   }
 
+  /** 总管重试一个失败 / 被取消的子任务：没结束的旧交接取消，重新写说明、重新派。 */
+  async retryChild(lead: string, parentId: string, childId: string): Promise<Task> {
+    return this.serial(async () => {
+      await this.own(lead, parentId)
+      return this.doRetry(parentId, childId, { actor: { kind: 'bot', id: lead } })
+    })
+  }
+
+  /** 人（后台 / 右侧栏）重试。 */
+  async retryChildBy(parentId: string, childId: string, by: string): Promise<Task> {
+    return this.serial(async () => {
+      await this.must(parentId)
+      return this.doRetry(parentId, childId, { actor: { kind: 'person', id: by } })
+    })
+  }
+
+  private async doRetry(parentId: string, childId: string, ctx: Ctx): Promise<Task> {
+    const parent = await this.must(parentId)
+    const k = await this.must(childId)
+    if (k.parentId !== parentId) throw bad('NOT_A_CHILD', `${childId} 不是 ${parentId} 的子任务`)
+    if (parent.state !== 'running') throw bad('NOT_RETRYABLE', `任务 ${parentId} 现在是 ${parent.state}，只有进行中的任务能重试子任务`)
+    if (k.state !== 'failed' && k.state !== 'cancelled') throw bad('NOT_RETRYABLE', `${childId} 现在是 ${k.state}，只有失败或被取消的子任务能重试`)
+    for (const h of await this.d.collab.handoffs.list({ workItem: childId })) if ((ACTIVE_HANDOFF as readonly string[]).includes(h.state)) await this.d.collab.handoffs.transition(ROUTER, h.id, 'cancelled', '重试：重新派').catch(() => undefined)
+    await this.write(() => this.d.db.prepare('UPDATE tasks SET plan_json = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ...k.plan, waitingGate: false, stuck: false }), 'planning', this.iso(), childId))
+    await this.audit('task.child.retry', ctx, { taskId: parentId, child: childId })
+    await this.advance(parentId)
+    return (await this.get(childId))!
+  }
+
   // ---------- 推进 ----------
 
-  /** 扫一遍：判断子任务做完 / 失败 / 卡住，放行后面的步骤，更新进度，按门铃规矩通知组长。母舰定时调用（几秒到一分钟一次）。 */
-  async tick(): Promise<{ dispatched: string[]; bells: number }> {
+  /** 扫一遍：判断子任务做完 / 失败 / 取消 / 卡住 / 恢复，放行后面的步骤，更新进度，按门铃规矩通知组长，清理旧事件。母舰定时调用（几秒到一分钟一次）。 */
+  async tick(): Promise<{ dispatched: string[]; bells: number; purged: number }> {
     return this.serial(async () => {
       const dispatched: string[] = []
       for (const t of await this.list({ state: 'running' })) dispatched.push(...(await this.advance(t.id)))
-      return { dispatched, bells: await this.flushBells() }
+      return { dispatched, bells: await this.flushBells(), purged: await this.purge() }
     })
   }
 
@@ -499,27 +614,29 @@ export class TaskService {
   private async advance(parentId: string): Promise<string[]> {
     const parent = await this.must(parentId)
     if (parent.state !== 'running') return []
-    // 1. 判断在跑的子任务
-    for (const k of await this.children(parentId)) if (k.state === 'running') await this.evaluate(parent, k)
-    // 2. 放行：after 里的步骤都完成了，才派
+    // 1. 判断在跑的（和失败了、可能被改派救回来的）子任务
+    for (const k of await this.children(parentId)) if (k.state === 'running' || k.state === 'failed') await this.evaluate(parent, k)
+    // 2. 放行：after 里的步骤都完成了，才派。负载只在这一轮里列一遍全部交接
     const kids = await this.children(parentId)
     const dispatched: string[] = []
+    let load: Load | undefined
     for (const k of kids) {
       if (k.state !== 'planning') continue
       if (!(k.plan?.afterIds ?? []).every(a => kids.find(x => x.id === a)?.state === 'done')) continue
       try {
-        await this.dispatch(parent, k, kids)
+        load ??= await this.loadIndex()
+        await this.dispatch(parent, k, kids, load)
         dispatched.push(k.id)
       } catch (error) {
-        this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('failed', this.iso(), k.id)
-        this.addEvent(parentId, 'dispatch_failed', { child: k.id, code: (error as { code?: string }).code ?? 'ERROR' })
+        await this.write(() => this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('failed', this.iso(), k.id))
+        await this.addEvent(parentId, 'dispatch_failed', { child: k.id, code: (error as { code?: string }).code ?? 'ERROR' })
       }
     }
     // 3. 全部做完 = 父任务完成
     const after = await this.children(parentId)
     if (after.length > 0 && after.every(k => k.state === 'done')) {
-      this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('done', this.iso(), parentId)
-      this.addEvent(parentId, 'all_done', { children: after.length })
+      await this.write(() => this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('done', this.iso(), parentId))
+      await this.addEvent(parentId, 'all_done', { children: after.length })
       await this.audit('task.done', ROUTER, { taskId: parentId })
     }
     await this.syncParentDoc(parentId)
@@ -528,45 +645,67 @@ export class TaskService {
 
   private async evaluate(parent: Task, k: Task): Promise<void> {
     const step = k.plan!.step!
-    const set = (patch: Partial<TaskPlan>, state?: TaskState) => this.d.db.prepare('UPDATE tasks SET plan_json = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ...k.plan, ...patch }), state ?? k.state, this.iso(), k.id)
+    const set = (patch: Partial<TaskPlan>, state?: TaskState) => this.write(() => this.d.db.prepare('UPDATE tasks SET plan_json = ?, state = ?, updated_at = ? WHERE id = ?').run(JSON.stringify({ ...k.plan, ...patch }), state ?? k.state, this.iso(), k.id))
     const m = await this.workerArtifact(k)
     if (m) {
+      const ref = formatRef(m.workItem, m.type, m.version)
       const confirmedByGate = isHuman(step.artifact) ? m.status === 'confirmed' : this.gateConfirmed(parent.id, k.id)
       if (step.gate === 'auto' || confirmedByGate) {
-        set({ waitingGate: false, stuck: false }, 'done')
-        this.addEvent(parent.id, 'child_done', { child: k.id, ref: formatRef(m.workItem, m.type, m.version) })
-      } else if (!k.plan!.waitingGate) {
-        set({ waitingGate: true })
-        this.addEvent(parent.id, 'gate_waiting', { child: k.id, ref: formatRef(m.workItem, m.type, m.version) })
+        await set({ waitingGate: false, stuck: false }, 'done')
+        await this.addEvent(parent.id, 'child_done', { child: k.id, ref })
+        // 活干完了：这一步的交接一起结案，承办的 bot 不再背着「负载」
+        for (const h of await this.d.collab.handoffs.list({ workItem: k.id })) if (!['done', 'cancelled'].includes(h.state)) await this.d.collab.handoffs.force(ROUTER, h.id, 'done', '子任务完成，结案', { artifactRefs: [ref] }).catch(() => undefined)
+      } else if (k.state === 'running' && !k.plan!.waitingGate) {
+        await set({ waitingGate: true })
+        await this.addEvent(parent.id, 'gate_waiting', { child: k.id, ref })
       }
       return
     }
     const hs = await this.d.collab.handoffs.list({ workItem: k.id })
     const last = hs.at(-1)
     if (!last) return
+    if (k.state === 'failed') {
+      // 失败后交接被改派、重新交付了：子任务跟着恢复
+      if ((ACTIVE_HANDOFF as readonly string[]).includes(last.state) && last.state !== 'blocked') {
+        await set({ stuck: false }, 'running')
+        await this.addEvent(parent.id, 'child_resumed', { child: k.id, handoff: last.id })
+      }
+      return
+    }
     if (last.state === 'failed') {
-      set({ stuck: false }, 'failed')
-      this.addEvent(parent.id, 'child_failed', { child: k.id, handoff: last.id })
+      await set({ stuck: false }, 'failed')
+      await this.addEvent(parent.id, 'child_failed', { child: k.id, handoff: last.id })
       return
     }
     if (hs.every(h => h.state === 'cancelled')) {
-      set({ stuck: false }, 'cancelled')
+      await set({ stuck: false }, 'cancelled')
+      await this.addEvent(parent.id, 'child_cancelled', { child: k.id, handoff: last.id })
       return
     }
     const idle = this.d.now().getTime() - Date.parse(last.updatedAt)
     const limit = (this.d.stuckMinutes ?? 30) * 60_000
     if (idle >= limit && !k.plan!.stuck) {
-      set({ stuck: true })
-      this.addEvent(parent.id, 'child_stuck', { child: k.id, handoff: last.id, minutes: Math.floor(idle / 60_000) })
-    } else if (idle < limit && k.plan!.stuck) set({ stuck: false })
+      await set({ stuck: true })
+      await this.addEvent(parent.id, 'child_stuck', { child: k.id, handoff: last.id, minutes: Math.floor(idle / 60_000) })
+    } else if (idle < limit && k.plan!.stuck) await set({ stuck: false })
   }
 
   private gateConfirmed(parentId: string, childId: string): boolean {
     return (this.d.db.prepare("SELECT 1 FROM task_events WHERE task_id = ? AND kind = 'gate_confirmed' AND data_json LIKE ?").get(parentId, `%"child":"${childId}"%`) as unknown) !== undefined
   }
 
+  /** 每个 bot 手上的活（没结束的交接数）和上次被派的时间：一轮只列一遍全部交接，派出去一个就在内存里加一。 */
+  private async loadIndex(): Promise<Load> {
+    const load: Load = { load: new Map(), last: new Map() }
+    for (const h of await this.d.collab.handoffs.list({})) {
+      if (h.assignee.kind === 'bot' && (ACTIVE_HANDOFF as readonly string[]).includes(h.state)) load.load.set(h.assignee.id, (load.load.get(h.assignee.id) ?? 0) + 1)
+      for (const r of h.routing) if (r.target?.kind === 'bot') load.last.set(r.target.id, Math.max(load.last.get(r.target.id) ?? 0, Date.parse(r.at)))
+    }
+    return load
+  }
+
   /** 派一个子任务：写说明文件（子任务编号就是工作项编号）→ 按角色和在线挑承办人（pickAssignee）→ 开交接。 */
-  private async dispatch(parent: Task, k: Task, siblings: Task[]): Promise<void> {
+  private async dispatch(parent: Task, k: Task, siblings: Task[], load: Load): Promise<void> {
     const step = k.plan!.step!
     const upstream: string[] = []
     for (const a of k.plan!.afterIds ?? []) {
@@ -584,25 +723,29 @@ export class TaskService {
       `\n## 遇到问题\n先用 ask 问组长 ${parent.leadBot}（workItem 填 ${k.id}）；组长拿不准，会自己去问人。不要自己猜，也不要绕过组长直接找别人。`
     ].filter(Boolean).join('\n')
     const doc = await this.d.collab.store.put(ROUTER, { project: TASK_PROJECT, workItem: k.id, type: 'doc', content: body, summary: `${step.title}${k.repo ? `（${k.repo}）` : ''}` })
-    const who = await this.pick(step, k.id)
+    const who = await this.pick(step, k.id, load)
     await this.d.collab.handoffs.create(ROUTER, { workItem: k.id, project: TASK_PROJECT, trigger: 'instant', to: { kind: who.kind, id: who.id }, artifactRefs: [formatRef(k.id, 'doc', doc.version)] })
-    this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('running', this.iso(), k.id)
-    await this.audit('task.dispatch', ROUTER, { taskId: parent.id, child: k.id, assignee: `${who.kind}:${who.id}` })
+    if (who.kind === 'bot') {
+      load.load.set(who.id, (load.load.get(who.id) ?? 0) + 1)
+      load.last.set(who.id, this.d.now().getTime())
+    }
+    await this.write(() => this.d.db.prepare('UPDATE tasks SET state = ?, updated_at = ? WHERE id = ?').run('running', this.iso(), k.id))
+    await this.audit('task.dispatch', ROUTER, { taskId: parent.id, child: k.id, assignee: `${who.kind}:${who.id}`, ...(who.why ? { why: who.why } : {}) })
   }
 
-  /** 挑承办人：计划里点了名的按它；否则按角色里在线、活少、轮流的规则（pickAssignee）；没有能派的转人。 */
-  private async pick(step: PlanStep, workItem: string): Promise<{ kind: 'bot' | 'person'; id: string }> {
-    if (step.assignee) return { kind: 'bot', id: step.assignee }
+  /**
+   * 挑承办人：计划里点了名的，派出前重新看它现在能不能派（不在候选里、被暂停 / 手动接单 / 预算用完都不行），不行就按正常规则挑别的；
+   * 没点名就按角色里在线、活少、轮流的规则（pickAssignee，和正常派活同一个函数）；没有能派的转人。
+   * 注意：交接（instant）只能派给 bot 或人，配置里的服务兜底（config.services）在这里用不上，会转人。
+   */
+  private async pick(step: PlanStep, workItem: string, load: Load): Promise<{ kind: 'bot' | 'person'; id: string; why?: string }> {
     const cands = await this.d.candidates(step.role)
-    const load = new Map<string, number>()
-    const last = new Map<string, number>()
-    for (const h of await this.d.collab.handoffs.list({})) {
-      if (h.assignee.kind === 'bot' && (ACTIVE_HANDOFF as readonly string[]).includes(h.state)) load.set(h.assignee.id, (load.get(h.assignee.id) ?? 0) + 1)
-      for (const r of h.routing) if (r.target?.kind === 'bot') last.set(r.target.id, Math.max(last.get(r.target.id) ?? 0, Date.parse(r.at)))
-    }
-    const pools = { [step.role]: cands.map(c => ({ ...c, load: load.get(c.id) ?? 0, lastDispatchedAt: last.get(c.id) ?? 0 })) } as Pools
-    const r = pickAssignee({ ...this.d.collab.config, services: {} }, step.role as Role, workItem, [], pools)
-    return { kind: r.assignee.kind === 'person' ? 'person' : 'bot', id: r.assignee.id }
+    const named = step.assignee ? cands.find(c => c.id === step.assignee) : undefined
+    if (named && !named.blocked) return { kind: 'bot', id: named.id }
+    const pools = { [step.role]: cands.map(c => ({ ...c, load: load.load.get(c.id) ?? 0, lastDispatchedAt: load.last.get(c.id) ?? 0 })) } as Pools
+    const r = pickAssignee(this.d.collab.config, step.role as Role, workItem, step.assignee ? [step.assignee] : [], pools)
+    const why = step.assignee ? `点名的 ${step.assignee} 现在不能派，改按规则挑${r.why ? `：${r.why}` : ''}` : r.why
+    return { kind: r.assignee.kind === 'bot' ? 'bot' : 'person', id: r.assignee.id, ...(why ? { why } : {}) }
   }
 
   /** 父任务也有自己的工作项（上看板）：说明文件的摘要写「标题｜n / m 个子任务完成」；没变化就不写新版本。 */
@@ -622,21 +765,26 @@ export class TaskService {
 
   // ---------- 给 L3 的入口 ----------
 
-  /** 人（右侧栏「新建任务」、@ 总管）交一件事给总管：挑一个托管的组长 bot 建任务，响一次门铃（不等 30 秒）。 */
+  /**
+   * 人（右侧栏「新建任务」、@ 总管）交一件事给总管：挑一个在线的托管总管 bot 建任务（在线规则沿用 0.8.8，由调用方的 online 给），响一次门铃（不等 30 秒）。
+   * 没有就抛 no_lead。创建人写进任务，审计里的操作人是这个人，不是总管。
+   */
   async createForLead(input: { title: string; text: string; link?: string; createdBy: string; leads: Array<Candidate> }): Promise<Task> {
-    const lead = [...input.leads].filter(l => l.hosted && !l.blocked).sort((a, b) => Number(b.online) - Number(a.online))[0]
-    if (!lead) throw bad('no_lead', '还没有在线的总管 bot（角色 lead、托管）')
+    const lead = input.leads.find(l => l.hosted && l.online && !l.blocked)
+    if (!lead) throw bad('no_lead', '现在没有在线的总管 bot（角色 lead、托管、在线）')
     const goal = `${input.text.trim()}${input.link ? `\n\n来源链接：${input.link}` : ''}`
     const t = await this.create({ title: input.title, goal, lead: lead.id, createdBy: input.createdBy })
     return this.serial(async () => {
-      this.addEvent(t.id, 'new_task', { by: input.createdBy })
-      this.rung.set(t.id, 0)
-      const e = this.events(t.id, true).at(-1)!
-      this.rung.set(t.id, e.id)
+      await this.addEvent(t.id, 'new_task', { by: input.createdBy }, { rung: true })
       await this.d.notify({ kind: 'bot', id: lead.id }, `你有一个新任务 ${t.id}「${t.title}」。请先用 task_get（taskId = ${t.id}）读目标，选流程模板、拆计划，用 task_plan_submit 交给人确认。`, t.id)
       return (await this.get(t.id))!
     })
   }
+}
+
+interface Load {
+  load: Map<string, number>
+  last: Map<string, number>
 }
 
 /** 子任务说明里「要交什么」那一段（按产物类型）。 */

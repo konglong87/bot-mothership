@@ -8,6 +8,7 @@ const plan = {
   template: 'b-feature',
   repos: ['group/api', 'group/web'],
   summary: '导出接口 + 页面按钮',
+  hash: 'abc123def4567890',
   steps: [
     { key: 'cases', stepId: 'cases', title: '测试用例', role: 'dev', artifact: 'doc', gate: 'auto', after: [] },
     { key: 'tech', stepId: 'tech', title: '技术方案', role: 'design', artifact: 'plan', gate: 'human', after: [] },
@@ -83,7 +84,7 @@ describe('任务页', () => {
     expect(calls).toHaveLength(0)
     dialogOk().click()
     await waitFor(() => calls.length === 1)
-    expect(calls[0]).toEqual(['tasks/T-0001/confirm', {}])
+    expect(calls[0]).toEqual(['tasks/T-0001/confirm', { planHash: 'abc123def4567890' }]) // 确认的是人看到的那一版
     await waitFor(() => ctx.toast.mock.calls.length > 0)
   })
 
@@ -124,6 +125,28 @@ describe('任务页', () => {
     dialogOk().click()
     await waitFor(() => calls.length === 1)
     expect(calls[0]).toEqual(['tasks/T-0002/gates/T-0002.2/confirm', {}])
+  })
+
+  it('失败或被取消的子任务有「重试…」：点了才 POST 到 children/:id/retry', async () => {
+    const { ctx, calls } = makeCtx()
+    const d = { ...detail2, children: [kid({ id: 'T-0002.1', state: 'failed' }), kid({ id: 'T-0002.2', title: '评审', state: 'cancelled' }), kid({ id: 'T-0002.3', state: 'running' })] }
+    const orig = ctx.api.get
+    ctx.api.get = async p => (p.startsWith('tasks/T-0002') ? d : orig(p))
+    const host = document.createElement('div')
+    document.body.append(host)
+    tasks.mount(ctx, host)
+    await waitFor(() => $('table.data', host))
+    byText('button', '详情', $$('tbody tr', host)[1]).click()
+    await waitFor(() => $('.task-brief', host))
+    const rows = $$('.task-detail tbody tr', host)
+    expect(byText('button', '重试…', rows[0])).toBeTruthy()
+    expect(byText('button', '重试…', rows[1])).toBeTruthy()
+    expect(byText('button', '重试…', rows[2])).toBeFalsy()
+    byText('button', '重试…', rows[1]).click()
+    await waitFor(dialog)
+    dialogOk().click()
+    await waitFor(() => calls.length === 1)
+    expect(calls[0]).toEqual(['tasks/T-0002/children/T-0002.2/retry', {}])
   })
 
   it('没有任务时给一句引导', async () => {

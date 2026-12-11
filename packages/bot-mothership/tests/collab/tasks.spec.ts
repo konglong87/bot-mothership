@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MIGRATION_1_0_SQL_L4, TASK_TRANSITIONS, canTaskTransition, reposFromRelaySettings } from '../../src/collab/tasks.ts'
-import { ALL_B, REPOS, finishChild, newDb, rig, submitB } from './task-helpers.ts'
+import { ALL_B, REPOS, confirmPlan, finishChild, newDb, rig, submitB } from './task-helpers.ts'
 
 const codeOf = async (p: Promise<unknown>): Promise<string | undefined> => {
   try {
@@ -16,7 +16,7 @@ describe('迁移 SQL（MIGRATION_1_0_SQL_L4）', () => {
     const db = newDb()
     const cols = (t: string) => (db.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name)
     expect(cols('tasks')).toEqual(['id', 'parent_id', 'title', 'template', 'lead_bot', 'state', 'repo', 'plan_json', 'brief_md', 'created_by', 'created_at', 'updated_at'])
-    expect(cols('task_events')).toEqual(['id', 'task_id', 'kind', 'data_json', 'at', 'seen_by_lead'])
+    expect(cols('task_events')).toEqual(['id', 'task_id', 'kind', 'data_json', 'at', 'seen_by_lead', 'rung_at'])
     expect(db.prepare("SELECT key, step FROM roles WHERE key = 'lead'").get()).toMatchObject({ key: 'lead', step: null })
   })
   it('state 只认六个值', () => {
@@ -48,7 +48,7 @@ describe('计划状态机', () => {
     expect(t).toMatchObject({ id: 'T-0001', state: 'planning', leadBot: 'lead-1', parentId: null })
     const planned = await r.svc.submitPlan('lead-1', { taskId: t.id, template: 'b-feature', repos: ['group/api'], steps: ALL_B, summary: 's' })
     expect(planned.state).toBe('awaiting_confirm')
-    const running = await r.svc.confirm(t.id, 'alice')
+    const running = await confirmPlan(r, t.id)
     expect(running.state).toBe('running')
   })
 
@@ -61,7 +61,7 @@ describe('计划状态机', () => {
   it('没有交计划就确认：拒绝', async () => {
     const r = rig()
     const t = await r.svc.create({ title: 'T', lead: 'lead-1', createdBy: 'person:alice' })
-    expect(await codeOf(r.svc.confirm(t.id, 'alice'))).toBe('ILLEGAL_TRANSITION')
+    expect(await codeOf(r.svc.confirm(t.id, 'alice', 'x'))).toBe('ILLEGAL_TRANSITION')
   })
 
   it('驳回必须带理由；驳回后回到 planning，理由进事件，总管能重交', async () => {
@@ -109,7 +109,7 @@ describe('计划状态机', () => {
     expect(await codeOf(r.svc.close('lead-1', t.id, 'done', 'x'))).toBe('ILLEGAL_TRANSITION')
     expect((await r.svc.close('lead-1', t.id, 'cancelled', '不做了')).state).toBe('cancelled')
     const t2 = await submitB(r)
-    await r.svc.confirm(t2.id, 'alice')
+    await confirmPlan(r, t2.id)
     expect(await codeOf(r.svc.close('lead-1', t2.id, 'done', '做完了'))).toBe('NOT_ALL_DONE')
     expect((await r.svc.close('lead-1', t2.id, 'failed', '做不下去')).state).toBe('failed')
   })
@@ -117,7 +117,7 @@ describe('计划状态机', () => {
   it('close 取消或失败时，把还没结束的子任务和交接一起取消', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const kids = await r.svc.children(t.id)
     expect(kids.filter(k => k.state === 'running')).toHaveLength(2) // cases、tech
     await r.svc.close('lead-1', t.id, 'cancelled', '不做了')
@@ -132,7 +132,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('确认后只派没有 after 的步骤；子任务编号 = 工作项编号 T-0001.n', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const kids = await r.svc.children(t.id)
     expect(kids.map(k => k.id)).toEqual(['T-0001.1', 'T-0001.2', 'T-0001.3', 'T-0001.4', 'T-0001.5'])
     expect(kids.map(k => k.state)).toEqual(['running', 'running', 'planning', 'planning', 'planning'])
@@ -146,7 +146,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('一个步骤要等它 after 里的步骤都完成；人工关卡没放行之前不往下派', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await finishChild(r, 'T-0001.1') // 测试用例（auto）
     await r.svc.tick()
     expect((await r.svc.get('T-0001.1'))!.state).toBe('done')
@@ -167,7 +167,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('doc 产物的人工关卡：用 confirmGate 放行', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await finishChild(r, 'T-0001.1')
     await finishChild(r, 'T-0001.2')
     await r.svc.tick()
@@ -185,7 +185,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('confirmGate 只对人工关卡、等关卡中的子任务有效', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     expect(await codeOf(r.svc.confirmGate('T-0001.1', 'alice'))).toBe('NO_GATE') // auto 关卡
     expect(await codeOf(r.svc.confirmGate('T-0001.3', 'alice'))).toBe('NO_GATE') // 还没派
   })
@@ -193,7 +193,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('指派用 pickAssignee：在线的优先、活少的优先；两个仓库的开发分给两个 bot', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     for (const id of ['T-0001.1', 'T-0001.2', 'T-0001.3']) {
       await finishChild(r, id)
       await r.svc.tick()
@@ -206,7 +206,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
     const r = rig()
     r.cands.design = []
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const h = (await r.collab.handoffs.list({ workItem: 'T-0001.2' }))[0]!
     expect(h.assignee.kind).toBe('person')
   })
@@ -215,7 +215,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
     const r = rig()
     const t = await r.svc.create({ title: 'T', lead: 'lead-1', createdBy: 'person:alice' })
     await r.svc.submitPlan('lead-1', { taskId: t.id, template: 'b-feature', repos: ['group/api'], steps: ALL_B.map(s => (s.stepId === 'cases' ? { ...s, assignee: 'dev-2' } : s)), summary: 's' })
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     expect((await r.collab.handoffs.list({ workItem: 'T-0001.1' }))[0]!.assignee.id).toBe('dev-2')
     const t2 = await r.svc.create({ title: 'T2', lead: 'lead-1', createdBy: 'person:alice' })
     expect(await codeOf(r.svc.submitPlan('lead-1', { taskId: t2.id, template: 'b-feature', repos: ['group/api'], steps: ALL_B.map(s => (s.stepId === 'cases' ? { ...s, assignee: 'nobody' } : s)), summary: 's' }))).toBe('BAD_ASSIGNEE')
@@ -224,7 +224,7 @@ describe('确认后按步骤先后派活（复用 pickAssignee）', () => {
   it('子任务交接带上说明文件：写了目标、上游产物、遇到问题先问组长', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const h = (await r.collab.handoffs.list({ workItem: 'T-0001.1' }))[0]!
     expect(h.artifactRefs).toEqual(['T-0001.1/doc@v1'])
     expect(h.createdBy).toEqual({ kind: 'bot', id: 'router' })
@@ -240,7 +240,7 @@ describe('子任务上看板，父任务显示进度', () => {
   it('子任务和父任务都有自己的工作项（有说明文件），所以会出现在现有看板上', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const items = (await r.collab.store.list({ project: 'tasks' })).map(m => m.workItem)
     expect(new Set(items)).toEqual(new Set(['T-0001', 'T-0001.1', 'T-0001.2']))
   })
@@ -248,7 +248,7 @@ describe('子任务上看板，父任务显示进度', () => {
   it('父任务进度：n / m 个子任务完成，随子任务完成变化；写进父任务说明文件的摘要', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     expect(await r.svc.progress(t.id)).toEqual({ done: 0, total: 5, label: '0 / 5 个子任务完成' })
     await finishChild(r, 'T-0001.1')
     await r.svc.tick()
@@ -261,7 +261,7 @@ describe('子任务上看板，父任务显示进度', () => {
   it('没有变化就不重复写摘要（不刷版本）', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     const n = async () => (await r.collab.store.list({ project: 'tasks', workItem: t.id, type: 'doc' })).length
     const before = await n()
     await r.svc.tick()
@@ -272,7 +272,7 @@ describe('子任务上看板，父任务显示进度', () => {
   it('全部子任务做完：父任务自动 done，并给总管一个事件', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     for (const id of ['T-0001.1', 'T-0001.2', 'T-0001.3', 'T-0001.4', 'T-0001.5']) {
       await finishChild(r, id)
       await r.svc.tick()
@@ -286,7 +286,7 @@ describe('事件和门铃', () => {
   it('子任务完成 / 失败 / 卡住 / 有人问问题，都写一条事件', async () => {
     const r = rig({ stuckMinutes: 30 })
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await finishChild(r, 'T-0001.1')
     const h2 = (await r.collab.handoffs.list({ workItem: 'T-0001.2' }))[0]!
     await r.collab.handoffs.transition({ actor: { kind: 'bot', id: 'des-1' } }, h2.id, 'in_progress', '开始')
@@ -300,7 +300,7 @@ describe('事件和门铃', () => {
   it('卡住：交接派出去太久没动静，写一条 child_stuck（只写一次）', async () => {
     const r = rig({ stuckMinutes: 30 })
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await r.svc.tick()
     expect((await r.svc.view('lead-1', t.id)).events.filter(e => e.kind === 'child_stuck')).toHaveLength(0)
     r.advance(31 * 60)
@@ -313,7 +313,7 @@ describe('事件和门铃', () => {
   it('同一个任务 30 秒内的事件合并成一次门铃（notify，workItem = 父任务编号）', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     r.notes.length = 0
     await r.svc.recordAsk({ workItem: 'T-0001.1', from: 'dev-1', messageId: 'M-1' })
     r.advance(10)
@@ -334,7 +334,7 @@ describe('事件和门铃', () => {
   it('响过之后又来新事件：隔 30 秒再响一次；总管读过（task_get）的事件不再响', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     r.advance(40)
     await r.svc.tick()
     r.notes.length = 0
@@ -352,7 +352,7 @@ describe('事件和门铃', () => {
   it('task_get 读过的事件标成已看；下次只返回没看过的', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await r.svc.recordAsk({ workItem: 'T-0001.1', from: 'dev-1', messageId: 'M-1' })
     expect((await r.svc.view('lead-1', t.id)).events.length).toBeGreaterThan(0)
     expect((await r.svc.view('lead-1', t.id)).events).toHaveLength(0)
@@ -361,7 +361,7 @@ describe('事件和门铃', () => {
   it('事件不带正文：ask 只记谁问的、哪个子任务、消息编号', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await r.svc.recordAsk({ workItem: 'T-0001.1', from: 'dev-1', messageId: 'M-1' })
     const e = (await r.svc.view('lead-1', t.id)).events.find(x => x.kind === 'ask')!
     expect(e.data).toEqual({ child: 'T-0001.1', from: 'dev-1', messageId: 'M-1' })
@@ -372,7 +372,7 @@ describe('干活的 bot 有问题默认问组长', () => {
   it('leadFor(子任务) = 父任务的 lead_bot；resolveAsk 把 lead / role:lead 换成组长', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     expect(await r.svc.leadFor('T-0001.1')).toBe('lead-1')
     expect(await r.svc.leadFor(t.id)).toBe('lead-1')
     expect(await r.svc.leadFor('REQ-9')).toBeUndefined()
@@ -396,7 +396,7 @@ describe('简报', () => {
   it('简报写进任务；task_get 返回简报、子任务、没看过的事件', async () => {
     const r = rig()
     const t = await submitB(r)
-    await r.svc.confirm(t.id, 'alice')
+    await confirmPlan(r, t.id)
     await r.svc.updateBrief('lead-1', t.id, '# 目标\n导出报表')
     const v = await r.svc.view('lead-1', t.id)
     expect(v.task.brief).toContain('导出报表')
