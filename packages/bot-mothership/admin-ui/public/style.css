@@ -5477,6 +5477,7 @@ a.stat-tile:hover {
 }
 .tpl-basic-grid {
   display: grid;
+  align-items: start;
   grid-template-columns: 2fr 1fr;
   gap: 10px 14px;
 }
