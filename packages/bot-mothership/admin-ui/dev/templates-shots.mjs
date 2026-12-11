@@ -75,8 +75,8 @@ try {
     console.log('已存', `templates-edit-${name}.png`)
 
     // 保存前的确认框
-    await page.click('[data-act="save"]')
-    await page.waitForSelector('.dialog .tpl-diff')
+    await page.click('.save-bar [data-act="save"]')
+    await page.waitForSelector('.dialog .change-list')
     await page.waitForTimeout(150)
     await page.screenshot({ path: join(out, `templates-confirm-${name}.png`) })
     console.log('已存', `templates-confirm-${name}.png`)
