@@ -203,9 +203,11 @@ export function startBinding(deps: BindingDeps): Binding {
     try {
       botId = await resolveLocal()
     } catch (error) {
-      // DS Bot 的本机 API 通常比插件晚起来几秒：mirrorRetryMs（默认 5 秒）后再试，最多试 24 次，之后等定时核对
-      log({ ev: 'mirror.deferred', why: (error as Error).message, attempt: mirrorDeferred + 1 })
-      if (mirrorDeferred++ < 24) void sleep(settings.mirrorRetryMs).then(() => (stopAll.signal.aborted ? undefined : ensureMirror(recheck)))
+      // DS Bot 的本机 API 通常比插件晚起来几秒：mirrorRetryMs（默认 5 秒）后再试，间隔一次比一次长（最长 1 分钟），最多试 24 次，之后等定时核对。
+      // 日志只在第 1、2、4、8、16… 次写一条，免得一直等不到时每几秒刷一行
+      const attempt = ++mirrorDeferred
+      if ((attempt & (attempt - 1)) === 0) log({ ev: 'mirror.deferred', why: (error as Error).message, attempt })
+      if (attempt <= 24) void sleep(Math.min(settings.mirrorRetryMs * attempt, 60_000)).then(() => (stopAll.signal.aborted ? undefined : ensureMirror(recheck)))
       return
     }
     mirrorDeferred = 0

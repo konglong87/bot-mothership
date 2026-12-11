@@ -2,10 +2,10 @@ import { createHash, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import { VERIFIED_DS_BOT, isVerifiedDsBot, provisionApiToken, removeProvisionedToken, tokenUsable } from './apitoken.ts'
+import { VERIFIED_DS_BOT, isVerifiedDsBot, provisionApiToken, removeProvisionedToken, syncApiTokenBots, tokenUsable } from './apitoken.ts'
 import type { BindingStatus } from './binding.ts'
 import type { ResolvedConfig } from './config.ts'
-import { addMcpCapability, capabilityHealth, capabilityState, defaultSecretName, deleteSecret, dsHostRunning, listLocalBots, removeMcpCapability, writeSecret } from './dsfiles.ts'
+import { addMcpCapability, capabilityHealth, capabilityState, defaultSecretName, deleteSecret, dsHostRunning, findBotInState, listLocalBots, removeMcpCapability, writeSecret } from './dsfiles.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { cleanMothershipUrl } from './preset.ts'
@@ -752,4 +752,18 @@ export function reconcileAtStart(o: { cfg: ResolvedConfig; store: PluginStore; l
     }
   }
   if (any && !o.cfg.dsBot.apiTokenGiven) provisionApiToken({ dsHome: o.cfg.dsHome, stateDir: o.cfg.stateDir, dsBotVersion: o.dsBotVersion !== undefined ? o.dsBotVersion : detectVersions({ dsHome: o.cfg.dsHome }).dsBot, store: o.store, log: o.log, ...(o.now ? { now: o.now } : {}) })
+  // 插件在用的那把令牌如果只给选定的 bot：把所有已接入母舰的本机 bot 补进去（新 bot 自动接入以后，重开一次 App 就能被插件看到）
+  const attached = [
+    ...o.store.listConnections().map(c => c.localBotId),
+    ...o.cfg.bindings.map(b => findBotInState(o.cfg.dsHome, b.localBotId)?.id ?? b.localBotId)
+  ]
+  if (attached.length > 0) {
+    let token: string | undefined
+    try {
+      token = o.cfg.dsBot.apiToken()
+    } catch {
+      token = undefined // 令牌还没有：没东西可同步
+    }
+    syncApiTokenBots({ dsHome: o.cfg.dsHome, token, botIds: [...new Set(attached)], dsBotVersion: o.dsBotVersion !== undefined ? o.dsBotVersion : detectVersions({ dsHome: o.cfg.dsHome }).dsBot, log: o.log, ...(o.now ? { now: o.now } : {}) })
+  }
 }

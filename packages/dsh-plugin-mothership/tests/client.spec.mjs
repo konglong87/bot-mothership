@@ -380,7 +380,8 @@ describe('接入母舰页面（浏览器那一半）', () => {
       await openDetails()
       expect(visible()).toContain('还剩 29 天')
       expect(container.querySelector('[role=status]')).toBeNull()
-      expect(visible()).not.toContain('重开')
+      expect(visible()).not.toContain('等你重开') // 没有「等你重开 App」的状态提示（新 bot 的小提示「重开一次 App 就能用了」是另一回事）
+      expect(visible()).not.toContain('才能收发母舰的消息')
       expect($btn('接入另一个 bot')).toBeTruthy()
       expect($btn('断开母舰')).toBeUndefined() // 在「⋯」菜单里，点开才有
       await openMenu()
@@ -925,6 +926,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(rows.map(r => r.getAttribute('data-bot'))).toEqual(['bot-new', 'bot-skip'])
       expect(rows.map(r => r.querySelector('input').checked)).toEqual([false, true])
       expect(visible()).toContain('不接入')
+      expect(visible()).toContain('重开一次 App 就能用了') // 新 bot 接入后要重开一次
     })
 
     it('勾上 = 发 { botId, enabled: false }；取消勾选 = enabled: true；所有 bot 都接入了就没有这一块', async () => {
