@@ -5307,3 +5307,15 @@ a.stat-tile:hover {
 .timeline-text {
   overflow-wrap: anywhere;
 }
+/* 页面标题已经在顶部的外壳里显示了，页头里的这一个只留给读屏软件，免得重复 */
+.page-head .page-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.page-head {
+  align-items: center;
+}
