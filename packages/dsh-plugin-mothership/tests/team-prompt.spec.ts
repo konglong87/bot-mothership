@@ -51,34 +51,34 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect(lines.slice(3).join('\n')).toContain('先调 bot_directory')
   })
 
-  const assembly = () => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [], tools: [{ name: 'read' }], variables: {} })
-  type Out = { sections: Array<{ name: string; order?: number; text?: string; interpolate?: boolean }> }
+  const assembly = () => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [{ name: 'cwd', text: '工作目录' }], tools: [{ name: 'read' }], variables: {} })
+  type Out = { sections: Array<{ name: string }>; contexts: Array<{ name: string; order?: number; text?: string; interpolate?: boolean }> }
+  const ctxNames = (o: unknown) => (o as Out).contexts.map(x => x?.name)
 
-  it('withTeamPrompt：不看工具表，每个有 sections 数组的装配都加一段（literal，不插值）；已经有了不重复加；不改原来的对象', () => {
+  it('withTeamPrompt：不看工具表，每个有 contexts 数组的装配都加一条运行时上下文（literal，不插值）；sections 不动；已经有了不重复加；不改原来的对象', () => {
     const a = assembly()
     const out = withTeamPrompt(a) as unknown as Out
-    expect(out.sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
-    expect(out.sections[1]).toEqual({ name: 'mothership-team', order: 200, text: TEAM_PROMPT, interpolate: false })
-    // DSH 0.2.3 起段落必须带有限的数字 order，否则写 system/message 事件时报「不是合法 JSON」
-    expect(Number.isFinite((out.sections[1] as { order?: number }).order)).toBe(true)
-    expect(Object.values(out.sections[1]!).every(v => v !== undefined)).toBe(true) // 没有 undefined 字段（不是合法 JSON）
-    expect(a.sections).toHaveLength(1)
+    expect(ctxNames(out)).toEqual(['cwd', 'mothership-team'])
+    expect(out.contexts[1]).toEqual({ name: 'mothership-team', text: TEAM_PROMPT, interpolate: false })
+    expect(Object.values(out.contexts[1]!).every(v => v !== undefined)).toBe(true) // 没有 undefined 字段（不是合法 JSON）
+    expect(out.sections).toEqual(a.sections) // 不再往 sections 里加：bot 会话的 complete 提示会把它丢掉
+    expect(a.contexts).toHaveLength(1)
     expect(withTeamPrompt(out)).toBe(out)
     // 没有 tools 字段、tools 是别的东西：照样加
     for (const tools of [undefined, null, 'x', {}, 7]) {
-      const odd = { sections: [{ name: 'base', text: 'b' }], ...(tools === undefined ? {} : { tools }) }
-      expect((withTeamPrompt(odd) as unknown as Out).sections.map(x => x.name), String(tools)).toEqual(['base', 'mothership-team'])
+      const odd = { sections: [], contexts: [], ...(tools === undefined ? {} : { tools }) }
+      expect(ctxNames(withTeamPrompt(odd)), String(tools)).toEqual(['mothership-team'])
     }
   })
 
-  it('withTeamPrompt：assembly 不是对象、sections 不是数组（DS Bot 的 bot 会话里装配出来的字段不齐）：不抛，原样返回同一个值', () => {
-    for (const odd of [undefined, null, 'str', 5, [], {}, { sections: undefined }, { sections: null }, { sections: 'x' }, { sections: {} }, { tools: undefined }]) {
+  it('withTeamPrompt：assembly 不是对象、contexts 不是数组：不抛，原样返回同一个值', () => {
+    for (const odd of [undefined, null, 'str', 5, [], {}, { contexts: undefined }, { contexts: null }, { contexts: 'x' }, { contexts: {} }, { sections: [] }]) {
       expect(() => withTeamPrompt(odd)).not.toThrow()
       expect(withTeamPrompt(odd)).toBe(odd)
     }
-    // sections 里混着怪东西也不抛
-    const weird = { sections: [null, 3, { name: 'base' }] }
-    expect((withTeamPrompt(weird) as unknown as Out).sections.at(-1)!.name).toBe('mothership-team')
+    // contexts 里混着怪东西也不抛
+    const weird = { contexts: [null, 3, { name: 'cwd' }] }
+    expect(ctxNames(withTeamPrompt(weird)).at(-1)).toBe('mothership-team')
   })
 
   describe('teamPromptListener：永远不抛', () => {
@@ -89,18 +89,18 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
 
     it('正常：拿 next() 的结果加说明段；没接入（enabled 为假）原样返回 next() 的结果', async () => {
       const a = assembly()
-      expect(((await mk().listener(a, {}, async () => a)) as Out).sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
+      expect(ctxNames(await mk().listener(a, {}, async () => a))).toEqual(['cwd', 'mothership-team'])
       const off = await mk(() => false).listener(a, {}, async () => a)
       expect(off).toBe(a)
     })
 
-    it('next() 返回的 assembly 没有 tools、tools 不是数组、sections 不是数组：都不抛，没有 sections 数组的原样返回', async () => {
+    it('next() 返回的 assembly 没有 tools、tools 不是数组、contexts 不是数组：都不抛，没有 contexts 数组的原样返回', async () => {
       const { listener, logs } = mk()
       const noTools = { sections: [{ name: 'base', text: 'b' }], contexts: [] }
-      expect(((await listener(noTools, {}, async () => noTools)) as Out).sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
-      const badTools = { sections: [], tools: 'nope' }
-      expect(((await listener(badTools, {}, async () => badTools)) as Out).sections.map(x => x.name)).toEqual(['mothership-team'])
-      for (const bad of [{ tools: [] }, { sections: 'x', tools: [] }, { sections: null }, undefined, null, 42]) {
+      expect(ctxNames(await listener(noTools, {}, async () => noTools))).toEqual(['mothership-team'])
+      const badTools = { sections: [], contexts: [], tools: 'nope' }
+      expect(ctxNames(await listener(badTools, {}, async () => badTools))).toEqual(['mothership-team'])
+      for (const bad of [{ tools: [] }, { contexts: 'x', tools: [] }, { contexts: null }, { sections: [] }, undefined, null, 42]) {
         const out = await listener(bad, {}, async () => bad)
         expect(out).toBe(bad)
       }
@@ -147,9 +147,9 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     const base = { mothershipUrl: env.ms.url, stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' }, wake: { coalesceMs: 20, waitSeconds: 0 }, memory: { team: false }, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, credentialPollMs: 40 }
     apply(ctx as never, { ...base, bindings: [{ localBotId: BOT.local, motherBotId: BOT.mother }] })
     const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
-    const names = async (a: unknown) => ((await listener(a, {}, async () => a)) as Out).sections.map(x => x.name)
-    expect(await names(assembly())).toEqual(['base', 'mothership-team'])
-    expect(await names({ sections: [{ name: 'base' }] })).toEqual(['base', 'mothership-team']) // 没有 tools 的装配（bot 会话里就是这样）
+    const names = async (a: unknown) => ctxNames(await listener(a, {}, async () => a))
+    expect(await names(assembly())).toEqual(['cwd', 'mothership-team'])
+    expect(await names({ sections: [{ name: 'base' }], contexts: [] })).toEqual(['mothership-team']) // 没有 tools 的装配（bot 会话里就是这样）
     await expect(listener({ tools: undefined }, {}, async () => ({ tools: undefined }))).resolves.toEqual({ tools: undefined })
     await expect(listener(assembly(), {}, async () => { throw new Error('boom') })).rejects.toThrow('boom') // 下游的错原样抛出
   })
@@ -161,6 +161,6 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     const ctx = { effect: (fn: () => () => void) => void fn(), inject: (_deps: string[], cb: (c: unknown) => void) => cb(ctx), on: (event: string, fn: Listener) => (listeners.push([event, fn]), () => {}) }
     apply(ctx as never, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' } })
     const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
-    expect((await listener(assembly(), {}, async () => assembly())).sections.map(x => x.name)).toEqual(['base'])
+    expect(ctxNames(await listener(assembly(), {}, async () => assembly()))).toEqual(['cwd'])
   })
 })
