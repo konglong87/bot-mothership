@@ -9,7 +9,7 @@
 #   bash relay-upgrade.sh codeup-token       提示粘贴云效令牌（不回显），写进 0600 文件并分给合并 / 部署（不打印）
 #   bash relay-upgrade.sh browser            下载无头 Chromium 并检查缺的系统库（测试 bot 用）
 #   bash relay-upgrade.sh start|stop|restart [角色…]   启停（stop 全部会放 hold 文件：守卫不会再把它们拉起来；start 去掉 hold）
-#   bash relay-upgrade.sh hold on|off        发版窗口前后：on = 放 hold 并停掉全部；off = 去掉 hold（守卫在条件通过后自动再起）
+#   bash relay-upgrade.sh hold on|off        发版窗口前后：on = 放 hold，给原本在跑的角色写标记，再停掉全部；off = 去掉 hold（守卫在条件通过后把有标记的角色再起）
 # 角色：merge deploy test gate。某个角色只有 /etc/relay-bots/<角色>.json 存在才会被启用。
 # 下面这些变量一般不用改（本机演练时用环境变量覆盖）。
 set -euo pipefail
@@ -292,7 +292,14 @@ case "$cmd" in
   start|stop|restart) shift; service_ctl "$cmd" "$@" ;;
   hold)
     case "${2:-}" in
-      on) touch "$ETC/hold"; for r in "${ROLES[@]}"; do systemctl stop "$(unit "$r")" 2>/dev/null || true; done; say "已放 hold 并停掉全部交付服务"; summary ;;
+      on)
+        touch "$ETC/hold"; mkdir -p "$RUN_DIR/guard-stopped.d"
+        # 先给原本在跑的角色写标记再停：hold off 之后守卫只会拉起有标记的（原本没跑的不拉）
+        for r in "${ROLES[@]}"; do
+          if systemctl is-active --quiet "$(unit "$r")" 2>/dev/null; then date +%s > "$RUN_DIR/guard-stopped.d/$r"; fi
+          systemctl stop "$(unit "$r")" 2>/dev/null || true
+        done
+        say "已放 hold 并停掉全部交付服务"; summary ;;
       off) rm -f "$ETC/hold"; say "已去掉 hold；守卫会在闸门连续通过后自动把服务再起（也可以直接 start）"; summary ;;
       *) die "hold on|off" ;;
     esac ;;

@@ -1,5 +1,8 @@
 #!/bin/bash
 # 守卫（root，常驻）：每 3 秒过一次闸门，不通过就停掉全部交付服务；条件恢复并稳定一段时间后自动再起（人手动 stop 过的不会被拉起）。
+# 重启只由守卫负责（单元里 RestartPreventExitStatus=75，systemd 不会和守卫抢）：除了自己停掉的，还有两种也算「守卫停掉的」、同样写标记并按条件恢复——
+#   服务自己以 75 退出（启动闸门挡住）后停在 failed；撞到 systemd 启动次数上限（Result=start-limit-hit）。
+#   人手动 stop 的单元是 inactive，不是 failed，不会被拉起。
 # 为什么：同机的主要服务发版 / 激活有内存余量检查，这几个服务只要在跑就可能让余量不够（12-08 #153 的教训）。守卫只做两件事：stop 和 start，写 journal（标签 relay-guard）。
 set -uo pipefail
 ROLES=${RELAY_ROLES:-"merge deploy test gate"}
@@ -21,6 +24,13 @@ get_ok() { local v="ok_since_${1//[^a-zA-Z0-9_]/_}"; echo "${!v:-0}"; }
 set_ok() { printf -v "ok_since_${1//[^a-zA-Z0-9_]/_}" %s "$2"; }
 while true; do
   for r in $ROLES; do
+    if [ ! -e "$FLAGDIR/$r" ] && [ "$(systemctl is-active "$(unit "$r")" 2>/dev/null)" = failed ]; then
+      xs=$(systemctl show -p ExecMainStatus --value "$(unit "$r")" 2>/dev/null); res=$(systemctl show -p Result --value "$(unit "$r")" 2>/dev/null)
+      if [ "$xs" = 75 ] || [ "$res" = start-limit-hit ]; then
+        log "$r 停在 failed（退出码 ${xs:-?}，结果 ${res:-?}），交给守卫按闸门恢复"
+        date +%s > "$FLAGDIR/$r"
+      fi
+    fi
     if why=$("$GATE" "$r" 2>&1); then rc=0; else rc=$?; fi
     if [ "$rc" != 0 ]; then
       set_ok "$r" 0
