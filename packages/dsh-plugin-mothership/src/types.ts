@@ -1,3 +1,4 @@
+import type { MemoryScope } from './scope.ts'
 /** 插件里各层共用的类型。接口形状按方案 15.3（插件 ↔ 母舰接口约定）。 */
 
 export type Log = (entry: Record<string, unknown>) => void
@@ -67,6 +68,8 @@ export interface RoleInfo {
 export interface MemoryBell {
   space: string
   seq: number
+  /** 适用范围变了（条目没变）：同一个 seq 再响一次，要立刻拉一次并对 scopeEpoch。 */
+  rescope?: true
 }
 
 /** 一个绑定登录后拿到的凭据（存在插件自己的状态目录里，0600）。 */
@@ -154,6 +157,15 @@ export interface TeamEntry {
   proposalId?: string
   /** 12-01 补充：提议的 bot。 */
   via?: string
+  /** 适用范围；没有 = 全队。母舰已经按这个 bot 过滤过，客户端只负责在本机文字前加「【适用：…】」。 */
+  scope?: MemoryScope
+}
+
+/** 团队记忆一页：scopeEpoch 是不透明字符串，变了就要整份重拉（老母舰没有这一项）。 */
+export interface TeamPage {
+  entries: TeamEntry[]
+  next: number
+  scopeEpoch?: string
 }
 
 export interface TeamProposal {
@@ -162,6 +174,8 @@ export interface TeamProposal {
   key?: string
   topic?: string
   text?: string
+  /** 适用范围（可不给：母舰按 bot 当前做的仓库默认）。 */
+  scope?: MemoryScope
   source: { kind: 'person' | 'bot'; id: string }
   localRef: string
 }

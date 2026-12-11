@@ -30,6 +30,8 @@ export interface BindingState {
   teamCursor?: number
   /** 已经从母舰同步到哪个序号。 */
   teamSeq: number
+  /** 母舰上次告诉我们的 scopeEpoch（这个 bot 的角色 + 仓库集合 + 仓库标签的摘要）；变了就整份重拉。老母舰没有，就一直没有。 */
+  teamEpoch?: string
   /** 母舰 key ↔ 本机条目。本机条目 id 是 DS Bot 按内容算的，改了正文就变，所以对不上时靠主题 + 正文找。 */
   teamMap: Record<string, TeamMapEntry>
   /** 插件自己提议的团队记忆（最近 200 条）：母舰下发时按 proposalId 对上，本机已经有这条了，不要再写一遍。 */

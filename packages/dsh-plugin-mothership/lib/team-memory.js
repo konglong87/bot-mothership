@@ -1,4 +1,5 @@
 import { entryText, journalSize, readJournalSince, sharedJournalPath, topicOf } from "./journal.js";
+import { stripScopePrefix, withScopePrefix } from "./scope.js";
 import { fingerprint } from "./store.js";
 import { HttpFailure, RevokedError } from "./types.js";
 const sameTopic = (a, b) => (a ?? null) === (b ?? null);
@@ -59,9 +60,25 @@ export class TeamMemorySync {
         const { store, stateKey, mothership, ds } = this.d;
         const state = store.loadState(stateKey);
         let applied = 0;
+        let resync = false;
+        let checked = false;
+        let epoch;
+        const seen = new Set(); // 整份重拉时母舰给到的 key
         try {
             for (;;) {
                 const page = await mothership.teamPull(this.d.getToken(), state.teamSeq, 200);
+                if (!checked) {
+                    checked = true;
+                    epoch = page.scopeEpoch;
+                    // 范围变了（或者这是第一次见到 scopeEpoch、本机却已经按老母舰的「全部」同步过）：从头整份重拉
+                    if (epoch !== undefined && epoch !== state.teamEpoch && (state.teamEpoch !== undefined || state.teamSeq > 0)) {
+                        resync = true;
+                        state.teamSeq = 0;
+                        store.saveState(stateKey, state);
+                        this.log({ ev: 'memory.team.resync', from: state.teamEpoch ?? null, to: epoch });
+                        continue;
+                    }
+                }
                 const entries = [...page.entries].sort((a, b) => a.seq - b.seq);
                 if (entries.length === 0) {
                     state.teamSeq = Math.max(state.teamSeq, page.next ?? 0);
@@ -79,6 +96,10 @@ export class TeamMemorySync {
                         else
                             throw error;
                     }
+                    if (e.op === 'remove')
+                        seen.delete(e.key);
+                    else
+                        seen.add(e.key);
                     state.teamSeq = e.seq;
                 }
                 state.teamSeq = Math.max(state.teamSeq, page.next ?? 0);
@@ -86,6 +107,18 @@ export class TeamMemorySync {
                 if (entries.length < 200)
                     break;
             }
+            if (resync) {
+                // 整份里没有的 = 现在不适用了：本机撤掉（和母舰发 remove 一样处理）
+                const local = await ds.teamMemory();
+                for (const key of Object.keys(state.teamMap)) {
+                    if (seen.has(key))
+                        continue;
+                    if (await this.apply(state, local, { seq: state.teamSeq, op: 'remove', key }))
+                        applied += 1;
+                }
+            }
+            if (epoch !== undefined)
+                state.teamEpoch = epoch;
         }
         finally {
             store.saveState(stateKey, state);
@@ -113,7 +146,7 @@ export class TeamMemorySync {
     /** 应用母舰的一条记录。返回有没有真的写本机。 */
     async apply(state, local, e) {
         const { ds } = this.d;
-        const text = e.text ?? '';
+        const text = e.op === 'remove' ? (e.text ?? '') : withScopePrefix(e.text ?? '', e.scope); // 条件写在字面上：本机文字前面带「【适用：…】」
         const topic = e.topic ?? null;
         const refresh = async () => {
             local.splice(0, local.length, ...(await ds.teamMemory()));
@@ -125,7 +158,7 @@ export class TeamMemorySync {
         if (rec && rec.status !== 'applied')
             this.d.onApproved?.({ proposalId: e.proposalId, op: rec.op, text: rec.text, by: e.approvedBy ?? null }); // 拉取比「查提议结果」先到：待批准的条目被下发 = 批准了
         if (e.op === 'add' || e.op === 'replace') {
-            if (!text)
+            if (!e.text)
                 return false;
             const known = state.teamMap[e.key];
             if (e.op === 'add' && known?.text === text)
@@ -249,13 +282,14 @@ export class TeamMemorySync {
         if (row.op === 'add') {
             if (!after || this.keyByText(state, after))
                 return undefined; // ②已经是共享的内容
-            return { ...base, op: 'add', ...(topic ? { topic } : {}), text: after };
+            return { ...base, op: 'add', ...(topic ? { topic } : {}), text: stripScopePrefix(after) };
         }
         if (row.op === 'replace') {
             if (!after || this.keyByText(state, after))
                 return undefined;
             const key = this.keyByText(state, before);
-            return key ? { ...base, op: 'replace', key, ...(topic ? { topic } : {}), text: after } : { ...base, op: 'add', ...(topic ? { topic } : {}), text: after }; // 旧条目不是共享的：当新增
+            const sent = stripScopePrefix(after); // 前缀是同步时加的，不是正文的一部分
+            return key ? { ...base, op: 'replace', key, ...(topic ? { topic } : {}), text: sent } : { ...base, op: 'add', ...(topic ? { topic } : {}), text: sent }; // 旧条目不是共享的：当新增
         }
         if (row.op === 'remove') {
             const key = this.keyByText(state, before);
@@ -264,22 +298,22 @@ export class TeamMemorySync {
         return undefined; // move、archive 等：不提议
     }
     /** 记下提议的结果：rejected 记原因；其余记 proposalId，生效的立刻按响应里的 key 更新对照表。 */
-    recordProposal(state, p, r, rowId) {
+    recordProposal(state, p, r, rowId, localText) {
         if (r.status === 'rejected') {
             state.rejected.push({ at: new Date().toISOString(), localRef: rowId, reason: r.reason ?? '' });
             state.rejected = state.rejected.slice(-20);
             return;
         }
         const key = r.key ?? p.key ?? null;
-        state.teamProposals[r.proposalId] = { op: p.op, ...(p.text !== undefined ? { text: p.text } : {}), topic: p.topic ?? null, key, at: new Date().toISOString(), status: r.status === 'applied' ? 'applied' : 'pending' };
+        state.teamProposals[r.proposalId] = { op: p.op, ...(localText !== undefined ? { text: localText } : {}), topic: p.topic ?? null, key, at: new Date().toISOString(), status: r.status === 'applied' ? 'applied' : 'pending' };
         for (const id of Object.keys(state.teamProposals).slice(0, -PROPOSALS_KEEP))
             delete state.teamProposals[id];
         if (r.status !== 'applied' || !key)
             return;
         if (p.op === 'remove')
             delete state.teamMap[key];
-        else if (p.text !== undefined)
-            state.teamMap[key] = { topic: p.topic ?? null, text: p.text, ...(state.teamMap[key]?.localId ? { localId: state.teamMap[key].localId } : {}) };
+        else if (localText !== undefined)
+            state.teamMap[key] = { topic: p.topic ?? null, text: localText, ...(state.teamMap[key]?.localId ? { localId: state.teamMap[key].localId } : {}) };
     }
     async doPropose() {
         if (Date.now() < this.proposeBlockedUntil)
@@ -316,10 +350,11 @@ export class TeamMemorySync {
                     const r = await mothership.teamPropose(this.d.getToken(), proposal, `team-${this.d.motherBotId}-${row.id}`);
                     proposed += 1;
                     this.log({ ev: 'memory.team.proposal', row: row.id, op: proposal.op, status: r.status, ...(r.key ? { key: r.key } : {}), ...(r.duplicate ? { duplicate: true } : {}), ...(r.reason ? { reason: r.reason } : {}) });
-                    this.recordProposal(state, proposal, r, row.id);
+                    const localText = row.op === 'remove' ? undefined : entryText(row.after); // 本机那条的原文（可能带前缀）：对照表、找本机条目都按它
+                    this.recordProposal(state, proposal, r, row.id, localText);
                     // bot 写的被规则当场拒绝（超长、像密钥…）：本机那条留着会和母舰不一致，和被人拒绝一样撤掉并通知
                     if (r.status === 'rejected' && proposal.source.kind === 'bot') {
-                        const rec = { op: proposal.op, ...(proposal.text !== undefined ? { text: proposal.text } : {}), topic: proposal.topic ?? null, key: proposal.key ?? null, at: new Date().toISOString() };
+                        const rec = { op: proposal.op, ...(localText !== undefined ? { text: localText } : {}), topic: proposal.topic ?? null, key: proposal.key ?? null, at: new Date().toISOString() };
                         const outcome = await this.undoRejected(state, rec);
                         this.log({ ev: 'memory.team.proposal-rejected', proposalId: r.proposalId, op: proposal.op, outcome, ...(r.reason ? { reason: r.reason } : {}) });
                         this.d.onRejected?.({ proposalId: r.proposalId, op: proposal.op, text: proposal.text, reason: r.reason ?? null, outcome });

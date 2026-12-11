@@ -82,10 +82,12 @@ export interface FakeMothership {
   /** 预置母舰里已有的个人记忆行（restore 测试用）。 */
   seedJournal: (botId: string, rows: JournalRow[]) => void
   /** 团队记忆。 */
-  team: { entries: TeamEntry[]; proposals: Array<{ id: string; proposal: TeamProposal; status: string; by: string; key: string | null; reason?: string | null }> }
+  team: { entries: TeamEntry[]; /** 当前的 scopeEpoch；不设 = 像老母舰那样不返回。 */ epoch?: string; /** 模拟「按 bot 过滤」：返回 false 的条目不下发。 */ visible?: (e: TeamEntry) => boolean; proposals: Array<{ id: string; proposal: TeamProposal; status: string; by: string; key: string | null; reason?: string | null }> }
   /** 每个 bot 每天最多提议几条；超了回 429（带 retry-after）。 */
   setProposalLimit: (n: number | undefined) => void
   addTeamEntry: (e: Omit<TeamEntry, 'seq'>) => TeamEntry
+  /** 范围变了（条目没变）：给所有在线的插件响一次 rescope 门铃。 */
+  rescope: () => void
   /** 批准待批准的提议；opts.text = 审批人改过正文（母舰下发的和本机的不一样）。 */
   approveProposal: (id: string, opts?: { text?: string }) => void
   /** 拒绝待批准的提议（审批人在命令行拒绝）：不下发任何条目，只是提议的状态变成 rejected。 */
@@ -374,8 +376,9 @@ export async function startFakeMothership(): Promise<FakeMothership> {
         if (path === '/v1/memory/team' && req.method === 'GET') {
           const after = Number(url.searchParams.get('after') ?? 0)
           const limit = Number(url.searchParams.get('limit') ?? 200)
-          const entries = team.entries.filter(e => e.seq > after).slice(0, limit)
-          return json(res, 200, { entries, next: entries.at(-1)?.seq ?? after })
+          const entries = team.entries.filter(e => e.seq > after && (team.visible?.(e) ?? true)).slice(0, limit)
+          const scanned = team.entries.filter(e => e.seq > after).slice(0, limit)
+          return json(res, 200, { entries, next: scanned.at(-1)?.seq ?? after, ...(team.epoch !== undefined ? { scopeEpoch: team.epoch } : {}) })
         }
         if (path === '/v1/memory/team/proposals' && req.method === 'POST') {
           const p = body as TeamProposal
@@ -489,6 +492,9 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     seedJournal: (botId, rows) => journals.set(botId, [...(journals.get(botId) ?? []), ...rows.map(r => ({ ...r, seq: ++seq }))]),
     team,
     addTeamEntry: applyEntry,
+    rescope: () => {
+      for (const botId of pushes.keys()) push(botId, 'memory', { space: 'team', seq: team.entries.at(-1)?.seq ?? 0, rescope: true })
+    },
     approveProposal: (id, opts) => {
       const p = team.proposals.find(x => x.id === id)
       if (!p || p.status !== 'pending') throw new Error(`没有待批准的提议：${id}`)

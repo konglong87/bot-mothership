@@ -1,6 +1,6 @@
 import { HttpFailure, RevokedError } from './types.ts'
 import type { Brand } from './branding.ts'
-import type { InviteRedeemResult, PublicInfo, RedeemOutcome, ReviewTicket, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamEntry, TeamProposal, TeamProposalResult } from './types.ts'
+import type { InviteRedeemResult, PublicInfo, RedeemOutcome, ReviewTicket, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamPage, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母舰的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
 
@@ -212,7 +212,7 @@ export class MothershipClient {
   }
 
   // ---- 团队记忆 ----
-  teamPull(token: string, after: number, limit = 200): Promise<{ entries: TeamEntry[]; next: number }> {
+  teamPull(token: string, after: number, limit = 200): Promise<TeamPage> {
     return this.call('memory/team', `/v1/memory/team?after=${after}&limit=${limit}&space=team`, { token })
   }
 
