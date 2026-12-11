@@ -7,6 +7,7 @@ import { CollabError } from '../src/collab/types.ts'
 import { configurePanelActions, setLeadTaskCreator } from '../src/panel-actions.ts'
 import { createPanel } from '../src/panel.ts'
 import type { Panel } from '../src/panel.ts'
+import type { WorkItemCard } from '../src/collab/work-items.ts'
 import type { BotRole, Trust } from '../src/model.ts'
 import { api, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
@@ -29,9 +30,9 @@ afterEach(async () => {
 beforeEach(() => setLeadTaskCreator(undefined))
 
 /** 真的母舰（注册表、名录、协作层、审计）+ 只装着 panel 的小 HTTP 服务（不改 server.ts）。看板卡片和交接用空数据：这里测的是动作，不是视图。 */
-async function startFixture(wire = true): Promise<Fixture> {
+async function startFixture(wire = true, cards: WorkItemCard[] = []): Promise<Fixture> {
   const rig = await startRig()
-  const panel = createPanel({ registry: rig.m.registry, directory: rig.m.directory, audit: rig.m.audit, boardCards: async () => [], activeHandoffs: async () => [], now: () => new Date(rig.clock.ms) })
+  const panel = createPanel({ registry: rig.m.registry, directory: rig.m.directory, audit: rig.m.audit, boardCards: async () => cards, activeHandoffs: async () => [], now: () => new Date(rig.clock.ms) })
   if (wire) configurePanelActions({ collab: rig.m.collab, mailbox: rig.m.mailbox, refreshRoles: () => rig.m.refreshRoles(), now: () => new Date(rig.clock.ms) })
   const events: Array<{ id: string; rev: string }> = []
   panel.events.on('view', e => events.push(e))
@@ -83,7 +84,7 @@ describe('handoff.assign：成员视图每个条目上的「交给他」', () =>
     expect(assign).toMatchObject({ label: '交给他' })
     expect(assign.form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
       ['text', 'textarea', true],
-      ['workItem', 'text', false]
+      ['workItem', 'combo', false]
     ])
   })
 
@@ -615,5 +616,82 @@ describe('message.send：成员卡片上的「发消息」', () => {
     const r = await send(f, t, 'li-dev', { text: '你好' })
     expect(r.status).toBe(400)
     expect(r.body.error).toBe('not_ready')
+  })
+})
+
+describe('「交给他」的关联任务：combo 字段 + 打开表单时现给的选项', () => {
+  const card = (over: Partial<WorkItemCard> & { workItem: string }): WorkItemCard =>
+    ({ project: 'p', title: over.workItem, stage: 'dev', status: { kind: 'active', label: '进行中', reason: '', since: null, action: null, waitingFor: null }, assignee: null, participants: [], handoff: null, updatedAt: '2026-12-01T00:00:00.000Z', finishedAt: null, relay: null, source: null, kind: null, externalUrl: null, repo: null, ...over }) as unknown as WorkItemCard
+  const mine = (id: string) => ({ kind: 'bot' as const, id, role: 'dev', ownerName: null, online: true })
+  const options = (f: Fixture, token: string, query: string) => f.get(token, `/v1/panel/options?${query}`)
+
+  it('表单里的「关联任务」是 combo 类型（老插件不认识会当文本框）', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const assign = (await f.get(t, '/v1/panel/views/members')).body.items.find((i: any) => i.id === 'li-dev').actions.find((a: any) => a.id === 'handoff.assign')
+    expect(assign.form.fields.map((x: any) => [x.id, x.type, !!x.required])).toEqual([
+      ['text', 'textarea', true],
+      ['workItem', 'combo', false]
+    ])
+    expect(assign.form.fields[1].options).toBeUndefined() // 选项不跟着视图走，打开表单时才取
+  })
+
+  it('选项 = 和「我」或「对方」有关的、还没结束的工作项，「编号 · 标题」，最近更新的在前；已完成 / 失败 / 取消的、别人的都不出现', async () => {
+    const cards = [
+      card({ workItem: 'REQ-1', title: '登录页改版', assignee: mine('zhang-dev'), updatedAt: '2026-12-03T00:00:00.000Z' }),
+      card({ workItem: 'REQ-2', title: '对方的支付', assignee: mine('li-dev'), updatedAt: '2026-12-05T00:00:00.000Z' }),
+      card({ workItem: 'REQ-3', title: '参与的', participants: [{ id: 'zhang-dev', kind: 'bot', roles: [] }], status: { kind: 'waiting_human', label: '等人', reason: '', since: null, action: null, waitingFor: 'confirm' } as never, updatedAt: '2026-12-04T00:00:00.000Z' }),
+      card({ workItem: 'REQ-4', title: '已经完成', assignee: mine('zhang-dev'), status: { kind: 'done', label: '完成' } as never }),
+      card({ workItem: 'REQ-5', title: '失败的', assignee: mine('li-dev'), status: { kind: 'failed', label: '失败' } as never }),
+      card({ workItem: 'REQ-6', title: '取消的', assignee: mine('zhang-dev'), status: { kind: 'cancelled', label: '取消' } as never }),
+      card({ workItem: 'REQ-7', title: '别人的事', assignee: mine('wang-dev') })
+    ]
+    const f = await startFixture(true, cards)
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.add('wang-dev', 'dev', 'local', 'wangwu')
+    const r = await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=li-dev')
+    expect(r.status).toBe(200)
+    expect(r.body.options).toEqual([
+      { value: 'REQ-2', label: 'REQ-2 · 对方的支付' },
+      { value: 'REQ-3', label: 'REQ-3 · 参与的' },
+      { value: 'REQ-1', label: 'REQ-1 · 登录页改版' }
+    ])
+  })
+
+  it('最多 20 条；标题和编号一样（没有标题）时只写编号；标题里的换行压成一行', async () => {
+    const cards = Array.from({ length: 25 }, (_, i) => card({ workItem: `REQ-${String(i).padStart(2, '0')}`, title: i === 0 ? 'REQ-00' : i === 1 ? '第一行\n第二行' : `任务${i}`, assignee: mine('zhang-dev'), updatedAt: `2026-12-01T00:${String(59 - i).padStart(2, '0')}:00.000Z` }))
+    const f = await startFixture(true, cards)
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const list = (await options(f, t, 'view=members&action=handoff.assign&field=workItem&item=li-dev')).body.options
+    expect(list).toHaveLength(20)
+    expect(list[0]).toEqual({ value: 'REQ-00', label: 'REQ-00' })
+    expect(list[1].label).toBe('REQ-01 · 第一行 第二行')
+  })
+
+  it('没有 item（不知道对方是谁）也行：只列和我有关的；external 不能用（403）；没登记的字段 / 动作 = 404；缺参数 = 400', async () => {
+    const f = await startFixture(true, [card({ workItem: 'REQ-1', title: '我的', assignee: mine('zhang-dev') }), card({ workItem: 'REQ-2', title: '他的', assignee: mine('li-dev') })])
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    const ext = await f.add('ext-bot', 'dev', 'external', 'partner')
+    expect((await options(f, t, 'view=members&action=handoff.assign&field=workItem')).body.options.map((o: any) => o.value)).toEqual(['REQ-1'])
+    expect((await options(f, ext, 'view=members&action=handoff.assign&field=workItem')).status).toBe(403)
+    expect((await options(f, t, 'view=members&action=handoff.assign&field=text')).status).toBe(404)
+    expect((await options(f, t, 'view=members&action=nope&field=workItem')).status).toBe(404)
+    expect((await options(f, t, 'view=members&action=handoff.assign')).status).toBe(400)
+    expect((await f.post(t, '/v1/panel/options', {})).status).toBe(405)
+  })
+
+  it('选项只是建议：直接手填编号照样能用（编号不存在 = 400 WORK_ITEM_NOT_FOUND）；不填就新建', async () => {
+    const f = await startFixture()
+    const t = await f.add('zhang-dev', 'dev', 'local', 'zhangsan')
+    await f.add('li-dev', 'dev', 'local', 'lisi')
+    await f.rig.m.collab.store.put({ actor: { kind: 'bot', id: 'zhang-dev' } }, { project: 'p1', workItem: 'REQ-0001', type: 'doc', content: '背景' })
+    const typed = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '接着做', workItem: 'REQ-0001' } })
+    expect(typed.body.data.workItem).toBe('REQ-0001')
+    const fresh = await f.post(t, '/v1/panel/actions', { view: 'members', item: 'li-dev', action: 'handoff.assign', input: { text: '新活' } })
+    expect(fresh.body.data.workItem).toMatch(/^TK-/)
   })
 })

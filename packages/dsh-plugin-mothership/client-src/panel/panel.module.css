@@ -793,3 +793,30 @@
   font-size: 12px;
 }
 .checkField input { margin-top: 2px; }
+
+.combo { position: relative; }
+.comboList {
+  position: absolute;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin: 2px 0 0;
+  padding: 2px;
+  list-style: none;
+  max-height: 180px;
+  overflow-y: auto;
+  background: var(--layer);
+  border: 1px solid var(--line2);
+  border-radius: 6px;
+}
+.comboOption {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.comboOption[aria-selected='true'] { background: var(--hover); }

@@ -4,8 +4,8 @@ import type { Mailbox } from './mailbox.ts'
 import { CollabError, formatRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { BotRow } from './model.ts'
-import { registerPanelAction } from './panel.ts'
-import type { PanelActionContext, PanelActionResult } from './panel.ts'
+import { columnOf, registerPanelAction, relatedTo } from './panel.ts'
+import type { PanelActionContext, PanelActionResult, PanelOption, PanelOptionsContext } from './panel.ts'
 
 /**
  * 右侧栏的两个派活按钮（1.0 L3）。被 import 时就在 panel.ts 里登记好（模块级）：
@@ -114,6 +114,17 @@ async function putDoc(w: PanelActionsWiring, ctx: PanelActionContext, project: s
 
 // ---------- handoff.assign ----------
 
+/** 「交给他」的关联任务下拉：和我或对方有关、还没结束的工作项，最近更新的在前，每条「编号 · 标题」。 */
+async function workItemOptions({ bot, item, deps }: PanelOptionsContext): Promise<PanelOption[]> {
+  const ongoing = new Set(['todo', 'doing', 'waiting'])
+  const cards = (await deps.boardCards()).filter(c => ongoing.has(columnOf(c) ?? '') && (relatedTo(c, bot.id) || (item !== undefined && relatedTo(c, item))))
+  cards.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.workItem.localeCompare(b.workItem))
+  return cards.map(c => {
+    const title = oneLine(c.title)
+    return { value: c.workItem, label: title && title !== c.workItem ? `${c.workItem} · ${title}` : c.workItem }
+  })
+}
+
 registerPanelAction(
   'handoff.assign',
   async ctx => {
@@ -153,9 +164,10 @@ registerPanelAction(
     form: {
       fields: [
         { id: 'text', label: '要做什么', type: 'textarea', required: true },
-        { id: 'workItem', label: '关联的任务编号（可不填，不填就新建一个）', type: 'text' }
+        { id: 'workItem', label: '关联的任务（可不选，不选就新建一个）', type: 'combo' }
       ]
     },
+    options: { workItem: workItemOptions },
     when: (item, { bot }) => item.id !== bot.id
   }
 )

@@ -32,8 +32,13 @@ export interface PanelField {
   label: string
   type: PanelFieldType
   required?: boolean
-  /** select 的选项。 */
-  options?: Array<{ value: string; label: string }>
+  /** select 的选项；combo 的选项不在这里：打开表单时用 GET /v1/panel/options 现取（见 PanelActionMeta.options）。 */
+  options?: PanelOption[]
+}
+/** combo 字段的一个选项：value 是填进输入框的值，label 是下拉里看到的字。 */
+export interface PanelOption {
+  value: string
+  label: string
 }
 export interface FormSpec {
   fields: PanelField[]
@@ -105,7 +110,17 @@ export interface PanelActionMeta {
   when?: (item: PanelItem, ctx: { bot: BotRow; deps: PanelDeps }) => boolean | Promise<boolean>
   /** external 的 bot 也能点（默认不能）。 */
   external?: boolean
+  /** combo 字段的选项：key 是字段 id；打开表单时插件问 GET /v1/panel/options，这里现算（最多 20 条）。 */
+  options?: Record<string, (ctx: PanelOptionsContext) => Promise<PanelOption[]> | PanelOption[]>
 }
+export interface PanelOptionsContext {
+  bot: BotRow
+  view: string
+  /** 按钮所在的条目（例如成员卡片的 bot 编号）；视图级按钮没有。 */
+  item?: string
+  deps: PanelDeps
+}
+const MAX_OPTIONS = 20
 
 interface ActionEntry {
   handler: PanelActionHandler
@@ -263,7 +278,7 @@ function taskItem(card: WorkItemCard, column: string): PanelItem {
   return item
 }
 
-const relatedTo = (card: WorkItemCard, botId: string): boolean => (card.assignee?.kind === 'bot' && card.assignee.id === botId) || card.participants.some(p => p.id === botId)
+export const relatedTo = (card: WorkItemCard, botId: string): boolean => (card.assignee?.kind === 'bot' && card.assignee.id === botId) || card.participants.some(p => p.id === botId)
 
 const matches = (item: PanelItem, q: string): boolean => !q || [item.id, item.title, item.subtitle ?? '', ...item.badges.map(b => b.text)].some(v => v.toLowerCase().includes(q))
 
@@ -471,6 +486,22 @@ export class Panel {
     return { rev: this.rev(id), ...(data.columns ? { columns: data.columns } : {}), items: data.items, ...(buttons.view.length ? { actions: buttons.view } : {}) }
   }
 
+  /** combo 字段现取的选项：GET /v1/panel/options?view=&action=&field=[&item=]。和动作一样，external 默认不能用。 */
+  async options(bot: BotRow, query: URLSearchParams): Promise<PanelOption[]> {
+    const view = query.get('view')
+    const action = query.get('action')
+    const field = query.get('field')
+    const item = query.get('item') ?? undefined
+    if (!view || !action || !field) throw new PanelHttpError(400, 'bad_input', '要给 view、action、field')
+    if (item !== undefined && item.length > 120) throw new PanelHttpError(400, 'bad_input', 'item 太长')
+    const entry = actions.get(action)
+    const provider = entry?.meta.options?.[field]
+    if (!entry || !provider) throw new PanelHttpError(404, 'unknown_options', `${action} 没有 ${field} 的选项`)
+    if (bot.trust === 'external' && !entry.meta.external) throw new PanelHttpError(403, 'forbidden', '这个身份不能用这个动作')
+    const list = await provider({ bot, view, ...(item ? { item } : {}), deps: this.deps })
+    return list.slice(0, MAX_OPTIONS)
+  }
+
   /** 插件报「我忙 / 我不忙了」。 */
   async reportActivity(bot: BotRow, body: Record<string, unknown>): Promise<{ ok: true }> {
     if (typeof body.busy !== 'boolean') throw new PanelHttpError(400, 'bad_input', 'busy 应为 true / false')
@@ -520,7 +551,7 @@ export class Panel {
   async handle(req: IncomingMessage, res: ServerResponse, url: URL, bot: BotRow): Promise<boolean> {
     const path = url.pathname
     const m = /^\/v1\/panel\/views\/([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/.exec(path)
-    if (path !== '/v1/panel/views' && !m && path !== '/v1/panel/actions' && path !== '/v1/me/activity') return false
+    if (path !== '/v1/panel/views' && !m && path !== '/v1/panel/actions' && path !== '/v1/panel/options' && path !== '/v1/me/activity') return false
     try {
       if (path === '/v1/panel/views') {
         if (req.method !== 'GET') throw new PanelHttpError(405, 'method_not_allowed', '只支持 GET')
@@ -532,6 +563,9 @@ export class Panel {
         const q = (url.searchParams.get('q') ?? '').trim().toLowerCase()
         if (q.length > 100) throw new PanelHttpError(400, 'bad_input', 'q 最多 100 个字符')
         sendJson(res, 200, await this.viewData(m[1]!, bot, filter, q))
+      } else if (path === '/v1/panel/options') {
+        if (req.method !== 'GET') throw new PanelHttpError(405, 'method_not_allowed', '只支持 GET')
+        sendJson(res, 200, { options: await this.options(bot, url.searchParams) })
       } else if (path === '/v1/panel/actions') {
         if (req.method !== 'POST') throw new PanelHttpError(405, 'method_not_allowed', '只支持 POST')
         const r = await this.runAction(bot, await readJsonBody(req))

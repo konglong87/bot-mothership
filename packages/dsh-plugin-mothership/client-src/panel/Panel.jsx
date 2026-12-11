@@ -115,6 +115,7 @@ export function Panel({ controller }) {
           spec={dialog.action.form}
           t={t}
           loadMembers={() => controller.members()}
+          loadOptions={(field) => controller.options({ view: state.active, action: dialog.action.id, field: field.id, item: dialog.item ? dialog.item.id : undefined })}
           onCancel={() => setDialog(null)}
           onSubmit={async (input) => { const r = await run(dialog.item, dialog.action, input); if (r.ok) setDialog(null); return r; }}
         />

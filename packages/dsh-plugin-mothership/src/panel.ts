@@ -10,13 +10,14 @@ import { admit, isRemoteHost, readJson, send } from './web.ts'
  *   GET  /plugins-config/mothership-panel/views                         视图清单（母舰按身份给）
  *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=           一个视图的数据 { rev, columns?, items, actions? }
  *   POST /plugins-config/mothership-panel/action                        { view, item?, action, input }：点按钮
+ *   GET  /plugins-config/mothership-panel/options?view=&action=&field=&item=   combo 字段打开表单时现取的选项 { options: [{ value, label }] }
  *
  * 母舰的 /v1/push 推来 `view { id, rev }`，binding 把它交给 onView：记下最新的 rev，页面下次问 state 就看得到。
  * 母舰太旧（/v1/public/info 的 features 里没有 panel）= available:false，页面不显示这个标签页。
  */
 
 export const PANEL_PREFIX = '/plugins-config/mothership-panel'
-export const PANEL_ROUTES = ['state', 'views', 'view', 'action'] as const
+export const PANEL_ROUTES = ['state', 'views', 'view', 'action', 'options'] as const
 export type PanelRouteName = (typeof PANEL_ROUTES)[number]
 
 export interface PanelResponse {
@@ -47,6 +48,7 @@ export type PanelState = ({ available: false; reason: 'not-connected' | 'offline
 const FEATURES_TTL_MS = 60_000
 const BRAND_MAX = 40
 const VIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+const NAME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 export class PanelHost {
   private readonly deps: PanelHostDeps
@@ -115,6 +117,13 @@ export class PanelHost {
     return this.call('GET', `/v1/panel/views/${id}?${query}`)
   }
 
+  options(view: string, action: string, field: string, item: string | undefined): Promise<PanelResponse> {
+    if (![view, action, field].every(v => NAME_ID.test(v)) || (item !== undefined && item.length > 120)) return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '参数不对。' } })
+    const query = new URLSearchParams({ view, action, field })
+    if (item) query.set('item', item)
+    return this.call('GET', `/v1/panel/options?${query}`)
+  }
+
   action(body: Record<string, unknown>): Promise<PanelResponse> {
     return this.call('POST', '/v1/panel/actions', body)
   }
@@ -142,6 +151,11 @@ export function panelRouteHandler(name: PanelRouteName, host: PanelHost, hostGat
         if (name === 'view') {
           const q = new URL(req.url ?? '/', 'http://x').searchParams
           const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '')
+          return send(res, r.status, r.value)
+        }
+        if (name === 'options') {
+          const q = new URL(req.url ?? '/', 'http://x').searchParams
+          const r = await host.options(q.get('view') ?? '', q.get('action') ?? '', q.get('field') ?? '', q.get('item') ?? undefined)
           return send(res, r.status, r.value)
         }
         const body = await readJson(req)

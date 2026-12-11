@@ -37,6 +37,7 @@ function fakeHost(over = {}) {
     else if (name === 'views') reply = { status: 200, body: { views: VIEWS } }
     else if (name === 'view') reply = { status: 200, body: world[u.searchParams.get('id')] }
     else if (name === 'action') reply = world.action
+    else if (name === 'options') reply = world.options ?? { status: 200, body: { options: [] } }
     else reply = { status: 404, body: {} }
     return { ok: reply.status < 400, status: reply.status, json: async () => reply.body }
   })
@@ -300,6 +301,84 @@ describe('标签页', () => {
       { view: 'members', item: 'li-dev', action: 'message.send', input: { text: '下午三点开会', needReply: true } },
     ])
     await vi.waitFor(() => expect($('[role="status"]')?.textContent).toBe('已发给他，等他回复'))
+  })
+
+  describe('combo：可输入也可下拉', () => {
+    const OPTIONS = [{ value: 'REQ-2', label: 'REQ-2 · 对方的支付' }, { value: 'REQ-1', label: 'REQ-1 · 登录页改版' }]
+    const assignItem = () => item({ id: 'li-dev', title: '小李的开发', actions: [{ id: 'handoff.assign', label: '交给他', form: { fields: [{ id: 'text', label: '要做什么', type: 'textarea', required: true }, { id: 'workItem', label: '关联的任务', type: 'combo' }] } }] })
+    const openForm = async (world = {}) => {
+      const h = fakeHost({ members: { rev: 'b.1', items: [assignItem()] }, options: { status: 200, body: { options: OPTIONS } }, ...world })
+      await mount(loadTab().Body)
+      await vi.waitFor(() => expect($('[data-item="li-dev"]')).not.toBeNull())
+      await click($('[data-item="li-dev"] [data-action="handoff.assign"]'))
+      return { h, form: $('[data-testid="form"]'), combo: () => $('[role="combobox"]') }
+    }
+    const submit = (form) => act(async () => form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+
+    it('打开表单时才向母舰要选项（带上视图、按钮、字段、对方）；点开后列出「编号 · 标题」', async () => {
+      const { h, combo } = await openForm()
+      await vi.waitFor(() => expect(h.calls.find(c => c.name === 'options')?.query).toEqual({ view: 'members', action: 'handoff.assign', field: 'workItem', item: 'li-dev' }))
+      expect($('[role="listbox"]')).toBeNull()
+      await click(combo())
+      expect($$('[role="option"]').map(o => o.textContent)).toEqual(['REQ-2 · 对方的支付', 'REQ-1 · 登录页改版'])
+    })
+
+    it('打字过滤（编号或标题都行）；点一条选项，输入框里变成它的编号，提交时发这个编号', async () => {
+      const { h, form, combo } = await openForm()
+      await click(combo())
+      await typeInto(combo(), '登录')
+      expect($$('[role="option"]').map(o => o.textContent)).toEqual(['REQ-1 · 登录页改版'])
+      await typeInto(combo(), 'req-2')
+      expect($$('[role="option"]').map(o => o.textContent)).toEqual(['REQ-2 · 对方的支付'])
+      await act(async () => $('[role="option"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+      expect(combo().value).toBe('REQ-2')
+      expect($('[role="listbox"]')).toBeNull()
+      await typeInto(form.querySelector('textarea'), '接着做')
+      await submit(form)
+      await vi.waitFor(() => expect(h.calls.find(c => c.name === 'action')?.body.input).toEqual({ text: '接着做', workItem: 'REQ-2' }))
+    })
+
+    it('键盘：下箭头选、回车确认、Esc 只收起下拉；回车选中时不会把整个表单提交掉', async () => {
+      const { h, combo } = await openForm()
+      await click(combo())
+      const key = (k) => act(async () => combo().dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })))
+      await key('ArrowDown')
+      await key('ArrowDown')
+      await key('Enter')
+      expect(combo().value).toBe('REQ-1')
+      expect(h.calls.find(c => c.name === 'action')).toBeUndefined()
+      await typeInto(combo(), '')
+      await key('Escape')
+      expect($('[role="listbox"]')).toBeNull()
+      expect($('[data-testid="form"]')).not.toBeNull()
+    })
+
+    it('也可以直接手填一个不在选项里的编号；不填就不发这个字段', async () => {
+      const { h, form } = await openForm()
+      await typeInto(form.querySelector('textarea'), '先做这个')
+      await submit(form)
+      await vi.waitFor(() => expect(h.calls.find(c => c.name === 'action')?.body.input).toEqual({ text: '先做这个' }))
+      await click($('[data-item="li-dev"] [data-action="handoff.assign"]'))
+      const f2 = $('[data-testid="form"]')
+      await typeInto(f2.querySelector('textarea'), '再来')
+      await typeInto(f2.querySelector('[role="combobox"]'), '  OLD-77  ')
+      await submit(f2)
+      await vi.waitFor(() => expect(h.calls.filter(c => c.name === 'action').at(-1).body.input).toEqual({ text: '再来', workItem: 'OLD-77' }))
+    })
+
+    it('选项取不到、母舰没有这个接口（老母舰）、一条都没有：就是一个普通输入框，照样能填能发；没有匹配时不显示空下拉', async () => {
+      for (const options of [{ status: 404, body: {} }, { status: 500, body: null }, { status: 200, body: { options: [] } }]) {
+        const { h, form, combo } = await openForm({ options })
+        await click(combo())
+        expect($('[role="listbox"]')).toBeNull()
+        await typeInto(form.querySelector('textarea'), '做')
+        await typeInto(combo(), 'REQ-9')
+        await submit(form)
+        await vi.waitFor(() => expect(h.calls.find(c => c.name === 'action')?.body.input).toEqual({ text: '做', workItem: 'REQ-9' }))
+        await act(async () => root.unmount())
+        root = undefined
+      }
+    })
   })
 
   it('不认识的字段类型（以后母舰新加的）退回成普通文本框，必填照样管用，值照样发出去', async () => {

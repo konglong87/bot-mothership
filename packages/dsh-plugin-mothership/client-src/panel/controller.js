@@ -114,6 +114,12 @@ export function createController(opts = {}) {
       membersCache = { at: now(), items };
       return items;
     },
+    /** Options of a combo field, fetched when its form opens. Never throws: no options = a plain text box. */
+    async options({ view, action, field, item }) {
+      const r = await call('options', { query: { view, action, field, item } });
+      const list = r.status === 200 && r.body && Array.isArray(r.body.options) ? r.body.options : [];
+      return list.filter((o) => o && typeof o.value === 'string' && typeof o.label === 'string').slice(0, 20);
+    },
     /** Press a button. Resolves { ok, message }; refreshes the open view when it worked. */
     async act({ view, item, action, input }) {
       const r = await call('action', { body: { view, ...(item ? { item } : {}), action, input: input || {} } });
