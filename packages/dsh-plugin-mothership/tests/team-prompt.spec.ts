@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { apply } from '../src/index.ts'
-import { TEAM_PROMPT } from '../src/team-prompt.ts'
+import { TEAM_PROMPT, withTeamPrompt } from '../src/team-prompt.ts'
 import { BOT, makeEnv } from './helpers.ts'
 import type { Env } from './helpers.ts'
 
@@ -42,20 +42,48 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect([...TEAM_PROMPT].length).toBeLessThan(900)
   })
 
-  it('apply 在有 systemPrompt 服务时登记一个段落；接入了母舰才有内容，没接入是空的', async () => {
+  const assembly = (tools: string[]) => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [], tools: tools.map(name => ({ name })), variables: {} })
+
+  it('这个会话的工具表里有母舰的 bot_directory（原名或带 mcp__<能力名>__ 前缀）才加说明段；没有就原样返回，不加完整说明', () => {
+    for (const name of ['bot_directory', 'mcp__mothership__bot_directory', 'mothership:bot_directory']) {
+      const out = withTeamPrompt(assembly(['read', name]) as never) as ReturnType<typeof assembly>
+      expect(out.sections.map(x => x.name), name).toEqual(['base', 'mothership-team'])
+      expect((out.sections[1] as { text: string }).text).toBe(TEAM_PROMPT)
+    }
+    const none = assembly(['read', 'bash', 'web_search'])
+    expect(withTeamPrompt(none as never)).toBe(none) // 「DSH Agent」下面新建的普通会话：没有母舰的工具
+    expect((withTeamPrompt(assembly([]) as never) as ReturnType<typeof assembly>).sections).toHaveLength(1)
+    const lookalike = assembly(['my_bot_directory_tool', 'bot_directory_x'])
+    expect(withTeamPrompt(lookalike as never)).toBe(lookalike)
+    // 说明里也没有「去读密钥 / 自己写客户端」这种话
+    expect(TEAM_PROMPT).not.toMatch(/secrets|密钥|令牌|MCP 客户端/)
+  })
+
+  it('apply：接了母舰才登记 system-prompt/assemble 的监听；监听按工具表决定加不加；没接入母舰什么都不加', async () => {
     env = await makeEnv()
     process.env.PLUGIN_TEST_DS_TOKEN = env.ds.token
-    const sections: Array<{ name: string; order: number; text: () => string }> = []
+    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<{ sections: Array<{ name: string }> }>
+    const listeners: Array<[string, Listener]> = []
     const ctx = {
       effect: (fn: () => () => void) => void fn(),
       inject: (_deps: string[], cb: (c: unknown) => void) => cb(ctx),
-      systemPrompt: { section: (s: { name: string; order: number; text: () => string }) => (sections.push(s), () => {}) }
+      on: (event: string, fn: Listener) => (listeners.push([event, fn]), () => {})
     }
     const base = { mothershipUrl: env.ms.url, stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' }, wake: { coalesceMs: 20, waitSeconds: 0 }, memory: { team: false }, push: { backoffInitialMs: 20, backoffMaxMs: 100 }, credentialPollMs: 40 }
     apply(ctx as never, { ...base, bindings: [{ localBotId: BOT.local, motherBotId: BOT.mother }] })
-    const s = sections.find(x => x.name === 'mothership-team')
-    expect(s).toBeDefined()
-    expect(s!.order).toBe(200)
-    expect(s!.text()).toBe(TEAM_PROMPT)
+    const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
+    const run = async (tools: string[]) => (await listener(assembly(tools), {}, async () => assembly(tools))).sections.map(x => x.name)
+    expect(await run(['read', 'mcp__mothership__bot_directory'])).toEqual(['base', 'mothership-team'])
+    expect(await run(['read', 'bash'])).toEqual(['base'])
+  })
+
+  it('没有接入母舰（配置里没有绑定、也没有页面接入的记录）：就算工具表里碰巧有同名工具也不加', async () => {
+    env = await makeEnv()
+    type Listener = (assembly: unknown, context: unknown, next: () => Promise<unknown>) => Promise<{ sections: Array<{ name: string }> }>
+    const listeners: Array<[string, Listener]> = []
+    const ctx = { effect: (fn: () => () => void) => void fn(), inject: (_deps: string[], cb: (c: unknown) => void) => cb(ctx), on: (event: string, fn: Listener) => (listeners.push([event, fn]), () => {}) }
+    apply(ctx as never, { stateDir: env.stateDir, dsBot: { home: env.dsHome, apiUrl: env.ds.url, apiTokenEnv: 'PLUGIN_TEST_DS_TOKEN' } })
+    const listener = listeners.find(([event]) => event === 'system-prompt/assemble')![1]
+    expect((await listener(assembly(['bot_directory']), {}, async () => assembly(['bot_directory']))).sections.map(x => x.name)).toEqual(['base'])
   })
 })
