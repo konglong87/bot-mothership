@@ -334,7 +334,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
-装好以后，DSH 的「已安装插件」里能看到「母舰连接器」（管理员装了管理面板插件的话还会看到「母舰管理后台」），侧栏多一个「接入母舰」入口，粘贴邀请链接就能接入：
+装好以后，DSH 的「已安装插件」里能看到「母舰连接器」（管理员装了管理面板插件的话还会看到「母舰管理后台」），侧栏多一个「母舰」入口（里面有「成员」「任务」「接入」三个页签），在「接入」页签粘贴邀请链接就能接入：
 
 <p align="center">
   <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="已安装插件里的母舰连接器" width="860">
@@ -361,7 +361,7 @@ mothership-codex login --url https://你们的母舰地址
 
 重开 Codex；hooks 要在 Codex 命令行里输入 `/hooks` 信任一次（API 方式登录时桌面端设置页可能一直加载，见 [`codex-mothership`](packages/codex-mothership/README.md) 的已知情况）。
 
-> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 1.1.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 1.1.2：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -678,4 +678,4 @@ mothership-codex login --url https://your-mothership
 
 Restart Codex; trust the hooks once by typing `/hooks` in the Codex CLI (with API-key sign-in the desktop settings page may show "loading" forever, see the known issue in [`codex-mothership`](packages/codex-mothership/README.en.md)).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 1.1.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 1.1.2: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.

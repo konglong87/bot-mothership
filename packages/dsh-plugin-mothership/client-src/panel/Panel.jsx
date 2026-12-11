@@ -12,13 +12,23 @@ import css from './panel.module.css';
 
 const unavailableText = (t, reason) => (reason === 'offline' ? t.unavailableOffline : reason === 'unsupported' ? t.unavailableUnsupported : t.unavailableNotConnected);
 
-export function Panel({ controller }) {
+/**
+ * `connect` (optional) turns this into the merged left-sidebar page: one more tab "接入" at the end of the view tabs, showing the whole connect page
+ * (`connect.Page`), a reminder when bots wait for an app restart, and the first tab chosen by state (nobody connected yet = 接入, else the first view).
+ * Without it (the right-sidebar tab) the panel is only the views.
+ */
+export function Panel({ controller, connect }) {
   const t = panelText();
   const [state, setState] = React.useState(controller.getState());
   const [dialog, setDialog] = React.useState(null); // { kind: 'form' | 'confirm', item?, action }
   const [openId, setOpenId] = React.useState('');
   const [search, setSearch] = React.useState('');
   const root = React.useRef(null);
+  const [onConnect, setOnConnect] = React.useState(false); // the 接入 tab is in front
+  const chosen = React.useRef(false); // the person picked a tab: the default no longer moves it
+  const elementVisible = React.useRef(true);
+  const onConnectRef = React.useRef(false);
+  const [conn, setConn] = React.useState(null); // the connect status (merged page only)
   const [busy, setBusy] = React.useState(false); // a button press is in flight: every button waits
   const busyRef = React.useRef(false);
   const [now, setNow] = React.useState(() => Date.now()); // relative times ("8 min") move on by themselves
@@ -33,11 +43,27 @@ export function Panel({ controller }) {
     return () => { off(); controller.stop(); };
   }, [controller]);
 
+  React.useEffect(() => {
+    if (!connect) return undefined;
+    let stopped = false;
+    const load = async () => { const s = await connect.fetchStatus(); if (!stopped && s) setConn(s); };
+    void load();
+    const timer = setInterval(load, 8000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [connect]);
+
+  // The first tab: 接入 when no bot is connected yet, else the first view. Decided once, unless the person already picked.
+  React.useEffect(() => {
+    if (!connect || chosen.current) return;
+    if (conn) { chosen.current = true; setOnConnect(conn.bindings.length === 0); }
+    else if (state.phase === 'unavailable' && state.reason === 'not-connected') { chosen.current = true; setOnConnect(true); }
+  }, [connect, conn, state.phase, state.reason]);
+
   // Tell the controller whether this tab is on screen: it stops asking the mothership while it is not.
   React.useEffect(() => {
     const el = root.current;
     if (!el || typeof IntersectionObserver === 'undefined') return undefined;
-    const io = new IntersectionObserver((entries) => { for (const e of entries) controller.setVisible(e.isIntersecting); });
+    const io = new IntersectionObserver((entries) => { for (const e of entries) { elementVisible.current = e.isIntersecting; controller.setVisible(e.isIntersecting && !onConnectRef.current); } });
     io.observe(el);
     return () => io.disconnect();
   }, [controller]);
@@ -55,6 +81,15 @@ export function Panel({ controller }) {
     const timer = setTimeout(() => controller.clearNote(), 4000);
     return () => clearTimeout(timer);
   }, [state.note]);
+
+  // The views are not asked for while the 接入 tab covers them.
+  onConnectRef.current = onConnect;
+  React.useEffect(() => { controller.setVisible(elementVisible.current && !onConnect); }, [controller, onConnect]);
+
+  const waiting = conn ? conn.bindings.filter((b) => b.capability === 'pending-restart').length : 0;
+  const waitingText = waiting > 0 ? (conn.remote ? t.waitingRestartWeb(waiting) : t.waitingRestart(waiting)) : '';
+  const pickView = (id) => { chosen.current = true; setOnConnect(false); controller.select(id); };
+  const pickConnect = () => { chosen.current = true; setOnConnect(true); };
 
   const busyCount = state.counts.members ? state.counts.members.busy : 0;
   const view = state.views.find((v) => v.id === state.active);
@@ -79,7 +114,8 @@ export function Panel({ controller }) {
   };
 
   let body;
-  if (state.phase === 'loading') body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
+  if (onConnect && connect) body = <connect.Page embedded />;
+  else if (state.phase === 'loading') body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
   else if (state.phase === 'unavailable') body = <p className={css.message} data-testid="unavailable">{unavailableText(t, state.reason)}</p>;
   else if (!view) body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
   else if (!data) body = <p className={css.message}>{state.error ? t.loadFailed : t.loading}</p>;
@@ -95,19 +131,28 @@ export function Panel({ controller }) {
         <span className={css.brand} data-testid="brand">{t.title}</span>
         {busyCount > 0 ? <span className={css.busyChip} data-testid="busy-count">{t.busyCount(busyCount)}</span> : null}
         <span className={css.headerSpacer} />
-        <button type="button" className={css.iconButton} aria-label={t.refresh} title={t.refresh} onClick={() => controller.refresh()}>↻</button>
+        {onConnect ? null : <button type="button" className={css.iconButton} aria-label={t.refresh} title={t.refresh} onClick={() => controller.refresh()}>↻</button>}
       </div>
       <div className={css.viewTabs} role="tablist" aria-label={t.title}>
         {state.views.map((v) => {
           const c = state.counts[v.id];
           return (
-            <button key={v.id} type="button" role="tab" className={css.viewTab} aria-selected={v.id === state.active} data-view={v.id} onClick={() => controller.select(v.id)}>
+            <button key={v.id} type="button" role="tab" className={css.viewTab} aria-selected={!onConnect && v.id === state.active} data-view={v.id} onClick={() => pickView(v.id)}>
               {c ? `${v.title} ${c.n}` : v.title}
             </button>
           );
         })}
+        {connect ? (
+          <button type="button" role="tab" className={css.viewTab} aria-selected={onConnect} data-view="connect" title={waitingText || undefined} onClick={pickConnect}>
+            {t.tabConnect}
+            {waiting > 0 ? <span className={css.tabBadge} data-testid="connect-badge">{waiting}</span> : null}
+          </button>
+        ) : null}
       </div>
-      {state.phase === 'ready' && view ? (
+      {connect && !onConnect && waiting > 0 ? (
+        <button type="button" className={css.reminder} data-testid="connect-reminder" onClick={pickConnect}>{waitingText}</button>
+      ) : null}
+      {!onConnect && state.phase === 'ready' && view ? (
         <div className={css.toolbar}>
           <span className={css.seg} role="group" aria-label={t.filterLabel}>
             {['mine', 'all'].map((f) => (
@@ -118,14 +163,14 @@ export function Panel({ controller }) {
           {data && data.actions ? <ActionButtons actions={data.actions} onPress={(a) => press(null, a)} primary disabled={busy} /> : null}
         </div>
       ) : null}
-      {state.botFilter && state.active === 'tasks' ? (
+      {!onConnect && state.botFilter && state.active === 'tasks' ? (
         <div className={css.filterChip} data-testid="bot-filter">
           <span>{t.hisTasksOf(state.botFilter.name)}</span>
           <button type="button" aria-label={t.clearFilter} title={t.clearFilter} onClick={() => controller.clearBotFilter()}>×</button>
         </div>
       ) : null}
-      {state.note ? <p className={css.toast} role="status" data-testid="toast">{state.note}</p> : null}
-      {state.error && data ? <p className={css.banner} role="status">{t.loadFailed}</p> : null}
+      {!onConnect && state.note ? <p className={css.toast} role="status" data-testid="toast">{state.note}</p> : null}
+      {!onConnect && state.error && data ? <p className={css.banner} role="status">{t.loadFailed}</p> : null}
       <div className={css.body}>{body}</div>
       {opened && !dialog ? <Detail item={opened} t={t} controller={controller} view={state.active} onClose={() => setOpenId('')} onPress={press} disabled={busy} /> : null}
       {dialog && dialog.kind === 'form' ? (

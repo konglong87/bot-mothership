@@ -16,7 +16,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { PluginStore } from './store.ts'
-import { TEAM_PROMPT } from './team-prompt.ts'
+import { teamPromptListener } from './team-prompt.ts'
 import type { Log } from './types.ts'
 
 /**
@@ -59,8 +59,8 @@ interface CordisContext {
   inject?: (deps: string[], callback: (ctx: CordisContext) => void | (() => void)) => unknown
   get?: (name: string) => unknown
   webServer?: WebServerLike
-  /** DSH 的系统提示服务：有就登记一段团队协作说明。 */
-  systemPrompt?: { section: (s: { name: string; order: number; interpolate?: boolean; text: () => string }) => () => void }
+  /** cordis 的事件监听（system-prompt/assemble 用它给会话的系统提示加一段团队协作说明）。 */
+  on?: (event: string, listener: (...args: never[]) => unknown) => () => void
 }
 
 const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/
@@ -112,12 +112,12 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   applyPendingCapability({ store, dsHome: cfg.dsHome, log })
 
   let runtime: Runtime | undefined
-  // 母舰公开信息（features、团队名）：两处要用，30 秒内只问一次
+  // 母舰公开信息（features、团队名）：两处要用，15 秒内只问一次（点面板刷新 = fresh，马上重问）
   let infoCache: { at: number; url: string; value: Promise<{ features: string[]; name?: string }> } | undefined
-  const publicInfo = async (): Promise<{ features: string[]; name?: string }> => {
+  const publicInfo = async (fresh = false): Promise<{ features: string[]; name?: string }> => {
     const url = effectiveConfig(cfg, store)?.mothershipUrl
     if (!url) return { features: [] }
-    if (!infoCache || infoCache.url !== url || Date.now() - infoCache.at > 30_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
+    if (fresh || !infoCache || infoCache.url !== url || Date.now() - infoCache.at > 15_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
     return infoCache.value
   }
   /** 右侧栏「母舰」标签页的 Host 一半（panel.ts）：用在线的第一个绑定的令牌去问母舰。 */
@@ -129,7 +129,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
       return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api }
     },
     features: async () => (await publicInfo()).features,
-    brandName: async () => (await publicInfo()).name
+    brandName: async fresh => (await publicInfo(fresh)).name
   })
   let stopping: Promise<void> = Promise.resolve()
   const launch = () => {
@@ -175,11 +175,14 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     ctx.effect(() => routes(web), 'mothership: connect routes')
   }
 
-  // 团队协作说明：接入了母舰（有绑定）才带，没接入是空的
+  // 团队协作说明：接入了母舰就每个会话都加（说明第一句自己交代「没有 bot_directory 就别照做」；见 team-prompt.ts）。监听永远不抛
   const registerTeamPrompt = (c: CordisContext) => {
-    if (typeof c.effect !== 'function' || !c.systemPrompt) return
-    const sp = c.systemPrompt
-    c.effect(() => sp.section({ name: 'mothership-team', order: 200, interpolate: false, text: () => (effectiveConfig(cfg, store) ? TEAM_PROMPT : '') }), 'mothership: team prompt')
+    if (typeof c.effect !== 'function' || typeof c.on !== 'function') return
+    const on = c.on.bind(c)
+    c.effect(
+      () => on('system-prompt/assemble', teamPromptListener({ enabled: () => effectiveConfig(cfg, store) !== undefined, log }) as never),
+      'mothership: team prompt'
+    )
   }
   if (typeof ctx.inject === 'function') ctx.inject(['systemPrompt'], c => registerTeamPrompt(c))
   else registerTeamPrompt(ctx)

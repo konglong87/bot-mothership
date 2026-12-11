@@ -170,6 +170,18 @@ describe('令牌续期 + 放进 DS Bot Secrets', () => {
     expect(env.logs.filter(l => l.ev === 'mirror.deferred' || l.ev === 'job.failed')).toEqual([]) // 等它起来不算失败
   })
 
+  it('DS Bot 里一直找不到这个 bot：重试间隔越来越长，mirror.deferred 日志只在第 1、2、4、8… 次写（不是每次重试都写）', async () => {
+    env = await makeEnv()
+    const missing = new DsBotClient({ apiUrl: env.ds.url, apiToken: () => env!.ds.token })
+    missing.resolveBot = () => Promise.reject(new Error('找不到这个 bot'))
+    env.start({ dsBot: missing, settings: fastSettings({ mirrorRetryMs: 5 }) })
+    await waitFor(() => env!.logs.some(l => l.ev === 'mirror.deferred' && l.attempt === 8), '试了 8 次')
+    await sleep(100)
+    const attempts = env.logs.filter(l => l.ev === 'mirror.deferred').map(l => l.attempt)
+    expect(attempts.slice(0, 4)).toEqual([1, 2, 4, 8])
+    expect(attempts.every(a => ((a as number) & ((a as number) - 1)) === 0)).toBe(true)
+  })
+
   it('Secrets 开了静态加密：写不了，只记一次日志，绑定照常工作', async () => {
     env = await makeEnv()
     writeFileSync(join(env.dsHome, 'secrets.json'), JSON.stringify({ version: 1, encrypted: true, ciphertext: 'x' }))

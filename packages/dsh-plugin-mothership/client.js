@@ -2,7 +2,7 @@
 window.__ModuleLoader__.load({
   id: 'dsh-plugin-mothership',
   factory(require) {
-(function () { if (typeof document === 'undefined' || document.getElementById('mothership-panel-style')) return; var s = document.createElement('style'); s.id = 'mothership-panel-style'; s.textContent = "/* client-src/panel/panel.module.css */\n.panel_root {\n  --fb-bg: #ffffff;\n  --fb-layer: #f5f6f8;\n  --fb-text: #1c1e21;\n  --fb-text2: #5b6370;\n  --fb-text3: #8b93a1;\n  --fb-line1: #e6e8ec;\n  --fb-line2: #d5d9e0;\n  --fb-line3: #bcc2cc;\n  --fb-hover: rgba(127, 127, 127, 0.12);\n  --fb-accent: #2f6fed;\n  --fb-ok: #2e9d5b;\n  --fb-warn: #d98a00;\n  --fb-bad: #d14343;\n  --fb-mask: rgba(0, 0, 0, 0.35);\n  --bg: var(--dsw-alias-bg-base, var(--fb-bg));\n  --layer: var(--dsw-alias-bg-layer-2, var(--fb-layer));\n  --text: var(--dsw-alias-label-primary, var(--fb-text));\n  --text2: var(--dsw-alias-label-secondary, var(--fb-text2));\n  --text3: var(--dsw-alias-label-tertiary, var(--fb-text3));\n  --line1: var(--dsw-alias-border-l1, var(--fb-line1));\n  --line2: var(--dsw-alias-border-l2, var(--fb-line2));\n  --line3: var(--dsw-alias-border-l3, var(--fb-line3));\n  --hover: var(--dsw-alias-interactive-bg-hover, var(--fb-hover));\n  --input: var(--dsw-specific-input-major, var(--bg));\n  --accent: var(--dsw-alias-state-business-primary, var(--fb-accent));\n  --ok: var(--dsw-alias-state-success-primary, var(--fb-ok));\n  --warn: var(--dsw-alias-state-warn-primary, var(--fb-warn));\n  --bad: var(--dsw-alias-state-error-primary, var(--fb-bad));\n  --btn: var(--dsw-alias-button-info-fill, var(--fb-accent));\n  --btn-hover: var(--dsw-alias-button-info-hover, var(--fb-accent));\n  --btn-text: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mask: var(--dsw-alias-bg-mask-1, var(--fb-mask));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  height: 100%;\n  min-width: 0;\n  min-height: 0;\n  padding: 10px 12px 12px;\n  gap: 10px;\n  background: var(--bg);\n  color: var(--text);\n  font-family: var(--dsw-font-family, inherit);\n  font-size: 13px;\n}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=light]) .panel_root {\n    --fb-bg: #1b1d21;\n    --fb-layer: #23262b;\n    --fb-text: #eceef1;\n    --fb-text2: #b0b6c0;\n    --fb-text3: #858c98;\n    --fb-line1: #2e3239;\n    --fb-line2: #3a3f48;\n    --fb-line3: #4b515c;\n    --fb-accent: #5b93ff;\n    --fb-ok: #4cc17d;\n    --fb-warn: #f0a93a;\n    --fb-bad: #ef6b6b;\n    --fb-mask: rgba(0, 0, 0, 0.6);\n  }\n}\n:root[data-theme=dark] .panel_root {\n  --fb-bg: #1b1d21;\n  --fb-layer: #23262b;\n  --fb-text: #eceef1;\n  --fb-text2: #b0b6c0;\n  --fb-text3: #858c98;\n  --fb-line1: #2e3239;\n  --fb-line2: #3a3f48;\n  --fb-line3: #4b515c;\n  --fb-accent: #5b93ff;\n  --fb-ok: #4cc17d;\n  --fb-warn: #f0a93a;\n  --fb-bad: #ef6b6b;\n  --fb-mask: rgba(0, 0, 0, 0.6);\n}\n.panel_root * {\n  box-sizing: border-box;\n}\n.panel_header {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: none;\n  min-width: 0;\n}\n.panel_viewTabs {\n  display: flex;\n  gap: 4px;\n  flex: 1;\n  min-width: 0;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.panel_viewTab {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_viewTab:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_viewTab[aria-selected=true] {\n  color: var(--text);\n  font-weight: 700;\n  background: var(--hover);\n}\n.panel_toolbar {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  flex: none;\n}\n.panel_seg {\n  display: inline-flex;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_segBtn {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_segBtn + .panel_segBtn {\n  border-left: 1px solid var(--line2);\n}\n.panel_segBtn[aria-pressed=true] {\n  background: var(--btn);\n  color: var(--btn-text);\n}\n.panel_search {\n  flex: 1 1 120px;\n  min-width: 90px;\n  padding: 5px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n}\n.panel_search::placeholder {\n  color: var(--text3);\n}\n.panel_body {\n  display: flex;\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  gap: 10px;\n}\n.panel_message {\n  margin: 0;\n  padding: 24px 8px;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--text3);\n}\n.panel_banner {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: var(--hover);\n  color: var(--text2);\n}\n.panel_list {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_row {\n  box-sizing: border-box;\n  display: grid;\n  grid-template-columns: 32px minmax(0, 1fr) auto;\n  align-items: center;\n  gap: 10px;\n  width: 100%;\n  padding: 8px 8px;\n  font: inherit;\n  text-align: left;\n  color: var(--text);\n  background: transparent;\n  border: none;\n  border-radius: 10px;\n  cursor: pointer;\n}\n.panel_row:hover {\n  background: var(--hover);\n}\n.panel_avatar {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 50%;\n  background: color-mix(in srgb, var(--accent) 16%, transparent);\n  color: var(--accent);\n  font-size: 14px;\n  font-weight: 700;\n  overflow: hidden;\n  flex: none;\n}\n.panel_avatar img {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n}\n.panel_rowText {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n}\n.panel_rowTitle {\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowSub {\n  font-size: 12px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowBadges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: 2px;\n}\n.panel_status {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  font-size: 12px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_dot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--text3);\n  flex: none;\n}\n.panel_status[data-kind=online] .panel_dot,\n.panel_status[data-kind=done] .panel_dot {\n  background: var(--ok);\n}\n.panel_status[data-kind=busy] .panel_dot,\n.panel_status[data-kind=waiting] .panel_dot {\n  background: var(--warn);\n}\n.panel_status[data-kind=failed] .panel_dot {\n  background: var(--bad);\n}\n.panel_status[data-kind=todo] .panel_dot {\n  background: var(--accent);\n}\n.panel_status[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_spinner {\n  width: 10px;\n  height: 10px;\n  flex: none;\n  border: 2px solid var(--warn);\n  border-top-color: transparent;\n  border-radius: 50%;\n  animation: panel_mspSpin 800ms linear infinite;\n}\n@keyframes panel_mspSpin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n.panel_badge {\n  flex: none;\n  padding: 1px 7px;\n  font-size: 11px;\n  line-height: 1.5;\n  white-space: nowrap;\n  border-radius: 999px;\n  color: var(--text2);\n  background: var(--hover);\n}\n.panel_badge[data-tone=info] {\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n.panel_badge[data-tone=ok] {\n  color: var(--ok);\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n}\n.panel_badge[data-tone=warn] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_badge[data-tone=bad] {\n  color: var(--bad);\n  background: color-mix(in srgb, var(--bad) 14%, transparent);\n}\n.panel_columns {\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(210px, 1fr);\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  overscroll-behavior-inline: contain;\n  padding-bottom: 6px;\n  scrollbar-color: var(--line3) var(--hover);\n  scrollbar-width: thin;\n}\n.panel_column {\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: var(--layer);\n  border: 1px solid var(--line1);\n  border-radius: 12px;\n  overflow: hidden;\n}\n.panel_columnHeader {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 9px 12px;\n  flex: none;\n}\n.panel_columnTitle {\n  margin: 0;\n  flex: 1;\n  font-size: 13px;\n  font-weight: 700;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_columnCount {\n  flex: none;\n  font-size: 12px;\n  color: var(--text3);\n  background: var(--hover);\n  border-radius: 999px;\n  padding: 1px 8px;\n}\n.panel_statusDot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  flex: none;\n  background: var(--text3);\n}\n.panel_statusDot[data-column=todo] {\n  background: var(--accent);\n}\n.panel_statusDot[data-column=doing],\n.panel_statusDot[data-column=waiting] {\n  background: var(--warn);\n}\n.panel_statusDot[data-column=done] {\n  background: var(--ok);\n}\n.panel_statusDot[data-column=failed] {\n  background: var(--bad);\n}\n.panel_cards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 2px 8px 10px;\n  overflow-y: auto;\n  flex: 1;\n  min-height: 0;\n}\n.panel_columnEmpty {\n  padding: 22px 8px;\n  text-align: center;\n  font-size: 12px;\n  color: var(--text3);\n}\n.panel_card {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  cursor: pointer;\n  color: var(--text);\n  font-family: inherit;\n  transition: border-color 120ms ease;\n}\n.panel_card:hover {\n  border-color: var(--line3);\n}\n.panel_card[data-busy=true] {\n  border-color: var(--warn);\n}\n.panel_cardTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_cardSub {\n  font-size: 12px;\n  line-height: 1.4;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_cardMeta {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 4px 6px;\n  font-size: 11px;\n  color: var(--text3);\n}\n.panel_cardActions {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n  margin-top: 2px;\n}\n.panel_primaryButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_primaryButton:hover:not(:disabled) {\n  background: var(--btn-hover);\n  filter: brightness(1.08);\n}\n.panel_primaryButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_ghostButton {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_ghostButton:hover:not(:disabled) {\n  background: var(--hover);\n}\n.panel_ghostButton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n.panel_dangerButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: #fff;\n  background: var(--bad);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_iconButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  background: transparent;\n  border: none;\n  border-radius: 6px;\n  color: var(--text2);\n  cursor: pointer;\n  font-size: 14px;\n}\n.panel_iconButton:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_linkButton {\n  padding: 0;\n  font: inherit;\n  font-size: 12px;\n  color: var(--accent);\n  background: none;\n  border: none;\n  cursor: pointer;\n  text-decoration: none;\n}\n.panel_linkButton:hover {\n  text-decoration: underline;\n}\n.panel_modalBackdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 1300;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: var(--mask);\n}\n.panel_modal {\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  width: min(460px, calc(100vw - 32px));\n  max-height: calc(100vh - 64px);\n  overflow-y: auto;\n  padding: 16px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 14px;\n  color: var(--text);\n}\n.panel_modalTitle {\n  margin: 0;\n  font-size: 15px;\n  font-weight: 700;\n  overflow-wrap: anywhere;\n}\n.panel_confirmMessage {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.5;\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_modalFooter {\n  display: flex;\n  justify-content: flex-end;\n  gap: 10px;\n  margin-top: 4px;\n}\n.panel_field {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n}\n.panel_fieldLabel {\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--text2);\n}\n.panel_input {\n  padding: 7px 10px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n  resize: vertical;\n}\n.panel_input:focus {\n  border-color: var(--accent);\n}\n.panel_input::placeholder {\n  color: var(--text3);\n}\n.panel_botList {\n  display: flex;\n  flex-direction: column;\n  max-height: 180px;\n  overflow-y: auto;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n}\n.panel_botOption {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 13px;\n  cursor: pointer;\n}\n.panel_botOption:hover {\n  background: var(--hover);\n}\n.panel_formError {\n  margin: 0;\n  font-size: 12px;\n  color: var(--bad);\n}\n.panel_detailHeader {\n  display: flex;\n  align-items: flex-start;\n  gap: 10px;\n}\n.panel_detailSection {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n.panel_detailSection h4 {\n  margin: 0;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text3);\n}\n.panel_detailText {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_note {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n  color: var(--text);\n}\n.panel_brand {\n  font-weight: 600;\n  font-size: 13px;\n  margin-right: 8px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  max-width: 40%;\n}\n.panel_checkField {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  margin: 4px 0 8px;\n  font-size: 12px;\n}\n.panel_checkField input {\n  margin-top: 2px;\n}\n.panel_combo {\n  position: relative;\n}\n.panel_comboList {\n  position: static;\n  margin: 4px 0 0;\n  padding: 2px;\n  list-style: none;\n  max-height: 180px;\n  overflow-y: auto;\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n}\n.panel_comboOption {\n  padding: 5px 8px;\n  border-radius: 4px;\n  font-size: 12px;\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_comboOption[aria-selected=true] {\n  background: var(--hover);\n}\n.panel_headerSpacer {\n  flex: 1;\n}\n.panel_busyChip {\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_header .panel_brand {\n  max-width: 55%;\n}\n.panel_cardList {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_memberCard {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n}\n.panel_memberCard:hover {\n  border-color: var(--line3);\n}\n.panel_memberCard[data-offline=true] {\n  opacity: 0.55;\n  background: var(--layer);\n}\n.panel_memberTop {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberName {\n  flex: 1;\n  min-width: 0;\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_hostedTag {\n  flex: none;\n  padding: 0 6px;\n  font-size: 10px;\n  line-height: 1.7;\n  color: var(--accent);\n  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);\n  border-radius: 4px;\n}\n.panel_stateTag {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_stateTag[data-kind=online] {\n  color: var(--ok);\n}\n.panel_stateTag[data-kind=online] .panel_dot {\n  background: var(--ok);\n  width: 6px;\n  height: 6px;\n}\n.panel_stateTag[data-kind=busy] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_stateTag[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_memberOwner {\n  font-size: 12px;\n  color: var(--text2);\n  padding-left: 40px;\n}\n.panel_memberDoing {\n  font-size: 12px;\n  color: var(--text);\n  padding-left: 40px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberDoing[data-idle=true] {\n  color: var(--text3);\n}\n.panel_memberButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  padding-left: 40px;\n  margin-top: 4px;\n}\n.panel_smallButton {\n  padding: 2px 9px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_smallButton:hover:not(:disabled) {\n  color: var(--text);\n  border-color: var(--line3);\n  background: var(--hover);\n}\n.panel_smallButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_primarySmall {\n  padding: 2px 10px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: 1px solid var(--btn);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_primarySmall:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_inlineActions {\n  display: inline-flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.panel_filterChip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  align-self: flex-start;\n  padding: 2px 4px 2px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 12%, transparent);\n  border-radius: 999px;\n}\n.panel_filterChip button {\n  border: none;\n  background: transparent;\n  color: inherit;\n  cursor: pointer;\n  font-size: 14px;\n  line-height: 1;\n  padding: 0 4px;\n}\n.panel_toast {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-left: 3px solid var(--ok);\n  border-radius: 8px;\n}\n.panel_requiredStar {\n  margin-left: 3px;\n  color: var(--bad);\n}\n.panel_groups {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_group {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.panel_groupHeader {\n  display: flex;\n}\n.panel_groupToggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 2px 2px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_chevron {\n  display: inline-block;\n  transition: transform 120ms ease;\n}\n.panel_chevron[data-open=true] {\n  transform: rotate(90deg);\n}\n.panel_groupTitle {\n  white-space: nowrap;\n}\n.panel_groupCards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.panel_taskCard {\n  --accent-bar: var(--text3);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 9px 12px 9px 14px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n  overflow: hidden;\n}\n.panel_taskCard::before {\n  content: \"\";\n  position: absolute;\n  left: 0;\n  top: 0;\n  bottom: 0;\n  width: 3px;\n  background: var(--accent-bar);\n}\n.panel_taskCard:hover {\n  border-color: var(--line3);\n}\n.panel_taskCard[data-accent=doing] {\n  --accent-bar: var(--accent);\n}\n.panel_taskCard[data-accent=waiting] {\n  --accent-bar: var(--warn);\n}\n.panel_taskCard[data-accent=failed] {\n  --accent-bar: var(--bad);\n}\n.panel_taskCard[data-accent=done] {\n  --accent-bar: var(--ok);\n}\n.panel_taskMeta {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_taskId {\n  font-family:\n    ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    Consolas,\n    monospace;\n  font-size: 11px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_stageTag {\n  padding: 0 7px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 13%, transparent);\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.panel_taskUpdated {\n  margin-left: auto;\n  font-size: 11px;\n  color: var(--text3);\n  white-space: nowrap;\n}\n.panel_taskTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_taskProgress {\n  font-size: 12px;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_taskButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  margin-top: 2px;\n}\n.panel_detailHeadText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.panel_detailMeta {\n  font-size: 12px;\n  color: var(--text2);\n}\n.panel_detailTable {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  border: 1px solid var(--line1);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_detailRow {\n  display: grid;\n  grid-template-columns: 76px minmax(0, 1fr);\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 12px;\n}\n.panel_detailRow + .panel_detailRow {\n  border-top: 1px solid var(--line1);\n}\n.panel_detailRow dt {\n  color: var(--text3);\n}\n.panel_detailRow dd {\n  margin: 0;\n  color: var(--text);\n  overflow-wrap: anywhere;\n}\n.panel_planSteps {\n  margin: 4px 0 0;\n  padding-left: 20px;\n  font-size: 12px;\n  line-height: 1.7;\n}\n.panel_spinner[data-light=true] {\n  border-color: currentColor;\n  border-top-color: transparent;\n  margin-right: 6px;\n  display: inline-block;\n  vertical-align: -1px;\n}\n.panel_viewTabs {\n  flex: none;\n  flex-direction: row;\n  border-bottom: 1px solid var(--line1);\n  padding-bottom: 0;\n  gap: 2px;\n}\n.panel_viewTab {\n  border-radius: 6px 6px 0 0;\n  padding: 5px 12px 6px;\n  border-bottom: 2px solid transparent;\n  margin-bottom: -1px;\n}\n.panel_viewTab[aria-selected=true] {\n  background: transparent;\n  border-bottom-color: var(--accent);\n}\n.panel_cardList {\n  gap: 6px;\n}\n.panel_memberCard {\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  border-radius: 8px;\n}\n.panel_memberCard .panel_avatar {\n  width: 28px;\n  height: 28px;\n  font-size: 13px;\n}\n.panel_memberMain {\n  display: flex;\n  flex-direction: column;\n  gap: 3px;\n  min-width: 0;\n  flex: 1;\n}\n.panel_memberTop {\n  gap: 6px;\n}\n.panel_memberName {\n  flex: none;\n  max-width: 45%;\n}\n.panel_memberOwner {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 11px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberBottom {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberDoing {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 12px;\n}\n.panel_memberButtons {\n  display: inline-flex;\n  flex: none;\n  gap: 4px;\n  padding-left: 0;\n  margin-top: 0;\n}\n.panel_memberCard .panel_smallButton {\n  padding: 0 7px;\n}\n.panel_stateTag {\n  padding: 0 6px;\n}\n.panel_row {\n  padding: 6px 8px;\n  gap: 8px;\n}\n.panel_rowText {\n  flex-direction: row;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px 8px;\n}\n.panel_rowText .panel_rowBadges {\n  margin-top: 0;\n}\n.panel_list {\n  gap: 0;\n}\n"; (document.head || document.documentElement).appendChild(s); })();
+(function () { if (typeof document === 'undefined') return; var id = 'mothership-panel-style-1.1.2'; var old = document.querySelectorAll('style[id^="mothership-panel-style"]'); for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]); var s = document.createElement('style'); s.id = id; s.textContent = "/* client-src/panel/panel.module.css */\n.panel_root {\n  --fb-bg: #ffffff;\n  --fb-layer: #f5f6f8;\n  --fb-text: #1c1e21;\n  --fb-text2: #5b6370;\n  --fb-text3: #8b93a1;\n  --fb-line1: #e6e8ec;\n  --fb-line2: #d5d9e0;\n  --fb-line3: #bcc2cc;\n  --fb-hover: rgba(127, 127, 127, 0.12);\n  --fb-accent: #2f6fed;\n  --fb-ok: #2e9d5b;\n  --fb-warn: #d98a00;\n  --fb-bad: #d14343;\n  --fb-mask: rgba(0, 0, 0, 0.35);\n  --bg: var(--dsw-alias-bg-base, var(--fb-bg));\n  --layer: var(--dsw-alias-bg-layer-2, var(--fb-layer));\n  --text: var(--dsw-alias-label-primary, var(--fb-text));\n  --text2: var(--dsw-alias-label-secondary, var(--fb-text2));\n  --text3: var(--dsw-alias-label-tertiary, var(--fb-text3));\n  --line1: var(--dsw-alias-border-l1, var(--fb-line1));\n  --line2: var(--dsw-alias-border-l2, var(--fb-line2));\n  --line3: var(--dsw-alias-border-l3, var(--fb-line3));\n  --hover: var(--dsw-alias-interactive-bg-hover, var(--fb-hover));\n  --input: var(--dsw-specific-input-major, var(--bg));\n  --accent: var(--dsw-alias-state-business-primary, var(--fb-accent));\n  --ok: var(--dsw-alias-state-success-primary, var(--fb-ok));\n  --warn: var(--dsw-alias-state-warn-primary, var(--fb-warn));\n  --bad: var(--dsw-alias-state-error-primary, var(--fb-bad));\n  --btn: var(--dsw-alias-button-info-fill, var(--fb-accent));\n  --btn-hover: var(--dsw-alias-button-info-hover, var(--fb-accent));\n  --btn-text: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mask: var(--dsw-alias-bg-mask-1, var(--fb-mask));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  height: 100%;\n  min-width: 0;\n  min-height: 0;\n  padding: 10px 12px 12px;\n  gap: 10px;\n  background: var(--bg);\n  color: var(--text);\n  font-family: var(--dsw-font-family, inherit);\n  font-size: 13px;\n}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=light]) .panel_root {\n    --fb-bg: #1b1d21;\n    --fb-layer: #23262b;\n    --fb-text: #eceef1;\n    --fb-text2: #b0b6c0;\n    --fb-text3: #858c98;\n    --fb-line1: #2e3239;\n    --fb-line2: #3a3f48;\n    --fb-line3: #4b515c;\n    --fb-accent: #5b93ff;\n    --fb-ok: #4cc17d;\n    --fb-warn: #f0a93a;\n    --fb-bad: #ef6b6b;\n    --fb-mask: rgba(0, 0, 0, 0.6);\n  }\n}\n:root[data-theme=dark] .panel_root {\n  --fb-bg: #1b1d21;\n  --fb-layer: #23262b;\n  --fb-text: #eceef1;\n  --fb-text2: #b0b6c0;\n  --fb-text3: #858c98;\n  --fb-line1: #2e3239;\n  --fb-line2: #3a3f48;\n  --fb-line3: #4b515c;\n  --fb-accent: #5b93ff;\n  --fb-ok: #4cc17d;\n  --fb-warn: #f0a93a;\n  --fb-bad: #ef6b6b;\n  --fb-mask: rgba(0, 0, 0, 0.6);\n}\n.panel_root * {\n  box-sizing: border-box;\n}\n.panel_header {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: none;\n  min-width: 0;\n}\n.panel_viewTabs {\n  display: flex;\n  gap: 4px;\n  flex: 1;\n  min-width: 0;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.panel_viewTab {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_viewTab:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_viewTab[aria-selected=true] {\n  color: var(--text);\n  font-weight: 700;\n  background: var(--hover);\n}\n.panel_toolbar {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  flex: none;\n}\n.panel_seg {\n  display: inline-flex;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_segBtn {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_segBtn + .panel_segBtn {\n  border-left: 1px solid var(--line2);\n}\n.panel_segBtn[aria-pressed=true] {\n  background: var(--btn);\n  color: var(--btn-text);\n}\n.panel_search {\n  flex: 1 1 120px;\n  min-width: 90px;\n  padding: 5px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n}\n.panel_search::placeholder {\n  color: var(--text3);\n}\n.panel_body {\n  display: flex;\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  gap: 10px;\n}\n.panel_message {\n  margin: 0;\n  padding: 24px 8px;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--text3);\n}\n.panel_banner {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: var(--hover);\n  color: var(--text2);\n}\n.panel_list {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_row {\n  box-sizing: border-box;\n  display: grid;\n  grid-template-columns: 32px minmax(0, 1fr) auto;\n  align-items: center;\n  gap: 10px;\n  width: 100%;\n  padding: 8px 8px;\n  font: inherit;\n  text-align: left;\n  color: var(--text);\n  background: transparent;\n  border: none;\n  border-radius: 10px;\n  cursor: pointer;\n}\n.panel_row:hover {\n  background: var(--hover);\n}\n.panel_avatar {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 50%;\n  background: color-mix(in srgb, var(--accent) 16%, transparent);\n  color: var(--accent);\n  font-size: 14px;\n  font-weight: 700;\n  overflow: hidden;\n  flex: none;\n}\n.panel_avatar img {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n}\n.panel_rowText {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n}\n.panel_rowTitle {\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowSub {\n  font-size: 12px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowBadges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: 2px;\n}\n.panel_status {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  font-size: 12px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_dot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--text3);\n  flex: none;\n}\n.panel_status[data-kind=online] .panel_dot,\n.panel_status[data-kind=done] .panel_dot {\n  background: var(--ok);\n}\n.panel_status[data-kind=busy] .panel_dot,\n.panel_status[data-kind=waiting] .panel_dot {\n  background: var(--warn);\n}\n.panel_status[data-kind=failed] .panel_dot {\n  background: var(--bad);\n}\n.panel_status[data-kind=todo] .panel_dot {\n  background: var(--accent);\n}\n.panel_status[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_spinner {\n  width: 10px;\n  height: 10px;\n  flex: none;\n  border: 2px solid var(--warn);\n  border-top-color: transparent;\n  border-radius: 50%;\n  animation: panel_mspSpin 800ms linear infinite;\n}\n@keyframes panel_mspSpin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n.panel_badge {\n  flex: none;\n  padding: 1px 7px;\n  font-size: 11px;\n  line-height: 1.5;\n  white-space: nowrap;\n  border-radius: 999px;\n  color: var(--text2);\n  background: var(--hover);\n}\n.panel_badge[data-tone=info] {\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n.panel_badge[data-tone=ok] {\n  color: var(--ok);\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n}\n.panel_badge[data-tone=warn] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_badge[data-tone=bad] {\n  color: var(--bad);\n  background: color-mix(in srgb, var(--bad) 14%, transparent);\n}\n.panel_columns {\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(210px, 1fr);\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  overscroll-behavior-inline: contain;\n  padding-bottom: 6px;\n  scrollbar-color: var(--line3) var(--hover);\n  scrollbar-width: thin;\n}\n.panel_column {\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: var(--layer);\n  border: 1px solid var(--line1);\n  border-radius: 12px;\n  overflow: hidden;\n}\n.panel_columnHeader {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 9px 12px;\n  flex: none;\n}\n.panel_columnTitle {\n  margin: 0;\n  flex: 1;\n  font-size: 13px;\n  font-weight: 700;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_columnCount {\n  flex: none;\n  font-size: 12px;\n  color: var(--text3);\n  background: var(--hover);\n  border-radius: 999px;\n  padding: 1px 8px;\n}\n.panel_statusDot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  flex: none;\n  background: var(--text3);\n}\n.panel_statusDot[data-column=todo] {\n  background: var(--accent);\n}\n.panel_statusDot[data-column=doing],\n.panel_statusDot[data-column=waiting] {\n  background: var(--warn);\n}\n.panel_statusDot[data-column=done] {\n  background: var(--ok);\n}\n.panel_statusDot[data-column=failed] {\n  background: var(--bad);\n}\n.panel_cards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 2px 8px 10px;\n  overflow-y: auto;\n  flex: 1;\n  min-height: 0;\n}\n.panel_columnEmpty {\n  padding: 22px 8px;\n  text-align: center;\n  font-size: 12px;\n  color: var(--text3);\n}\n.panel_card {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  cursor: pointer;\n  color: var(--text);\n  font-family: inherit;\n  transition: border-color 120ms ease;\n}\n.panel_card:hover {\n  border-color: var(--line3);\n}\n.panel_card[data-busy=true] {\n  border-color: var(--warn);\n}\n.panel_cardTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_cardSub {\n  font-size: 12px;\n  line-height: 1.4;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_cardMeta {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 4px 6px;\n  font-size: 11px;\n  color: var(--text3);\n}\n.panel_cardActions {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n  margin-top: 2px;\n}\n.panel_primaryButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_primaryButton:hover:not(:disabled) {\n  background: var(--btn-hover);\n  filter: brightness(1.08);\n}\n.panel_primaryButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_ghostButton {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_ghostButton:hover:not(:disabled) {\n  background: var(--hover);\n}\n.panel_ghostButton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n.panel_dangerButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: #fff;\n  background: var(--bad);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_iconButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  background: transparent;\n  border: none;\n  border-radius: 6px;\n  color: var(--text2);\n  cursor: pointer;\n  font-size: 14px;\n}\n.panel_iconButton:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_linkButton {\n  padding: 0;\n  font: inherit;\n  font-size: 12px;\n  color: var(--accent);\n  background: none;\n  border: none;\n  cursor: pointer;\n  text-decoration: none;\n}\n.panel_linkButton:hover {\n  text-decoration: underline;\n}\n.panel_modalBackdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 1300;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: var(--mask);\n}\n.panel_modal {\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  width: min(460px, calc(100vw - 32px));\n  max-height: calc(100vh - 64px);\n  overflow-y: auto;\n  padding: 16px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 14px;\n  color: var(--text);\n}\n.panel_modalTitle {\n  margin: 0;\n  font-size: 15px;\n  font-weight: 700;\n  overflow-wrap: anywhere;\n}\n.panel_confirmMessage {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.5;\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_modalFooter {\n  display: flex;\n  justify-content: flex-end;\n  gap: 10px;\n  margin-top: 4px;\n}\n.panel_field {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n}\n.panel_fieldLabel {\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--text2);\n}\n.panel_input {\n  padding: 7px 10px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n  resize: vertical;\n}\n.panel_input:focus {\n  border-color: var(--accent);\n}\n.panel_input::placeholder {\n  color: var(--text3);\n}\n.panel_botList {\n  display: flex;\n  flex-direction: column;\n  max-height: 180px;\n  overflow-y: auto;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n}\n.panel_botOption {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 13px;\n  cursor: pointer;\n}\n.panel_botOption:hover {\n  background: var(--hover);\n}\n.panel_formError {\n  margin: 0;\n  font-size: 12px;\n  color: var(--bad);\n}\n.panel_detailHeader {\n  display: flex;\n  align-items: flex-start;\n  gap: 10px;\n}\n.panel_detailSection {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n.panel_detailSection h4 {\n  margin: 0;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text3);\n}\n.panel_detailText {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_note {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n  color: var(--text);\n}\n.panel_brand {\n  font-weight: 600;\n  font-size: 13px;\n  margin-right: 8px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  max-width: 40%;\n}\n.panel_checkField {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  margin: 4px 0 8px;\n  font-size: 12px;\n}\n.panel_checkField input {\n  margin-top: 2px;\n}\n.panel_combo {\n  position: relative;\n}\n.panel_comboList {\n  position: static;\n  margin: 4px 0 0;\n  padding: 2px;\n  list-style: none;\n  max-height: 180px;\n  overflow-y: auto;\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n}\n.panel_comboOption {\n  padding: 5px 8px;\n  border-radius: 4px;\n  font-size: 12px;\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_comboOption[aria-selected=true] {\n  background: var(--hover);\n}\n.panel_headerSpacer {\n  flex: 1;\n}\n.panel_busyChip {\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_header .panel_brand {\n  max-width: 55%;\n}\n.panel_cardList {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_memberCard {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n}\n.panel_memberCard:hover {\n  border-color: var(--line3);\n}\n.panel_memberCard[data-offline=true] {\n  opacity: 0.55;\n  background: var(--layer);\n}\n.panel_memberTop {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberName {\n  flex: 1;\n  min-width: 0;\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_hostedTag {\n  flex: none;\n  padding: 0 6px;\n  font-size: 10px;\n  line-height: 1.7;\n  color: var(--accent);\n  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);\n  border-radius: 4px;\n}\n.panel_stateTag {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_stateTag[data-kind=online] {\n  color: var(--ok);\n}\n.panel_stateTag[data-kind=online] .panel_dot {\n  background: var(--ok);\n  width: 6px;\n  height: 6px;\n}\n.panel_stateTag[data-kind=busy] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_stateTag[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_memberOwner {\n  font-size: 12px;\n  color: var(--text2);\n  padding-left: 40px;\n}\n.panel_memberDoing {\n  font-size: 12px;\n  color: var(--text);\n  padding-left: 40px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberDoing[data-idle=true] {\n  color: var(--text3);\n}\n.panel_memberButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  padding-left: 40px;\n  margin-top: 4px;\n}\n.panel_smallButton {\n  padding: 2px 9px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_smallButton:hover:not(:disabled) {\n  color: var(--text);\n  border-color: var(--line3);\n  background: var(--hover);\n}\n.panel_smallButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_primarySmall {\n  padding: 2px 10px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: 1px solid var(--btn);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_primarySmall:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_inlineActions {\n  display: inline-flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.panel_filterChip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  align-self: flex-start;\n  padding: 2px 4px 2px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 12%, transparent);\n  border-radius: 999px;\n}\n.panel_filterChip button {\n  border: none;\n  background: transparent;\n  color: inherit;\n  cursor: pointer;\n  font-size: 14px;\n  line-height: 1;\n  padding: 0 4px;\n}\n.panel_toast {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-left: 3px solid var(--ok);\n  border-radius: 8px;\n}\n.panel_requiredStar {\n  margin-left: 3px;\n  color: var(--bad);\n}\n.panel_groups {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_group {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.panel_groupHeader {\n  display: flex;\n}\n.panel_groupToggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 2px 2px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_chevron {\n  display: inline-block;\n  transition: transform 120ms ease;\n}\n.panel_chevron[data-open=true] {\n  transform: rotate(90deg);\n}\n.panel_groupTitle {\n  white-space: nowrap;\n}\n.panel_groupCards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.panel_taskCard {\n  --accent-bar: var(--text3);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 9px 12px 9px 14px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n  overflow: hidden;\n}\n.panel_taskCard::before {\n  content: \"\";\n  position: absolute;\n  left: 0;\n  top: 0;\n  bottom: 0;\n  width: 3px;\n  background: var(--accent-bar);\n}\n.panel_taskCard:hover {\n  border-color: var(--line3);\n}\n.panel_taskCard[data-accent=doing] {\n  --accent-bar: var(--accent);\n}\n.panel_taskCard[data-accent=waiting] {\n  --accent-bar: var(--warn);\n}\n.panel_taskCard[data-accent=failed] {\n  --accent-bar: var(--bad);\n}\n.panel_taskCard[data-accent=done] {\n  --accent-bar: var(--ok);\n}\n.panel_taskMeta {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_taskId {\n  font-family:\n    ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    Consolas,\n    monospace;\n  font-size: 11px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_stageTag {\n  padding: 0 7px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 13%, transparent);\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.panel_taskUpdated {\n  margin-left: auto;\n  font-size: 11px;\n  color: var(--text3);\n  white-space: nowrap;\n}\n.panel_taskTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_taskProgress {\n  font-size: 12px;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_taskButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  margin-top: 2px;\n}\n.panel_detailHeadText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.panel_detailMeta {\n  font-size: 12px;\n  color: var(--text2);\n}\n.panel_detailTable {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  border: 1px solid var(--line1);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_detailRow {\n  display: grid;\n  grid-template-columns: 76px minmax(0, 1fr);\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 12px;\n}\n.panel_detailRow + .panel_detailRow {\n  border-top: 1px solid var(--line1);\n}\n.panel_detailRow dt {\n  color: var(--text3);\n}\n.panel_detailRow dd {\n  margin: 0;\n  color: var(--text);\n  overflow-wrap: anywhere;\n}\n.panel_planSteps {\n  margin: 4px 0 0;\n  padding-left: 20px;\n  font-size: 12px;\n  line-height: 1.7;\n}\n.panel_spinner[data-light=true] {\n  border-color: currentColor;\n  border-top-color: transparent;\n  margin-right: 6px;\n  display: inline-block;\n  vertical-align: -1px;\n}\n.panel_viewTabs {\n  flex: none;\n  flex-direction: row;\n  border-bottom: 1px solid var(--line1);\n  padding-bottom: 0;\n  gap: 2px;\n}\n.panel_viewTab {\n  border-radius: 6px 6px 0 0;\n  padding: 5px 12px 6px;\n  border-bottom: 2px solid transparent;\n  margin-bottom: -1px;\n}\n.panel_viewTab[aria-selected=true] {\n  background: transparent;\n  border-bottom-color: var(--accent);\n}\n.panel_cardList {\n  gap: 6px;\n}\n.panel_memberCard {\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  border-radius: 8px;\n}\n.panel_memberCard .panel_avatar {\n  width: 28px;\n  height: 28px;\n  font-size: 13px;\n}\n.panel_memberMain {\n  display: flex;\n  flex-direction: column;\n  gap: 3px;\n  min-width: 0;\n  flex: 1;\n}\n.panel_memberTop {\n  gap: 6px;\n}\n.panel_memberName {\n  flex: none;\n  max-width: 45%;\n}\n.panel_memberOwner {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 11px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberBottom {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberDoing {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 12px;\n}\n.panel_memberButtons {\n  display: inline-flex;\n  flex: none;\n  gap: 4px;\n  padding-left: 0;\n  margin-top: 0;\n}\n.panel_memberCard .panel_smallButton {\n  padding: 0 7px;\n}\n.panel_stateTag {\n  padding: 0 6px;\n}\n.panel_row {\n  padding: 6px 8px;\n  gap: 8px;\n}\n.panel_rowText {\n  flex-direction: row;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px 8px;\n}\n.panel_rowText .panel_rowBadges {\n  margin-top: 0;\n}\n.panel_list {\n  gap: 0;\n}\n.panel_tabBadge {\n  display: inline-block;\n  min-width: 16px;\n  margin-left: 6px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--warn);\n  color: #fff;\n  font-size: 11px;\n  font-weight: 700;\n  line-height: 16px;\n  text-align: center;\n}\n.panel_reminder {\n  flex: none;\n  align-self: flex-start;\n  max-width: 100%;\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: rgba(224, 160, 40, 0.16);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  text-align: left;\n}\n.panel_reminder:hover {\n  background: rgba(224, 160, 40, 0.26);\n}\n"; (document.head || document.documentElement).appendChild(s); })();
 "use strict";
 var __plugin = (() => {
   var __create = Object.create;
@@ -136,7 +136,7 @@ var __plugin = (() => {
       mothership: "\u6BCD\u8230\u5730\u5740",
       bot: "\u672C\u673A bot",
       botIdLabel: "\u5728\u6BCD\u8230\u91CC\u7684\u540D\u5B57",
-      autoJoinNote: "\u5728 DS Bot \u91CC\u65B0\u5EFA\u7684 bot \u4F1A\u81EA\u52A8\u63A5\u5165\u6BCD\u8230\uFF08\u540C\u4E00\u4E2A\u4EBA\u7684\u65B0 bot\uFF0C\u4E00\u822C\u4E0D\u7528\u7BA1\u7406\u5458\u6279\u51C6\uFF09\u3002\u4E0D\u60F3\u63A5\u5165\u7684\uFF0C\u52FE\u4E0A\u300C\u4E0D\u63A5\u5165\u300D\u3002",
+      autoJoinNote: "\u5728 DS Bot \u91CC\u65B0\u5EFA\u7684 bot \u4F1A\u81EA\u52A8\u63A5\u5165\u6BCD\u8230\uFF08\u540C\u4E00\u4E2A\u4EBA\u7684\u65B0 bot\uFF0C\u4E00\u822C\u4E0D\u7528\u7BA1\u7406\u5458\u6279\u51C6\uFF09\u3002\u65B0 bot \u63A5\u5165\u540E\uFF0C\u91CD\u5F00\u4E00\u6B21 App \u5C31\u80FD\u7528\u4E86\u3002\u4E0D\u60F3\u63A5\u5165\u7684\uFF0C\u52FE\u4E0A\u300C\u4E0D\u63A5\u5165\u300D\u3002",
       noJoin: "\u4E0D\u63A5\u5165",
       owner: "\u4E3B\u4EBA",
       role: "\u89D2\u8272",
@@ -242,7 +242,7 @@ var __plugin = (() => {
       mothership: "Mothership address",
       bot: "Local bot",
       botIdLabel: "Name on the mothership",
-      autoJoinNote: `New bots you create in DS Bot join the mothership automatically (a new bot of the same person usually needs no admin approval). Tick "Don't connect" for any you want to keep out.`,
+      autoJoinNote: `New bots you create in DS Bot join the mothership automatically (a new bot of the same person usually needs no admin approval). After it joins, reopen the app once and it is ready to use. Tick "Don't connect" for any you want to keep out.`,
       noJoin: "Don't connect",
       owner: "Owner",
       role: "Role",
@@ -290,9 +290,14 @@ var __plugin = (() => {
       return { ok: false, message: fallback };
     }
   }
+  async function fetchConnectStatus() {
+    const s = await call("status", void 0, "");
+    return s && Array.isArray(s.bindings) ? s : null;
+  }
   var css = `
 .msc-root { --msc-border: var(--dsw-alias-color-border, rgba(127,127,127,.32)); --msc-hover: var(--dsw-alias-color-hover, rgba(127,127,127,.1)); --msc-accent: var(--dsw-alias-color-accent, #247bbf); box-sizing: border-box; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 24px; color: var(--dsw-alias-color-text, inherit); font: inherit; max-width: 880px; }
 .msc-root * { box-sizing: border-box; }
+.msc-embedded { height: auto; flex: 1 1 auto; min-height: 0; max-width: none; padding: 4px 2px 8px; gap: 12px; }
 .msc-title { margin: 0; font-size: 16px; font-weight: 600; }
 .msc-root > .msc-head .msc-title { font-size: 18px; }
 .msc-note { margin: 0; font-size: 13px; opacity: .75; line-height: 1.55; }
@@ -859,7 +864,8 @@ var __plugin = (() => {
         )
       );
     }
-    function Page() {
+    function Page(props) {
+      const embedded = !!(props && props.embedded);
       const [status, setStatus] = React13.useState(null);
       const t = pick(!!(status && status.remote));
       const [failed, setFailed] = React13.useState(false);
@@ -947,11 +953,12 @@ var __plugin = (() => {
       const intro = !status || status.mode === "pending" || reconnecting;
       return h(
         "div",
-        { className: "msc-root", "data-testid": "mothership-connect-panel" },
+        { className: `msc-root${embedded ? " msc-embedded" : ""}`, "data-testid": "mothership-connect-panel" },
         h("style", null, css),
-        h(
+        embedded ? null : h(
           "div",
           { className: "msc-head" },
+          // inside the merged page the tab says it, and the page refreshes itself every 5 s
           h("h2", { className: "msc-title" }, t.title),
           status && status.mode !== "pending" && !reconnecting ? h("button", { className: "msc-btn", style: { marginLeft: "auto" }, onClick: load }, t.refresh) : null
         ),
@@ -1076,7 +1083,9 @@ var __plugin = (() => {
     detailRow: "panel_detailRow",
     planSteps: "panel_planSteps",
     memberMain: "panel_memberMain",
-    memberBottom: "panel_memberBottom"
+    memberBottom: "panel_memberBottom",
+    tabBadge: "panel_tabBadge",
+    reminder: "panel_reminder"
   };
 
   // client-src/panel/ActionForm.jsx
@@ -1526,7 +1535,7 @@ var __plugin = (() => {
       filterLabel: "\u8303\u56F4",
       search: "\u641C\u7D22",
       loading: "\u6B63\u5728\u8BFB\u53D6\u2026\u2026",
-      unavailableNotConnected: "\u8FD9\u53F0\u7535\u8111\u8FD8\u6CA1\u6709\u63A5\u5165\u6BCD\u8230\u3002\u5148\u5728\u4FA7\u680F\u7684\u300C\u63A5\u5165\u6BCD\u8230\u300D\u91CC\u63A5\u5165\u3002",
+      unavailableNotConnected: "\u8FD9\u53F0\u7535\u8111\u8FD8\u6CA1\u6709\u63A5\u5165\u6BCD\u8230\u3002\u5148\u5728\u5DE6\u4FA7\u680F\u7684\u300C\u6BCD\u8230\u300D\u91CC\uFF0C\u6253\u5F00\u300C\u63A5\u5165\u300D\u9875\u7B7E\u63A5\u5165\u3002",
       unavailableOffline: "\u6B63\u5728\u8FDE\u63A5\u6BCD\u8230\u2026\u2026\u8FDE\u4E0A\u4EE5\u540E\u8FD9\u91CC\u4F1A\u81EA\u52A8\u51FA\u73B0\u5185\u5BB9\u3002",
       unavailableUnsupported: "\u8FD9\u4E2A\u6BCD\u8230\u7684\u7248\u672C\u8FD8\u4E0D\u652F\u6301\u53F3\u4FA7\u680F\u3002\u8BF7\u7BA1\u7406\u5458\u5347\u7EA7\u6BCD\u8230\u3002",
       loadFailed: "\u6682\u65F6\u8BFB\u4E0D\u5230\u6570\u636E\uFF0C\u7A0D\u540E\u4F1A\u81EA\u52A8\u518D\u8BD5\u3002",
@@ -1572,6 +1581,11 @@ var __plugin = (() => {
       groups: { doing: "\u8FDB\u884C\u4E2D", waiting: "\u7B49\u4EBA", todo: "\u5F85\u529E", failed: "\u5931\u8D25", done: "\u5B8C\u6210" },
       expand: "\u5C55\u5F00",
       collapse: "\u6536\u8D77",
+      tabConnect: "\u63A5\u5165",
+      waitingRestart: (n) => `${n} \u4E2A bot \u7B49\u4F60\u91CD\u5F00 App`,
+      waitingRestartWeb: (n) => `${n} \u4E2A bot \u7B49\u7BA1\u7406\u5458\u91CD\u542F DSH`,
+      // title of the group in the composer's "@" menu
+      mentionGroup: (brand2) => brand2 ? `${brand2} \u6210\u5458` : "\u56E2\u961F\u6210\u5458",
       ago: (ms) => agoZh(ms),
       span: (ms) => spanZh(ms)
     },
@@ -1584,7 +1598,7 @@ var __plugin = (() => {
       filterLabel: "Scope",
       search: "Search",
       loading: "Loading\u2026",
-      unavailableNotConnected: 'This computer is not connected to a mothership yet. Connect it first under "Connect to Mothership" in the sidebar.',
+      unavailableNotConnected: 'This computer is not connected to a mothership yet. Connect it first: open "Mothership" in the left sidebar and use its "Connect" tab.',
       unavailableOffline: "Connecting to the mothership\u2026 content appears here once it is connected.",
       unavailableUnsupported: "This mothership is too old for the right sidebar. Ask your admin to upgrade it.",
       loadFailed: "Cannot read the data right now; it will retry by itself.",
@@ -1629,6 +1643,10 @@ var __plugin = (() => {
       groups: { doing: "In progress", waiting: "Waiting", todo: "To do", failed: "Failed", done: "Done" },
       expand: "Expand",
       collapse: "Collapse",
+      tabConnect: "Connect",
+      waitingRestart: (n) => `${n} bot${n === 1 ? "" : "s"} waiting for you to reopen the app`,
+      waitingRestartWeb: (n) => `${n} bot${n === 1 ? "" : "s"} waiting for the admin to restart DSH`,
+      mentionGroup: (brand2) => brand2 ? `${brand2} members` : "Team members",
       ago: (ms) => agoEn(ms),
       span: (ms) => spanEn(ms)
     }
@@ -1665,24 +1683,43 @@ var __plugin = (() => {
     return `${Math.floor(m / 1440)} d ago`;
   }
   var brand = "";
+  var brandListeners = /* @__PURE__ */ new Set();
   var setBrand = (name) => {
-    brand = typeof name === "string" ? name.trim() : "";
+    const next = typeof name === "string" ? name.trim() : "";
+    if (next === brand) return;
+    brand = next;
+    for (const fn of brandListeners) {
+      try {
+        fn(brand);
+      } catch {
+      }
+    }
   };
+  var onBrandChange = (fn) => {
+    brandListeners.add(fn);
+    return () => brandListeners.delete(fn);
+  };
+  var getBrand = () => brand;
   var panelText = () => {
     const lang = typeof navigator !== "undefined" && navigator.language || "en";
     const base = lang.toLowerCase().startsWith("zh") ? TEXT2.zh : TEXT2.en;
-    return brand ? { ...base, tab: brand, title: brand } : base;
+    return brand ? { ...base, tab: brand, title: brand, unavailableNotConnected: base.unavailableNotConnected.replace("\u300C\u6BCD\u8230\u300D", `\u300C${brand}\u300D`).replace('"Mothership"', `"${brand}"`) } : base;
   };
 
   // client-src/panel/Panel.jsx
   var unavailableText = (t, reason) => reason === "offline" ? t.unavailableOffline : reason === "unsupported" ? t.unavailableUnsupported : t.unavailableNotConnected;
-  function Panel({ controller }) {
+  function Panel({ controller, connect }) {
     const t = panelText();
     const [state, setState] = import_react10.default.useState(controller.getState());
     const [dialog, setDialog] = import_react10.default.useState(null);
     const [openId, setOpenId] = import_react10.default.useState("");
     const [search, setSearch] = import_react10.default.useState("");
     const root = import_react10.default.useRef(null);
+    const [onConnect, setOnConnect] = import_react10.default.useState(false);
+    const chosen = import_react10.default.useRef(false);
+    const elementVisible = import_react10.default.useRef(true);
+    const onConnectRef = import_react10.default.useRef(false);
+    const [conn, setConn] = import_react10.default.useState(null);
     const [busy, setBusy] = import_react10.default.useState(false);
     const busyRef = import_react10.default.useRef(false);
     const [now, setNow] = import_react10.default.useState(() => Date.now());
@@ -1699,10 +1736,37 @@ var __plugin = (() => {
       };
     }, [controller]);
     import_react10.default.useEffect(() => {
+      if (!connect) return void 0;
+      let stopped = false;
+      const load = async () => {
+        const s = await connect.fetchStatus();
+        if (!stopped && s) setConn(s);
+      };
+      void load();
+      const timer = setInterval(load, 8e3);
+      return () => {
+        stopped = true;
+        clearInterval(timer);
+      };
+    }, [connect]);
+    import_react10.default.useEffect(() => {
+      if (!connect || chosen.current) return;
+      if (conn) {
+        chosen.current = true;
+        setOnConnect(conn.bindings.length === 0);
+      } else if (state.phase === "unavailable" && state.reason === "not-connected") {
+        chosen.current = true;
+        setOnConnect(true);
+      }
+    }, [connect, conn, state.phase, state.reason]);
+    import_react10.default.useEffect(() => {
       const el = root.current;
       if (!el || typeof IntersectionObserver === "undefined") return void 0;
       const io = new IntersectionObserver((entries) => {
-        for (const e of entries) controller.setVisible(e.isIntersecting);
+        for (const e of entries) {
+          elementVisible.current = e.isIntersecting;
+          controller.setVisible(e.isIntersecting && !onConnectRef.current);
+        }
       });
       io.observe(el);
       return () => io.disconnect();
@@ -1720,6 +1784,21 @@ var __plugin = (() => {
       const timer = setTimeout(() => controller.clearNote(), 4e3);
       return () => clearTimeout(timer);
     }, [state.note]);
+    onConnectRef.current = onConnect;
+    import_react10.default.useEffect(() => {
+      controller.setVisible(elementVisible.current && !onConnect);
+    }, [controller, onConnect]);
+    const waiting = conn ? conn.bindings.filter((b) => b.capability === "pending-restart").length : 0;
+    const waitingText = waiting > 0 ? conn.remote ? t.waitingRestartWeb(waiting) : t.waitingRestart(waiting) : "";
+    const pickView = (id) => {
+      chosen.current = true;
+      setOnConnect(false);
+      controller.select(id);
+    };
+    const pickConnect = () => {
+      chosen.current = true;
+      setOnConnect(true);
+    };
     const busyCount = state.counts.members ? state.counts.members.busy : 0;
     const view = state.views.find((v) => v.id === state.active);
     const data = state.data && state.data.id === state.active ? state.data : null;
@@ -1741,17 +1820,18 @@ var __plugin = (() => {
       else void run(item, action, {});
     };
     let body;
-    if (state.phase === "loading") body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
+    if (onConnect && connect) body = /* @__PURE__ */ import_react10.default.createElement(connect.Page, { embedded: true });
+    else if (state.phase === "loading") body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else if (state.phase === "unavailable") body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message, "data-testid": "unavailable" }, unavailableText(t, state.reason));
     else if (!view) body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else if (!data) body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else {
       body = view.kind === "board" ? /* @__PURE__ */ import_react10.default.createElement(Board, { columns: data.columns || [], items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy }) : /* @__PURE__ */ import_react10.default.createElement(List, { items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy });
     }
-    return /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.brand, "data-testid": "brand" }, t.title), busyCount > 0 ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.busyChip, "data-testid": "busy-count" }, t.busyCount(busyCount)) : null, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.headerSpacer }), /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => {
+    return /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.brand, "data-testid": "brand" }, t.title), busyCount > 0 ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.busyChip, "data-testid": "busy-count" }, t.busyCount(busyCount)) : null, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.headerSpacer }), onConnect ? null : /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => {
       const c = state.counts[v.id];
-      return /* @__PURE__ */ import_react10.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": v.id === state.active, "data-view": v.id, onClick: () => controller.select(v.id) }, c ? `${v.title} ${c.n}` : v.title);
-    })), state.phase === "ready" && view ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react10.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), /* @__PURE__ */ import_react10.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), data && data.actions ? /* @__PURE__ */ import_react10.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true, disabled: busy }) : null) : null, state.botFilter && state.active === "tasks" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.filterChip, "data-testid": "bot-filter" }, /* @__PURE__ */ import_react10.default.createElement("span", null, t.hisTasksOf(state.botFilter.name)), /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", "aria-label": t.clearFilter, title: t.clearFilter, onClick: () => controller.clearBotFilter() }, "\xD7")) : null, state.note ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.toast, role: "status", "data-testid": "toast" }, state.note) : null, state.error && data ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react10.default.createElement(Detail, { item: opened, t, controller, view: state.active, onClose: () => setOpenId(""), onPress: press, disabled: busy }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react10.default.createElement(
+      return /* @__PURE__ */ import_react10.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": !onConnect && v.id === state.active, "data-view": v.id, onClick: () => pickView(v.id) }, c ? `${v.title} ${c.n}` : v.title);
+    }), connect ? /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": onConnect, "data-view": "connect", title: waitingText || void 0, onClick: pickConnect }, t.tabConnect, waiting > 0 ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.tabBadge, "data-testid": "connect-badge" }, waiting) : null) : null), connect && !onConnect && waiting > 0 ? /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.reminder, "data-testid": "connect-reminder", onClick: pickConnect }, waitingText) : null, !onConnect && state.phase === "ready" && view ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react10.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), /* @__PURE__ */ import_react10.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), data && data.actions ? /* @__PURE__ */ import_react10.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true, disabled: busy }) : null) : null, !onConnect && state.botFilter && state.active === "tasks" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.filterChip, "data-testid": "bot-filter" }, /* @__PURE__ */ import_react10.default.createElement("span", null, t.hisTasksOf(state.botFilter.name)), /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", "aria-label": t.clearFilter, title: t.clearFilter, onClick: () => controller.clearBotFilter() }, "\xD7")) : null, !onConnect && state.note ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.toast, role: "status", "data-testid": "toast" }, state.note) : null, !onConnect && state.error && data ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react10.default.createElement(Detail, { item: opened, t, controller, view: state.active, onClose: () => setOpenId(""), onPress: press, disabled: busy }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react10.default.createElement(
       ActionForm,
       {
         title: dialog.action.label,
@@ -1853,8 +1933,8 @@ var __plugin = (() => {
       set({ error: "load" });
       return false;
     }
-    async function sync({ force } = {}) {
-      const s = await call2("state");
+    async function sync({ force, fresh } = {}) {
+      const s = await call2("state", fresh ? { query: { fresh: "1" } } : void 0);
       if (s.status !== 200 || !s.body) {
         if (state.phase === "loading") set({ error: "load" });
         return;
@@ -1909,7 +1989,7 @@ var __plugin = (() => {
         if (visible && !was) void sync();
       },
       sync,
-      refresh: () => sync({ force: true }),
+      refresh: () => sync({ force: true, fresh: true }),
       select(id) {
         if (id === state.active && !state.botFilter) return;
         set({ active: id, data: null, query: "", error: "", botFilter: null });
@@ -1986,7 +2066,13 @@ var __plugin = (() => {
     const controller = import_react11.default.useMemo(() => createController(), []);
     return import_react11.default.createElement(Panel, { controller });
   }
+  var mergedBody = (connect) => function MergedBody() {
+    const controller = import_react11.default.useMemo(() => createController(), []);
+    return import_react11.default.createElement(Panel, { controller, connect });
+  };
   var FALLBACK_ID = "mothership-panel";
+  var LEGACY_CONNECT_ID = "mothership-connect";
+  var BRAND_POLL_MS = 2e4;
   function loadBrand() {
     if (typeof fetch !== "function" || typeof document === "undefined") return;
     try {
@@ -2003,9 +2089,9 @@ var __plugin = (() => {
     ctx.inject(["inputTriggers"], (injected) => {
       const triggers = injected && typeof injected.get === "function" ? injected.get("inputTriggers") : void 0;
       if (!triggers || typeof triggers.registerSource !== "function") return void 0;
-      return triggers.registerSource({
+      const source = (name) => ({
         trigger: "@",
-        name: "mothership-members",
+        name,
         async candidates(_session, req) {
           const members = await controller.members();
           const needle = norm(req && req.query).trim();
@@ -2019,23 +2105,68 @@ var __plugin = (() => {
           return { text: `@${candidate.name} ` };
         }
       });
+      let dispose;
+      const register = () => {
+        if (dispose) {
+          try {
+            dispose();
+          } catch {
+          }
+        }
+        dispose = triggers.registerSource(source(panelText().mentionGroup(getBrand())));
+      };
+      register();
+      const off = onBrandChange(register);
+      return () => {
+        off();
+        if (dispose) {
+          try {
+            dispose();
+          } catch {
+          }
+        }
+      };
     });
   }
-  function registerPanel(ctx) {
+  function registerPanel(ctx, opts = {}) {
     if (typeof ctx.inject !== "function") return;
+    const connect = opts.connect;
+    const MainBody = connect ? mergedBody(connect) : TabBody;
     loadBrand();
     registerMentions(ctx);
-    {
-      [
-        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon)),
-        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: FALLBACK_ID }, TabBody))
-      ];
-    }
-    {
-      ctx.inject(["sidebarRightTabs"], (injected) => {
-        const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
-        if (!tabs) return void 0;
-        const title = () => panelText().tab;
+    ctx.slots.inject("sidebar.panellist", () => {
+      const register = () => ctx.slots.register({ name: "sidebar.panellist", id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon);
+      let dispose = register();
+      const off = onBrandChange(() => {
+        if (dispose) {
+          try {
+            dispose();
+          } catch {
+          }
+        }
+        dispose = register();
+      });
+      const timer = typeof setInterval === "function" ? setInterval(() => {
+        if (typeof document === "undefined" || document.visibilityState !== "hidden") loadBrand();
+      }, BRAND_POLL_MS) : void 0;
+      return () => {
+        off();
+        if (timer !== void 0) clearInterval(timer);
+        if (dispose) {
+          try {
+            dispose();
+          } catch {
+          }
+        }
+      };
+    });
+    ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: FALLBACK_ID }, MainBody));
+    if (connect) ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: LEGACY_CONNECT_ID }, MainBody));
+    ctx.inject(["sidebarRightTabs"], (injected) => {
+      const tabs = injected && typeof injected.get === "function" ? injected.get("sidebarRightTabs") : void 0;
+      if (!tabs) return void 0;
+      const title = () => panelText().tab;
+      const build = () => {
         const disposeType = tabs.register({
           id: NATIVE_ID,
           kind: "mothership-panel",
@@ -2059,8 +2190,17 @@ var __plugin = (() => {
           } catch {
           }
         };
+      };
+      let dispose = build();
+      const off = onBrandChange(() => {
+        dispose();
+        dispose = build();
       });
-    }
+      return () => {
+        off();
+        dispose();
+      };
+    });
   }
 
   // client-src/entry.js
@@ -2068,17 +2208,12 @@ var __plugin = (() => {
     inject: ["slots"],
     apply(ctx) {
       const { Page, Icon: Icon2 } = createConnectPage(import_react12.default);
-      ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
-        name: "sidebar.panellist",
-        id: PANEL_ID,
-        order: 89,
-        label: () => pick().label
-      }, Icon2));
-      ctx.slots.inject("main", () => ctx.slots.register({
-        name: "main",
-        key: PANEL_ID
-      }, Page));
-      registerPanel(ctx);
+      if (typeof ctx.inject !== "function") {
+        ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 89, label: () => pick().label }, Icon2));
+        ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Page));
+        return;
+      }
+      registerPanel(ctx, { connect: { Page, fetchStatus: fetchConnectStatus } });
     }
   };
   return __toCommonJS(entry_exports);
