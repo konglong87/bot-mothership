@@ -86,6 +86,7 @@ export function Panel({ controller }) {
   return (
     <div className={css.root} ref={root} data-testid="mothership-panel">
       <div className={css.header}>
+        <span className={css.brand} data-testid="brand">{t.title}</span>
         <div className={css.viewTabs} role="tablist" aria-label={t.title}>
           {state.views.map((v) => (
             <button key={v.id} type="button" role="tab" className={css.viewTab} aria-selected={v.id === state.active} data-view={v.id} onClick={() => controller.select(v.id)}>{v.title}</button>

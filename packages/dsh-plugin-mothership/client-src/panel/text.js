@@ -68,7 +68,14 @@ const TEXT = {
   },
 };
 
+// The team's own name for the product (set in the mothership's admin settings). When it is known it replaces the word
+// "Mothership" in the sidebar entry, the right-sidebar tab and the panel title; the rest of the texts stay as they are.
+let brand = '';
+export const setBrand = (name) => { brand = typeof name === 'string' ? name.trim() : ''; };
+export const getBrand = () => brand;
+
 export const panelText = () => {
   const lang = (typeof navigator !== 'undefined' && navigator.language) || 'en';
-  return lang.toLowerCase().startsWith('zh') ? TEXT.zh : TEXT.en;
+  const base = lang.toLowerCase().startsWith('zh') ? TEXT.zh : TEXT.en;
+  return brand ? { ...base, tab: brand, title: brand } : base;
 };

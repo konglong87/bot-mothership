@@ -180,6 +180,25 @@ describe('登记：运行时检测', () => {
   })
 })
 
+describe('品牌名：团队名替换「母舰」', () => {
+  it('Host 一半的 state 带了团队名：左侧入口、右侧栏标签的标题和 guide 都跟着变；没带就是默认的「母舰」', async () => {
+    fakeHost({ state: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
+    const { types } = loadTab()
+    expect(types[0].title()).toBe('母舰') // 还没问到
+    await vi.waitFor(() => expect(types[0].title()).toBe('星河协作台'))
+    expect(types[0].guide[0].title()).toBe('星河协作台')
+  })
+
+  it('面板顶部显示团队名；名字变了，下一次刷新时跟着变；英文界面也用同一个名字', async () => {
+    const h = fakeHost({ state: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
+    await mount(loadTab({ lang: 'en-US' }).Body)
+    await vi.waitFor(() => expect($('[data-testid="brand"]')?.textContent).toBe('星河协作台'))
+    h.world.state = { available: true, bot: 'li-dev', revs: {}, brand: 'Galaxy Desk' }
+    await click($('button[aria-label="Refresh"]'))
+    await vi.waitFor(() => expect($('[data-testid="brand"]')?.textContent).toBe('Galaxy Desk'))
+  })
+})
+
 describe('标签页', () => {
   it('不可用时说明原因：没接入 / 母舰太旧 / 正在连接', async () => {
     for (const [reason, text] of [['not-connected', '还没有接入母舰'], ['unsupported', '不支持右侧栏'], ['offline', '正在连接母舰']]) {

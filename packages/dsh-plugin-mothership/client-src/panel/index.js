@@ -2,7 +2,7 @@
 import React from 'react';
 import { Panel } from './Panel.jsx';
 import { createController } from './controller.js';
-import { panelText } from './text.js';
+import { panelText, setBrand } from './text.js';
 
 export const NATIVE_ID = 'mothership:panel';
 
@@ -27,9 +27,21 @@ const FALLBACK_ID = 'mothership-panel';
  *  - when the host also has the native right sidebar (`ctx.sidebarRightTabs`): a tab type "母舰" + its body + its title there as well.
  * Both show the very same panel.
  */
+/** Ask the Host half (cheap, no network of its own) for the team's name once at load, so the sidebar labels are right before the panel is opened. */
+function loadBrand() {
+  if (typeof fetch !== 'function' || typeof document === 'undefined') return;
+  try {
+    fetch(new URL('plugins-config/mothership-panel/state', document.baseURI).toString(), { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => { if (body && typeof body.brand === 'string') setBrand(body.brand); })
+      .catch(() => {});
+  } catch { /* no brand, the default text stays */ }
+}
+
 export function registerPanel(ctx) {
   // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
   if (typeof ctx.inject !== 'function') return;
+  loadBrand();
   // The left entry is registered once and never taken away.
   {
     [

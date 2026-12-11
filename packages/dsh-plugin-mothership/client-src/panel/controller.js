@@ -1,6 +1,8 @@
 // The data layer of the right-sidebar tab: talks to the Host half (src/panel.ts) through small same-origin routes
 // (no token ever reaches the browser), keeps the current view in step with the mothership and refetches only when
 // the mothership says the view changed. Nothing is fetched while the tab cannot be seen.
+import { setBrand } from './text.js';
+
 const BASE = 'plugins-config/mothership-panel/';
 const DEFAULT_FILTER = { tasks: 'mine' };
 
@@ -30,7 +32,7 @@ export function createController(opts = {}) {
   const pollMs = opts.pollMs ?? 3000;
   const slowMs = opts.slowMs ?? 30000;
 
-  let state = { phase: 'loading', reason: '', views: [], active: '', filters: {}, query: '', data: null, error: '', note: '' };
+  let state = { phase: 'loading', reason: '', views: [], active: '', filters: {}, query: '', data: null, error: '', note: '', brand: '' };
   const listeners = new Set();
   const set = (patch) => { state = { ...state, ...patch }; for (const fn of listeners) fn(); };
   let timer;
@@ -67,6 +69,7 @@ export function createController(opts = {}) {
   async function sync({ force } = {}) {
     const s = await call('state');
     if (s.status !== 200 || !s.body) { if (state.phase === 'loading') set({ error: 'load' }); return; }
+    if (typeof s.body.brand === 'string' && s.body.brand !== state.brand) { setBrand(s.body.brand); set({ brand: s.body.brand }); }
     if (!s.body.available) { set({ phase: 'unavailable', reason: s.body.reason || '', error: '' }); return; }
     const wasReady = state.phase === 'ready';
     if (!wasReady) set({ phase: 'ready', reason: '' });

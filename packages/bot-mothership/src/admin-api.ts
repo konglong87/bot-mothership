@@ -23,7 +23,6 @@ import type { Ctx } from './collab/types.ts'
 import type { AdminTokens } from './admin-auth.ts'
 import { explicitMrUrl, fillTemplate } from './mr-links.ts'
 import { logoOrigin } from './branding.ts'
-import type { Branding } from './branding.ts'
 import type { Broadcasts } from './broadcast.ts'
 import { ANONYMOUS } from './audit.ts'
 import type { MothershipAudit } from './audit.ts'
@@ -32,6 +31,7 @@ import type { LimitSettings } from './limit-settings.ts'
 import type { NewBotDefaults } from './new-bot-defaults.ts'
 import { FREE_REASON } from './view-settings.ts'
 import type { ViewSettings } from './view-settings.ts'
+import type { BrandingSettings } from './branding-settings.ts'
 import { parsePersonName } from './people.ts'
 import type { People } from './people.ts'
 import { Invites } from './invites.ts'
@@ -83,6 +83,8 @@ export interface AdminDeps {
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
   viewSettings: ViewSettings
+  /** 品牌名（后台「设置」页可改，存数据库，优先于配置文件）。 */
+  brandingSettings: BrandingSettings
   joinSettings: JoinSettings
   /** 任务树（总管、子任务）和流程模板（内置 + 后台覆盖）。 */
   tasks: TaskService
@@ -97,8 +99,6 @@ export interface AdminDeps {
   webDir: string
   /** 允许把管理页面嵌进来的网页来源（例如 DSH 管理面板插件所在的 http://127.0.0.1:3911）；默认空 = 谁都不能嵌（防点击劫持）。 */
   frameAncestors?: string[]
-  /** 品牌（名字、logo、主色调）：管理页面启动时从 /admin/branding.json 读（不用登录，只有这几项公开信息）。 */
-  branding?: Branding
 }
 
 /** 路由返回它 = 用 201 回复（创建成功）。 */
@@ -1083,6 +1083,21 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, ...(await d.viewSettings.reset(admin, reason || undefined, ctx)) }
     }
 
+    // ---------- 设置：品牌名（团队名） ----------
+    if (is('GET', 'settings', 'branding')) return d.brandingSettings.view()
+    if (is('PATCH', 'settings', 'branding')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.brandingSettings.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'branding', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.brandingSettings.reset(admin, reason || undefined, ctx)) }
+    }
+
     // ---------- 设置：新 bot 自动接入 ----------
     if (is('GET', 'settings', 'join')) return d.joinSettings.view()
     if (is('PATCH', 'settings', 'join')) {
@@ -1600,13 +1615,14 @@ export function createAdminHandler(d: AdminDeps) {
     } catch {
       return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     }
-    if (rel === 'branding.json') return send(res, 200, d.branding ?? {})
+    const branding = await d.brandingSettings.effective()
+    if (rel === 'branding.json') return send(res, 200, branding)
     const file = resolve(join(root, rel))
     if (file !== root && !file.startsWith(root + sep)) return send(res, 404, { error: 'not_found', message: '没有这个页面' })
     try {
       let data: Buffer | string = await readFile(file)
       // logo 是 https 链接时，页面（meta）和响应头里的内容安全策略都要放行它的来源；其余照旧只放行自己和 data:
-      const origin = logoOrigin(d.branding ?? {})
+      const origin = logoOrigin(branding)
       if (origin && file === join(root, 'index.html')) data = data.toString('utf8').replace("img-src 'self' data:", `img-src 'self' data: ${origin}`)
       res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...SECURITY, 'content-security-policy': csp(d.frameAncestors, origin) })
       res.end(data)

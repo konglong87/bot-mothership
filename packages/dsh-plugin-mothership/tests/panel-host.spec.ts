@@ -2,7 +2,7 @@ import { createServer, request as httpRequest } from 'node:http'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, panelRouteHandler } from '../src/panel.ts'
+import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchPublicInfo, panelRouteHandler } from '../src/panel.ts'
 import type { PanelSource } from '../src/panel.ts'
 
 function makeSource(over: Partial<PanelSource> = {}): PanelSource & { calls: Array<{ method: string; path: string; body?: unknown }> } {
@@ -38,6 +38,26 @@ describe('PanelHost：状态', () => {
   it('取不到 features（母舰连不上）= 不支持，不抛', async () => {
     const host = new PanelHost({ source: () => makeSource(), features: async () => Promise.reject(new Error('down')) })
     expect(await host.state()).toMatchObject({ available: false, reason: 'unsupported' })
+  })
+})
+
+describe('PanelHost：品牌名', () => {
+  it('state 带母舰公开信息里的团队名（品牌名）；没给取名字的办法、取不到、名字不像样都不带，也不抛', async () => {
+    const withBrand = (brandName: () => Promise<string | undefined>) => new PanelHost({ source: () => makeSource(), features: async () => ['panel'], brandName })
+    expect(await withBrand(async () => '星河协作台').state()).toEqual({ available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' })
+    expect(await new PanelHost({ source: () => makeSource({ online: false }), features: async () => ['panel'], brandName: async () => '星河协作台' }).state()).toMatchObject({ available: false, reason: 'offline', brand: '星河协作台' })
+    expect((await withBrand(async () => undefined).state()) as object).not.toHaveProperty('brand')
+    expect((await withBrand(async () => Promise.reject(new Error('down'))).state()) as object).not.toHaveProperty('brand')
+    expect((await withBrand(async () => '   ').state()) as object).not.toHaveProperty('brand')
+    expect(((await withBrand(async () => 'x'.repeat(300)).state()) as { brand: string }).brand).toHaveLength(40)
+    expect((await new PanelHost({ source: () => makeSource(), features: async () => ['panel'] }).state()) as object).not.toHaveProperty('brand')
+  })
+
+  it('fetchPublicInfo：一次请求同时拿 features 和 name；格式不对给空', async () => {
+    const ok = (body: unknown) => (async () => ({ ok: true, json: async () => body })) as unknown as typeof fetch
+    expect(await fetchPublicInfo('http://m/', ok({ name: '星河协作台', features: ['panel', 7] }))).toEqual({ name: '星河协作台', features: ['panel'] })
+    expect(await fetchPublicInfo('http://m', ok({ features: 'x' }))).toEqual({ features: [] })
+    expect(await fetchPublicInfo('http://m', (async () => ({ ok: false })) as unknown as typeof fetch)).toEqual({ features: [] })
   })
 })
 

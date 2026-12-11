@@ -774,3 +774,13 @@
   background: color-mix(in srgb, var(--ok) 14%, transparent);
   color: var(--text);
 }
+
+.brand {
+  font-weight: 600;
+  font-size: 13px;
+  margin-right: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}

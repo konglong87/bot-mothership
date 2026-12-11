@@ -32,6 +32,7 @@ import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
 import { ViewSettings } from './view-settings.ts'
+import { BrandingSettings, DEFAULT_BRAND_NAME } from './branding-settings.ts'
 import { Invites } from './invites.ts'
 import type { InviteLimits } from './invites.ts'
 import { JOIN_ASSETS, JOIN_CSP, JOIN_PATH, pluginPackage, readJoinAsset, renderJoinPage } from './join-page.ts'
@@ -333,6 +334,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
   const viewSettings = new ViewSettings(store, audit, now)
   if (opts.viewReasonOptional !== undefined) viewSettings.base = opts.viewReasonOptional
+  const brandingSettings = new BrandingSettings(store, audit, now)
+  brandingSettings.base = opts.branding ?? {}
   const people = new People(store, audit, now)
   await limitSettings.load() // 管理员在后台改过的限流与熔断（存在库里），启动时套上
   const relaySettings = new RelaySettings(store, collab, audit, now)
@@ -361,7 +364,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     templates: taskTemplates,
     exclusive: fn => store.runExclusive(fn) // 任务服务的数据库写入和母舰的事务排同一条队
   })
-  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
   const panel = createPanel({ registry, directory, audit, boardCards: () => adminHandler.boardCards(), activeHandoffs: () => collab.handoffs.list({ active: true }), now })
   configurePanelActions({ collab, now })
@@ -756,7 +759,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 公开信息（不用令牌）：插件在接入页先问这个，知道这个母舰叫什么、有哪些角色、开不开放申请。只有这四项，没有 bot、没有人。 */
   async function handlePublicInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-    json(res, 200, { name: opts.branding?.name ?? '母舰', roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION, features: ['panel', 'memory-snapshot', 'auto-join', 'tasks'] }, { 'cache-control': 'no-store' })
+    json(res, 200, { name: (await brandingSettings.effective()).name ?? DEFAULT_BRAND_NAME, roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION, features: ['panel', 'memory-snapshot', 'auto-join', 'tasks'] }, { 'cache-control': 'no-store' })
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -817,7 +820,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 品牌：名字、「bot」的叫法、logo、主色调；没配置就是空对象。 */
   async function handleBranding(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-    json(res, 200, opts.branding ?? {})
+    json(res, 200, await brandingSettings.effective())
   }
 
   /** 收发设置：GET 看、PATCH 改（只改自己的；管理员在后台可以覆盖）。 */

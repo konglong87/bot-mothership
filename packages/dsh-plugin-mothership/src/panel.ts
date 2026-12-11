@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { HostGate } from './hostgate.ts'
+import { oneLine } from './texts.ts'
 import { admit, isRemoteHost, readJson, send } from './web.ts'
 
 /**
@@ -36,18 +37,22 @@ export interface PanelHostDeps {
   source: () => PanelSource | undefined
   /** 母舰公开信息里的 features（拿不到 = 空）。 */
   features: () => Promise<string[]>
+  /** 母舰公开信息里的团队名（后台「设置」页里改的品牌名）；不给 / 取不到 = state 里不带 brand。 */
+  brandName?: () => Promise<string | undefined>
   now?: () => number
 }
 
-export type PanelState = { available: false; reason: 'not-connected' | 'offline' | 'unsupported'; revs: Record<string, string> } | { available: true; bot: string; revs: Record<string, string> }
+export type PanelState = ({ available: false; reason: 'not-connected' | 'offline' | 'unsupported'; revs: Record<string, string> } | { available: true; bot: string; revs: Record<string, string> }) & { brand?: string }
 
 const FEATURES_TTL_MS = 60_000
+const BRAND_MAX = 40
 const VIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 export class PanelHost {
   private readonly deps: PanelHostDeps
   private readonly revs = new Map<string, string>()
   private features: { at: number; value: string[] } | undefined
+  private brand: { at: number; value: string | undefined } | undefined
 
   constructor(deps: PanelHostDeps) {
     this.deps = deps
@@ -67,13 +72,26 @@ export class PanelHost {
     return this.features.value.includes('panel')
   }
 
+  /** 团队名：一行、最多 40 个字；取不到或是空的 = undefined。同 features 一样缓存 60 秒。 */
+  private async brandName(): Promise<string | undefined> {
+    if (!this.deps.brandName) return undefined
+    if (!this.brand || this.now() - this.brand.at > FEATURES_TTL_MS) {
+      const raw = await this.deps.brandName().catch(() => undefined)
+      const value = typeof raw === 'string' ? [...oneLine(raw, 200)].slice(0, BRAND_MAX).join('').trim() : ''
+      this.brand = { at: this.now(), value: value || undefined }
+    }
+    return this.brand.value
+  }
+
   async state(): Promise<PanelState> {
     const revs = Object.fromEntries(this.revs)
     const src = this.deps.source()
     if (!src) return { available: false, reason: 'not-connected', revs }
-    if (!(await this.supported())) return { available: false, reason: 'unsupported', revs }
-    if (!src.online) return { available: false, reason: 'offline', revs }
-    return { available: true, bot: src.motherBotId, revs }
+    const brand = await this.brandName()
+    const withBrand = (s: PanelState): PanelState => (brand ? { ...s, brand } : s)
+    if (!(await this.supported())) return withBrand({ available: false, reason: 'unsupported', revs })
+    if (!src.online) return withBrand({ available: false, reason: 'offline', revs })
+    return withBrand({ available: true, bot: src.motherBotId, revs })
   }
 
   private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<PanelResponse> {
@@ -137,10 +155,15 @@ export function panelRouteHandler(name: PanelRouteName, host: PanelHost, hostGat
   }
 }
 
-/** 母舰公开信息里的 features（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = 空。 */
-export async function fetchFeatures(mothershipUrl: string, doFetch: typeof fetch = fetch): Promise<string[]> {
+/** 母舰公开信息里的 features 和团队名（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = features 空、没有 name。 */
+export async function fetchPublicInfo(mothershipUrl: string, doFetch: typeof fetch = fetch): Promise<{ features: string[]; name?: string }> {
   const res = await doFetch(`${mothershipUrl.replace(/\/+$/, '')}/v1/public/info`, { signal: AbortSignal.timeout(5000) })
-  if (!res.ok) return []
-  const info = (await res.json().catch(() => undefined)) as { features?: unknown } | undefined
-  return Array.isArray(info?.features) ? info.features.filter((f): f is string => typeof f === 'string') : []
+  if (!res.ok) return { features: [] }
+  const info = (await res.json().catch(() => undefined)) as { features?: unknown; name?: unknown } | undefined
+  return { features: Array.isArray(info?.features) ? info.features.filter((f): f is string => typeof f === 'string') : [], ...(typeof info?.name === 'string' && info.name ? { name: info.name } : {}) }
+}
+
+/** 只要 features（老的调用方式）。 */
+export async function fetchFeatures(mothershipUrl: string, doFetch: typeof fetch = fetch): Promise<string[]> {
+  return (await fetchPublicInfo(mothershipUrl, doFetch)).features
 }

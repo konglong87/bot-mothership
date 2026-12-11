@@ -838,6 +838,13 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 - `GET /admin/v1/settings/viewing` → `{ "settings": [{ "key": "reasonOptional", "label": "…", "value": true, "default": true, "overridden": false }], "note": "…", "updatedAt": null, "updatedBy": null }`。
 - `PATCH /admin/v1/settings/viewing`，请求 `{ "values": { "reasonOptional": false }, "reason": "…" }`（`reason` 可选 ≤300 字；`null` = 恢复默认）→ `{ "ok": true, …同上, "changed": ["reasonOptional"] }`。值不是布尔 / null、不认识的键、`values` 为空 → 400。审计 `admin.settings.updated`（`section: "viewing"`，before / after）。
 - `POST /admin/v1/settings/viewing/reset`，请求 `{ "reason"? }` → 同上。
+
+### 设置：品牌名（1.1.0）
+
+- `GET /admin/v1/settings/branding` → `{ "settings": [{ "key": "name", "label": "…", "value": "星河协作台", "default": "母舰", "overridden": true }], "note": "…", "updatedAt": null, "updatedBy": null }`。`default` 是配置文件 `mothership.branding.name`（没配置 = 「母舰」）。
+- `PATCH /admin/v1/settings/branding`，请求 `{ "values": { "name": "星河协作台" }, "reason": "…" }`（`reason` 可选 ≤300 字；`name` 为 `null` = 恢复默认）→ `{ "ok": true, …同上, "changed": ["name"] }`。名字要 1～40 个字、不含控制字符；不认识的键（现在只能改 `name`）、`values` 为空 → 400。审计 `admin.settings.updated`（`section: "branding"`，before / after）。
+- `POST /admin/v1/settings/branding/reset`，请求 `{ "reason"? }` → 同上。
+- 存在 `system_settings` 的 `branding` 键，优先于配置文件；`GET /v1/branding`、`GET /v1/public/info` 的 `name`、`GET /admin/branding.json` 都读合并后的结果，改完马上生效（不用重启）。
 - `GET /admin/v1/overview` 多一项 `viewing: { "reasonOptional": true }`，页面据此决定弹不弹理由窗、要不要原地展开正文。
 
 (English) Settings → "View bodies (test period)": whether an admin must give a reason before reading message bodies, artifact contents or prompt-log text. Default **on = no reason needed** (test period). Audit is still written, with `reason: "免理由（测试期）"` and `reasonFree: true`; a given reason (≥ 2 chars) is recorded as usual. Turn it off before production to require reasons again. `GET/PATCH /admin/v1/settings/viewing`, `POST …/reset`; `overview.viewing.reasonOptional`; config default `mothership.viewReasonOptional` (default `true`).

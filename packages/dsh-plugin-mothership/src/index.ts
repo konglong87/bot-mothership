@@ -10,7 +10,7 @@ import { startAutoJoin } from './auto-join.ts'
 import { applyPendingCapability, createConnector, reconcileAtStart } from './connect.ts'
 import { readPreset } from './preset.ts'
 import { connectHostGate } from './hostgate.ts'
-import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchFeatures, panelRouteHandler } from './panel.ts'
+import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchPublicInfo, panelRouteHandler } from './panel.ts'
 import type { PanelSource } from './panel.ts'
 import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
@@ -109,6 +109,14 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   applyPendingCapability({ store, dsHome: cfg.dsHome, log })
 
   let runtime: Runtime | undefined
+  // 母舰公开信息（features、团队名）：两处要用，30 秒内只问一次
+  let infoCache: { at: number; url: string; value: Promise<{ features: string[]; name?: string }> } | undefined
+  const publicInfo = async (): Promise<{ features: string[]; name?: string }> => {
+    const url = effectiveConfig(cfg, store)?.mothershipUrl
+    if (!url) return { features: [] }
+    if (!infoCache || infoCache.url !== url || Date.now() - infoCache.at > 30_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
+    return infoCache.value
+  }
   /** 右侧栏「母舰」标签页的 Host 一半（panel.ts）：用在线的第一个绑定的令牌去问母舰。 */
   const panelHost = new PanelHost({
     source: (): PanelSource | undefined => {
@@ -117,10 +125,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
       const st = b.status()
       return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api }
     },
-    features: async () => {
-      const url = effectiveConfig(cfg, store)?.mothershipUrl
-      return url ? fetchFeatures(url) : []
-    }
+    features: async () => (await publicInfo()).features,
+    brandName: async () => (await publicInfo()).name
   })
   let stopping: Promise<void> = Promise.resolve()
   const launch = () => {

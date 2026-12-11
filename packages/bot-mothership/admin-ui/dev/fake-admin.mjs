@@ -975,6 +975,40 @@ export async function startFakeAdmin(options = {}) {
     return setJoin(v, reason)
   })
   route('POST', '/settings/join/reset', ({ body }) => setJoin({ sameOwnerPolicy: null, sameOwnerMax: null }, limitReason(body)))
+  // ---------- 品牌名（团队名；存起来优先于配置文件） ----------
+  const BRAND_DEFAULT = (options.branding ?? {}).name ?? '母舰'
+  const brandCfg = { name: BRAND_DEFAULT, updatedAt: null, updatedBy: null }
+  const brandView = () => ({
+    settings: [{ key: 'name', label: '团队名（品牌名）', value: brandCfg.name, default: BRAND_DEFAULT, overridden: brandCfg.name !== BRAND_DEFAULT }],
+    note: '会显示在管理后台标题、成员侧栏的入口和面板标题上。改完马上生效，成员的插件下次刷新时跟着变。',
+    updatedAt: brandCfg.updatedAt,
+    updatedBy: brandCfg.updatedBy
+  })
+  function setBrand(next, reason) {
+    const before = brandCfg.name
+    const after = next ?? BRAND_DEFAULT
+    const changed = before === after ? [] : ['name']
+    if (changed.length) {
+      Object.assign(brandCfg, { name: after, updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'branding', before: { name: before }, after: { name: after }, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...brandView(), changed }
+  }
+  route('GET', '/settings/branding', () => brandView())
+  route('PATCH', '/settings/branding', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v) || Object.keys(v).length === 0) throw bad('values 要是对象：{ "name": "星河协作台" }（null = 恢复默认）')
+    let next = null
+    for (const [key, raw] of Object.entries(v)) {
+      if (key !== 'name') throw bad(`不认识的设置项：${key}（现在只能改 name）`)
+      if (raw === null) continue
+      if (typeof raw !== 'string' || [...raw.trim()].length < 1 || [...raw.trim()].length > 40 || /[\u0000-\u001f\u007f-\u009f]/.test(raw)) throw bad('name：1～40 个字，不含控制字符')
+      next = raw.trim()
+    }
+    return setBrand(next, reason)
+  })
+  route('POST', '/settings/branding/reset', ({ body }) => setBrand(null, limitReason(body)))
   const FREE_REASON = '免理由（测试期）'
   /** 看正文类操作的理由：开关打开时可以不填（少于 2 个字当没填），审计记「免理由（测试期）」。 */
   const viewReason = (raw, what) => {
@@ -1665,7 +1699,7 @@ export async function startFakeAdmin(options = {}) {
   publicBase = () => (options.publicUrl ?? `http://127.0.0.1:${listenPort}`).replace(/\/+$/, '')
   const logoOrigin = /^https:/i.test(branding.logoUrl ?? '') ? new URL(branding.logoUrl).origin : undefined
   async function serveStatic(res, pathname) {
-    if (pathname === '/admin/branding.json') return sendJson(res, 200, branding)
+    if (pathname === '/admin/branding.json') return sendJson(res, 200, { ...branding, ...(brandCfg.name !== BRAND_DEFAULT ? { name: brandCfg.name } : {}) })
     const rel = pathname === '/admin' || pathname === '/admin/' ? 'index.html' : decodeURIComponent(pathname.slice('/admin/'.length))
     const file = resolve(join(PUBLIC_DIR, rel))
     if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + sep)) return sendJson(res, 404, { error: 'not_found', message: '没有这个页面' })

@@ -16,7 +16,7 @@ const dirEntry = async (rig: Rig, asker: string, id: string) => (await api(rig, 
 
 async function setup() {
   const rig = await startRig()
-  const xz = await rig.add('xz-bot', 'product', 'local', 'xiaozi')
+  const xz = await rig.add('xz-bot', 'product', 'local', 'bot01')
   const asker = await rig.add('asker', 'dev', 'local', 'lilei')
   const admin = (await rig.m.adminTokens.create('lilei')).token
   return { rig, xz, asker, admin }
@@ -68,7 +68,7 @@ describe('插件不调 MCP 也要有最后在线时间', () => {
 
   it('长连接（/v1/push）开着：lastSeenAt 随心跳往前走，在线；关掉并释放租约后，2 分钟内还记得，过了就离线', async () => {
     const rig = await startRig({ heartbeatMs: 20 })
-    const xz = await rig.add('xz-bot', 'product', 'local', 'xiaozi')
+    const xz = await rig.add('xz-bot', 'product', 'local', 'bot01')
     const asker = await rig.add('asker', 'dev', 'local', 'lilei')
     const admin = (await rig.m.adminTokens.create('lilei')).token
     const ac = new AbortController()
