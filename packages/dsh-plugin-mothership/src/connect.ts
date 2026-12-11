@@ -153,6 +153,8 @@ export interface BotChoice {
   isMain: boolean
   /** 这个 bot 已经接入了母舰（配置里写的或页面 / 命令行接入的）：再接入另一个时不能选它。 */
   bound?: boolean
+  /** 成员标了「不接入」：新 bot 自动接入会跳过它（只对还没接入的有意义；存在插件本地）。 */
+  noJoin?: boolean
 }
 
 export interface ConnectStatus {
@@ -246,7 +248,7 @@ export interface Connector {
   status: () => ConnectStatus
   info: (input: { mothershipUrl?: unknown }) => Promise<{ ok: boolean; message: string; name?: string; roles: Array<{ key: string; label: string }>; /** 母舰开不开放申请加入（取不到信息时当作开放，由母舰自己拒）。 */ applyEnabled: boolean }>
   connect: (input: { invite?: unknown; botId?: unknown; personName?: unknown; apiToken?: unknown }) => Promise<ConnectResult>
-  apply: (input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown }) => Promise<ConnectResult>
+  apply: (input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown; sponsorToken?: unknown }) => Promise<ConnectResult>
   cancel: () => ConnectResult
   /** 接入时 Secrets 没写成的再试一次：botId = 哪个 bot（只有一个页面接入的就不用给）。 */
   finish: (input?: { botId?: unknown }) => Promise<ConnectResult>
@@ -258,7 +260,14 @@ export interface Connector {
   setPromptLog: (input: { enabled?: unknown }) => ConnectResult
   /** 审核通过后由 approval.ts 调：和邀请兑换成功一样收尾。 */
   completeApproval: (a: PendingApproval, r: IssuedToken) => void
+  /** 新 bot 自动接入：看一眼 DS Bot 里有没有还没接入的新 bot，有就用已接入的 bot 的令牌替同一个人自动申请一个（一次一个）。由 auto-join.ts 每 60 秒调一次。 */
+  autoJoin: () => Promise<AutoJoinOutcome>
+  /** 「接入母舰」页每个没接入的 bot 旁边的「不接入」开关（enabled = true 表示允许自动接入）。 */
+  setAutoJoin: (input: { botId?: unknown; enabled?: unknown }) => ConnectResult
 }
+
+/** unsupported 母舰没有这个功能（或取不到信息）；no-sponsor 还没有已接入的 bot 可以作保；busy 有申请在等 / 有结果没处理；none 没有要接入的新 bot；applied 提交了一个申请；failed 提交失败（下次再试）。 */
+export type AutoJoinOutcome = 'unsupported' | 'no-sponsor' | 'busy' | 'none' | 'applied' | 'failed'
 
 export interface IssuedToken {
   token: string
@@ -346,7 +355,8 @@ export function createConnector(deps: ConnectorDeps): Connector {
   function status(): ConnectStatus {
     const runtime = deps.runtimeStatus()
     const localBots = listLocalBots(cfg.dsHome) ?? []
-    const bots = localBots.map(b => ({ ...b, bound: isBound(b) }))
+    const optOut = new Set(store.loadAutoJoin().optOut)
+    const bots = localBots.map(b => ({ ...b, bound: isBound(b), ...(optOut.has(b.id) ? { noJoin: true } : {}) }))
     const unbound = bots.filter(b => !b.bound)
     const approval = store.loadApproval()
     const all = bound()
@@ -509,7 +519,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return complete(r, { mothershipUrl: invite.mothershipUrl, bot, apiToken: legacy.token, sentProfile })
   }
 
-  async function apply(input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown }): Promise<ConnectResult> {
+  async function apply(input: { mothershipUrl?: unknown; personName?: unknown; role?: unknown; botId?: unknown; apiToken?: unknown; sponsorToken?: unknown }): Promise<ConnectResult> {
     const url = cleanMothershipUrl(input.mothershipUrl) ?? (baseUrl() || presetUrl)
     if (!url) return { ok: false, message: '母舰地址不对。请填形如 https://… 的地址（向管理员要）。' }
     const blocked = addBlocked(url)
@@ -526,7 +536,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const sentProfile = sentOf(name, local)
     let t
     try {
-      t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id) })
+      t = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).applyStart({ applicant: { personName, ...(machine() ? { machine: machine() } : {}) }, profile: { displayName: name, ...(local?.description ? { description: local.description } : {}), ...(local?.avatar ? { avatar: local.avatar } : {}), ...(role ? { role } : {}) }, client: CLIENT, localBotId: remoteLocalId(bot.id), ...(cleanToken(input.sponsorToken) ? { sponsorToken: cleanToken(input.sponsorToken)! } : {}) })
     } catch (error) {
       log({ ev: 'connect.apply-failed', status: error instanceof HttpFailure ? error.status : undefined, error: (error as Error).message })
       return { ok: false, message: applyMessage(error, url) }
@@ -535,6 +545,55 @@ export function createConnector(deps: ConnectorDeps): Connector {
     remember({ kind: 'apply', mothershipUrl: url, deviceCode: t.deviceCode, interval: t.interval, expiresAt: now() + t.expiresIn * 1000, localBotId: bot.id, localBotName: bot.name, personName, sentProfile, ...(role ? { role } : {}) })
     log({ ev: 'connect.awaiting-review', kind: 'apply' })
     return { ok: true, message: '已提交，等管理员审核。', status: status() }
+  }
+
+  /** 页面开关：这个 bot 允许 / 不允许被自动接入。 */
+  function setAutoJoin(input: { botId?: unknown; enabled?: unknown }): ConnectResult {
+    const id = typeof input.botId === 'string' ? input.botId : ''
+    if (!id || typeof input.enabled !== 'boolean') return { ok: false, message: '要给 botId 和 enabled（true / false）。' }
+    if (!(listLocalBots(cfg.dsHome) ?? []).some(b => b.id === id)) return { ok: false, message: '在 DS Bot 里找不到这个 bot。请刷新页面后重试。' }
+    const st = store.loadAutoJoin()
+    const optOut = new Set(st.optOut)
+    if (input.enabled) optOut.delete(id)
+    else optOut.add(id)
+    store.saveAutoJoin({ ...st, optOut: [...optOut] })
+    log({ ev: 'auto-join.opt', bot: id, enabled: input.enabled })
+    return { ok: true, message: '', status: status() }
+  }
+
+  /**
+   * 新 bot 自动接入（每 60 秒一次，auto-join.ts 调）：DS Bot 里有还没接入、成员没标「不接入」、也没自动申请过的 bot，
+   * 就用一个已接入的 bot 的令牌（sponsorToken）替同一个人申请加入，母舰验明后自动批准（策略可以改成要管理员审批）。
+   * 一次只处理一个申请：有申请在等、或有没处理的结果（被拒绝的）就先不动。母舰没有这个功能（features 里没有 auto-join）就不发，免得老母舰把它当成普通申请去打扰管理员。
+   * 每个 bot 只自动申请一次：被拒绝以后成员要接入，请在页面里手动申请。
+   */
+  async function autoJoin(): Promise<AutoJoinOutcome> {
+    if (store.loadApproval()) return 'busy'
+    const url = baseUrl()
+    const sponsor = bound()
+      .map(b => store.loadCredentials(b.localBotId))
+      .find(c => c?.token && !c.revokedAt)
+    if (!url || !sponsor) return 'no-sponsor'
+    const st = store.loadAutoJoin()
+    const skip = new Set([...st.optOut, ...st.attempted])
+    const next = (listLocalBots(cfg.dsHome) ?? []).find(b => !isBound(b) && !skip.has(b.id))
+    if (!next) return 'none'
+    try {
+      const info = await new MothershipClient({ url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).publicInfo()
+      if (!info.features.includes('auto-join') || !info.applyEnabled) return 'unsupported'
+    } catch {
+      return 'unsupported'
+    }
+    const personName = cleanPersonName(sponsor.ownerName ?? sponsor.owner)
+    if (!personName) return 'no-sponsor'
+    const r = await apply({ mothershipUrl: url, personName, botId: next.id, sponsorToken: sponsor.token })
+    if (!r.ok) {
+      log({ ev: 'auto-join.failed', bot: next.id, reason: r.message })
+      return 'failed'
+    }
+    store.saveAutoJoin({ ...st, attempted: [...st.attempted, next.id] })
+    log({ ev: 'auto-join.applied', bot: next.id })
+    return 'applied'
   }
 
   /** 放弃等待 / 看了拒绝结果后「重新申请」：清掉审核记录，回到首页。 */
@@ -611,7 +670,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { ok: true, message: '', status: status() }
   }
 
-  return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval }
+  return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval, autoJoin, setAutoJoin }
 }
 
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）

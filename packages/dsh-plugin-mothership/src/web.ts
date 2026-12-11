@@ -30,7 +30,7 @@ import type { HostGate } from './hostgate.ts'
  */
 
 export const ROUTE_PREFIX = '/plugins-config/mothership-connect'
-export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log'] as const
+export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log', 'auto-join'] as const
 export type RouteName = (typeof ROUTES)[number]
 
 const MAX_BODY = 64 * 1024
@@ -154,6 +154,7 @@ export function routeHandler(name: RouteName, connector: Connector, hostGate?: H
         if (name === 'cancel') return send(res, 200, withRemote(connector.cancel(), req))
         if (name === 'disconnect') return send(res, 200, withRemote(connector.disconnect(body.value), req))
         if (name === 'prompt-log') return send(res, 200, connector.setPromptLog(body.value))
+        if (name === 'auto-join') return send(res, 200, connector.setAutoJoin(body.value))
         return send(res, 200, withRemote(await connector.finish(body.value), req))
       } catch {
         // 内部出错：不把细节（可能带路径）给页面

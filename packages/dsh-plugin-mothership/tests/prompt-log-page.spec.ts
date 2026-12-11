@@ -98,7 +98,7 @@ describe('promptLog()：只问团队总开关，不取上传过的内容', () =>
 
 describe('路由', () => {
   it('prompts 是 GET，prompt-log 是 POST；都在路由表里', () => {
-    expect(ROUTES).toEqual(expect.arrayContaining(['prompts', 'prompt-log']))
+    expect(ROUTES).toEqual(expect.arrayContaining(['prompts', 'prompt-log', 'auto-join']))
   })
 
   it('prompt-log 路由：POST {enabled} 写开关；GET 方法被拒；prompts 路由只收 GET', async () => {

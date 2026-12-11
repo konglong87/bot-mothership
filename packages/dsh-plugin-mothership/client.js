@@ -11,6 +11,7 @@
 //   POST plugins-config/mothership-connect/finish       {}                    retry the last step
 //   GET  plugins-config/mothership-connect/prompts                            the mothership's team switch for the prompt log (no content is ever shown here)
 //   POST plugins-config/mothership-connect/prompt-log   { enabled }           member's switch for uploading what they say to the bot
+//   POST plugins-config/mothership-connect/auto-join    { botId, enabled }    member's "don't connect this one" switch for new-bot auto-join
 // Relative URLs on purpose: the desktop app serves the page from its own scheme and forwards these paths to its Host.
 //
 // Texts are for non-technical members: short sentences, no YAML, no command line, no jargon.
@@ -105,6 +106,8 @@ const TEXT = {
     mothership: '母舰地址',
     bot: '本机 bot',
     botIdLabel: '在母舰里的名字',
+    autoJoinNote: '在 DS Bot 里新建的 bot 会自动接入母舰（同一个人的新 bot，一般不用管理员批准）。不想接入的，勾上「不接入」。',
+    noJoin: '不接入',
     owner: '主人',
     role: '角色',
     token: '令牌',
@@ -209,6 +212,8 @@ const TEXT = {
     mothership: 'Mothership address',
     bot: 'Local bot',
     botIdLabel: 'Name on the mothership',
+    autoJoinNote: 'New bots you create in DS Bot join the mothership automatically (a new bot of the same person usually needs no admin approval). Tick "Don\'t connect" for any you want to keep out.',
+    noJoin: 'Don\'t connect',
     owner: 'Owner',
     role: 'Role',
     token: 'Token',
@@ -598,6 +603,18 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', role: 'menuitem', className: 'msc-menu-item msc-danger', onClick: () => { setOpen(false); onDisconnect(); } }, t.disconnect)) : null);
     }
 
+    /** 还没接入的 bot 和「不接入」开关（新 bot 自动接入会跳过勾了的；开关存在插件本地）。 */
+    function UnboundBots({ t, status, busy, onToggle }) {
+      const free = (status.bots || []).filter((b) => !b.bound);
+      if (!free.length) return null;
+      return h('div', { className: 'msc-panel', 'data-testid': 'unbound-bots' },
+        h('p', { className: 'msc-note', style: { padding: '8px 12px', margin: 0 } }, t.autoJoinNote),
+        free.map((b) => h('label', { key: b.id, className: 'msc-item msc-lrow', 'data-bot': b.id },
+          h('span', { className: 'msc-name' }, h('strong', { className: 'msc-name-main' }, b.name)),
+          h('span', { className: 'msc-lrow-actions' },
+            h('input', { type: 'checkbox', checked: !!b.noJoin, disabled: busy, onChange: (e) => onToggle(b, !e.target.checked) }), ' ', t.noJoin))));
+    }
+
     /**
      * 一个 bot（列表里的一行，或卡片）。共用的信息（母舰地址、插件和 DSH 版本）只在页头写一次，这里只写这个 bot 自己的：
      * 名字、状态、在母舰里的名字、主人和角色；令牌、能力等不常看的放在「详情」里。配置文件里写的只看状态（标「配置文件」），页面接入的才有「⋯ → 断开」。
@@ -724,6 +741,7 @@ window.__ModuleLoader__.load({
       const retry = async (b) => { const r = await act('finish', undefined, { botId: b.localBotId }); setResult({ ...r, botId: b.localBotId }); };
       const disconnect = (b) => act('disconnect', (r) => { setResult({ ...r, botId: b.localBotId }); setNote(r.ok ? t.disconnected : ''); }, { botId: b.localBotId });
       const again = () => act('cancel', () => setResult(null));
+      const toggleJoin = (b, enabled) => act('auto-join', undefined, { botId: b.id, enabled });
       const done = (r) => { setReconnecting(false); setResult(r); setNote(''); if (r.status) setStatus(r.status); load(); };
 
       const several = !!status && status.bindings.length > 1;
@@ -746,7 +764,8 @@ window.__ModuleLoader__.load({
               status.canAdd ? h('button', { className: 'msc-btn msc-primary', 'data-testid': 'add-another', onClick: () => { setResult(null); setReconnecting(true); } }, t.addAnother) : null)),
           // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
           status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
-          viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items));
+          viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items),
+          h(UnboundBots, { t, status, busy, onToggle: toggleJoin }));
       }
 
       const intro = !status || status.mode === 'pending' || reconnecting;

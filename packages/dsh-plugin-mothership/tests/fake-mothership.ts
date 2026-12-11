@@ -77,6 +77,12 @@ export interface FakeMothership {
   /** 提示词记录：团队总开关（默认开；undefined = 老母舰，/v1/me 里没有 promptLog、/v1/prompts 返回 404）和母舰存的行。 */
   setPromptLog: (on: boolean | undefined) => void
   prompts: (botId: string) => Array<{ conversation: string; seq: number; at: string; text: string }>
+  /** 每日记忆快照：收到的 PUT /v1/me/memory-snapshots/:date（按收到顺序）；设置（GET /v1/me/settings 的 snapshot）；setSnapshotSupport(false) = 老母舰，设置里没有 snapshot、PUT 返回 404。 */
+  /** 新 bot 自动接入：开了以后，带有效 sponsorToken 的申请当场批准（和 1.0 母舰一样，新 bot 的编号是 <主人>-bot[-n]），设备下一次轮询就能领到令牌。 */
+  setAutoApprove: (on: boolean) => void
+  snapshots: (botId: string) => Array<{ date: string; body: Record<string, unknown> }>
+  setSnapshotSettings: (botId: string, value: { enabled?: boolean; at?: string; visibility?: 'private' | 'team' }) => void
+  setSnapshotSupport: (on: boolean) => void
   /** 个人记忆：母舰存的行。 */
   journal: (botId: string) => Array<JournalRow & { seq: number }>
   /** 预置母舰里已有的个人记忆行（restore 测试用）。 */
@@ -115,6 +121,10 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   const roleRequests = new Map<string, Array<Record<string, unknown>>>()
   const memberSettings = new Map<string, Record<string, unknown>>()
   const defaultSettings = (): Record<string, unknown> => ({ directory: 'team', presence: 'show', accept: 'all', allowlist: [], contactRequests: 'on', blocked: [] })
+  const snapshotLog = new Map<string, Array<{ date: string; body: Record<string, unknown> }>>()
+  const snapshotCfg = new Map<string, { enabled: boolean; at: string; visibility: 'private' | 'team' }>()
+  let snapshotSupport = true
+  let autoApprove = false
   const team: FakeMothership['team'] = { entries: [], proposals: [] }
   const idem = new Map<string, { fingerprint: string; result: TeamProposalResult }>()
   const failures: Array<{ prefix: string; status: number; left: number; retryAfterSec?: number }> = []
@@ -177,7 +187,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
       try {
         const url = new URL(req.url ?? '/', 'http://fake')
         const path = url.pathname
-        const body = req.method === 'POST' || req.method === 'PATCH' ? await readBody(req) : undefined
+        const body = req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT' ? await readBody(req) : undefined
         const instance = typeof req.headers['x-bot-instance'] === 'string' ? req.headers['x-bot-instance'] : undefined
         const idemKey = typeof req.headers['idempotency-key'] === 'string' ? req.headers['idempotency-key'] : undefined
         requests.push({ method: req.method ?? 'GET', path: path + url.search, ...(bearer(req) ? { token: bearer(req)! } : {}), ...(instance ? { instance } : {}), ...(idemKey ? { idempotencyKey: idemKey } : {}), ...(body !== undefined ? { body } : {}) })
@@ -225,7 +235,17 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           if (!/^[A-Za-z0-9._-]{1,64}$/.test(b.localBotId)) return json(res, 400, { error: 'bad_request', message: 'localBotId：只能包含字母、数字、点、下划线、连字符' }) // 和真母舰一样
           const deviceCode = `dc_${++counter}`
           const userCode = `ABCD-${String(1000 + counter)}`
-          devices.set(deviceCode, { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}), ...(b.profile ? { profile: b.profile } : {}) })
+          const entry: (typeof devices extends Map<string, infer V> ? V : never) = { userCode, localBotId: b.localBotId, displayName: b.displayName, ...(b.wantBotId ? { wantBotId: b.wantBotId } : {}), ...(b.description ? { description: b.description } : {}), ...(b.profile ? { profile: b.profile } : {}) }
+          devices.set(deviceCode, entry)
+          const sponsor = autoApprove && b.mode === 'apply' ? live((body as { sponsorToken?: string }).sponsorToken) : undefined
+          if (sponsor) {
+            const token = mint()
+            const info: TokenInfo = { botId: `${sponsor.owner}-bot-${counter}`, owner: sponsor.owner, role: sponsor.role, trust: 'local', expiresAt: null, revoked: false }
+            tokens.set(token, info)
+            botToken.set(info.botId, token)
+            entry.result = { status: 'approved', info, token }
+            return json(res, 200, { deviceCode, userCode, expiresIn: 600, interval: 1, autoApproved: true })
+          }
           return json(res, 200, { deviceCode, userCode, expiresIn: 600, interval: 1 })
         }
         if (path === '/v1/device/token' && req.method === 'POST') {
@@ -269,8 +289,16 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           roleRequests.set(auth.botId, list)
           return json(res, 200, { ok: true, status: 'pending' })
         }
+        const snap = /^\/v1\/me\/memory-snapshots\/([^/]+)$/.exec(path)
+        if (snap && req.method === 'PUT') {
+          if (!snapshotSupport) return json(res, 404, { error: 'not found' })
+          const list = snapshotLog.get(auth.botId) ?? []
+          list.push({ date: decodeURIComponent(snap[1]!), body: body as Record<string, unknown> })
+          snapshotLog.set(auth.botId, list)
+          return json(res, 200, { ok: true, ref: `MEM-${auth.botId}/memory@v${list.length}`, replaced: false })
+        }
         if (path === '/v1/me/settings' && (req.method === 'GET' || req.method === 'PATCH')) {
-          const cur = memberSettings.get(auth.botId) ?? defaultSettings()
+          const cur = { ...(memberSettings.get(auth.botId) ?? defaultSettings()), ...(snapshotSupport ? { snapshot: snapshotCfg.get(auth.botId) ?? { enabled: true, at: '21:00', visibility: 'private' } } : {}) }
           if (req.method === 'PATCH') {
             const patch = body as Record<string, unknown>
             const enums: Record<string, string[]> = { directory: ['team', 'role', 'hidden'], presence: ['show', 'invisible'], accept: ['all', 'allowlist', 'dnd', 'none'], contactRequests: ['on', 'off'] }
@@ -448,6 +476,14 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     profilePatches: botId => profilePatches.get(botId) ?? [],
     roleRequests: botId => roleRequests.get(botId) ?? [],
     settings: botId => memberSettings.get(botId) ?? defaultSettings(),
+    snapshots: botId => snapshotLog.get(botId) ?? [],
+    setAutoApprove: on => {
+      autoApprove = on
+    },
+    setSnapshotSettings: (botId, value) => void snapshotCfg.set(botId, { ...(snapshotCfg.get(botId) ?? { enabled: true, at: '21:00', visibility: 'private' }), ...value }),
+    setSnapshotSupport: on => {
+      snapshotSupport = on
+    },
     revokeBot: botId => {
       for (const info of tokens.values()) if (info.botId === botId) info.revoked = true
       for (const c of pushes.get(botId) ?? []) c.res.end()
