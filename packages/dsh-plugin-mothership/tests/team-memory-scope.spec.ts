@@ -136,6 +136,8 @@ describe('rescope 门铃', () => {
     env.start()
     await waitFor(() => env!.binding!.status().phase === 'online', '上线')
     await waitFor(() => texts(env!).join() === '甲', '启动时拉过一次')
+    await waitFor(() => env!.ms.requests.some(r => r.path === '/v1/push'), '推送通道已连上（不然 rescope 门铃没人收）')
+    await new Promise(r => setTimeout(r, 50)) // 请求到了、通道登记好之间留一点点时间
     env.ms.team.epoch = 'e2'
     env.ms.team.visible = () => true
     env.ms.rescope()
