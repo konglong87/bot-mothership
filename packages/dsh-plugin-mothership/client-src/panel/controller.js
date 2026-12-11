@@ -81,8 +81,8 @@ export function createController(opts = {}) {
   }
 
   /** Ask the Host half for the cheap state; then fetch only what changed. */
-  async function sync({ force } = {}) {
-    const s = await call('state');
+  async function sync({ force, fresh } = {}) {
+    const s = await call('state', fresh ? { query: { fresh: '1' } } : undefined);
     if (s.status !== 200 || !s.body) { if (state.phase === 'loading') set({ error: 'load' }); return; }
     if (typeof s.body.brand === 'string' && s.body.brand !== state.brand) { setBrand(s.body.brand); set({ brand: s.body.brand }); }
     if (!s.body.available) { set({ phase: 'unavailable', reason: s.body.reason || '', error: '' }); return; }
@@ -120,7 +120,7 @@ export function createController(opts = {}) {
       if (visible && !was) void sync();
     },
     sync,
-    refresh: () => sync({ force: true }),
+    refresh: () => sync({ force: true, fresh: true }),
     select(id) {
       if (id === state.active && !state.botFilter) return;
       set({ active: id, data: null, query: '', error: '', botFilter: null });

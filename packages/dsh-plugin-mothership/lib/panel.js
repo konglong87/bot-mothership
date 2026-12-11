@@ -16,6 +16,8 @@ import { admit, isRemoteHost, readJson, send } from "./web.js";
 export const PANEL_PREFIX = '/plugins-config/mothership-panel';
 export const PANEL_ROUTES = ['state', 'views', 'view', 'action', 'options', 'detail'];
 const FEATURES_TTL_MS = 60_000;
+/** 团队名在后台改了以后，最多这么久之内各处的名字跟着变（点面板的刷新按钮马上变）。 */
+const BRAND_TTL_MS = 15_000;
 const BRAND_MAX = 40;
 const VIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const NAME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -40,23 +42,23 @@ export class PanelHost {
             this.features = { at: this.now(), value: await this.deps.features().catch(() => []) };
         return this.features.value.includes('panel');
     }
-    /** 团队名：一行、最多 40 个字；取不到或是空的 = undefined。同 features 一样缓存 60 秒。 */
-    async brandName() {
+    /** 团队名：一行、最多 40 个字；取不到或是空的 = undefined。缓存 15 秒（fresh = 点了刷新，不用缓存）。 */
+    async brandName(fresh = false) {
         if (!this.deps.brandName)
             return undefined;
-        if (!this.brand || this.now() - this.brand.at > FEATURES_TTL_MS) {
-            const raw = await this.deps.brandName().catch(() => undefined);
+        if (fresh || !this.brand || this.now() - this.brand.at > BRAND_TTL_MS) {
+            const raw = await this.deps.brandName(fresh).catch(() => undefined);
             const value = typeof raw === 'string' ? [...oneLine(raw, 200)].slice(0, BRAND_MAX).join('').trim() : '';
             this.brand = { at: this.now(), value: value || undefined };
         }
         return this.brand.value;
     }
-    async state() {
+    async state(fresh = false) {
         const revs = Object.fromEntries(this.revs);
         const src = this.deps.source();
         if (!src)
             return { available: false, reason: 'not-connected', revs };
-        const brand = await this.brandName();
+        const brand = await this.brandName(fresh);
         const withBrand = (s) => (brand ? { ...s, brand } : s);
         if (!(await this.supported()))
             return withBrand({ available: false, reason: 'unsupported', revs });
@@ -124,7 +126,7 @@ export function panelRouteHandler(name, host, hostGate) {
                 return send(res, 405, { ok: false, message: '不支持这种请求。' }, { allow: method });
             try {
                 if (name === 'state')
-                    return send(res, 200, await host.state());
+                    return send(res, 200, await host.state(new URL(req.url ?? '/', 'http://x').searchParams.get('fresh') === '1'));
                 if (name === 'views') {
                     const r = await host.views();
                     return send(res, r.status, r.value);

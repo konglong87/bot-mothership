@@ -12,7 +12,7 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
 import { PluginStore } from "./store.js";
-import { TEAM_PROMPT } from "./team-prompt.js";
+import { withTeamPrompt } from "./team-prompt.js";
 /**
  * DSH 母舰插件（cordis 插件）：跟着 DSH 一起启停。profile 的 cordis.patch.yml 里在 `- insert:` 下加一行（见 cordis.patch.yml 和 README）。
  * 每个绑定一个常驻运行器：推送长连接（占租约）→ 唤醒 / 通知；令牌续期；个人记忆备份；团队记忆双向同步。
@@ -82,13 +82,13 @@ export function apply(ctx, rawConfig) {
     reconcileAtStart({ cfg, store, log });
     applyPendingCapability({ store, dsHome: cfg.dsHome, log });
     let runtime;
-    // 母舰公开信息（features、团队名）：两处要用，30 秒内只问一次
+    // 母舰公开信息（features、团队名）：两处要用，15 秒内只问一次（点面板刷新 = fresh，马上重问）
     let infoCache;
-    const publicInfo = async () => {
+    const publicInfo = async (fresh = false) => {
         const url = effectiveConfig(cfg, store)?.mothershipUrl;
         if (!url)
             return { features: [] };
-        if (!infoCache || infoCache.url !== url || Date.now() - infoCache.at > 30_000)
+        if (fresh || !infoCache || infoCache.url !== url || Date.now() - infoCache.at > 15_000)
             infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) };
         return infoCache.value;
     };
@@ -102,7 +102,7 @@ export function apply(ctx, rawConfig) {
             return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api };
         },
         features: async () => (await publicInfo()).features,
-        brandName: async () => (await publicInfo()).name
+        brandName: async (fresh) => (await publicInfo(fresh)).name
     });
     let stopping = Promise.resolve();
     const launch = () => {
@@ -150,12 +150,15 @@ export function apply(ctx, rawConfig) {
         const web = ctx.webServer;
         ctx.effect(() => routes(web), 'mothership: connect routes');
     }
-    // 团队协作说明：接入了母舰（有绑定）才带，没接入是空的
+    // 团队协作说明：只在「接入了母舰、而且这个会话的工具表里有母舰工具」的会话里加（见 team-prompt.ts）
     const registerTeamPrompt = (c) => {
-        if (typeof c.effect !== 'function' || !c.systemPrompt)
+        if (typeof c.effect !== 'function' || typeof c.on !== 'function')
             return;
-        const sp = c.systemPrompt;
-        c.effect(() => sp.section({ name: 'mothership-team', order: 200, interpolate: false, text: () => (effectiveConfig(cfg, store) ? TEAM_PROMPT : '') }), 'mothership: team prompt');
+        const on = c.on.bind(c);
+        c.effect(() => on('system-prompt/assemble', async (assembly, _context, next) => {
+            const result = await next();
+            return effectiveConfig(cfg, store) ? withTeamPrompt(result) : result;
+        }), 'mothership: team prompt');
     };
     if (typeof ctx.inject === 'function')
         ctx.inject(['systemPrompt'], c => registerTeamPrompt(c));

@@ -139,3 +139,44 @@ export function removeProvisionedToken(o) {
     o.store.clearProvisioned();
     return rest.length !== list.length;
 }
+/**
+ * 插件在用的那把 DS Bot 本机 API 令牌如果是「只给选定的 bot」（targetScope: selected），新接入母舰的 bot 不在它的 botIds 里，
+ * 插件就看不到这个 bot（日志里一直 mirror.deferred）、也没法唤醒它。DS Bot 的设置界面改不了已有令牌的 bot 范围，所以和自动建令牌同一个时机
+ * （启动、DS Bot 还没拿 state.lock）：把所有已接入母舰的本机 bot 补进这一条的 botIds——只补不减，只改这一条（按 keyId）的 botIds 字段，
+ * 其他字段、别的令牌原样保留，targetScope 不变；只在验证过的 ds-bot 版本上改；原子写。不读也不打印令牌值（只取 keyId 找条目）。
+ */
+export function syncApiTokenBots(o) {
+    const m = /^dsb_live_([0-9a-f]{8})_[A-Za-z0-9_-]{20,}$/.exec((o.token ?? '').trim());
+    if (!m || o.botIds.length === 0)
+        return 'skipped';
+    const path = join(o.dsHome, 'api-tokens.json');
+    const list = readJson(path);
+    if (existsSync(path) && !Array.isArray(list)) {
+        o.log({ ev: 'apitoken.scope-sync-failed', reason: 'api-tokens.json 读不出来（不动它）' });
+        return 'failed';
+    }
+    const index = Array.isArray(list) ? list.findIndex(t => t?.keyId === m[1]) : -1;
+    const entry = index >= 0 ? list[index] : undefined;
+    if (!entry || entry.targetScope !== 'selected')
+        return 'unchanged';
+    const have = Array.isArray(entry.botIds) ? entry.botIds.filter((b) => typeof b === 'string') : [];
+    const missing = [...new Set(o.botIds)].filter(b => !have.includes(b));
+    if (missing.length === 0)
+        return 'unchanged';
+    if (dsHostRunning(o.dsHome, o.now))
+        return 'running';
+    if (!isVerifiedDsBot(o.dsBotVersion)) {
+        o.log({ ev: 'apitoken.unsupported', dsBot: o.dsBotVersion, verified: [...VERIFIED_DS_BOT], hint: '这个 ds-bot 版本不自动改令牌的 bot 范围；请在 DS Bot 里换一把「所有 bot」的令牌，或重新建一把' });
+        return 'unsupported';
+    }
+    try {
+        const next = list.map((t, i) => (i === index ? { ...t, botIds: [...have, ...missing] } : t));
+        writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+        o.log({ ev: 'apitoken.scope-synced', added: missing.length });
+        return 'updated';
+    }
+    catch (error) {
+        o.log({ ev: 'apitoken.scope-sync-failed', reason: error.message });
+        return 'failed';
+    }
+}

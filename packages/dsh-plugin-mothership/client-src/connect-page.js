@@ -106,7 +106,7 @@ const TEXT = {
     mothership: '母舰地址',
     bot: '本机 bot',
     botIdLabel: '在母舰里的名字',
-    autoJoinNote: '在 DS Bot 里新建的 bot 会自动接入母舰（同一个人的新 bot，一般不用管理员批准）。不想接入的，勾上「不接入」。',
+    autoJoinNote: '在 DS Bot 里新建的 bot 会自动接入母舰（同一个人的新 bot，一般不用管理员批准）。新 bot 接入后，重开一次 App 就能用了。不想接入的，勾上「不接入」。',
     noJoin: '不接入',
     owner: '主人',
     role: '角色',
@@ -212,7 +212,7 @@ const TEXT = {
     mothership: 'Mothership address',
     bot: 'Local bot',
     botIdLabel: 'Name on the mothership',
-    autoJoinNote: 'New bots you create in DS Bot join the mothership automatically (a new bot of the same person usually needs no admin approval). Tick "Don\'t connect" for any you want to keep out.',
+    autoJoinNote: 'New bots you create in DS Bot join the mothership automatically (a new bot of the same person usually needs no admin approval). After it joins, reopen the app once and it is ready to use. Tick "Don\'t connect" for any you want to keep out.',
     noJoin: 'Don\'t connect',
     owner: 'Owner',
     role: 'Role',
@@ -272,9 +272,16 @@ async function call(name, body, fallback) {
   }
 }
 
+/** The connect status, or null when the Host half cannot be reached (used by the merged 母舰 page for its 接入 tab badge and default tab). */
+export async function fetchConnectStatus() {
+  const s = await call('status', undefined, '');
+  return s && Array.isArray(s.bindings) ? s : null;
+}
+
 const css = `
 .msc-root { --msc-border: var(--dsw-alias-color-border, rgba(127,127,127,.32)); --msc-hover: var(--dsw-alias-color-hover, rgba(127,127,127,.1)); --msc-accent: var(--dsw-alias-color-accent, #247bbf); box-sizing: border-box; height: 100%; overflow: auto; display: flex; flex-direction: column; gap: 16px; padding: 16px 24px; color: var(--dsw-alias-color-text, inherit); font: inherit; max-width: 880px; }
 .msc-root * { box-sizing: border-box; }
+.msc-embedded { height: auto; flex: 1 1 auto; min-height: 0; max-width: none; padding: 4px 2px 8px; gap: 12px; }
 .msc-title { margin: 0; font-size: 16px; font-weight: 600; }
 .msc-root > .msc-head .msc-title { font-size: 18px; }
 .msc-note { margin: 0; font-size: 13px; opacity: .75; line-height: 1.55; }
@@ -706,7 +713,8 @@ export function createConnectPage(React) {
           note ? h('p', { className: 'msc-sub', role: 'status', 'data-testid': 'prompt-log-note' }, note) : null));
     }
 
-    function Page() {
+    function Page(props) {
+      const embedded = !!(props && props.embedded); // inside the merged 母舰 page: the page's own title is the tab, not repeated
       const [status, setStatus] = React.useState(null);
       const t = pick(!!(status && status.remote));
       const [failed, setFailed] = React.useState(false);
@@ -768,9 +776,9 @@ export function createConnectPage(React) {
       }
 
       const intro = !status || status.mode === 'pending' || reconnecting;
-      return h('div', { className: 'msc-root', 'data-testid': 'mothership-connect-panel' },
+      return h('div', { className: `msc-root${embedded ? ' msc-embedded' : ''}`, 'data-testid': 'mothership-connect-panel' },
         h('style', null, css),
-        h('div', { className: 'msc-head' },
+        embedded ? null : h('div', { className: 'msc-head' }, // inside the merged page the tab says it, and the page refreshes itself every 5 s
           h('h2', { className: 'msc-title' }, t.title),
           status && status.mode !== 'pending' && !reconnecting ? h('button', { className: 'msc-btn', style: { marginLeft: 'auto' }, onClick: load }, t.refresh) : null),
         intro ? h('p', { className: 'msc-note', 'data-testid': 'intro' }, reconnecting ? t.addIntro : t.intro) : null,
