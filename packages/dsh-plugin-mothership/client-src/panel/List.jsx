@@ -8,7 +8,16 @@ export function List({ items, t, onOpen, onPress }) {
   return (
     <div className={css.list} data-testid="list">
       {items.map((item) => (
-        <button key={item.id} type="button" className={css.row} data-testid="row" data-item={item.id} onClick={() => onOpen(item)}>
+        <div
+          key={item.id}
+          role="button"
+          tabIndex={0}
+          className={css.row}
+          data-testid="row"
+          data-item={item.id}
+          onClick={() => onOpen(item)}
+          onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(item); } }}
+        >
           <Avatar item={item} />
           <span className={css.rowText}>
             <span className={css.rowTitle}>{item.title}</span>
@@ -17,7 +26,7 @@ export function List({ items, t, onOpen, onPress }) {
             {item.actions.length ? <ActionButtons actions={item.actions} onPress={(a) => onPress(item, a)} className={css.cardActions} /> : null}
           </span>
           <Status status={item.status} />
-        </button>
+        </div>
       ))}
     </div>
   );

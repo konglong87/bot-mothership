@@ -128,6 +128,7 @@ describe('标签页', () => {
     await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
     expect($$('[role="tab"]').map(t => t.textContent)).toEqual(['成员', '任务'])
     expect($$('[role="tab"]')[0].getAttribute('aria-selected')).toBe('true')
+    expect(container.querySelector('button button')).toBeNull() // 行里有按钮，行自己不能是按钮（按钮套按钮是无效的 HTML）
     const busy = $('[data-item="li-dev"]')
     expect(busy.textContent).toContain('在做 REQ-001 · 开发')
     expect(busy.querySelector('[data-testid="status"]').getAttribute('data-kind')).toBe('busy')

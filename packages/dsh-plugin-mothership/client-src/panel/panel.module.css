@@ -220,6 +220,7 @@
 }
 
 .row {
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
