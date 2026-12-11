@@ -3,6 +3,7 @@ import type { MothershipClient } from './client.ts'
 import type { Log } from './home.ts'
 import { dutyTools, presence } from './duty/index.ts'
 import { memorySync, memoryTools } from './memory/index.ts'
+import { teamTools } from './team.ts'
 
 export type { Log } from './home.ts'
 
@@ -28,5 +29,5 @@ export interface Background {
 }
 
 /** 代理要挂上的全部本地工具和后台任务（各模块自己在 duty/、memory/ 里导出）。 */
-export const localTools = (): LocalTool[] => [...dutyTools(), ...memoryTools()]
+export const localTools = (): LocalTool[] => [...dutyTools(), ...memoryTools(), ...teamTools()]
 export const backgrounds = (): Background[] => [presence, memorySync]

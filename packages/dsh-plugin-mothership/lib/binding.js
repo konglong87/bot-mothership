@@ -1,9 +1,11 @@
+import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { brandResolver } from "./branding.js";
 import { capabilityHealth, writeSecret } from "./dsfiles.js";
 import { rememberRun, sweepRuns } from "./janitor.js";
 import { pushPersonal } from "./personal-memory.js";
-import { pushPrompts } from "./prompt-log.js";
+import { createActivity } from "./activity.js";
+import { findSessionFile, pushPrompts } from "./prompt-log.js";
 import { avatarHash, currentProfile } from "./profile.js";
 import { sseEvents } from "./sse.js";
 import { TeamMemorySync } from "./team-memory.js";
@@ -501,6 +503,30 @@ export function startBinding(deps) {
         every(settings.janitor.intervalMs, janitorJob);
         every(settings.health.intervalMs, healthJob);
         every(settings.profile.intervalMs, profileJob);
+        // 右侧栏「成员」视图的忙 / 不忙：只在状态变化时报，内容不报（见 activity.ts）；母舰太旧（404 / 405）就不再报
+        let activityUnsupported = false;
+        const activity = createActivity({
+            runs: async () => dsBot.listRuns(await resolveLocal(), 20),
+            sessionAt: () => {
+                const file = local?.id ? findSessionFile(sessionsDir, local.id) : undefined;
+                try {
+                    return file ? statSync(file).mtimeMs : undefined;
+                }
+                catch {
+                    return undefined;
+                }
+            },
+            report: async (r) => {
+                const res = await mothership.request(getToken(), 'POST', '/v1/me/activity', r);
+                if (res.status === 404 || res.status === 405) {
+                    activityUnsupported = true;
+                    log({ ev: 'activity.unsupported', hint: '母舰没有 /v1/me/activity 接口，不再报忙 / 不忙（母舰升级后重启插件即可）' });
+                }
+                else if (res.status >= 400)
+                    throw new Error(`activity → HTTP ${res.status}`);
+            }
+        });
+        every(10_000, async () => (online && !activityUnsupported ? activity.tick() : undefined));
         every(settings.mirrorCheckMs, () => ensureMirror());
         every(settings.credentialPollMs, async () => {
             // login 在别的进程里换了凭据：结束这个会话，外层循环会用新凭据重新开始
@@ -606,6 +632,11 @@ export function startBinding(deps) {
                             if (bell)
                                 onMemoryBell(bell);
                         }
+                        else if (e.event === 'view') {
+                            const v = safeJson(e.data);
+                            if (v)
+                                deps.onView?.(v);
+                        }
                     }
                     log({ ev: 'disconnected' });
                 }
@@ -696,7 +727,16 @@ export function startBinding(deps) {
             await main.catch(() => { });
         },
         idle: async () => session?.waker.idle(),
-        tick: async () => session?.tick()
+        tick: async () => session?.tick(),
+        panel: {
+            online: () => phase === 'online',
+            api: async (method, path, body) => {
+                const token = cred?.token;
+                if (!token)
+                    return { status: 503, value: { error: 'not_connected', message: '这个 bot 还没有接入母舰。' } };
+                return mothership.request(token, method, path, body);
+            }
+        }
     };
 }
 /** 母舰 `event: admin` 的 action（pause / resume / disable / enable，老写法也认）→ 本机统一用的动作名。 */

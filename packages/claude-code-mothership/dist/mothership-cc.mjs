@@ -30351,6 +30351,69 @@ var init_memory = __esm({
   }
 });
 
+// src/team.ts
+async function fetchView(client, id, filter, q) {
+  const query = new URLSearchParams({ filter });
+  if (q) query.set("q", q);
+  try {
+    const res = await client.authedFetch(`${client.url}/v1/panel/views/${id}?${query}`, { signal: AbortSignal.timeout(1e4) });
+    if (!res.ok) return { ok: false, status: res.status };
+    const body2 = await res.json().catch(() => void 0);
+    return body2 && Array.isArray(body2.items) ? { ok: true, view: body2 } : { ok: false, status: 502 };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+}
+function membersText(v) {
+  if (!v.items.length) return "\u6210\u5458\uFF1A\u73B0\u5728\u6CA1\u6709\u3002";
+  const count = (kind) => v.items.filter((i) => i.status.kind === kind).length;
+  const lines = v.items.map((i) => `- ${i.title} \xB7 ${i.status.label}${i.subtitle ? ` \xB7 ${i.subtitle}` : ""}${tags(i)}`);
+  return [`\u6210\u5458\uFF08${v.items.length} \u4E2A\uFF1A\u5728\u7EBF ${count("online")}\uFF0C\u5FD9 ${count("busy")}\uFF0C\u79BB\u7EBF ${count("offline")}\uFF09`, ...lines].join("\n");
+}
+function tasksText(v) {
+  if (!v.items.length) return "\u4EFB\u52A1\uFF1A\u73B0\u5728\u6CA1\u6709\u3002";
+  const groups = (v.columns ?? []).map((c) => ({ title: c.title, items: v.items.filter((i) => i.column === c.id) })).filter((g) => g.items.length);
+  const lines = groups.flatMap((g) => [`${g.title}\uFF08${g.items.length}\uFF09`, ...g.items.map((i) => `- ${i.title}\uFF08${i.id}\uFF09${i.subtitle ? ` \xB7 ${i.subtitle}` : ` \xB7 ${i.status.label}`}${tags(i)}`)]);
+  return [`\u4EFB\u52A1\uFF08${v.items.length} \u4E2A\uFF09`, ...lines].join("\n");
+}
+async function teamReport(client, args) {
+  const want = args.view ?? "all";
+  const parts = [];
+  for (const id of ["members", "tasks"]) {
+    if (want !== "all" && want !== id) continue;
+    const name = id === "members" ? "\u6210\u5458" : "\u4EFB\u52A1";
+    const r = await fetchView(client, id, args.filter ?? (id === "tasks" ? "mine" : "all"), args.q);
+    if (r.ok) parts.push(id === "members" ? membersText(r.view) : tasksText(r.view));
+    else if (r.status === 404 || r.status === 405) return "\u8FD9\u4E2A\u6BCD\u8230\u8FD8\u4E0D\u652F\u6301\u56E2\u961F\u89C6\u56FE\uFF08\u9700\u8981\u5347\u7EA7\u5230\u5E26\u53F3\u4FA7\u680F\u89C6\u56FE\u7684\u7248\u672C\uFF09\u3002\u8BF7\u7BA1\u7406\u5458\u5347\u7EA7\u6BCD\u8230\u3002";
+    else parts.push(`${name}\uFF1A\u8BFB\u4E0D\u5230\uFF08HTTP ${r.status}\uFF09\uFF0C\u7528 mothership_status \u770B\u770B\u8FDE\u63A5\u3002`);
+  }
+  return parts.join("\n\n");
+}
+function teamTools() {
+  return [
+    {
+      name: "mothership_team",
+      description: "\u770B\u56E2\u961F\uFF1A\u6210\u5458\uFF08\u8C01\u5728\u7EBF\u3001\u8C01\u5728\u5FD9\u3001\u5728\u505A\u4EC0\u4E48\uFF09\u548C\u4EFB\u52A1\u770B\u677F\uFF08\u5F85\u529E / \u8FDB\u884C\u4E2D / \u7B49\u4EBA / \u5B8C\u6210 / \u5931\u8D25\uFF09\u7684\u6587\u5B57\u7248\uFF0C\u548C DS Bot \u53F3\u4FA7\u680F\u300C\u6BCD\u8230\u300D\u6807\u7B7E\u9875\u662F\u540C\u4E00\u4EFD\u6570\u636E\uFF0C\u53EA\u6709\u5143\u6570\u636E\u6CA1\u6709\u6B63\u6587\u3002 / Who is online or busy, and the task board, as text.",
+      inputSchema: {
+        view: external_exports.enum(["members", "tasks", "all"]).optional().describe("\u770B\u54EA\u4E00\u90E8\u5206\uFF0C\u9ED8\u8BA4 all\uFF08\u6210\u5458\u548C\u4EFB\u52A1\u90FD\u770B\uFF09"),
+        filter: external_exports.enum(["mine", "all"]).optional().describe("mine = \u53EA\u770B\u548C\u6211\u6709\u5173\u7684\uFF0Call = \u5168\u90E8\uFF1B\u9ED8\u8BA4\uFF1A\u6210\u5458\u770B\u5168\u90E8\uFF0C\u4EFB\u52A1\u53EA\u770B\u548C\u6211\u6709\u5173\u7684"),
+        q: external_exports.string().max(100).optional().describe("\u5173\u952E\u8BCD\uFF08\u540D\u5B57\u3001\u7F16\u53F7\u3001\u6807\u9898\u3001\u6807\u7B7E\uFF09")
+      },
+      async handler(args, ctx) {
+        return { text: await teamReport(ctx.client, args ?? {}) };
+      }
+    }
+  ];
+}
+var tags;
+var init_team2 = __esm({
+  "src/team.ts"() {
+    "use strict";
+    init_zod();
+    tags = (item) => item.badges.length ? ` \xB7 [${item.badges.map((b) => b.text).join(" / ")}]` : "";
+  }
+});
+
 // src/extensions.ts
 var localTools, backgrounds;
 var init_extensions = __esm({
@@ -30358,7 +30421,8 @@ var init_extensions = __esm({
     "use strict";
     init_duty();
     init_memory();
-    localTools = () => [...dutyTools(), ...memoryTools()];
+    init_team2();
+    localTools = () => [...dutyTools(), ...memoryTools(), ...teamTools()];
     backgrounds = () => [presence, memorySync];
   }
 });

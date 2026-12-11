@@ -42,7 +42,7 @@ const isLoopbackAddress = (a: string | undefined): boolean => a === '127.0.0.1' 
 const isLoopbackHostname = (hostname: string): boolean => LOOPBACK_HOSTS.has(hostname) || hostname.endsWith('.localhost')
 
 /** 这个请求是不是经过回环以外的地址（反向代理 / 对外域名）进来的：页面据此把「重开 App」换成「重启 DSH」。 */
-function isRemoteHost(req: Pick<IncomingMessage, 'headers'>): boolean {
+export function isRemoteHost(req: Pick<IncomingMessage, 'headers'>): boolean {
   try {
     return !isLoopbackHostname(new URL(`http://${first(req.headers.host) ?? ''}`).hostname)
   } catch {
@@ -91,12 +91,12 @@ function withRemote<T>(body: T, req: Pick<IncomingMessage, 'headers'>): T {
   return st !== null && typeof st === 'object' && !Array.isArray(st) ? { ...body, status: { ...st, remote: isRemoteHost(req) } } : body
 }
 
-const send = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void => {
+export const send = (res: ServerResponse, status: number, body: unknown, extra: Record<string, string> = {}): void => {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', ...extra })
   res.end(JSON.stringify(body))
 }
 
-function readJson(req: IncomingMessage): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false }> {
+export function readJson(req: IncomingMessage): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false }> {
   return new Promise(resolve => {
     const chunks: Buffer[] = []
     let size = 0

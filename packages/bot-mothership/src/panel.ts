@@ -42,6 +42,8 @@ export interface PanelActionButton {
   id: string
   label: string
   form?: FormSpec
+  /** 点之前先弹一个确认框，写这句话（没有表单的按钮用，例如「撤回」）。 */
+  confirm?: string
 }
 export interface PanelBadge {
   text: string
@@ -98,6 +100,7 @@ export interface PanelActionMeta {
   level?: 'item' | 'view'
   label?: string
   form?: FormSpec
+  confirm?: string
   /** 条目上要不要显示这个按钮（不给 = 都显示）。 */
   when?: (item: PanelItem, ctx: { bot: BotRow; deps: PanelDeps }) => boolean | Promise<boolean>
   /** external 的 bot 也能点（默认不能）。 */
@@ -118,6 +121,8 @@ export function registerPanelAction(id: string, handler: PanelActionHandler, met
     if (actions.get(id) === entry) actions.delete(id)
   }
 }
+
+const buttonOf = (id: string, entry: { meta: PanelActionMeta }): PanelActionButton => ({ id, label: entry.meta.label ?? id, ...(entry.meta.form ? { form: entry.meta.form } : {}), ...(entry.meta.confirm ? { confirm: entry.meta.confirm } : {}) })
 
 const bus = new EventEmitter()
 bus.setMaxListeners(0)
@@ -445,7 +450,7 @@ export class Panel {
     for (const [id, entry] of actions) {
       if (entry.meta.view !== def.id) continue
       if (bot.trust === 'external' && !entry.meta.external) continue
-      if ((entry.meta.level ?? 'item') === 'view') view.push({ id, label: entry.meta.label ?? id, ...(entry.meta.form ? { form: entry.meta.form } : {}) })
+      if ((entry.meta.level ?? 'item') === 'view') view.push(buttonOf(id, entry))
       else item.push([id, entry])
     }
     return { item, view }
@@ -460,7 +465,7 @@ export class Panel {
     for (const item of data.items) {
       for (const [actionId, entry] of buttons.item) {
         if (entry.meta.when && !(await entry.meta.when(item, { bot, deps: this.deps }))) continue
-        item.actions.push({ id: actionId, label: entry.meta.label ?? actionId, ...(entry.meta.form ? { form: entry.meta.form } : {}) })
+        item.actions.push(buttonOf(actionId, entry))
       }
     }
     return { rev: this.rev(id), ...(data.columns ? { columns: data.columns } : {}), items: data.items, ...(buttons.view.length ? { actions: buttons.view } : {}) }

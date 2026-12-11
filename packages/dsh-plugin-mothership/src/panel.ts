@@ -1,0 +1,146 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { HostGate } from './hostgate.ts'
+import { admit, isRemoteHost, readJson, send } from './web.ts'
+
+/**
+ * 右侧栏「母舰」标签页的 Host 一半：浏览器那一半（client.js）只和本机的这几条小路由说话，令牌留在这里。
+ *
+ *   GET  /plugins-config/mothership-panel/state                         { available, reason?, revs }  便宜：不碰网络（页面每几秒问一次，只看 rev 变没变）
+ *   GET  /plugins-config/mothership-panel/views                         视图清单（母舰按身份给）
+ *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=           一个视图的数据 { rev, columns?, items, actions? }
+ *   POST /plugins-config/mothership-panel/action                        { view, item?, action, input }：点按钮
+ *
+ * 母舰的 /v1/push 推来 `view { id, rev }`，binding 把它交给 onView：记下最新的 rev，页面下次问 state 就看得到。
+ * 母舰太旧（/v1/public/info 的 features 里没有 panel）= available:false，页面不显示这个标签页。
+ */
+
+export const PANEL_PREFIX = '/plugins-config/mothership-panel'
+export const PANEL_ROUTES = ['state', 'views', 'view', 'action'] as const
+export type PanelRouteName = (typeof PANEL_ROUTES)[number]
+
+export interface PanelResponse {
+  status: number
+  value: unknown
+}
+
+/** 一个已接入的 bot 怎么对母舰说话（带它的令牌，由 binding 提供）。 */
+export interface PanelSource {
+  localBotId: string
+  motherBotId: string
+  online: boolean
+  api: (method: 'GET' | 'POST', path: string, body?: unknown) => Promise<PanelResponse>
+}
+
+export interface PanelHostDeps {
+  /** 现在用哪个 bot 去问（多个 bot 时取在线的第一个）；没有 = undefined。 */
+  source: () => PanelSource | undefined
+  /** 母舰公开信息里的 features（拿不到 = 空）。 */
+  features: () => Promise<string[]>
+  now?: () => number
+}
+
+export type PanelState = { available: false; reason: 'not-connected' | 'offline' | 'unsupported'; revs: Record<string, string> } | { available: true; bot: string; revs: Record<string, string> }
+
+const FEATURES_TTL_MS = 60_000
+const VIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+
+export class PanelHost {
+  private readonly deps: PanelHostDeps
+  private readonly revs = new Map<string, string>()
+  private features: { at: number; value: string[] } | undefined
+
+  constructor(deps: PanelHostDeps) {
+    this.deps = deps
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)()
+  }
+
+  /** 母舰推来的 view 事件。 */
+  onView(event: { id?: unknown; rev?: unknown }): void {
+    if (typeof event.id === 'string' && VIEW_ID.test(event.id) && typeof event.rev === 'string' && event.rev.length <= 64) this.revs.set(event.id, event.rev)
+  }
+
+  private async supported(): Promise<boolean> {
+    if (!this.features || this.now() - this.features.at > FEATURES_TTL_MS) this.features = { at: this.now(), value: await this.deps.features().catch(() => []) }
+    return this.features.value.includes('panel')
+  }
+
+  async state(): Promise<PanelState> {
+    const revs = Object.fromEntries(this.revs)
+    const src = this.deps.source()
+    if (!src) return { available: false, reason: 'not-connected', revs }
+    if (!(await this.supported())) return { available: false, reason: 'unsupported', revs }
+    if (!src.online) return { available: false, reason: 'offline', revs }
+    return { available: true, bot: src.motherBotId, revs }
+  }
+
+  private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<PanelResponse> {
+    const src = this.deps.source()
+    if (!src) return { status: 503, value: { error: 'not_connected', message: '这台电脑还没有接入母舰。' } }
+    try {
+      return await src.api(method, path, body)
+    } catch {
+      return { status: 502, value: { error: 'unreachable', message: '暂时连不上母舰。' } }
+    }
+  }
+
+  views(): Promise<PanelResponse> {
+    return this.call('GET', '/v1/panel/views')
+  }
+
+  view(id: string, filter: string, q: string): Promise<PanelResponse> {
+    if (!VIEW_ID.test(id)) return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '视图编号不对。' } })
+    const query = new URLSearchParams({ filter: filter === 'mine' ? 'mine' : 'all' })
+    if (q) query.set('q', q.slice(0, 100))
+    return this.call('GET', `/v1/panel/views/${id}?${query}`)
+  }
+
+  action(body: Record<string, unknown>): Promise<PanelResponse> {
+    return this.call('POST', '/v1/panel/actions', body)
+  }
+}
+
+/** 一条路由的处理函数：先过和「接入母舰」页面同样的围栏（本机、回环 Host、同源、JSON、DSH 的准入检查）。 */
+export function panelRouteHandler(name: PanelRouteName, host: PanelHost, hostGate?: HostGate): (req: IncomingMessage, res: ServerResponse) => void {
+  const method = name === 'action' ? 'POST' : 'GET'
+  return (req, res) => {
+    void (async () => {
+      const gated = hostGate !== undefined && (hostGate.available?.() ?? true)
+      const rejection = gated ? hostGate(req) : undefined
+      const refuse = (code: number) => send(res, code, { ok: false, message: code === 401 ? '需要先登录 DSH：请重新打开 DSH 的网址。' : '这个请求来自不受信任的地址，已拒绝。' })
+      if (gated && rejection !== undefined && isRemoteHost(req)) return refuse(rejection)
+      const verdict = admit(req, { dshAdmitted: gated && rejection === undefined })
+      if (!verdict.ok) return send(res, verdict.status, { ok: false, message: verdict.message })
+      if (rejection !== undefined) return refuse(rejection)
+      if (req.method !== method && !(method === 'GET' && req.method === 'HEAD')) return send(res, 405, { ok: false, message: '不支持这种请求。' }, { allow: method })
+      try {
+        if (name === 'state') return send(res, 200, await host.state())
+        if (name === 'views') {
+          const r = await host.views()
+          return send(res, r.status, r.value)
+        }
+        if (name === 'view') {
+          const q = new URL(req.url ?? '/', 'http://x').searchParams
+          const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '')
+          return send(res, r.status, r.value)
+        }
+        const body = await readJson(req)
+        if (!body.ok) return send(res, 400, { ok: false, message: '请求内容不对。' })
+        const r = await host.action(body.value)
+        return send(res, r.status, r.value)
+      } catch {
+        return send(res, 500, { ok: false, message: '插件出错了，请稍后再试。' })
+      }
+    })()
+  }
+}
+
+/** 母舰公开信息里的 features（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = 空。 */
+export async function fetchFeatures(mothershipUrl: string, doFetch: typeof fetch = fetch): Promise<string[]> {
+  const res = await doFetch(`${mothershipUrl.replace(/\/+$/, '')}/v1/public/info`, { signal: AbortSignal.timeout(5000) })
+  if (!res.ok) return []
+  const info = (await res.json().catch(() => undefined)) as { features?: unknown } | undefined
+  return Array.isArray(info?.features) ? info.features.filter((f): f is string => typeof f === 'string') : []
+}

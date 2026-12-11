@@ -41,6 +41,13 @@ export class MothershipClient {
             throw new HttpFailure(what, res.status, await body(res), retryAfter(res));
         return (await body(res));
     }
+    /** 右侧栏用：带令牌发一个请求，状态码照原样返回（4xx / 5xx 不抛，页面自己看 status）；401 = 令牌被吊销，照旧抛 RevokedError。 */
+    async request(token, method, path, payload) {
+        const res = await this.doFetch(`${this.url}${path}`, { method, headers: { authorization: `Bearer ${token}`, ...(payload !== undefined ? { 'content-type': 'application/json' } : {}) }, ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}), signal: AbortSignal.timeout(15_000) });
+        if (res.status === 401)
+            throw new RevokedError(`${path} → 401（令牌被吊销或已过期）`);
+        return { status: res.status, value: await body(res) };
+    }
     // ---- 设备码登录（无令牌）----
     deviceStart(input) {
         return this.call('device/start', '/v1/device/start', { method: 'POST', body: JSON.stringify(input) });
