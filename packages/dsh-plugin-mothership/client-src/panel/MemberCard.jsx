@@ -41,19 +41,23 @@ export function MemberCard({ item, t, now, onOpen, onPress, disabled }) {
       onClick={() => onOpen(item)}
       onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(item); } }}
     >
-      <div className={css.memberTop}>
-        <span data-testid="avatar" className={css.avatar}>{item.avatar ? <img src={item.avatar} alt="" /> : [...(item.title || '?')][0]}</span>
-        <span className={css.memberName} data-testid="member-name">{item.title}</span>
-        {m.hosted ? <span className={css.hostedTag} data-testid="hosted-tag">{t.hosted}</span> : null}
-        <StateTag item={item} t={t} now={now} />
-      </div>
-      <div className={css.memberOwner} data-testid="member-owner">{`${m.owner} · ${m.role}`}</div>
-      <div className={css.memberDoing} data-idle={m.working || item.status.kind === 'busy' ? undefined : 'true'} data-testid="member-doing">{doing}</div>
-      <div className={css.memberButtons}>
-        {actions.map((a) => (
-          <button key={a.id} type="button" className={css.smallButton} data-action={a.id} disabled={!!disabled} onClick={(event) => { event.stopPropagation(); onPress(item, a); }}>{a.label}</button>
-        ))}
-        <button type="button" className={css.smallButton} data-action="more" aria-label={t.moreLabel(item.title)} title={t.more} onClick={(event) => { event.stopPropagation(); onOpen(item); }}>⋯</button>
+      <span data-testid="avatar" className={css.avatar}>{item.avatar ? <img src={item.avatar} alt="" /> : [...(item.title || '?')][0]}</span>
+      <div className={css.memberMain}>
+        <div className={css.memberTop}>
+          <span className={css.memberName} data-testid="member-name">{item.title}</span>
+          {m.hosted ? <span className={css.hostedTag} data-testid="hosted-tag">{t.hosted}</span> : null}
+          <span className={css.memberOwner} data-testid="member-owner">{`${m.owner} · ${m.role}`}</span>
+          <StateTag item={item} t={t} now={now} />
+        </div>
+        <div className={css.memberBottom}>
+          <span className={css.memberDoing} data-idle={m.working || item.status.kind === 'busy' ? undefined : 'true'} data-testid="member-doing">{doing}</span>
+          <span className={css.memberButtons}>
+            {actions.map((a) => (
+              <button key={a.id} type="button" className={css.smallButton} data-action={a.id} disabled={!!disabled} onClick={(event) => { event.stopPropagation(); onPress(item, a); }}>{a.label}</button>
+            ))}
+            <button type="button" className={css.smallButton} data-action="more" aria-label={t.moreLabel(item.title)} title={t.more} onClick={(event) => { event.stopPropagation(); onOpen(item); }}>⋯</button>
+          </span>
+        </div>
       </div>
     </div>
   );

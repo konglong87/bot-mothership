@@ -990,3 +990,22 @@
 .viewTabs { flex: none; flex-direction: row; border-bottom: 1px solid var(--line1); padding-bottom: 0; gap: 2px; }
 .viewTab { border-radius: 6px 6px 0 0; padding: 5px 12px 6px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
 .viewTab[aria-selected='true'] { background: transparent; border-bottom-color: var(--accent); }
+
+/* ===== compact rows: two lines per member, so one screen shows many more people ===== */
+.cardList { gap: 6px; }
+.memberCard { flex-direction: row; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; }
+.memberCard .avatar { width: 28px; height: 28px; font-size: 13px; }
+.memberMain { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1; }
+.memberTop { gap: 6px; }
+.memberName { flex: none; max-width: 45%; }
+.memberOwner { flex: 1; min-width: 0; padding-left: 0; font-size: 11px; color: var(--text3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memberBottom { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.memberDoing { flex: 1; min-width: 0; padding-left: 0; font-size: 12px; }
+.memberButtons { display: inline-flex; flex: none; gap: 4px; padding-left: 0; margin-top: 0; }
+.memberCard .smallButton { padding: 0 7px; }
+.stateTag { padding: 0 6px; }
+/* the plain rows (older motherships) get tighter too */
+.row { padding: 6px 8px; gap: 8px; }
+.rowText { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.rowText .rowBadges { margin-top: 0; }
+.list { gap: 0; }
