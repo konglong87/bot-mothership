@@ -52,13 +52,16 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
   })
 
   const assembly = () => ({ sections: [{ name: 'base', text: '基础说明' }], contexts: [], tools: [{ name: 'read' }], variables: {} })
-  type Out = { sections: Array<{ name: string; text?: string; interpolate?: boolean }> }
+  type Out = { sections: Array<{ name: string; order?: number; text?: string; interpolate?: boolean }> }
 
   it('withTeamPrompt：不看工具表，每个有 sections 数组的装配都加一段（literal，不插值）；已经有了不重复加；不改原来的对象', () => {
     const a = assembly()
     const out = withTeamPrompt(a) as unknown as Out
     expect(out.sections.map(x => x.name)).toEqual(['base', 'mothership-team'])
-    expect(out.sections[1]).toEqual({ name: 'mothership-team', text: TEAM_PROMPT, interpolate: false })
+    expect(out.sections[1]).toEqual({ name: 'mothership-team', order: 200, text: TEAM_PROMPT, interpolate: false })
+    // DSH 0.2.3 起段落必须带有限的数字 order，否则写 system/message 事件时报「不是合法 JSON」
+    expect(Number.isFinite((out.sections[1] as { order?: number }).order)).toBe(true)
+    expect(Object.values(out.sections[1]!).every(v => v !== undefined)).toBe(true) // 没有 undefined 字段（不是合法 JSON）
     expect(a.sections).toHaveLength(1)
     expect(withTeamPrompt(out)).toBe(out)
     // 没有 tools 字段、tools 是别的东西：照样加

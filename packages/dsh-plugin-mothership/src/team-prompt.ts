@@ -13,6 +13,12 @@ export const TEAM_PROMPT = [
   '3. 发出去马上告诉用户「已转给 <显示名>，等他回复」（说清是交接、问询还是通知；对方离线也可以发，上线后会收到）。回复到了（inbox_pull 里的 answer）再转述给用户。'
 ].join('\n')
 
+/**
+ * 段落的排序号。DSH 0.2.3 起每个装配出来的段落都要有一个有限的数字 `order`（排序用，也会写进会话事件）：没有的话
+ * 排序是 NaN，写 system/message 事件时「undefined 不是合法 JSON」，整轮对话失败。1.1.0 注册这一段时用的也是 200。
+ */
+export const TEAM_PROMPT_ORDER = 200
+
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
 
 /**
@@ -22,7 +28,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 export function withTeamPrompt<T>(assembly: T): T {
   if (!isObject(assembly) || !Array.isArray(assembly.sections)) return assembly
   if (assembly.sections.some(s => isObject(s) && s.name === 'mothership-team')) return assembly
-  return { ...assembly, sections: [...assembly.sections, { name: 'mothership-team', text: TEAM_PROMPT, interpolate: false }] }
+  return { ...assembly, sections: [...assembly.sections, { name: 'mothership-team', order: TEAM_PROMPT_ORDER, text: TEAM_PROMPT, interpolate: false }] }
 }
 
 /**
