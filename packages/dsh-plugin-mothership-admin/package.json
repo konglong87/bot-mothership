@@ -43,7 +43,7 @@
     "dsh": ">=0.2.1-rc.3"
   },
   "scripts": {
-    "test": "vitest run",
+    "test": "node ../../scripts/test-guard.mjs -- vitest run",
     "build": "echo 'nothing to build: plain JavaScript'",
     "typecheck": "node --check index.js && node --check client.js"
   },

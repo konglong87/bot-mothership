@@ -27,7 +27,7 @@
   },
   "scripts": {
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
-    "test": "vitest run",
+    "test": "node ../../scripts/test-guard.mjs -- vitest run",
     "typecheck": "tsc --noEmit",
     "serve": "node src/cli.ts serve",
     "cli": "node src/cli.ts",

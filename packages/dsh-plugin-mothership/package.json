@@ -51,7 +51,7 @@
   },
   "scripts": {
     "build": "rm -rf lib && tsc -p tsconfig.build.json",
-    "test": "vitest run",
+    "test": "node ../../scripts/test-guard.mjs -- vitest run",
     "typecheck": "tsc --noEmit && node --check client.js",
     "cli": "node src/cli.ts",
     "check:lib": "pnpm build && git diff --exit-code -- lib"
