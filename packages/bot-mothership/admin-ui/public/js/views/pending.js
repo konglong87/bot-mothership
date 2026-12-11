@@ -1,7 +1,7 @@
 import { reasonBody, reasonField, runAction } from '../actions.js'
-import { h, timeEl } from '../dom.js'
+import { clear, h, timeEl } from '../dom.js'
 import { TRUSTS, authorLabel, clientKindLabel, deviceStatusLabel, opLabel, personLabel, proposalStatusLabel, roleLabel, roleOptions, roleRequestStatusLabel, setOwnerName, trustLabel } from '../labels.js'
-import { asyncPanel, badge, button, emptyState, section } from '../ui.js'
+import { asyncPanel, badge, button, section } from '../ui.js'
 import { loadScopeOptions, scopeChips, scopeEditor } from '../scope.js'
 import { avatarEl } from './shared.js'
 
@@ -20,12 +20,45 @@ export default {
     let devStatus = 'pending'
     let propStatus = 'pending'
     let roleStatus = 'pending'
+    // 每块待批准的条数（null = 还没加载）；汇总栏和折叠状态都看它
+    const counts = { dev: null, role: null, prop: null }
+    const sections = {}
+    const summary = h('div', { class: 'pending-summary', role: 'status' })
+    const SECTION_NAMES = { dev: '加入申请', role: '改角色申请', prop: '团队记忆提议' }
+    const drawSummary = () => {
+      const known = Object.values(counts).every(n => n !== null)
+      const total = known ? Object.values(counts).reduce((a, b) => a + b, 0) : 0
+      summary.classList.toggle('has', total > 0)
+      clear(summary)
+      if (!known) return summary.append(h('span', { class: 'muted' }, '加载中…'))
+      if (total === 0) return summary.append(h('span', { class: 'pending-ok' }, '✓'), h('span', { class: 'total' }, '没有待批准的事'))
+      summary.append(h('span', { class: 'total' }, `${total} 项待批准`), ...Object.keys(SECTION_NAMES).map(k => h('button', { type: 'button', class: `count-chip${counts[k] ? ' warn' : ''}`, onclick: () => sections[k]?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, `${SECTION_NAMES[k]} ${counts[k]}`)))
+    }
+    /** 一块加载完：记下待批准条数；「只看待批准」且没有 = 折叠成一行；有待批准的左边加一条色带。 */
+    const settle = (key, items, status) => {
+      counts[key] = items.filter(i => i.status === 'pending').length
+      sections[key]?.classList.toggle('is-empty', status === 'pending' && items.length === 0)
+      sections[key]?.classList.toggle('has-items', counts[key] > 0)
+      drawSummary()
+    }
+    /** 「待批准 / 包括已处理的」选择；重画选择框，让「查看历史」能改它。 */
+    const statusToggle = (get, set, reload) => {
+      const box = h('div', { class: 'pending-toggle' })
+      const draw = () => clear(box).append(statusSelect(get(), v => { set(v); draw(); reload() }))
+      draw()
+      return { box, showAll: () => { set('all'); draw(); reload() } }
+    }
+    const noneRow = showAll => h('p', { class: 'pending-none' }, '没有待批准', h('button', { type: 'button', class: 'link-btn', onclick: showAll }, '查看历史'))
     const devHost = h('div')
     const propHost = h('div')
     const roleHost = h('div')
     let reloadDevices = () => {}
     let reloadProposals = () => {}
     let reloadRoleRequests = () => {}
+
+    const devToggle = statusToggle(() => devStatus, v => { devStatus = v }, () => reloadDevices())
+    const roleToggle = statusToggle(() => roleStatus, v => { roleStatus = v }, () => reloadRoleRequests())
+    const propToggle = statusToggle(() => propStatus, v => { propStatus = v }, () => reloadProposals())
 
     const refreshAll = () => {
       reloadDevices({ silent: true })
@@ -134,6 +167,7 @@ export default {
         isPending && s
           ? h('p', { class: 'apply-plan' }, '批准后会建：', h('strong', null, personLabel(s.owner, s.ownerName)), ' 的 bot ', h('code', null, s.botId), `，角色「${roleLabel(role)}」。`, s.sameNameOwners.length ? h('span', { class: 'warn-text' }, ` 已经有同名的人（编号 ${s.sameNameOwners.join('、')}）；如果是同一位同事换电脑，请点「改一改再批准…」，把主人编号改成他原来的。`) : null)
           : null,
+        isPending ? h('p', { class: 'muted apply-tip' }, '看一眼申请人和电脑是不是你认识的人：认识就批准，不认识就拒绝。') : null,
         isPending
           ? h(
               'div',
@@ -176,7 +210,8 @@ export default {
     const devicesPanel = asyncPanel(devHost, async () => {
       const [{ devices }, { bots }] = await Promise.all([ctx.api.get(`devices?status=${devStatus}`), ctx.api.get('bots')])
       const botsById = new Map(bots.map(b => [b.id, b]))
-      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : emptyState(devStatus === 'pending' ? '没有待批准的加入申请' : '没有加入申请和设备码登录的记录', '同事在自己的 DS Bot 里装好母舰插件，点「申请加入」（或用群邀请链接并要你批准）后，申请会出现在这里。')
+      settle('dev', devices, devStatus)
+      return devices.length ? h('div', { class: 'items' }, devices.map(d => deviceCard(d, botsById))) : devStatus === 'pending' ? noneRow(devToggle.showAll) : h('p', { class: 'empty' }, '没有加入申请和设备码登录的记录')
     })
     reloadDevices = devicesPanel
 
@@ -235,7 +270,8 @@ export default {
 
     const proposalsPanel = asyncPanel(propHost, async () => {
       const { proposals } = await ctx.api.get(`memory/proposals?status=${propStatus}`)
-      return proposals.length ? h('div', { class: 'items' }, proposals.map(proposalCard)) : emptyState(propStatus === 'pending' ? '没有待批准的团队记忆提议' : '没有团队记忆提议记录', 'bot 想往团队记忆里写东西时，提议会出现在这里等你批准。')
+      settle('prop', proposals, propStatus)
+      return proposals.length ? h('div', { class: 'items' }, proposals.map(proposalCard)) : propStatus === 'pending' ? noneRow(propToggle.showAll) : h('p', { class: 'empty' }, '没有团队记忆提议记录')
     })
     reloadProposals = proposalsPanel
 
@@ -261,14 +297,16 @@ export default {
     }
     reloadRoleRequests = asyncPanel(roleHost, async () => {
       const { requests } = await ctx.api.get(`role-requests?status=${roleStatus}`)
-      return requests.length ? h('div', { class: 'items' }, requests.map(roleRequestCard)) : emptyState(roleStatus === 'pending' ? '没有待批准的改角色申请' : '没有改角色申请记录', '成员想换角色（会影响按角色交接）时，申请会出现在这里。')
+      settle('role', requests, roleStatus)
+      return requests.length ? h('div', { class: 'items' }, requests.map(roleRequestCard)) : roleStatus === 'pending' ? noneRow(roleToggle.showAll) : h('p', { class: 'empty' }, '没有改角色申请记录')
     })
 
-    host.append(
-      section('加入申请', { actions: statusSelect(devStatus, v => { devStatus = v; reloadDevices() }), intro: '同事在自己的 DS Bot 里申请加入（或用要你批准的群邀请链接）。看一眼申请人和电脑是不是你认识的人，认识就点「批准」，不认识就拒绝。老的设备码登录（成员第一次接入、换电脑）也在这里。' }, devHost),
-      section('改角色申请', { actions: statusSelect(roleStatus, v => { roleStatus = v; reloadRoleRequests() }), intro: '成员想换角色。角色会影响「按角色交接给谁」，所以要你批准；昵称、头像、简介他们自己改，不用批准。' }, roleHost),
-      section('团队记忆提议', { actions: statusSelect(propStatus, v => { propStatus = v; reloadProposals() }), intro: 'bot 想写进团队记忆的内容。批准后所有成员的 bot 都会同步到。' }, propHost)
-    )
+    sections.dev = section('加入申请', { actions: devToggle.box, intro: '同事在自己的 DS Bot 里申请加入（含群邀请链接和老的设备码登录）。' }, devHost)
+    sections.role = section('改角色申请', { actions: roleToggle.box, intro: '成员想换角色；角色影响「按角色交接给谁」，所以要你批准。' }, roleHost)
+    sections.prop = section('团队记忆提议', { actions: propToggle.box, intro: 'bot 想写进团队记忆的内容，批准后所有成员的 bot 都会同步。' }, propHost)
+    for (const el of Object.values(sections)) el.classList.add('pending-section')
+    drawSummary()
+    host.append(summary, sections.dev, sections.role, sections.prop)
     return { refresh: opts => { reloadDevices(opts); reloadProposals(opts); reloadRoleRequests(opts) } }
   }
 }
