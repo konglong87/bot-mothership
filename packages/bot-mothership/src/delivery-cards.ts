@@ -11,7 +11,7 @@ import type { DeliveryCardRow, MothershipStore } from './store/types.ts'
 import { quoteFinder, squash } from './vendor/req-gate/index.ts'
 
 /**
- * 仓库交付卡（0.9.0，方案 docs/plans/delivery-card.md）：
+ * 仓库交付卡（0.9.1，方案 docs/plans/delivery-card.md）：
  *   草稿（后台表单 / 导入 / 交付助手 bot）→ 静态校验（不过就不收）→ checking（等主机上的 relay-bots 交只读在线校验结果）
  *   → ready / failed → 负责人确认 → active（上一版 retired）。回滚 = 把旧版本内容复制成新版本，直接生效，之后照样校验。
  * 自然语言永远不直接生效：bot 只能交草稿，没有确认、回滚的工具。每次改动写审计。

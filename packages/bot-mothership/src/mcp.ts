@@ -24,7 +24,7 @@ export interface McpDeps {
   profiles: Profiles
   registry: Registry
   teamMemory: TeamMemory
-  /** 仓库交付卡（0.9.0）：配置 deliveryCards.mcp 打开时给 bot 交付助手的三个工具。 */
+  /** 仓库交付卡（0.9.1）：配置 deliveryCards.mcp 打开时给 bot 交付助手的三个工具。 */
   deliveryCards?: DeliveryCards
   personExists?: (id: string) => Promise<boolean>
 }

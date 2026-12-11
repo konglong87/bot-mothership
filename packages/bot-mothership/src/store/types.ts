@@ -396,7 +396,7 @@ export interface RelayEventRepo {
   purgeBefore(iso: string): Promise<number>
 }
 
-/** 仓库交付卡的一个版本（0.9.0）。content 是卡的内容（delivery-card.ts 的 schema），meta 是作者、来源、校验结果、确认记录。 */
+/** 仓库交付卡的一个版本（0.9.1）。content 是卡的内容（delivery-card.ts 的 schema），meta 是作者、来源、校验结果、确认记录。 */
 export interface DeliveryCardRow {
   repo: string
   rev: number

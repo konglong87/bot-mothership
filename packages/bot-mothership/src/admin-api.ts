@@ -72,7 +72,7 @@ export interface AdminDeps {
   limitSettings: LimitSettings
   relaySettings: RelaySettings
   relayHub: RelayHub
-  /** 仓库交付卡（0.9.0）。 */
+  /** 仓库交付卡（0.9.1）。 */
   deliveryCards: DeliveryCards
   attachments: Attachments
   heartbeats: Heartbeats
@@ -945,7 +945,7 @@ export function createAdminHandler(d: AdminDeps) {
       const r = await d.relayHub.markLive(seg[1]!, admin, 'admin', ctx) // 管理员标已上线（和钉钉里的同一套检查：测试环境已验收之后才行）
       return { ok: true, ...r }
     }
-    // ---------- 仓库交付卡（0.9.0）：仓库名有斜杠，一律放在查询参数或请求体里 ----------
+    // ---------- 仓库交付卡（0.9.1）：仓库名有斜杠，一律放在查询参数或请求体里 ----------
     if (is('GET', 'delivery-cards')) return d.deliveryCards.list()
     if (is('GET', 'delivery-cards', 'repo')) return d.deliveryCards.repoView(q.get('repo') ?? '')
     if (is('GET', 'delivery-cards', 'rev')) return d.deliveryCards.revView(q.get('repo') ?? '', Number(q.get('rev')))

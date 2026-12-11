@@ -193,7 +193,7 @@ export class ServiceClient {
   }
 
   /**
-   * 仓库交付卡（母舰 0.9.0）：读生效的卡。带上次的 ETag，没变 = same（304，没有正文）；母舰是旧版（404）= unsupported。
+   * 仓库交付卡（母舰 0.9.1）：读生效的卡。带上次的 ETag，没变 = same（304，没有正文）；母舰是旧版（404）= unsupported。
    * 返回的卡只是「原始数据」，调用方自己按卡的格式再校验一遍。
    */
   async getCards(etag?: string): Promise<{ status: 'same' } | { status: 'unsupported' } | { status: 'ok'; etag: string; cards: unknown[] }> {

@@ -33,7 +33,7 @@ export interface RelayHooks {
   presence?: (person: string) => Promise<boolean>
   /** 这个工作项有没有挂着的申诉（申诉中不自动放行、不新开返工）。 */
   appealPending?: (workItem: string) => Promise<boolean>
-  /** 仓库交付卡（0.9.0）：生效卡上的测试分支和测试环境，盖过接力设置里的这两项；没装 = 只看接力设置。 */
+  /** 仓库交付卡（0.9.1）：生效卡上的测试分支和测试环境，盖过接力设置里的这两项；没装 = 只看接力设置。 */
   cards?: () => Promise<Record<string, { testBranch: string; env: string }>>
 }
 

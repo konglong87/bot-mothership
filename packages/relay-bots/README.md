@@ -14,7 +14,7 @@
 - 一个进程只扮演一个角色（`role`），同时只做 1 个交接。
 - 第一期的适配器是「本机裸仓库 / 本机脚本 / 浏览器自动化」，可以在一台机器上演练整条链路（见[本机演练](#本机演练)）；也可以接云效 Codeup（合并）和 Codeup Flow（部署），见[接 Codeup](#接-codeup--codeup-flow)。
 
-目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [接 Codeup / Codeup Flow](#接-codeup--codeup-flow) · [仓库交付卡](#仓库交付卡母舰-090) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
+目录：[三个 bot 做什么](#三个-bot-做什么) · [快速开始](#快速开始) · [发服务令牌](#发服务令牌) · [配置参考](#配置参考) · [合并 bot](#合并-bot) · [部署 bot](#部署-bot) · [测试 bot 和测试规格](#测试-bot-和测试规格) · [安全规则](#安全规则一览) · [本机演练](#本机演练) · [接 Codeup / Codeup Flow](#接-codeup--codeup-flow) · [仓库交付卡](#仓库交付卡母舰-091) · [框架](#框架所有角色共用) · [对母舰接口的假设](#对母舰接口的假设) · [开发](#开发) · [已知限制](#已知限制)
 
 ## 三个 bot 做什么
 
@@ -89,14 +89,14 @@ bot-mothership service token create --name relay-test   --types test   --roles t
 | `test.artifactsDir` | `<stateDir>/artifacts` | 截图存放目录 |
 | `test.publicBaseUrl` | — | 截图链接前缀；不写就是 `file://` 链接 |
 | `test.browser.headless` / `.executablePath` | `true` / — | 浏览器模式 / 指定本机 Chrome 或 Chromium |
-| `cards.enabled` | `true` | 从母舰读仓库交付卡（见[仓库交付卡](#仓库交付卡母舰-090)）；`false` = 只用本文件 |
+| `cards.enabled` | `true` | 从母舰读仓库交付卡（见[仓库交付卡](#仓库交付卡母舰-091)）；`false` = 只用本文件 |
 | `cards.pollMs` | `30000` | 拉卡的间隔（带 ETag，没变化时母舰只回 304） |
 | `cards.pin` | `[]` | 这些仓库强制用本文件，不管卡（应急） |
 | `cards.denyPipelineIds` | `[]` | 正式环境流水线的编号：卡上出现就不用，有人逐个确认过也不行 |
 | `deploy.commands.<名字>` | — | 交付卡能引用的部署命令（卡上只写名字，命令本身只在这里） |
 | `test.cardSpecRoot` | — | 交付卡来的仓库放 `relay-tests/` 的目录 |
 
-有了[仓库交付卡](#仓库交付卡母舰-090)，`merge.repos` / `deploy.repos` / `deploy.envs` / `test.repos` / `test.envs` 都可以空着（默认 `{}`），只留令牌、接入点这些主机才有的东西。
+有了[仓库交付卡](#仓库交付卡母舰-091)，`merge.repos` / `deploy.repos` / `deploy.envs` / `test.repos` / `test.envs` 都可以空着（默认 `{}`），只留令牌、接入点这些主机才有的东西。
 
 `repos` 的键要和 MR 产物里的 `repo` 一致：真实环境写 Codeup 路径（如 `group/example-app`），演练里写裸仓库名。**环境名像正式环境**（`prod`、`production`、`online`、`live`、`release`、`main`、`master` 开头，或带 `-prod-` 这样的段）在配置里直接被拒。
 
@@ -382,7 +382,7 @@ relay-bot gate run   --config gate.json     # 持续运行
 
 线上演练用同样的场景 A～I，只对 Codeup 上的测试仓库，不碰业务仓库。
 
-## 仓库交付卡（母舰 0.9.0）
+## 仓库交付卡（母舰 0.9.1）
 
 接入一个新仓库，不用再登录主机改这三个文件。每个仓库的「往哪里合、怎么部署、去哪里测」写在母舰的**交付卡**里：后台「仓库交付设置」填表，或者让 bot 基座上的「交付助手」按人说的话起草。三个服务每 30 秒从母舰拉一次卡，热更新，不用重启。设计见 [docs/plans/delivery-card.md](../../docs/plans/delivery-card.md)。
 
@@ -468,7 +468,7 @@ relay-bot card export --config /etc/relay-bots/merge.json --config /etc/relay-bo
 
 ```bash
 bash relay-upgrade.sh install v0.7.0      # 第一次：建用户和目录、装程序和依赖、装单元、起守卫（还不启动业务服务）
-bash relay-upgrade.sh upgrade v0.9.0      # 升级：先检查新版本能读现有配置 → 切换 → 逐个重启 → 有服务起不来就自动回滚
+bash relay-upgrade.sh upgrade v0.9.1      # 升级：先检查新版本能读现有配置 → 切换 → 逐个重启 → 有服务起不来就自动回滚
 bash relay-upgrade.sh rollback            # 回到上一个版本
 bash relay-upgrade.sh status              # 看状态（只读）
 bash relay-upgrade.sh check               # 每个角色用自己的用户检查配置和令牌文件

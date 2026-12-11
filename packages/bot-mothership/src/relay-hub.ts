@@ -345,7 +345,7 @@ export class RelayHub {
     await this.audit.append('service.heartbeat.state', { actor: { kind: 'bot', id: 'router' } }, { service: beat.service, instance: beat.instance, state: type === 'service.offline' ? 'offline' : 'online' })
   }
 
-  /** 仓库交付卡（0.9.0）：校验出结果、回滚后补校验没过，通知负责人（没有负责人 = 全局负责人）。只发通知和后台链接，钉钉按钮在第三期。 */
+  /** 仓库交付卡（0.9.1）：校验出结果、回滚后补校验没过，通知负责人（没有负责人 = 全局负责人）。只发通知和后台链接，钉钉按钮在第三期。 */
   async cardEvent(e: { type: 'card.pending' | 'card.post_check_failed'; repo: string; rev: number; person: string; text: string; detail: Record<string, unknown> }): Promise<void> {
     const person = e.person || this.lead()
     const at = this.now().toISOString()

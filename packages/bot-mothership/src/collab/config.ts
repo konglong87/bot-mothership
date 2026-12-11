@@ -125,7 +125,7 @@ export const ConfigSchema = z.looseObject({
   /** 接力引擎：按仓库开关和设置，见 RelayRepoSchema。 */
   relay: RelaySchema.default(() => RelaySchema.parse({})),
   /**
-   * 仓库交付卡（0.9.0，src/delivery-cards.ts）：后台和服务接口一直可用（没有卡 = 和以前完全一样）。
+   * 仓库交付卡（0.9.1，src/delivery-cards.ts）：后台和服务接口一直可用（没有卡 = 和以前完全一样）。
    * mcp = 给 hosted / local bot 下发「交付助手」的三个工具和提示（默认关）；checkRoles = 哪些服务要交在线校验结果；checkTimeoutSec = 等多久没交齐就记「未核对」。
    */
   deliveryCards: z

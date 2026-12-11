@@ -125,7 +125,7 @@ export const ConfigSchema = z.object({
   deploy: DeployCfg.optional(),
   test: TestCfg.optional(),
   /**
-   * 仓库交付卡（母舰 0.9.0）：从母舰读每个仓库的测试分支 / 部署方式 / 测试地址，热更新，不用改这个文件、不用重启。
+   * 仓库交付卡（母舰 0.9.1）：从母舰读每个仓库的测试分支 / 部署方式 / 测试地址，热更新，不用改这个文件、不用重启。
    * 有生效的卡就用卡；pin 里的仓库强制用本文件；enabled = false 完全不读卡。主机护栏（正式分支、正式环境、denyPipelineIds）卡改不掉。
    */
   cards: z

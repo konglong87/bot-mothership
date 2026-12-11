@@ -154,7 +154,7 @@ export interface Mothership {
   relaySettings: RelaySettings
   botRepos: BotRepos
   relayHub: RelayHub
-  /** 仓库交付卡（0.9.0）。 */
+  /** 仓库交付卡（0.9.1）。 */
   deliveryCards: DeliveryCards
   attachments: Attachments
   heartbeats: Heartbeats
@@ -952,7 +952,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         const r = await relayHub.fileAppeal(wi, kind, reason, `service:${service.name}`, null, body.ofRound, who)
         return json(res, 200, { ok: true, action: 'appeal', result: r, replayed: false })
       }
-      // 仓库交付卡（0.9.0）：relay-bots 读生效的卡（只读，ETag）、领只读在线校验任务、交校验结果（改不了卡的内容和状态）
+      // 仓库交付卡（0.9.1）：relay-bots 读生效的卡（只读，ETag）、领只读在线校验任务、交校验结果（改不了卡的内容和状态）
       if (url.pathname === '/v1/service/delivery-cards' || url.pathname === '/v1/service/delivery-cards/rev' || url.pathname === '/v1/service/delivery-card-checks') {
         const relayRoles = service.roles.filter(r => r === 'merge' || r === 'deploy' || r === 'test')
         if (relayRoles.length === 0) throw new CollabError('NOT_PERMITTED', `服务 ${service.name} 的令牌没有 merge / deploy / test 角色，不能读交付卡`)

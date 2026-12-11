@@ -9,7 +9,7 @@ import { checkCardStatic } from './vendor/delivery-card.ts'
 import type { DeliveryCardContent } from './vendor/delivery-card.ts'
 
 /**
- * 仓库交付卡（母舰 0.9.0，方案 docs/plans/delivery-card.md §5）：
+ * 仓库交付卡（母舰 0.9.1，方案 docs/plans/delivery-card.md §5）：
  *   CardSource 轮询母舰（ETag，默认 30 秒），拉到的卡存一份在 stateDir/cards.json（0600）；母舰挂了就一直用上一份，重启后从文件恢复。
  *   applyCards 把卡和主机 JSON 合成「生效配置」：有卡用卡，pin 的仓库和没过本机检查的卡退回主机 JSON；主机护栏卡改不掉。
  *   dynamicHandler 每个交接开始时取一份 handler，整个交接都用它；中途换卡不影响正在跑的交接。
