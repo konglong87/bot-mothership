@@ -334,7 +334,7 @@ dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/ds
 dsh plugin --profile web add 'github:konglong87/bot-mothership#path:/packages/dsh-plugin-mothership-admin'
 ```
 
-装好以后，DSH 的「已安装插件」里能看到「母舰连接器」（管理员装了管理面板插件的话还会看到「母舰管理后台」），侧栏多一个「接入母舰」入口，粘贴邀请链接就能接入：
+装好以后，DSH 的「已安装插件」里能看到「母舰连接器」（管理员装了管理面板插件的话还会看到「母舰管理后台」），侧栏多一个「母舰」入口（里面有「成员」「任务」「接入」三个页签），在「接入」页签粘贴邀请链接就能接入：
 
 <p align="center">
   <img src="packages/dsh-plugin-mothership/docs/screenshots/installed-plugins.png" alt="已安装插件里的母舰连接器" width="860">
