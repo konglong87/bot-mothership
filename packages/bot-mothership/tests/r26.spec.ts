@@ -45,7 +45,7 @@ describe('自动编号（ids.ts）', () => {
   })
 })
 
-describe('GET /v1/public/info：不用令牌，只有名字、角色、是否开放申请、提示词记录开关、版本', () => {
+describe('GET /v1/public/info：不用令牌，只有名字、角色、是否开放申请、会话日志开关、版本', () => {
   it('默认名字「母舰」；角色只有 key 和 label；版本是包版本；POST 405', async () => {
     const rig = await startRig()
     const r = await api(rig, 'GET', '/v1/public/info')

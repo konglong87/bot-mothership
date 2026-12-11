@@ -788,7 +788,7 @@ export function createAdminHandler(d: AdminDeps) {
     throw bad(`${what}要写理由（至少 2 个字）`)
   }
 
-  /** 提示词记录的设置页数据。 */
+  /** 会话日志的设置页数据。 */
   async function promptSettingsView() {
     return { ...d.promptLog.view(), summary: { configured: d.promptSummaries.configured(), hour: d.promptSummaries.hour } }
   }
@@ -999,7 +999,7 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, ...(await d.relaySettings.view()) }
     }
 
-    // ---------- 设置：提示词记录（团队总开关、保留天数；存在库里，马上生效） ----------
+    // ---------- 设置：会话日志（团队总开关、保留天数；存在库里，马上生效） ----------
     if (is('GET', 'settings', 'prompt-log')) return promptSettingsView()
     if (is('PATCH', 'settings', 'prompt-log')) {
       const b = await body()
@@ -1017,7 +1017,7 @@ export function createAdminHandler(d: AdminDeps) {
       return { ok: true, ...(await promptSettingsView()), changed: r.changed }
     }
 
-    // ---------- 提示词记录：成员亲手对自己 bot 打的字。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词） ----------
+    // ---------- 会话日志：成员亲手对自己 bot 打的字。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词） ----------
     // ---------- 每周总结（周一早上自动出；这里能看历史、也能手动补生成，生成过的周不会重复） ----------
     if (is('GET', 'prompts', 'summaries')) {
       return { summaries: (await d.promptSummaries.list(200)).map(({ overview: _o, people, ...meta }) => ({ ...meta, people: people.length })) }
@@ -1045,7 +1045,7 @@ export function createAdminHandler(d: AdminDeps) {
     }
     if (is('POST', 'prompts', 'view')) {
       const b = await body()
-      const { reason, free } = await viewReason(b.reason, '看提示词正文')
+      const { reason, free } = await viewReason(b.reason, '看会话日志正文')
       const filter = parseAdminFilter(b)
       const names = await d.registry.ownerNames()
       const r = await d.promptLog.adminView(filter)

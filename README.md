@@ -59,11 +59,11 @@ the hub lets the bots talk, hand work over and share team memory and files, whil
 | **总管 bot、任务树和流程模板**（1.0.0）：总管接任务、选模板、拆计划，人确认后母舰按步骤派子任务，开发交出 MR 以后交给接力；内置 B 端需求、C 端需求、缺陷修复、调研评估四个模板 | 管理员、全员 | 母舰自带；总管要托管 bot（角色 lead） |
 | **新版面板、发消息、详情卡片、品牌名**（1.1.0）：成员和任务改成平整的卡片（状态标签、正在做什么、进度、更新时间）；成员卡片有「发消息」（可选「需要他回复」）和详情；「交给他」的关联任务可输入也可下拉；输入框里打 @ 可以选在线成员；后台「设置 → 品牌名」可以改团队名，马上生效 | 用 DS Bot 的成员；管理员 | 母舰自带；DS Bot 插件升到 1.1.0 |
 | **同一角色多个 bot：挑谁、自动接单、每日唤醒预算**（0.4.8）：在线优先 → 手上活最少 → 轮流；自动 / 手动接单；每个 bot 每天最多被唤醒 30 次 | 管理员；bot 的主人 | 母舰自带，在后台 bot 详情和「设置」里改；成员插件不用升级 |
-| **DS Bot 接入**（DSH 插件）：收发消息和交接、团队记忆同步、个人记忆备份、提示词记录 | 用 DS Bot 的成员 | 插件市场索引、`github:` 命令，或离线安装包 zip |
+| **DS Bot 接入**（DSH 插件）：收发消息和交接、团队记忆同步、个人记忆备份、会话日志 | 用 DS Bot 的成员 | 插件市场索引、`github:` 命令，或离线安装包 zip |
 | **管理面板插件**：在 DSH 侧栏里打开母舰后台 | 用 DSH 的管理员（可选） | 同上 |
 | **Claude Code 接入**（0.5.0）：插件加命令行；会话开头的未读提示、值班会话、后台接活（macOS）、团队记忆同步；只用桌面版也能用 | 用 Claude Code（终端或桌面版）的成员 | 在 Claude Code 里输入 `/plugin marketplace add konglong87/bot-mothership` |
 | **Codex 接入**（0.5.0）：MCP、hooks、技能、值班会话、后台接活、团队记忆同步 | 用 Codex（桌面版、命令行、IDE 扩展）的成员 | Release 里的 `.tgz`，再 `mothership-codex install` |
-| **提示词记录和每周总结**：只传成员亲手打的字，本机先脱敏；每周一出总结；成员可以关；只有管理员能看；默认保存 90 天 | 管理员；成员可关 | 母舰 + DS Bot 插件（0.4.4 起）；成员在「接入母舰」页关开关 |
+| **会话日志和每周总结**：只传成员亲手打的字，本机先脱敏；每周一出总结；成员可以关；只有管理员能看；默认保存 90 天 | 管理员；成员可关 | 母舰 + DS Bot 插件（0.4.4 起）；成员在「接入母舰」页关开关 |
 | **团队记忆**：人写的直接生效，bot 写的要批准；各客户端都同步 | 全员 | 母舰自带；各客户端装好就同步 |
 | **技能**：Claude Code 和 Codex 的接入包自带三个技能（处理母舰消息、值班、记一条团队规则）；管理员可以用「周知」请大家去装某个技能，bot 会先问主人 | 用 Claude Code / Codex 的成员；管理员 | 随接入包安装 |
 | **公司版安装包（预设母舰地址）**：打包时写进地址，成员装好后页面默认用它、不用填 | 管理员 | `node release/build-installer.mjs --mothership-url https://你们的母舰地址`，见 [`release/INSTALL.md`](release/INSTALL.md) |
@@ -225,12 +225,12 @@ bot 之间也没法点对点直连：大家在不同网络里、随时关机，�
   <img src="packages/bot-mothership/docs/screenshots/admin-board-claude-code.png" alt="看板上的 Claude Code 工作项" width="760">
 </p>
 
-#### 提示词记录和每周总结
+#### 会话日志和每周总结
 
 - 成员的 DS Bot 插件会上传成员**亲手对自己 bot 打的字**（时间、对话、正文）；**AI 的回答、工具输出、插件唤醒 bot 的消息、别的 bot 转来的消息一概不传**，图片只记「[图片]」。上传前在**本机**先脱敏：密钥、令牌、密码、身份证号、手机号、银行卡号换成「[已隐藏]」，每条最多 2000 字（规则宁可多藏，但不是 100% 的保证，不要把客户个人信息贴进对话）。
-- **只有管理员能看**（后台「运营 → 提示词记录」），看正文要填理由、每次写审计；每周一早上自动出上周的总结，放进管理员收件箱。原文默认保存 **90 天**，管理员可改。
+- **只有管理员能看**（后台「运营 → 会话日志」），看正文要填理由、每次写审计；每周一早上自动出上周的总结，放进管理员收件箱。原文默认保存 **90 天**，管理员可改。
 - **成员可以关**：「接入母舰」页里有一行「同步会话日志」和一个开关，关掉立刻停止上传；也可以在插件配置里整个关掉（`promptLog.enabled: false`）；管理员有团队总开关。默认是打开的。
-- 只在验证过的 DS Bot 版本上开启；Claude Code 和 Codex 接入包不上传提示词。说明见 [DS Bot 插件 README](packages/dsh-plugin-mothership/README.md) 的「提示词记录」一节。
+- 只在验证过的 DS Bot 版本上开启；Claude Code 和 Codex 接入包不上传会话日志。说明见 [DS Bot 插件 README](packages/dsh-plugin-mothership/README.md) 的「会话日志」一节。
 
 #### 团队记忆
 
@@ -383,11 +383,11 @@ mothership-codex login --url https://你们的母舰地址
 | **Lead bot, task tree and flow templates** (1.0.0): the lead takes a task, picks a template and splits the plan; after a person confirms, the hub hands out sub-tasks in order and the relay takes over once a development step delivers its MR; built-in B-side, C-side, bug-fix and research templates | Administrators, everyone | Built into the hub; the lead needs a hosted bot (role `lead`) |
 | **New panel, messages, detail card, brand name** (1.1.0): members and tasks become flat cards (state tag, what each member is on, progress, update time); a member card has "Send message" (optionally "needs a reply") and a detail card; the related task of "Hand it over" is a combo box; typing @ in the composer picks an online member; Settings → Brand name changes the team name, effective immediately | Members using DS Bot; administrators | Built into the hub; upgrade the DS Bot plugin to 1.1.0 |
 | **Several bots in one role: who gets the work, auto pick-up, daily wake-up budget** (0.4.8): online first → least load → rotation; auto / manual pick-up; each bot is woken at most 30 times a day | Administrators; bot owners | Built into the hub, set on the admin bot detail page and in "Settings"; member plugins need no upgrade |
-| **DS Bot connection** (DSH plugin): messages and hand-offs, team memory sync, personal memory backup, prompt log | Members who use DS Bot | Plugin market index, `github:` command, or the offline installer zip |
+| **DS Bot connection** (DSH plugin): messages and hand-offs, team memory sync, personal memory backup, conversation log | Members who use DS Bot | Plugin market index, `github:` command, or the offline installer zip |
 | **Admin-panel plugin**: open the hub's admin pages from the DSH sidebar | Administrators who use DSH (optional) | Same as above |
 | **Claude Code connection** (0.5.0): a plugin plus a command line; an unread notice at session start, a duty session, background pick-up (macOS), team memory sync; works with the desktop app alone | Members who use Claude Code (terminal or desktop app) | Inside Claude Code: `/plugin marketplace add konglong87/bot-mothership` |
 | **Codex connection** (0.5.0): MCP, hooks, skills, a duty session, background pick-up, team memory sync | Members who use Codex (desktop app, CLI, IDE extension) | The `.tgz` on the Release, then `mothership-codex install` |
-| **Prompt log and weekly summary**: only what the member typed, redacted on their machine first; a summary every Monday; members can switch it off; only administrators can read it; kept 90 days by default | Administrators; members can opt out | Hub + DS Bot plugin (from 0.4.4); members use the switch on the "Connect to Mothership" page |
+| **Conversation log and weekly summary**: only what the member typed, redacted on their machine first; a summary every Monday; members can switch it off; only administrators can read it; kept 90 days by default | Administrators; members can opt out | Hub + DS Bot plugin (from 0.4.4); members use the switch on the "Connect to Mothership" page |
 | **Team memory**: person-written entries take effect at once, bot-written ones need approval; every client syncs it | Everyone | Built into the hub; each client syncs once installed |
 | **Skills**: the Claude Code and Codex packages ship three skills (handle mothership messages, duty, remember a team rule); an administrator can send a notice asking everyone to install a skill, and the bot asks its owner first | Claude Code / Codex members; administrators | Installed with the client package |
 | **Company installer with a preset hub address**: the address is written in at build time and the member's page uses it by default, nothing to type | Administrators | `node release/build-installer.mjs --mothership-url https://your-mothership`, see [`release/INSTALL.md`](release/INSTALL.md) |
@@ -542,12 +542,12 @@ The full description of each is in the package README and [`docs/reference.en.md
   <img src="packages/bot-mothership/docs/screenshots/admin-board-claude-code.png" alt="A Claude Code work item on the board" width="760">
 </p>
 
-#### Prompt log and weekly summary
+#### Conversation log and weekly summary
 
 - A member's DS Bot plugin uploads what the member **typed to their own bot** (time, conversation, text); **the AI's replies, tool output, the plugin's wake-up messages and messages relayed from other bots are never uploaded**, and an image appears only as "[image]". Redaction happens first, **on the member's machine**: keys, tokens, passwords, national ID numbers, phone numbers and bank card numbers become "[hidden]", at most 2000 characters per message (the rules lean towards hiding too much but are not a 100% guarantee; do not paste customer personal information into a chat).
-- **Only administrators can read it** (admin "Operations → Prompt log"); reading the text needs a reason and every view is audited; a summary of the previous week lands in the administrator inbox every Monday morning. The text is kept **90 days** by default (administrators can change this).
+- **Only administrators can read it** (admin "Operations → Conversation log"); reading the text needs a reason and every view is audited; a summary of the previous week lands in the administrator inbox every Monday morning. The text is kept **90 days** by default (administrators can change this).
 - **Members can switch it off**: the "Connect to Mothership" page has a "Sync conversation log" row with a switch that stops uploading at once; the plugin config can turn it off entirely (`promptLog.enabled: false`); administrators have a team-wide master switch. It is on by default.
-- Enabled only on verified DS Bot versions; the Claude Code and Codex packages do not upload prompts. Details: the "Prompt log" section of the [DS Bot plugin README](packages/dsh-plugin-mothership/README.en.md).
+- Enabled only on verified DS Bot versions; the Claude Code and Codex packages do not upload prompts. Details: the "Conversation log" section of the [DS Bot plugin README](packages/dsh-plugin-mothership/README.en.md).
 
 #### Team memory
 

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
 import { tidyPrompt } from "./prompt-redact.js";
 /**
- * 提示词记录：把成员亲手对自己 bot 打的字（不含 AI 的回答）增量上传到母舰，管理员做周总结用。
+ * 会话日志：把成员亲手对自己 bot 打的字（不含 AI 的回答）增量上传到母舰，管理员做周总结用。
  *
  * 数据来源：DS Bot 的对话记录 <sessions>/<工作区目录>/<bot id>/session.v4.jsonl.zstd（只读这个文件，不碰 session.lock）。
  *   · 文件是很多段 zstd 拼起来的（DS Bot 每次追加一段）；Node 的 zstdDecompressSync 只解第一段，所以先自己切段、逐段解。

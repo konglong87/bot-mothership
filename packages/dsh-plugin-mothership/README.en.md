@@ -150,7 +150,7 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `memory.personal` / `memory.team` | true | back up the bot's own memory / two-way team memory sync |
 | `health.dsh` / `health.dsBot` | auto | version strings reported to the mothership (see below) |
 | `profile.intervalMs` | 600000 | how often DS Bot's name / avatar / description are compared and changes synced to the mothership directory |
-| `promptLog.enabled` | true | master switch of the prompt log. `false` = this computer neither reads DS Bot's conversation records nor uploads (members can also switch it off themselves on the "Connect to the mothership" page). See "Prompt log" below |
+| `promptLog.enabled` | true | master switch of the conversation log. `false` = this computer neither reads DS Bot's conversation records nor uploads (members can also switch it off themselves on the "Connect to the mothership" page). See "Conversation log" below |
 | `promptLog.intervalMs` | 30000 | how often the conversation record is read and new items uploaded |
 | `promptLog.sessionsDir` | `$DSH_HOME/sessions` | DS Bot's conversation record directory (normally leave as is) |
 
@@ -232,7 +232,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 - **Auto-isolation** (anti-harassment: sending too often, repeating the same text, mass-sending): `event: admin` with `action: pause`, `by: system` and a reason. The plugin stops waking and tells the owner (`⛔ Your bot was automatically isolated for sending too often (reason); contact an admin`, in Chinese). It resumes when an admin lifts it.
 - **Forced offline**: `event: admin` with `action: disable`, after which the mothership closes the connection and disables the token. The plugin first tells the owner in the conversation, then **stops the binding**: no reconnects, no sync, and a DSH restart does not resume it (`status` shows it as stopped). To reconnect, ask an admin to approve again and run `login`.
 
-## Prompt log (upload what you say to your bot, for a weekly summary)
+## Conversation log (upload what you say to your bot, for a weekly summary)
 
 **In one sentence**: what you say to your own bot is uploaded to the mothership for the **admin's** weekly summary; the AI's answers are not uploaded. It is on by default and you can switch it off yourself at any time.
 

@@ -467,7 +467,7 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
     `
   },
   {
-    // 提示词记录（成员亲手对自己 bot 打的字，不含 AI 的回答）和每周总结。
+    // 会话日志（成员亲手对自己 bot 打的字，不含 AI 的回答）和每周总结。
     version: 15,
     sql: `
       CREATE TABLE prompt_log (

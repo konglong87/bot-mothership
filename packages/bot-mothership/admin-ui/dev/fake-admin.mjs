@@ -906,7 +906,7 @@ export async function startFakeAdmin(options = {}) {
   const viewing = { value: VIEW_BASE, updatedAt: null, updatedBy: null }
   const viewingView = () => ({
     settings: [{ key: 'reasonOptional', label: '测试期：管理员看正文免填理由', value: viewing.value, default: VIEW_BASE, overridden: viewing.value !== VIEW_BASE }],
-    note: '打开后：看消息正文、文件内容、提示词记录正文不用填理由，审计照写（理由记成「免理由（测试期）」，填了就记填的）。正式使用前请关掉。',
+    note: '打开后：看消息正文、文件内容、会话日志正文不用填理由，审计照写（理由记成「免理由（测试期）」，填了就记填的）。正式使用前请关掉。',
     updatedAt: viewing.updatedAt,
     updatedBy: viewing.updatedBy
   })
@@ -1035,7 +1035,7 @@ export async function startFakeAdmin(options = {}) {
   })
   route('POST', '/settings/new-bot/reset', ({ body }) => setNewBot('team', limitReason(body)))
 
-  // ---------- 提示词记录（成员亲手对自己 bot 打的字）：列表只有元数据，看正文要写理由、写审计（审计里没有正文） ----------
+  // ---------- 会话日志（成员亲手对自己 bot 打的字）：列表只有元数据，看正文要写理由、写审计（审计里没有正文） ----------
   const promptDemo = buildPromptDemo(now().getTime())
   const prompts = promptDemo.prompts
   const summaries = promptDemo.summaries
@@ -1043,8 +1043,8 @@ export async function startFakeAdmin(options = {}) {
   const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90 }
   const promptSettingsView = () => ({
     settings: [
-      { key: 'enabled', label: '收集成员的提示词（团队总开关）', type: 'boolean', value: promptSettings.enabled, default: true, overridden: promptSettings.enabled !== true },
-      { key: 'retentionDays', label: '提示词保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 }
+      { key: 'enabled', label: '收集成员的会话日志（团队总开关）', type: 'boolean', value: promptSettings.enabled, default: true, overridden: promptSettings.enabled !== true },
+      { key: 'retentionDays', label: '会话日志保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 }
     ],
     summary: { configured: options.summaryConfigured === true, hour: 8 },
     updatedAt: promptSettings.updatedAt,
@@ -1133,7 +1133,7 @@ export async function startFakeAdmin(options = {}) {
     return { prompts: page.map(({ text, ...meta }) => ({ ...meta, ownerName: nameOf(meta.owner), chars: [...text].length })), people, next }
   })
   route('POST', '/prompts/view', ({ body }) => {
-    const { reason, free } = viewReason(body?.reason, '看提示词正文')
+    const { reason, free } = viewReason(body?.reason, '看会话日志正文')
     const f = promptFilter(body ?? {})
     const { page, next } = promptRows(f)
     writeAudit('admin.prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })

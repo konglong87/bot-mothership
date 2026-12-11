@@ -5,10 +5,10 @@ import type { BotRow, PromptFilter, PromptRecord } from './model.ts'
 import type { MothershipStore } from './store/types.ts'
 
 /**
- * 提示词记录：成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出），由成员电脑上的插件脱敏、截断后上传，
+ * 会话日志：成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出），由成员电脑上的插件脱敏、截断后上传，
  * 用来做每周总结。只有管理员能在后台看（看正文要写理由、每次写审计，审计里没有正文）；成员自己的插件页不显示上传过的内容（只有开关）。
  *
- * 管理员在后台「设置 → 提示词记录」能改两项：团队总开关（默认开，关了上传一律 403 prompt_log_disabled，已有的记录照旧保留到期限）和保留天数
+ * 管理员在后台「设置 → 会话日志」能改两项：团队总开关（默认开，关了上传一律 403 prompt_log_disabled，已有的记录照旧保留到期限）和保留天数
  * （默认 90，到期自动删）。改动存在数据库（system_settings，键 promptLog，只存改过的），马上生效。
  */
 
@@ -132,8 +132,8 @@ export class PromptLog {
   view(): PromptSettingsView {
     return {
       settings: [
-        { key: 'enabled', label: '收集成员的提示词（团队总开关）', type: 'boolean', value: this.enabled(), default: true, overridden: this.overrides.enabled !== undefined },
-        { key: 'retentionDays', label: '提示词保留天数', type: 'number', unit: '天', min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, value: this.retentionDays(), default: DEFAULT_RETENTION_DAYS, overridden: this.overrides.retentionDays !== undefined }
+        { key: 'enabled', label: '收集成员的会话日志（团队总开关）', type: 'boolean', value: this.enabled(), default: true, overridden: this.overrides.enabled !== undefined },
+        { key: 'retentionDays', label: '会话日志保留天数', type: 'number', unit: '天', min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, value: this.retentionDays(), default: DEFAULT_RETENTION_DAYS, overridden: this.overrides.retentionDays !== undefined }
       ],
       updatedAt: this.updatedAt,
       updatedBy: this.updatedBy
@@ -200,7 +200,7 @@ export class PromptLog {
    * （bot, 对话, seq）重复算 duplicates，不覆盖，所以插件可以放心重试。审计只记条数，不带正文。
    */
   async append(bot: BotRow, body: unknown, ctx: Ctx, instance: string): Promise<AppendResult> {
-    if (!this.enabled()) throw new CollabError('PROMPT_LOG_DISABLED', '管理员关闭了提示词记录（团队总开关），母舰不收这类上传')
+    if (!this.enabled()) throw new CollabError('PROMPT_LOG_DISABLED', '管理员关闭了会话日志（团队总开关），母舰不收这类上传')
     const b = body as { conversation?: unknown; items?: unknown } | null
     if (!b || typeof b !== 'object') throw bad('请求体要是对象：{ conversation, items: [{ seq, at, text }] }')
     if (typeof b.conversation !== 'string' || !CONVERSATION_RE.test(b.conversation)) throw bad('conversation 要是对话编号（1～200 个字母数字或 . _ : @ # -）')

@@ -133,7 +133,7 @@ export class MothershipClient {
     refresh(token) {
         return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' });
     }
-    /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持提示词记录）。 */
+    /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持会话日志）。 */
     me(token) {
         return this.call('me', '/v1/me', { token });
     }
@@ -157,7 +157,7 @@ export class MothershipClient {
     snapshotPut(token, date, input) {
         return this.call('me/memory-snapshots', `/v1/me/memory-snapshots/${encodeURIComponent(date)}`, { method: 'PUT', token, body: JSON.stringify(input) });
     }
-    // ---- 提示词记录 ----
+    // ---- 会话日志 ----
     /** 上传成员亲手打的字（已在本机脱敏、截断）：按（bot、对话、seq）去重。团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。 */
     promptsPush(token, instance, conversation, items) {
         return this.call('prompts', '/v1/prompts', { method: 'POST', token, instance, body: JSON.stringify({ conversation, items }) });

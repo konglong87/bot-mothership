@@ -4,8 +4,8 @@ import type { PromptRecord, PromptSummaryPerson, PromptSummaryRow } from './mode
 import type { MothershipStore } from './store/types.ts'
 
 /**
- * 每周总结：每周一早上（服务器本地时间，默认 08:00）对「上一个自然周」（周一 00:00 ～ 周日 24:00，本地时间）的提示词，
- * 按人出一段「这周主要在做什么 / 问了哪些问题」，再加一段全队概览，放进管理员收件箱，后台「提示词记录」页里也能看历史周报。
+ * 每周总结：每周一早上（服务器本地时间，默认 08:00）对「上一个自然周」（周一 00:00 ～ 周日 24:00，本地时间）的会话日志，
+ * 按人出一段「这周主要在做什么 / 问了哪些问题」，再加一段全队概览，放进管理员收件箱，后台「会话日志」页里也能看历史周报。
  *
  * 生成方式：环境变量 MOTHERSHIP_SUMMARY_BASE_URL / MOTHERSHIP_SUMMARY_API_KEY / MOTHERSHIP_SUMMARY_MODEL 三个都有，就调 OpenAI 兼容的
  * `POST {BASE_URL}/chat/completions`（例如 DeepSeek）做总结；没配置、或模型出错（500、超时、连不上、返回格式不对），就退回不用 AI 的统计摘要
@@ -124,7 +124,7 @@ export function statsSummary(rows: readonly SummaryInput[], names: ReadonlyMap<s
     return { owner: g.owner, ownerName: label(g.owner, names), count: g.rows.length, activeDays, summary: `共 ${g.rows.length} 条，活跃 ${activeDays} 天${words.length ? `；高频词：${words.join('、')}` : ''}；最近：${recent.join('')}` }
   })
   const top = people[0]
-  const overview = top ? `本周共 ${rows.length} 条提示词，来自 ${people.length} 人；最活跃的是 ${top.ownerName}（${top.count} 条、${top.activeDays} 天）。` : '本周没有提示词。'
+  const overview = top ? `本周共 ${rows.length} 条会话日志，来自 ${people.length} 人；最活跃的是 ${top.ownerName}（${top.count} 条、${top.activeDays} 天）。` : '本周没有会话日志。'
   return { overview, people }
 }
 
@@ -199,7 +199,7 @@ export class PromptSummaries {
   }
 
   private log(line: string): void {
-    this.d.log?.(this.scrub(`[mothership] 提示词周报：${line}`))
+    this.d.log?.(this.scrub(`[mothership] 会话日志周报：${line}`))
   }
 
   async list(limit = 100): Promise<PromptSummaryRow[]> {
@@ -211,7 +211,7 @@ export class PromptSummaries {
   }
 
   /**
-   * 生成一周的总结（不给 week = 现在该出的那一周）。已经有了就原样返回（created: false）；那一周没有任何提示词返回 undefined。
+   * 生成一周的总结（不给 week = 现在该出的那一周）。已经有了就原样返回（created: false）；那一周没有任何会话日志返回 undefined。
    * 同一周只会生成一次：并发调用共用同一次，库里 week 唯一兜底。
    */
   async generate(opts: { week?: string } = {}): Promise<{ summary: PromptSummaryRow; created: boolean } | undefined> {
@@ -299,7 +299,7 @@ export class PromptSummaries {
       const week = weekWindow(this.d.now(), this.hour).week
       if (this.done === week) return
       const r = await this.generate()
-      if (r) this.done = week // 没有提示词的周不记：晚到的上传可能还会补进来
+      if (r) this.done = week // 没有会话日志的周不记：晚到的上传可能还会补进来
     } catch (error) {
       this.log(`后台生成失败：${(error as Error).message}`)
     }
@@ -310,6 +310,6 @@ export class PromptSummaries {
 export function inboxText(s: PromptSummaryRow): string {
   const last = dayKey(new Date(new Date(s.weekEnd).getTime() - DAY_MS / 2)) // 周日
   const how = s.method === 'ai' ? 'AI 总结' : '统计摘要'
-  const text = [`【提示词周报】${s.week} ～ ${last}（${how}，共 ${s.promptCount} 条）`, '', `全队概览：${s.overview}`, '', ...s.people.map(p => `■ ${p.ownerName}（${p.count} 条）\n${p.summary}`), '', '完整周报在管理后台「提示词记录」页。'].join('\n')
+  const text = [`【会话日志周报】${s.week} ～ ${last}（${how}，共 ${s.promptCount} 条）`, '', `全队概览：${s.overview}`, '', ...s.people.map(p => `■ ${p.ownerName}（${p.count} 条）\n${p.summary}`), '', '完整周报在管理后台「会话日志」页。'].join('\n')
   return [...text].length > INBOX_MAX_CHARS ? `${[...text].slice(0, INBOX_MAX_CHARS).join('')}…` : text
 }

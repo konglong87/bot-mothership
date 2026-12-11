@@ -4,7 +4,7 @@ import type { MothershipAudit } from './audit.ts'
 import type { MothershipStore } from './store/types.ts'
 
 /**
- * 后台「设置 → 查看正文」：管理员看消息正文、文件内容、提示词记录正文时要不要填理由。
+ * 后台「设置 → 查看正文」：管理员看消息正文、文件内容、会话日志正文时要不要填理由。
  * 测试期默认**不用填**（排查问题要快）：不填理由也能看，审计照写，理由记成「免理由（测试期）」；填了就照样记下来。
  * 正式用的时候在后台关掉，就回到「必须写理由（至少 2 个字）」。存数据库（system_settings，键 viewSettings），马上生效、可以恢复默认、写审计。
  * 配置文件 mothership.viewReasonOptional 只是默认值（不填 = true）。
@@ -40,7 +40,7 @@ export class ViewSettings {
     const value = await this.reasonOptional()
     return {
       settings: [{ key: 'reasonOptional', label: '测试期：管理员看正文免填理由', value, default: this.base, overridden: value !== this.base }],
-      note: `打开后：看消息正文、文件内容、提示词记录正文不用填理由，审计照写（理由记成「${FREE_REASON}」，填了就记填的）。正式使用前请关掉。`,
+      note: `打开后：看消息正文、文件内容、会话日志正文不用填理由，审计照写（理由记成「${FREE_REASON}」，填了就记填的）。正式使用前请关掉。`,
       updatedAt: row?.updatedAt ?? null,
       updatedBy: row?.updatedBy ?? null
     }

@@ -888,7 +888,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => connected(), prompts: () => ({ ok: true, supported: true, teamEnabled: false }) })
       await render(load().registered[1].component)
       await openDetails()
-      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('母舰管理员关闭了团队的提示词记录')
+      expect(container.querySelector('[data-testid="prompt-log-note"]').textContent).toContain('母舰管理员关闭了团队的会话日志')
     })
 
     it('老母舰不支持：写明现在不会上传', async () => {

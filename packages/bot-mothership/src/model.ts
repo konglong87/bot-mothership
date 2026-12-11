@@ -205,7 +205,7 @@ export interface JournalRow {
   [key: string]: unknown
 }
 
-/** 提示词记录：成员亲手对自己 bot 打的字（不含 AI 的回答）。（bot, conversation, seq）唯一。 */
+/** 会话日志：成员亲手对自己 bot 打的字（不含 AI 的回答）。（bot, conversation, seq）唯一。 */
 export interface PromptRow {
   botId: string
   /** 写入那一刻 bot 的主人（人的编号）。 */

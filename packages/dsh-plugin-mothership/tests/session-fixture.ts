@@ -6,7 +6,7 @@ import { zstdCompressSync } from 'node:zlib'
  * DS Bot 会话文件的假样本：<sessionsDir>/<工作区目录>/<bot id>/session.v4.jsonl.zstd。
  * 格式和真文件一致（对着本机真文件核对过）：每次追加是独立的一段 zstd，整个文件是很多段拼起来的（Node 的 zstdDecompressSync 只解第一段）；
  * 每行 { type, seq, time(毫秒), data }；开头一行 { type: 'session', id, createdAt, ... }。
- * 样本里的文字都是编出来的；source 的形状取自真文件里的样子（见 README「提示词记录」）。
+ * 样本里的文字都是编出来的；source 的形状取自真文件里的样子（见 README「会话日志」）。
  */
 
 export const WORKSPACE = '--home-example-.dsh-bot-workspace--'

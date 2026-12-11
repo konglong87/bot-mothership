@@ -20,13 +20,13 @@ async function connector(o: { dsBotVersion?: string | null; config?: Record<stri
   return { e, c }
 }
 
-describe('「接入母舰」页面：提示词记录的状态和开关', () => {
+describe('「接入母舰」页面：会话日志的状态和开关', () => {
   it('默认：配置没关、成员开关开着（没存过偏好 = 新装 / 升级上来的，也是开）', async () => {
     const { c } = await connector()
     expect(c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: '0.4.5' })
   })
 
-  it('DS Bot 版本不在验证名单里 / 不明：也一样默认开（提示词记录不看 DS Bot 版本）', async () => {
+  it('DS Bot 版本不在验证名单里 / 不明：也一样默认开（会话日志不看 DS Bot 版本）', async () => {
     expect((await connector({ dsBotVersion: '9.9.9' })).c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: '9.9.9' })
     await env?.close()
     expect((await connector({ dsBotVersion: null })).c.status().promptLog).toEqual({ configEnabled: true, enabled: true, dsBotVersion: null })

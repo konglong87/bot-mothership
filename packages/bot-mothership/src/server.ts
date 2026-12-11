@@ -99,7 +99,7 @@ export interface MothershipOptions {
   /** 「需要人」的提醒 / 升级 / 早间汇总扫描的间隔（毫秒，默认 30 秒）。 */
   hubSweepMs?: number
   sweepIntervalMs?: number
-  /** 提示词记录的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
+  /** 会话日志的后台维护（清理过期的、到点生成周报）多久看一次，默认 60 秒；0 = 不跑（测试里手动调）。 */
   promptMaintainMs?: number
   /** 任务树后台扫描间隔（毫秒，默认 10 秒）。 */
   taskTickMs?: number
@@ -127,7 +127,7 @@ export interface MothershipOptions {
   branding?: Branding
   /** 新 bot 默认的名录可见范围（配置文件 mothership.newBotDirectory；管理员在后台改的优先）。 */
   newBotDirectory?: 'team' | 'role' | 'hidden'
-  /** 管理员看消息正文 / 文件内容 / 提示词记录正文要不要填理由（配置文件 mothership.viewReasonOptional；后台「设置」里改的优先）。默认 true = 测试期免填，审计照写。 */
+  /** 管理员看消息正文 / 文件内容 / 会话日志正文要不要填理由（配置文件 mothership.viewReasonOptional；后台「设置」里改的优先）。默认 true = 测试期免填，审计照写。 */
   viewReasonOptional?: boolean
   /** 管理页面目录（默认包内的 admin-ui/public）；目录不存在就没有 /admin/ 页面，但 /admin/v1 接口照常。 */
   adminWebDir?: string
@@ -194,7 +194,7 @@ const MAX_BODY_BYTES = 1_000_000
 const MAX_PUBLIC_BODY_BYTES = 16_384
 /** 登录请求带头像（data:image，解码后最大 64 KB，base64 后约 87 KB）：放宽到 128 KB。 */
 const MAX_DEVICE_START_BYTES = 131_072
-/** 提示词上传：一次最多 200 条、每条最多 2000 字（汉字 3 字节），比普通请求体大一点。 */
+/** 会话日志上传：一次最多 200 条、每条最多 2000 字（汉字 3 字节），比普通请求体大一点。 */
 const MAX_PROMPTS_BODY_BYTES = 2_500_000
 const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9._:-]{1,100}$/
 
@@ -680,11 +680,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, await journal.append(bot.id, rows, who, instance))
   }
 
-  /** 提示词记录：POST 上传成员亲手打的字（和记忆同步一样，只有持有租约的实例能写、只能写自己）。团队总开关关着 → 403 prompt_log_disabled。 */
+  /** 会话日志：POST 上传成员亲手打的字（和记忆同步一样，只有持有租约的实例能写、只能写自己）。团队总开关关着 → 403 prompt_log_disabled。 */
   async function handlePrompts(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { code: 'METHOD_NOT_ALLOWED', message: 'POST（上传）；看自己上传了什么用 GET /v1/me/prompts' }, { allow: 'POST' })
     const who: Ctx = { actor: { kind: 'bot', id: bot.id } }
-    if (!promptLog.enabled()) throw new CollabError('PROMPT_LOG_DISABLED', '管理员关闭了提示词记录（团队总开关），母舰不收这类上传')
+    if (!promptLog.enabled()) throw new CollabError('PROMPT_LOG_DISABLED', '管理员关闭了会话日志（团队总开关），母舰不收这类上传')
     const header = req.headers['x-bot-instance']
     const instance = typeof header === 'string' ? header : ''
     const held = await registry.leaseOf(bot.id)
@@ -1283,7 +1283,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   // 接力环节超时：bot 改派、服务转人（见 collab/relay.ts relaySweep）
   // 任务树：派发到点的子任务、门铃、卡住检测
   timers.push(setInterval(() => void tasks.tick().catch(error => console.error(`[mothership] 任务：${(error as Error).message}`)), opts.taskTickMs ?? 10_000))
-  if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void Promise.all([promptLog.maintain(), promptSummaries.maintain()]).catch(error => console.error(`[mothership] 提示词记录后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
+  if ((opts.promptMaintainMs ?? 60_000) > 0) timers.push(setInterval(() => void Promise.all([promptLog.maintain(), promptSummaries.maintain()]).catch(error => console.error(`[mothership] 会话日志后台维护：${(error as Error).message}`)), opts.promptMaintainMs ?? 60_000))
   for (const t of timers) t.unref()
 
   return {

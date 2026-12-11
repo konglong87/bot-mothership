@@ -2029,7 +2029,7 @@ h1.brand-title {
   font-size: 13px;
 }
 
-/* 提示词记录页：按人的条数、查看后的正文、周报文字 */
+/* 会话日志页：按人的条数、查看后的正文、周报文字 */
 .people-filter {
   display: flex;
   flex-wrap: wrap;

@@ -173,7 +173,7 @@ export default {
       )
     }
 
-    /** 查看正文：测试期免填理由的开关。打开 = 看消息正文 / 文件内容 / 提示词正文不用填理由，审计照写。 */
+    /** 查看正文：测试期免填理由的开关。打开 = 看消息正文 / 文件内容 / 会话日志正文不用填理由，审计照写。 */
     function viewingForm(data) {
       const s = data.settings[0]
       const box = h('input', { id: 'viewing-optional', name: 'reasonOptional', type: 'checkbox', 'aria-describedby': 'viewing-hint' })
@@ -216,7 +216,7 @@ export default {
       return h(
         'div',
         { class: 'viewing-form' },
-        h('p', { class: 'muted intro' }, '管理员看消息正文、文件内容、提示词记录正文时要不要填理由。改动存在数据库里，保存后马上生效，写进审计（admin.settings.updated）。'),
+        h('p', { class: 'muted intro' }, '管理员看消息正文、文件内容、会话日志正文时要不要填理由。改动存在数据库里，保存后马上生效，写进审计（admin.settings.updated）。'),
         h(
           'div',
           { class: 'setting-group' },
@@ -303,7 +303,7 @@ export default {
       )
     }
 
-    /** 提示词记录：团队总开关（默认开）和保留天数（默认 90）。成员亲手打的字，不含 AI 的回答；只有管理员能看。 */
+    /** 会话日志：团队总开关（默认开）和保留天数（默认 90）。成员亲手打的字，不含 AI 的回答；只有管理员能看。 */
     function promptLogForm(data) {
       const byKey = Object.fromEntries(data.settings.map(x => [x.key, x]))
       const enabled = byKey.enabled
@@ -348,7 +348,7 @@ export default {
       })
       resetAll.addEventListener('click', async () => {
         const done = await runAction(ctx, {
-          title: '恢复默认：提示词记录',
+          title: '恢复默认：会话日志',
           intro: '团队总开关恢复成「开」、保留天数恢复成 90 天，马上生效，写进审计（admin.settings.updated）。',
           fields: [reasonField()],
           confirmLabel: '恢复默认',
@@ -368,11 +368,11 @@ export default {
           'div',
           { class: 'setting-group' },
           h('h3', null, '收集与保留'),
-          h('p', { class: 'setting-summary', id: 'promptlog-hint' }, enabled.value ? `已开启：成员的插件会上传提示词；超过 ${retention.value} 天的自动删除。` : '已关闭：成员的 bot 不会再上传（母舰拒收），已有的记录保留到期限为止。'),
+          h('p', { class: 'setting-summary', id: 'promptlog-hint' }, enabled.value ? `已开启：成员的插件会上传会话日志；超过 ${retention.value} 天的自动删除。` : '已关闭：成员的 bot 不会再上传（母舰拒收），已有的记录保留到期限为止。'),
           row(enabled, checkbox, '默认 开'),
           row(retention, days, `默认 ${retention.default} ${retention.unit} · 范围 ${retention.min}～${retention.max}`)
         ),
-        h('p', { class: 'setting-summary' }, `每周总结：每周一 ${hh}:00（服务器本地时间）自动出上一周的，放进管理员收件箱，也能在「提示词记录」页看。`, data.summary?.configured ? '已配置模型接口：用 AI 总结（模型出错时退回统计摘要）。' : '没有配置模型接口（环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL）：出统计摘要（每人条数、活跃天数、高频词、最近几条）。'),
+        h('p', { class: 'setting-summary' }, `每周总结：每周一 ${hh}:00（服务器本地时间）自动出上一周的，放进管理员收件箱，也能在「会话日志」页看。`, data.summary?.configured ? '已配置模型接口：用 AI 总结（模型出错时退回统计摘要）。' : '没有配置模型接口（环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL）：出统计摘要（每人条数、活跃天数、高频词、最近几条）。'),
         h('div', { class: 'field' }, h('label', { for: 'promptlog-reason' }, '修改理由（可不填）'), reason),
         error,
         h('div', { class: 'actions' }, resetAll, saveButton),
@@ -389,7 +389,7 @@ export default {
         section('新 bot 默认值', {}, newBotForm(newBot)),
         section('查看正文（测试期）', {}, viewingForm(viewing)),
         section('派单与唤醒预算', {}, wakeForm(wake)),
-        section('提示词记录', {}, promptLogForm(promptLog)),
+        section('会话日志', {}, promptLogForm(promptLog)),
         section('品牌名', {}, brandingSettingsForm(ctx, brandingData, opts => reload(opts))),
         section('新 bot 自动接入', {}, joinSettingsForm(ctx, joinData, opts => reload(opts))),
         section('主人的显示名', { intro: 'bot 的主人只有一个编号（批准时填的）。这里给他们起个好认的显示名，后台各处显示成「显示名（编号）」；编号不会变。新的主人批准时可以直接填显示名，没填就和编号一样。' }, peopleTable(ctx, people, () => reload({ silent: true })))

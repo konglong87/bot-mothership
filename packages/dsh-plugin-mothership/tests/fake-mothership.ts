@@ -74,7 +74,7 @@ export interface FakeMothership {
   pushConnections: (botId: string) => number
   leaseHolder: (botId: string) => string | undefined
   setLeaseHolder: (botId: string, instance: string | undefined) => void
-  /** 提示词记录：团队总开关（默认开；undefined = 老母舰，/v1/me 里没有 promptLog、/v1/prompts 返回 404）和母舰存的行。 */
+  /** 会话日志：团队总开关（默认开；undefined = 老母舰，/v1/me 里没有 promptLog、/v1/prompts 返回 404）和母舰存的行。 */
   setPromptLog: (on: boolean | undefined) => void
   prompts: (botId: string) => Array<{ conversation: string; seq: number; at: string; text: string }>
   /** 每日记忆快照：收到的 PUT /v1/me/memory-snapshots/:date（按收到顺序）；设置（GET /v1/me/settings 的 snapshot）；setSnapshotSupport(false) = 老母舰，设置里没有 snapshot、PUT 返回 404。 */

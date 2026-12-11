@@ -26,7 +26,7 @@ import { SECRET_NAME, defaultSecretName, discoverApiUrl } from './dsfiles.ts'
  *     name: 星河                           # 「母舰公告」里的「母舰」
  *     botTerm: 小伙伴                      # 「向你的助手提了一个问题」里的「助手」
  *   logFile: ~/.dsh/mothership/plugin.log  # 插件日志（JSON 行，超过 2 MB 轮转成 .1）；false = 不写文件
- *   promptLog:                             # 提示词记录（成员亲手打的字上传母舰做周总结；AI 回答不传）
+ *   promptLog:                             # 会话日志（成员亲手打的字上传母舰做周总结；AI 回答不传）
  *     enabled: true                        # 默认开；设成 false = 这台电脑完全不读不传（成员也可在「接入母舰」页面自己关）
  *     intervalMs: 30000                    # 多久读一次会话文件
  *   wake / memory / token / janitor / push  见 DEFAULT_SETTINGS
@@ -60,7 +60,7 @@ export interface Settings {
   /** 名录资料同步：连上母舰时和之后每 intervalMs 比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母舰（不需要审批）。 */
   profile: { intervalMs: number }
   /**
-   * 提示词记录：把成员亲手对 bot 打的字（不含 AI 回答）上传到母舰，供管理员做周总结。enabled 默认 true（成员可在「接入母舰」页面自己关）；
+   * 会话日志：把成员亲手对 bot 打的字（不含 AI 回答）上传到母舰，供管理员做周总结。enabled 默认 true（成员可在「接入母舰」页面自己关）；
    * intervalMs = 多久读一次会话文件；sessionsDir 空 = <DSH_HOME>/sessions。只在验证过的 DS Bot 版本上读（VERIFIED_DS_BOT）。
    */
   promptLog: { enabled: boolean; intervalMs: number; sessionsDir: string }

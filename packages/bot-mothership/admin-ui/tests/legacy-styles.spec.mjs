@@ -47,7 +47,7 @@ const lum = hex => {
 const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
 
 describe('侧栏遗留：窄屏设置页、名录列表挤、暗色横幅', () => {
-  it('设置页 390px 不横向溢出：新 bot 默认值和提示词表单的三列写法，窄屏下也被改成两列（排在它们后面才压得过去）', () => {
+  it('设置页 390px 不横向溢出：新 bot 默认值和会话日志表单的三列写法，窄屏下也被改成两列（排在它们后面才压得过去）', () => {
     const narrow = mediaBlocks('max-width: 760px').filter(b => b.text.includes('.newbot-form .setting-row'))
     expect(narrow).toHaveLength(1)
     expect(narrow[0].text).toContain('.promptlog-form .setting-row')

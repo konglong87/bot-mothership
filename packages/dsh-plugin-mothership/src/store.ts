@@ -440,7 +440,7 @@ export class PluginStore {
     writeAtomic(this.profilePath(localBotId), `${JSON.stringify(snap)}\n`)
   }
 
-  // ---- 提示词记录 ----
+  // ---- 会话日志 ----
   /** 读到会话文件的哪里了。单独一个文件（理由同名录资料快照：不能被别的周期任务用旧内容盖掉）。 */
   loadPromptCursor(localBotId: string): PromptCursor | undefined {
     const c = readJson<Partial<PromptCursor>>(this.promptCursorPath(localBotId))

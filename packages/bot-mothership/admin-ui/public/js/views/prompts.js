@@ -14,10 +14,10 @@ const WINDOWS = [
 const methodLabel = m => (m === 'ai' ? 'AI 总结' : '统计摘要')
 const day = iso => fmtTime(iso).slice(0, 5)
 
-/** 提示词记录：成员亲手对自己 bot 打的字（不含 AI 的回答）。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词）。 */
+/** 会话日志：成员亲手对自己 bot 打的字（不含 AI 的回答）。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词）。 */
 export default {
   id: 'prompts',
-  title: '提示词记录',
+  title: '会话日志',
   autoRefresh: false,
   mount(ctx, host) {
     const summaryHost = h('div', { class: 'results' })
@@ -53,8 +53,8 @@ export default {
     async function viewBodies({ id, offset = 0, filter, label }) {
       const f = filter ?? current()
       const done = await ctx.openDialog({
-        title: id ? '查看这条提示词的正文' : '查看这批提示词的正文',
-        intro: h('p', { class: 'intro' }, `${label ?? describe(f)}。提示词正文默认不显示；查看会写进审计（admin.prompts.viewed），记下是哪位管理员、什么理由；审计里不带正文${f.q ? '和关键词' : ''}。`),
+        title: id ? '查看这条会话日志的正文' : '查看这批会话日志的正文',
+        intro: h('p', { class: 'intro' }, `${label ?? describe(f)}。会话日志正文默认不显示；查看会写进审计（admin.prompts.viewed），记下是哪位管理员、什么理由；审计里不带正文${f.q ? '和关键词' : ''}。`),
         fields: [reasonField({ required: true, hint: '例如：做每周总结前核对一下' })],
         confirmLabel: '查看正文',
         submit: v => ctx.api.post('prompts/view', { reason: v.reason, ...(id ? { id } : { ...filterOf(f), ...(f.q ? { q: f.q } : {}) }), limit: 200, ...(offset ? { offset } : {}) })
@@ -78,7 +78,7 @@ export default {
           { class: 'prompt-bodies' },
           h('h3', null, `正文（${r.count} 条）`),
           h('p', { class: 'muted small-text' }, '这次查看已写入审计。只有成员亲手打的字，不含 AI 的回答。'),
-          items.length ? h('div', { class: 'items' }, items) : emptyState('没有符合条件的提示词'),
+          items.length ? h('div', { class: 'items' }, items) : emptyState('没有符合条件的会话日志'),
           h(
             'div',
             { class: 'row-actions' },
@@ -94,7 +94,7 @@ export default {
     async function openSummary(week) {
       const { summary: s } = await ctx.api.get(`prompts/summaries/${encodeURIComponent(week)}`)
       await ctx.infoDialog({
-        title: `提示词周报 ${s.week}`,
+        title: `会话日志周报 ${s.week}`,
         intro: `${day(s.weekStart)} ～ ${day(new Date(Date.parse(s.weekEnd) - 3_600_000).toISOString())} · ${methodLabel(s.method)} · 共 ${s.promptCount} 条。只有成员亲手打的字，不含 AI 的回答。`,
         content: h(
           'div',
@@ -114,7 +114,7 @@ export default {
           e.currentTarget.disabled = true
           try {
             const r = await ctx.api.post('prompts/summaries/generate', {})
-            ctx.toast(r.summary === null ? '上一周没有提示词，没有生成' : r.created ? `已生成 ${r.summary.week} 的总结，并放进管理员收件箱` : `${r.summary.week} 的总结已经有了，不会重复生成`)
+            ctx.toast(r.summary === null ? '上一周没有会话日志，没有生成' : r.created ? `已生成 ${r.summary.week} 的总结，并放进管理员收件箱` : `${r.summary.week} 的总结已经有了，不会重复生成`)
             reloadSummaries({ silent: true })
           } catch (err) {
             ctx.toast(err.message, 'bad')
@@ -130,13 +130,13 @@ export default {
           [
             { label: '周（周一～周日）', render: s => h('div', null, h('strong', null, s.week), h('div', { class: 'muted small-text' }, `${day(s.weekStart)} ～ ${day(new Date(Date.parse(s.weekEnd) - 3_600_000).toISOString())}`)), cls: 'nowrap' },
             { label: '生成方式', render: s => badge(methodLabel(s.method), s.method === 'ai' ? 'ok' : 'info', s.method === 'ai' ? '用模型接口总结的' : '没有用 AI：每人条数、活跃天数、高频词、最近几条') },
-            { label: '提示词', render: s => `${s.promptCount} 条`, cls: 'nowrap' },
+            { label: '会话日志', render: s => `${s.promptCount} 条`, cls: 'nowrap' },
             { label: '人数', render: s => `${s.people} 人`, cls: 'nowrap' },
             { label: '生成时间', render: s => timeAbs(s.createdAt, ctx.now()), cls: 'nowrap' },
             { label: '周报', render: s => button('看周报', { onclick: () => openSummary(s.week).catch(err => ctx.toast(err.message, 'bad')) }), cls: 'nowrap' }
           ],
           summaries,
-          { empty: '还没有周报', hint: '每周一早上会自动对上一周的提示词出一份（放进管理员收件箱，这里也能看）；上一周没有提示词就不出。' }
+          { empty: '还没有周报', hint: '每周一早上会自动对上一周的会话日志出一份（放进管理员收件箱，这里也能看）；上一周没有会话日志就不出。' }
         ))
       )
     })
@@ -156,7 +156,7 @@ export default {
       return h('div', null, body, toggle)
     }
 
-    // ---------- 提示词列表（要理由时只有元数据；测试期免理由时带正文） ----------
+    // ---------- 会话日志列表（要理由时只有元数据；测试期免理由时带正文） ----------
     reloadPrompts = asyncPanel(promptHost, async () => {
       const f = current()
       Object.assign(state, f)
@@ -206,10 +206,10 @@ export default {
             { label: '字数', render: p => `${p.chars ?? [...p.text].length} 字`, cls: 'num' },
             free
               ? { label: '正文', render: p => previewCell(p.text), cls: 'prompt-text-col' }
-              : { label: '正文', render: p => button('看正文…', { onclick: () => viewBodies({ id: p.id, filter: f, label: `${personLabel(p.owner, p.ownerName)} 在 ${fmtTime(p.at)} 的一条提示词（${p.chars} 字）` }) }), cls: 'nowrap' }
+              : { label: '正文', render: p => button('看正文…', { onclick: () => viewBodies({ id: p.id, filter: f, label: `${personLabel(p.owner, p.ownerName)} 在 ${fmtTime(p.at)} 的一条会话日志（${p.chars} 字）` }) }), cls: 'nowrap' }
           ],
           all,
-          { empty: '没有符合条件的提示词', hint: '换个筛选条件试试；成员的插件开着「提示词记录」、对自己的 bot 说话以后，这里就会出现（如果管理员关了团队总开关就不会有新的）。' }
+          { empty: '没有符合条件的会话日志', hint: '换个筛选条件试试；成员的插件开着「会话日志」、对自己的 bot 说话以后，这里就会出现（如果管理员关了团队总开关就不会有新的）。' }
         )
         const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : all.length ? h('p', { class: 'muted foot' }, free ? `共 ${all.length} 条，没有更多了。` : `共 ${all.length} 条，没有更多了。列表里只有元数据，看正文要填理由。`) : null
         wrap.replaceChildren(...[h('div', { class: 'prompt-table' }, table), tail].filter(Boolean))
@@ -232,7 +232,7 @@ export default {
     host.append(
       h('p', { class: 'muted intro' }, '这里是成员亲手对自己 bot 打的字（不含 AI 的回答、不含工具输出），由成员电脑上的插件脱敏、截断后上传，用来做每周总结。要不要填理由看「设置 → 查看正文」：测试期默认不用填，列表里直接带正文、能按关键词搜；关掉以后列表只显示谁、什么时候、多少字，看正文要写理由。每次查看都会写进审计（admin.prompts.viewed），审计里不带正文。成员能在插件的「接入母舰」页随时关掉「同步会话日志」；团队总开关和保留天数在「设置」页。'),
       section('每周总结', { intro: '每周一早上对上一个自然周自动出：每人一段「这周主要在做什么 / 问了哪些问题」，加一段全队概览，同时放进管理员收件箱。' }, summaryHost),
-      section('提示词', {}, promptHost, bodiesHost)
+      section('会话日志', {}, promptHost, bodiesHost)
     )
     return {
       refresh: opts => {

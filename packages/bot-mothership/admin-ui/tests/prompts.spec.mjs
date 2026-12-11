@@ -22,15 +22,15 @@ const select = (name, value) => {
 }
 const apply = () => $('.filter-bar button[type="submit"]', body()).click()
 
-describe('提示词记录页：只有元数据，看正文要写理由', () => {
-  it('导航里有「提示词记录」；说明写清楚：只有成员打的字、不含 AI 回答、看正文要理由并写审计', async () => {
-    expect($('a[data-view="prompts"]').textContent).toContain('提示词记录')
-    expect(document.title).toContain('提示词记录')
+describe('会话日志页：只有元数据，看正文要写理由', () => {
+  it('导航里有「会话日志」；说明写清楚：只有成员打的字、不含 AI 回答、看正文要理由并写审计', async () => {
+    expect($('a[data-view="prompts"]').textContent).toContain('会话日志')
+    expect(document.title).toContain('会话日志')
     const intro = body().textContent
     expect(intro).toContain('不含 AI 的回答')
     expect(intro).toContain('理由')
     expect(intro).toContain('admin.prompts.viewed')
-    expect($$('.panel-head h2', body()).map(e => e.textContent)).toEqual(['每周总结', '提示词'])
+    expect($$('.panel-head h2', body()).map(e => e.textContent)).toEqual(['每周总结', '会话日志'])
   })
 
   it('列表：谁、哪个 bot、什么时候、多少字；正文一个字都不出现；按人统计的条数', async () => {
@@ -143,11 +143,11 @@ describe('提示词记录页：只有元数据，看正文要写理由', () => {
     expect($('.prompt-bodies b', body())).toBeNull()
   })
 
-  it('没有符合条件的：写「没有符合条件的提示词」', async () => {
+  it('没有符合条件的：写「没有符合条件的会话日志」', async () => {
     select('owner', 'zhangsan')
     select('window', '24h')
     apply()
-    await waitFor(() => !promptRows().length && body().textContent.includes('没有符合条件的提示词'))
+    await waitFor(() => !promptRows().length && body().textContent.includes('没有符合条件的会话日志'))
   })
 })
 
@@ -179,15 +179,15 @@ describe('每周总结', () => {
   })
 })
 
-describe('设置页：提示词记录', () => {
+describe('设置页：会话日志', () => {
   beforeEach(async () => {
     await env.view('settings')
   })
   const form = () => $('.promptlog-form')
   const save = () => byText('button', '保存', form())
 
-  it('有「提示词记录」一节：团队总开关（默认开）、保留天数（默认 90）、每周总结怎么生成', async () => {
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '提示词记录', '品牌名', '新 bot 自动接入', '主人的显示名'])
+  it('有「会话日志」一节：团队总开关（默认开）、保留天数（默认 90）、每周总结怎么生成', async () => {
+    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '会话日志', '品牌名', '新 bot 自动接入', '主人的显示名'])
     expect($('input[name="enabled"]', form()).checked).toBe(true)
     expect($('input[name="retentionDays"]', form()).value).toBe('90')
     expect(form().textContent).toContain('默认 90 天 · 范围 1～3650')

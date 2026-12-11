@@ -54,7 +54,7 @@ export interface Env {
   dir: string
   stateDir: string
   dsHome: string
-  /** DS Bot 的对话记录目录（提示词记录读它）。 */
+  /** DS Bot 的对话记录目录（会话日志读它）。 */
   sessionsDir: string
   ms: FakeMothership
   ds: FakeDsBot
@@ -71,7 +71,7 @@ export interface Env {
 export const BOT = { local: '审核员', localId: 'bot-1', role: '审查 MR 的本机 bot', mother: 'review-alice', secret: 'MOTHERSHIP_TOKEN_REVIEW_ALICE', capability: 'mothership' }
 
 /** 起一个假母舰 + 假 DS Bot + 已登录的凭据；start() 才真正启动绑定。 */
-export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; /** 假 DS Bot 自报的版本（提示词记录只在验证过的版本上开）。 */ dsVersion?: string } = {}): Promise<Env> {
+export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; login?: boolean; extraBots?: Array<{ id: string; name: string; role?: string; isMain?: boolean }>; /** 假 DS Bot 自报的版本（会话日志只在验证过的版本上开）。 */ dsVersion?: string } = {}): Promise<Env> {
   const dir = tmp()
   const stateDir = join(dir, 'plugin')
   const dsHome = join(dir, 'dsbot-home')

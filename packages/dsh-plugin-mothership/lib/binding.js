@@ -375,7 +375,7 @@ export function startBinding(deps) {
         });
         reportHealth = () => void healthJob();
         /**
-         * 提示词记录：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
+         * 会话日志：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
          * 什么时候不读、不传：配置里关了；母舰太旧（没有接口）；
          * 成员在页面里关了 / 团队总开关关着（只把水位推到末尾，关着期间打的字，打开后也不补传）。
          */
@@ -404,13 +404,13 @@ export function startBinding(deps) {
                 return promptOff('config', { hint: '配置里 promptLog.enabled = false：不读会话文件，不上传' });
             const team = await promptTeamSwitch();
             if (team === undefined)
-                return promptOff('mothership-unsupported', { hint: '母舰没有提示词记录功能（/v1/me 里没有 promptLog）：不读、不上传；母舰升级后会自动恢复' });
+                return promptOff('mothership-unsupported', { hint: '母舰没有会话日志功能（/v1/me 里没有 promptLog）：不读、不上传；母舰升级后会自动恢复' });
             const pref = store.loadPromptPref();
             const memberOn = pref?.enabled ?? true;
             if (!memberOn)
                 promptOff('member-off', { hint: '成员在「接入母舰」页面关了：不上传（打字记录只往前推进，关着期间打的字不会补传）' });
             else if (!team)
-                promptOff('team-off', { hint: '母舰管理员关了团队的提示词记录：不上传' });
+                promptOff('team-off', { hint: '母舰管理员关了团队的会话日志：不上传' });
             else
                 promptWhy = '';
             try {
@@ -419,11 +419,11 @@ export function startBinding(deps) {
             catch (error) {
                 if (error instanceof HttpFailure && error.status === 403 && error.body?.error === 'prompt_log_disabled') {
                     teamSwitch = { at: now(), value: false };
-                    return promptOff('team-off', { hint: '母舰拒收（管理员刚关了团队的提示词记录）' });
+                    return promptOff('team-off', { hint: '母舰拒收（管理员刚关了团队的会话日志）' });
                 }
                 if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {
                     promptPausedUntil = now() + 3_600_000;
-                    return log({ ev: 'prompt-log.unsupported', hint: '母舰没有 /v1/prompts 接口，提示词记录暂停 1 小时；母舰升级后会自动恢复' });
+                    return log({ ev: 'prompt-log.unsupported', hint: '母舰没有 /v1/prompts 接口，会话日志暂停 1 小时；母舰升级后会自动恢复' });
                 }
                 if (error instanceof HttpFailure && error.status === 429) {
                     promptPausedUntil = now() + (error.retryAfterMs ?? 60_000);

@@ -21,7 +21,7 @@ describe('设置页：限流与熔断', () => {
   it('导航里有「设置」；显示 8 项当前值、默认值、范围，没改过的没有「已修改」', async () => {
     expect($('a[data-view="settings"]').textContent).toContain('设置')
     expect(document.title).toContain('设置')
-    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '提示词记录', '品牌名', '新 bot 自动接入', '主人的显示名'])
+    expect($$('.panel-head h2').map(e => e.textContent)).toEqual(['限流与熔断', '新 bot 默认值', '查看正文（测试期）', '派单与唤醒预算', '会话日志', '品牌名', '新 bot 自动接入', '主人的显示名'])
     expect($$('.setting-row', $('.settings-form'))).toHaveLength(8)
     expect(input('breaker.windowMinutes').value).toBe('10')
     expect(input('breaker.maxMessages').value).toBe('20')

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { PromptLog } from '../src/prompt-log.ts'
 import { api, startRig } from './helpers.ts'
 
-/** 提示词记录：成员亲手对自己 bot 打的字（不含 AI 回答）上传到母舰，只有管理员能看，看正文要写理由并留审计。 */
+/** 会话日志：成员亲手对自己 bot 打的字（不含 AI 回答）上传到母舰，只有管理员能看，看正文要写理由并留审计。 */
 
 const DAY = 86_400_000
 const iso = (ms: number) => new Date(ms).toISOString()

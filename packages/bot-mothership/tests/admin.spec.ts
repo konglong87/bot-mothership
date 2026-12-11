@@ -997,7 +997,7 @@ describe('任务看板（/admin/v1/work-items）', () => {
 })
 
 describe('查看正文免理由（测试期开关）', () => {
-  it('默认打开：消息正文、文件内容、提示词正文不填理由也能看，审计照写、理由记成「免理由（测试期）」；填了就记填的', async () => {
+  it('默认打开：消息正文、文件内容、会话日志正文不填理由也能看，审计照写、理由记成「免理由（测试期）」；填了就记填的', async () => {
     const { rig, dev, admin } = await setup()
     expect((await adm(rig, admin, 'GET', 'overview')).body.viewing).toEqual({ reasonOptional: true })
     expect((await adm(rig, admin, 'GET', 'settings/viewing')).body.settings[0]).toMatchObject({ key: 'reasonOptional', value: true, default: true, overridden: false })

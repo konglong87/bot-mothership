@@ -86,7 +86,7 @@ describe('SQLite 实现自己的事', () => {
     }
   })
 
-  it('第 14 版库升级（提示词记录）：旧数据原样保留，新表可用，（bot, 对话, seq）唯一', async () => {
+  it('第 14 版库升级（会话日志）：旧数据原样保留，新表可用，（bot, 对话, seq）唯一', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'store-test-'))
     try {
       const path = join(dir, 'v14.db')

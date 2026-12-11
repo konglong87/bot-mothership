@@ -417,7 +417,7 @@ export function buildApplyDemo(nowMs) {
 }
 
 /**
- * 提示词记录的示例数据：三位成员这两周里对自己 bot 打的字（假的），和两份周报（一份 AI 总结、一份统计摘要）。
+ * 会话日志的示例数据：三位成员这两周里对自己 bot 打的字（假的），和两份周报（一份 AI 总结、一份统计摘要）。
  * 其中一条里带 HTML 标签，用来确认页面只把它当文字显示。
  */
 export function buildPromptDemo(nowMs) {
@@ -448,7 +448,7 @@ export function buildPromptDemo(nowMs) {
       { owner: 'lilei', ownerName: 'lilei', count: 5, activeDays: 3, summary: '【这周主要在做什么】推进订单表的迁移脚本。【问了哪些问题】迁移脚本要不要回滚步骤、索引方案怎么列。' },
       { owner: 'zhangsan', ownerName: 'zhangsan', count: 2, activeDays: 2, summary: '【这周主要在做什么】整理设计评审模板。【问了哪些问题】登录页按钮颜色的对比度。' }
     ]),
-    week(2, 'stats', '本周共 4 条提示词，来自 2 人；最活跃的是 lilei（3 条、2 天）。', [
+    week(2, 'stats', '本周共 4 条会话日志，来自 2 人；最活跃的是 lilei（3 条、2 天）。', [
       { owner: 'lilei', ownerName: 'lilei', count: 3, activeDays: 2, summary: '共 3 条，活跃 2 天；高频词：脚本、迁移；最近：「帮我看看这个脚本」「迁移要注意什么」' },
       { owner: 'wangwu', ownerName: 'wangwu', count: 1, activeDays: 1, summary: '共 1 条，活跃 1 天；最近：「把这个需求拆开」' }
     ])

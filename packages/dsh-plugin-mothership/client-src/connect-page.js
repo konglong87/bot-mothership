@@ -123,7 +123,7 @@ const TEXT = {
     footerVersion: (v) => `插件版本 ${v}`,
     plLabel: '同步会话日志',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
-    plTeamOff: '母舰管理员关闭了团队的提示词记录，现在不会上传。',
+    plTeamOff: '母舰管理员关闭了团队的会话日志，现在不会上传。',
     plUnsupported: '这个母舰还不支持，现在不会上传。',
   },
   en: {

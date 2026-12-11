@@ -12,7 +12,7 @@ import type { HostGate } from './hostgate.ts'
  *   POST /plugins-config/mothership-connect/cancel    {}                           放弃等待 / 重新申请
  *   POST /plugins-config/mothership-connect/disconnect {botId?}                    断开一个 bot（下次启动时清理；只有一个页面接入的 bot 时不用给 botId）
  *   POST /plugins-config/mothership-connect/finish    {botId?}                     接入时没写成的，再试一次
- *   GET  /plugins-config/mothership-connect/prompts   母舰的提示词记录团队总开关（页面不显示上传过的内容）
+ *   GET  /plugins-config/mothership-connect/prompts   母舰的会话日志团队总开关（页面不显示上传过的内容）
  *   POST /plugins-config/mothership-connect/prompt-log {enabled}                   开 / 关「上传我对 bot 说的话」
  *
  * 鉴权：先过 DSH 自己的准入检查（hostgate.ts：connection.requestRejection / admit，有就必须过）；再加下面我们自己的。

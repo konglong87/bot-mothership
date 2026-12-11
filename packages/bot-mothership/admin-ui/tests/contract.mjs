@@ -378,7 +378,7 @@ export function describeAdminContract(vt, name, factory) {
       })
     })
 
-    describe('设置：提示词记录', () => {
+    describe('设置：会话日志', () => {
       it('GET：团队总开关 enabled（布尔）+ 保留天数 retentionDays（整数）+ summary 说明；不合法的拒绝；改了马上读得到并写审计，再改回去', async () => {
         const read = async () => Object.fromEntries((await ok('GET', 'settings/prompt-log')).settings.map(s => [s.key, s]))
         const was = await read()
@@ -411,7 +411,7 @@ export function describeAdminContract(vt, name, factory) {
       })
     })
 
-    describe('提示词记录', () => {
+    describe('会话日志', () => {
       it('列表只有元数据（没有正文）；people 按人统计；不能在列表里搜正文；筛选条件不合法 → 400', async () => {
         const r = await ok('GET', 'prompts?limit=5')
         expect(Array.isArray(r.prompts)).toBe(true)

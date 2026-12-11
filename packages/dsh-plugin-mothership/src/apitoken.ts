@@ -14,7 +14,7 @@ import type { Log } from './types.ts'
 
 export const API_TOKEN_NAME = '母舰'
 export const API_TOKEN_SCOPES = ['read', 'message', 'memory:write'] as const
-/** 只在这些版本上改 DS Bot 的文件（格式是逐项照它们验证过的：0.4.3、0.4.5、0.4.6 的 api-config / api-tokens / state.json / secrets.json 格式一致）。0.4.7 是按要求预先加入的（0.4.6 起 api-tokens / secrets / home-lock 的代码和 0.4.5 逐行一致，没有实测过 0.4.7）；0.4.9 对着 npm 包的源码和本机真实数据目录核对过：api-tokens.json（scrypt、字段不变，只多了旁边的 api-token-usage.json）、secrets.json、state.json、state.lock（pid / host / 心跳不变）、api-config.json 都和之前一致；再新的版本验证后再加进来。这个名单只管「改 DS Bot 的文件」（自动建令牌、挂能力），不管提示词记录（那个只读文件，见 binding.ts）。 */
+/** 只在这些版本上改 DS Bot 的文件（格式是逐项照它们验证过的：0.4.3、0.4.5、0.4.6 的 api-config / api-tokens / state.json / secrets.json 格式一致）。0.4.7 是按要求预先加入的（0.4.6 起 api-tokens / secrets / home-lock 的代码和 0.4.5 逐行一致，没有实测过 0.4.7）；0.4.9 对着 npm 包的源码和本机真实数据目录核对过：api-tokens.json（scrypt、字段不变，只多了旁边的 api-token-usage.json）、secrets.json、state.json、state.lock（pid / host / 心跳不变）、api-config.json 都和之前一致；再新的版本验证后再加进来。这个名单只管「改 DS Bot 的文件」（自动建令牌、挂能力），不管会话日志（那个只读文件，见 binding.ts）。 */
 export const VERIFIED_DS_BOT: readonly string[] = ['0.4.3', '0.4.5', '0.4.6', '0.4.7', '0.4.9']
 export const isVerifiedDsBot = (v: string | null | undefined): boolean => v !== null && v !== undefined && VERIFIED_DS_BOT.includes(v)
 const TOKEN_PREFIX = 'dsb_live_'

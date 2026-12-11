@@ -174,7 +174,7 @@ tail -f ~/.dsh/mothership/plugin.log
 | `janitor.staleRunMs` | 1800000 | 插件起的任务卡住超过多久就取消 |
 | `push.*` | 0.5 s → 30 s | 断线重连的退避；`leaseHeldWaitMs` 租约被别的实例占着时等多久 |
 | `profile.intervalMs` | 10 分钟 | 多久比较一次 DS Bot 里的名字 / 头像 / 说明，变了就同步到母舰名录 |
-| `promptLog.enabled` | true | 提示词记录总开关。`false` = 这台电脑不读 DS Bot 的对话记录、不上传（成员自己也可以在「接入母舰」页面关）。见下面「提示词记录」 |
+| `promptLog.enabled` | true | 会话日志总开关。`false` = 这台电脑不读 DS Bot 的对话记录、不上传（成员自己也可以在「接入母舰」页面关）。见下面「会话日志」 |
 | `promptLog.intervalMs` | 30000 | 多久读一次对话记录、上传新增的 |
 | `promptLog.sessionsDir` | `$DSH_HOME/sessions` | DS Bot 的对话记录目录（一般不用改） |
 
@@ -256,7 +256,7 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 - **自动隔离**（母舰防骚扰：发送太频繁、同样内容反复发、短时间群发很多人）：门铃 `event: admin`，`action: pause`、`by: system`，带原因。插件停止唤醒，并在对话里说：`⛔ 你的 bot 因为发送太频繁被自动隔离（原因），请联系管理员`。管理员恢复后自动接着收。
 - **强制下线**：门铃 `event: admin`，`action: disable`，随后母舰关掉连接、停用令牌。插件先在对话里说：`⛔ 管理员已让你的 bot 下线（理由），本 bot 已停止和团队通信`，然后**停止这个绑定**：不再重连、不再同步，重启 DSH 也不会接着连。`status` 里显示「已停止」。要重新接入，联系管理员重新批准后再运行 `login`。
 
-## 提示词记录（上传你对 bot 说的话，做每周总结）
+## 会话日志（上传你对 bot 说的话，做每周总结）
 
 **一句话**：你对自己 bot 说的话，会上传到母舰，供**管理员**做每周总结；AI 的回答不上传。默认打开，你可以随时自己关。
 

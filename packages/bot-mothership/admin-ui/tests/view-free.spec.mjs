@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { $, $$, byText, dialog, lastAudit, pageText, startEnv, type, waitFor } from './helpers.mjs'
 
-/** 测试期免填理由：看消息正文 / 文件内容 / 提示词正文不弹理由窗，审计照写（理由记「免理由（测试期）」）。 */
+/** 测试期免填理由：看消息正文 / 文件内容 / 会话日志正文不弹理由窗，审计照写（理由记「免理由（测试期）」）。 */
 let env
 afterEach(async () => {
   Object.defineProperty(document, 'hidden', { value: false, configurable: true })
@@ -74,7 +74,7 @@ describe('测试期免填理由：文件内容', () => {
   })
 })
 
-describe('测试期免填理由：提示词记录', () => {
+describe('测试期免填理由：会话日志', () => {
   it('列表直接带正文，能按关键词搜；每次加载写一条审计（不带正文和关键词）；没有「查看当前筛选的正文」按钮', async () => {
     await open('prompts')
     const body = $('.view-body[data-view="prompts"]')

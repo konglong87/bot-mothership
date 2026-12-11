@@ -129,7 +129,7 @@ export interface JournalRepo {
   count(botId: string): Promise<number>
 }
 
-/** 提示词记录：成员亲手对自己 bot 打的字。时间都是 ISO 字符串；since 含、until 不含。 */
+/** 会话日志：成员亲手对自己 bot 打的字。时间都是 ISO 字符串；since 含、until 不含。 */
 export interface PromptRepo {
   /** 返回 false 表示（bot, 对话, seq）已经有了（幂等，不覆盖）。 */
   insert(row: PromptRow): Promise<boolean>
