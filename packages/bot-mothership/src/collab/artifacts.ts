@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AuditLog } from './audit.ts'
 import { readJson, withLock, writeFileAtomic } from './fs-util.ts'
@@ -216,6 +216,7 @@ export class ArtifactStore {
     if (!SAFE_ID.test(input.workItem)) throw new CollabError('BAD_ID', `工作项编号不合法：${input.workItem}`)
     const ref = input.ref ? MrRefSchema.parse(input.ref) : undefined
     if (type === 'memory') this.checkMemory(ctx, input)
+    else if (input.project === 'memory' || input.workItem.startsWith('MEM-')) throw new CollabError('BAD_CONTENT', '项目 memory 和以 MEM- 开头的工作项是记忆快照专用的，别的类型不能写进去')
     else if (input.visibility !== undefined || input.memoryDate !== undefined) throw new CollabError('BAD_CONTENT', 'visibility 只有 memory（记忆快照）能带')
     if (input.repo !== undefined && (!HUMAN_DECIDED_TYPES.includes(type) || typeof input.repo !== 'string' || input.repo.trim() === '' || input.repo.length > 200)) throw new CollabError('BAD_CONTENT', 'repo 只有 requirement / design / plan 能带，是仓库名（≤200 字）；mr 等文件的仓库写在 ref 里')
     if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
@@ -457,6 +458,16 @@ export class ArtifactStore {
     })
     await this.audit.append('artifact.supersede', ctx, { ref: formatRef(m.workItem, m.type, m.version), supersededByRef: byRef, reason })
     return next
+  }
+
+  /** 删掉一个 memory 版本（记忆快照的保留期限用）。只删 memory 类型；别的文件是共享空间的记录，不能删。 */
+  async pruneMemory(ctx: Ctx, m: Manifest, reason: string): Promise<void> {
+    if (m.type !== 'memory') throw new CollabError('BAD_CONTENT', '只有记忆快照能按保留期限删除')
+    const dir = this.workItemDir(m.project, m.workItem)
+    await withLock(join(dir, '.lock'), async () => {
+      await rm(join(dir, `round-${m.round}`, m.type, `v${m.version}`), { recursive: true, force: true })
+    })
+    await this.audit.append('artifact.pruned', ctx, { ref: formatRef(m.workItem, m.type, m.version), project: m.project, reason })
   }
 
   private async writeManifest(m: Manifest): Promise<void> {

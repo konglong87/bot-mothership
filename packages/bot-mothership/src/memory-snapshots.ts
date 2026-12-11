@@ -36,6 +36,10 @@ export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotSettings = { enabled: true, at: 
 const SETTINGS_KEY = (botId: string) => `memory.snapshot.${botId}`
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const DAY_MS = 86_400_000
+/** 日期只收最近 7 天（到明天为止）；每个 bot 24 小时内最多交 20 次；快照只留最近 30 天。 */
+const MAX_AGE_DAYS = 7
+const MAX_PUTS_PER_DAY = 20
+const KEEP_DAYS = 30
 
 const bad = (message: string) => new CollabError('BAD_INPUT', message)
 
@@ -118,10 +122,14 @@ export class MemorySnapshots {
 
   async put(bot: BotRow, date: string, input: unknown): Promise<PutResult> {
     if (!validDate(date)) throw bad('日期要写成 YYYY-MM-DD，而且是真实存在的日期')
-    if (Date.parse(`${date}T00:00:00Z`) > this.now().getTime() + DAY_MS) throw bad('日期不能晚于明天')
+    const nowMs = this.now().getTime()
+    const dateMs = Date.parse(`${date}T00:00:00Z`)
+    if (dateMs > nowMs + DAY_MS) throw bad('日期不能晚于明天')
+    if (dateMs < Date.parse(`${new Date(nowMs).toISOString().slice(0, 10)}T00:00:00Z`) - MAX_AGE_DAYS * DAY_MS) throw bad(`日期只收最近 ${MAX_AGE_DAYS} 天的`)
     const parsed = PutSchema.safeParse(input)
     if (!parsed.success) throw bad(`请求体要是 { markdown, entries, visibility? }：${parsed.error.issues.map(i => `${i.path.join('.') || '请求体'}：${i.message}`).join('；')}`)
     const { markdown, entries } = parsed.data
+    if ((await this.store.limits.hit(`memory.snapshot:${bot.id}`, DAY_MS, nowMs)) > MAX_PUTS_PER_DAY) throw new CollabError('RATE_LIMITED', `每个 bot 每天最多交 ${MAX_PUTS_PER_DAY} 次快照`)
     const visibility = parsed.data.visibility ?? (await this.settings(bot.id)).visibility
     const ctx: Ctx = { actor: { kind: 'bot', id: bot.id } }
     const workItem = memoryWorkItem(bot.id)
@@ -133,6 +141,12 @@ export class MemorySnapshots {
       if (old.version >= m.version || old.status === 'superseded' || parseSummary(old.summary)?.date !== date) continue
       await this.collab.store.supersede(ctx, old, ref, `同一天（${date}）有了新的快照`)
       replaced = true
+    }
+    // 只留最近 30 天：日期更早的版本（包括被同一天新快照取代的）删掉
+    const cutoff = new Date(nowMs - KEEP_DAYS * DAY_MS).toISOString().slice(0, 10)
+    for (const old of await this.collab.store.list({ workItem, type: 'memory' })) {
+      const d = parseSummary(old.summary)?.date
+      if (d !== undefined && d < cutoff) await this.collab.store.pruneMemory(ctx, old, `超过 ${KEEP_DAYS} 天`)
     }
     void this.audit.append('memory.snapshot.put', ctx, { bot: bot.id, date, entries, visibility, ref, bytes: Buffer.byteLength(markdown, 'utf8'), replaced })
     return { date, entries, version: m.version, ref, visibility, createdAt: m.createdAt, replaced }
@@ -167,10 +181,17 @@ export async function handleMemorySnapshotRequest(deps: { snapshots: MemorySnaps
   if (!m) return undefined
   if (req.method !== 'PUT') return { status: 405, body: { error: 'method_not_allowed', allow: 'PUT' } }
   try {
-    const r = await deps.snapshots.put(req.bot, decodeURIComponent(m[1]!), req.body)
+    let date: string
+    try {
+      date = decodeURIComponent(m[1]!)
+    } catch {
+      return { status: 400, body: { error: 'bad_request', code: 'BAD_INPUT', message: '日期要写成 YYYY-MM-DD' } }
+    }
+    const r = await deps.snapshots.put(req.bot, date, req.body)
     return { status: 200, body: { ok: true, ...r } }
   } catch (error) {
     if (!(error instanceof CollabError)) throw error
+    if (error.code === 'RATE_LIMITED') return { status: 429, body: { error: 'rate_limited', code: error.code, message: error.message } }
     if (error.code === 'CONTENT_TOO_LARGE') return { status: 413, body: { error: 'payload_too_large', code: error.code, message: `快照正文最多 ${MAX_CONTENT_BYTES / 1024} KB` } }
     return { status: 400, body: { error: 'bad_request', code: error.code, message: error.message } }
   }

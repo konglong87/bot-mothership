@@ -19,6 +19,8 @@ export interface SnapshotAccess {
   ownerOf(botId: string): Promise<string | undefined>
   /** 作者（bot）有没有发过一条带这个文件引用的消息给这个 bot。 */
   sentTo(authorBotId: string, recipientBotId: string, ref: string): Promise<boolean>
+  /** bot 的信任等级（external 读不到团队可见的记忆快照）。没接 = 判断不了，canReadMemory 对别人的 bot 一律不给。 */
+  trustOf?(botId: string): Promise<'hosted' | 'local' | 'external' | undefined>
 }
 
 export interface Collab {
@@ -62,7 +64,7 @@ export async function canRead(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean
 
 /**
  * 记忆快照（memory）的读权限，看 visibility：
- *   team     全队成员的 bot 和成员本人（服务身份不读）；
+ *   team     全队成员的 bot（external 接入方除外）和成员本人（服务身份不读）；
  *   private  （默认）作者本人、作者的主人。别人的 bot、同一主人的其他 bot 都不行。管理员走后台「看内容」（要理由、记审计），不在这里。
  * 没有母舰的单机用法（没有 access）：人能读，bot 只有作者本人。
  */
@@ -70,7 +72,12 @@ export async function canReadMemory(c: Collab, ctx: Ctx, m: Manifest): Promise<b
   const { actor } = ctx
   if (m.author.kind === actor.kind && m.author.id === actor.id) return true
   if (actor.kind === 'service') return false
-  if (m.visibility === 'team') return true
+  if (m.visibility === 'team') {
+    if (actor.kind === 'person') return true
+    if (!c.access) return false // 没有母舰（单机）：bot 只能读自己的
+    const trust = await c.access.trustOf?.(actor.id)
+    return trust !== undefined && trust !== 'external' // external 的接入方不在「全队」里；判断不了（没接 trustOf、bot 不存在）也不给
+  }
   if (actor.kind === 'person') return !c.access || (m.author.kind === 'bot' && (await c.access.ownerOf(m.author.id)) === actor.id)
   return false
 }

@@ -105,11 +105,15 @@ describe('快照任务', () => {
     expect(env!.ms.snapshots(BOT.mother).map(s => s.date)).toEqual(['2026-12-11', '2026-12-13'])
   })
 
-  it('记忆是空的：不交（没东西可看）', async () => {
+  it('记忆清空了（0 条）：交一份「空」快照（母舰那边看得出来是清空了，不是没交）；之后一直是空的就不再交', async () => {
     const now = { value: at(11, 21, 5) }
     const { job } = await setup(now)
+    expect(await tick(job)).toBe('submitted')
+    expect(env!.ms.snapshots(BOT.mother)[0]).toMatchObject({ date: '2026-12-11', body: { entries: 0 } })
+    expect((env!.ms.snapshots(BOT.mother)[0]!.body as { markdown: string }).markdown).toContain('共 0 条')
+    now.value = at(12, 21, 5)
     expect(await tick(job)).toBe('unchanged')
-    expect(env!.ms.snapshots(BOT.mother)).toHaveLength(0)
+    expect(env!.ms.snapshots(BOT.mother)).toHaveLength(1)
   })
 
   it('用母舰上的设置：关掉就不交；改了时间就按新时间', async () => {
@@ -154,6 +158,65 @@ describe('快照任务', () => {
     await expect(tick(job)).rejects.toThrow(/500/)
     expect(env!.store.loadSnapshotState(BOT.local).lastDate).toBeUndefined()
     expect(await tick(job)).toBe('submitted')
+  })
+})
+
+describe('快照太大、被母舰拒绝、设置缓存', () => {
+  const setup2 = async (now: { value: Date }, over: { settingsTtlMs?: number } = {}) => {
+    env = await makeEnv()
+    const token = env.creds.token
+    const job = createSnapshotJob({ store: env.store, stateKey: BOT.local, ds: env.dsClient, mothership: env.mothership, getToken: () => token, now: () => now.value, log: x => env!.logs.push(x), ...over })
+    return { job }
+  }
+
+  it('buildSnapshot 超过上限就截断：条目整条整条留，写明「已截断」和总条数；指纹仍按全部条目算', () => {
+    const big = Array.from({ length: 300 }, (_, i) => ({ id: String(i), scope: 'bot:x', topic: i % 2 ? '甲' : null, text: `条目${i} ${'字'.repeat(1000)}` }))
+    const full = buildSnapshot('2026-12-11', big, 10_000_000)
+    const cut = buildSnapshot('2026-12-11', big)
+    expect(Buffer.byteLength(cut.markdown, 'utf8')).toBeLessThanOrEqual(60 * 1024)
+    expect(cut.markdown).toContain('已截断')
+    expect(cut.markdown).toContain('共 300 条')
+    expect(cut.entries).toBe(300)
+    expect(cut.hash).toBe(full.hash)
+    expect(Buffer.byteLength(full.markdown, 'utf8')).toBeGreaterThan(64 * 1024)
+    expect(buildSnapshot('2026-12-11', big.slice(0, 3)).markdown).not.toContain('已截断')
+  })
+
+  it('特别大的记忆：截断后能交上去（不会被母舰的 64 KB 上限拒绝）', async () => {
+    const now = { value: at(11, 21, 5) }
+    const { job } = await setup2(now)
+    for (let i = 0; i < 120; i += 1) env!.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: `大条目${i} ${'字'.repeat(1500)}` })
+    expect(await job.tick(BOT.localId)).toBe('submitted')
+    const body = env!.ms.snapshots(BOT.mother)[0]!.body as { markdown: string }
+    expect(Buffer.byteLength(body.markdown, 'utf8')).toBeLessThanOrEqual(64 * 1024)
+    expect(body.markdown).toContain('已截断')
+  })
+
+  it.each([413, 400])('母舰回 %i（拒收这一份）：当天标成已处理、记日志，不再每个周期重试；第二天照常交', async status => {
+    const now = { value: at(11, 21, 5) }
+    const { job } = await setup2(now)
+    env!.ds.humanWrite({ scope: 'bot:bot-1', op: 'add', text: 'x' })
+    env!.ms.failNext('/v1/me/memory-snapshots', status)
+    expect(await job.tick(BOT.localId)).toBe('rejected')
+    expect(env!.store.loadSnapshotState(BOT.local).lastDate).toBe('2026-12-11')
+    expect(env!.logs.find(l => l.ev === 'memory.snapshot.rejected')).toMatchObject({ date: '2026-12-11', status })
+    expect(await job.tick(BOT.localId)).toBe('not-due')
+    expect(env!.ms.snapshots(BOT.mother)).toHaveLength(0)
+    now.value = at(12, 21, 5)
+    expect(await job.tick(BOT.localId)).toBe('submitted')
+  })
+
+  it('母舰上的设置缓存按注入的时钟算（不是真实时间）：10 分钟内只问一次，过了 10 分钟再问', async () => {
+    const now = { value: at(11, 20, 0) }
+    const { job } = await setup2(now)
+    const gets = () => env!.ms.requests.filter(r => r.method === 'GET' && r.path === '/v1/me/settings').length
+    await job.tick(BOT.localId)
+    now.value = at(11, 20, 1)
+    await job.tick(BOT.localId)
+    expect(gets()).toBe(1)
+    now.value = at(11, 20, 11)
+    await job.tick(BOT.localId)
+    expect(gets()).toBe(2)
   })
 })
 
