@@ -9,6 +9,7 @@ import { GateStore } from './relay-gates.ts'
 import { ChecklistStore, ReqGateStore } from './req-gate-store.ts'
 import { reqGateAfterPut, reqGateConfirmGuard } from './req-gate.ts'
 import type { ReqGateResult } from './req-gate.ts'
+import { testSpecReadable } from './test-spec-readable.ts'
 import { AUTO_CLOSE_PREFIX } from './work-items.ts'
 import { CollabError, HUMAN_DECIDED_TYPES, formatRef } from './types.ts'
 import type { ArtifactType, Ctx, Handoff, HandoffState, Manifest } from './types.ts'
@@ -120,18 +121,21 @@ export async function readArtifact(
   type: ArtifactType,
   selector: Selector,
   project?: string
-): Promise<{ manifest: Manifest; content: string; snapshot?: SnapshotView }> {
+): Promise<{ manifest: Manifest; content: string; readable?: string; snapshot?: SnapshotView }> {
   const manifest = await c.store.find(workItem, type, selector, project)
   if (!(await canRead(c, ctx, manifest))) {
     throw new CollabError('NOT_VISIBLE', `${formatRef(workItem, type, manifest.version)} 是未确认的草稿，只有作者或被交接授权的 bot 能读`)
   }
   const content = await c.store.content(manifest)
-  if (!manifest.snapshot) return { manifest, content }
+  // 测试规格（存的是 JSON）：旁边多给一份给人看的文字，bot 念这个；原内容原样不动
+  const readable = manifest.type === 'doc' && !manifest.link ? testSpecReadable(content) : undefined
+  const extra = readable !== undefined ? { readable } : {}
+  if (!manifest.snapshot) return { manifest, content, ...extra }
   const meta = { format: manifest.snapshot.format, bytes: manifest.snapshot.bytes, sha256: manifest.snapshot.sha256, capturedAt: manifest.snapshot.capturedAt, ...(manifest.snapshot.sourceTitle ? { sourceTitle: manifest.snapshot.sourceTitle } : {}) }
   if (!(await canReadSnapshot(c, ctx, manifest))) {
-    return { manifest, content, snapshot: { ...meta, available: false, note: '内容副本只有作者、作者的主人、被交接或被消息引用到这份文件的 bot 能读；你能看到标题、摘要和来源链接。 / The snapshot body is only readable by the author, the author\'s owner, and bots the artifact was handed off or sent to.' } }
+    return { manifest, content, ...extra, snapshot: { ...meta, available: false, note: '内容副本只有作者、作者的主人、被交接或被消息引用到这份文件的 bot 能读；你能看到标题、摘要和来源链接。 / The snapshot body is only readable by the author, the author\'s owner, and bots the artifact was handed off or sent to.' } }
   }
-  return { manifest, content, snapshot: { ...meta, available: true, content: (await c.store.snapshotContent(manifest))! } }
+  return { manifest, content, ...extra, snapshot: { ...meta, available: true, content: (await c.store.snapshotContent(manifest))! } }
 }
 
 export async function listArtifacts(c: Collab, ctx: Ctx, filter: ListFilter): Promise<Manifest[]> {

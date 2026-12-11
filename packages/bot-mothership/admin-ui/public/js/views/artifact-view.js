@@ -2,6 +2,7 @@ import { fmtRel, h } from '../dom.js'
 import { actorLabel } from '../labels.js'
 import { badge, button } from '../ui.js'
 import { linkEl } from './shared.js'
+import { testSpecReadable } from '../test-spec-readable.js'
 
 /**
  * 共享空间「看内容」：把文件内容排成人看得懂的卡片，不再是一大段 JSON。
@@ -527,6 +528,24 @@ const parseJson = s => {
   }
 }
 
+/** 测试规格：默认显示可读清单（和给 bot 的 readable 同一份文字）；每行都走 textContent，数据里的标签只当文字。 */
+function renderTestSpec(readable) {
+  const lines = readable.split('\n')
+  const by = lines.pop()
+  const title = lines.shift()
+  const steps = lines.filter(l => l.startsWith('第 '))
+  const at = lines.indexOf('其他：')
+  const other = at >= 0 ? lines.slice(at + 1) : []
+  return h(
+    'div',
+    { class: 'av-card av-spec' },
+    h('p', { class: 'av-spec-title' }, title),
+    steps.length ? h('ol', { class: 'av-spec-steps' }, steps.map(l => h('li', null, l))) : null,
+    other.length ? h('div', { class: 'av-spec-other' }, h('p', { class: 'muted' }, '其他'), h('ul', null, other.map(l => h('li', null, l.replace(/^- /, ''))))) : null,
+    h('p', { class: 'av-spec-by' }, by)
+  )
+}
+
 /** 原始内容：折叠在最下面。 */
 function rawBlock(text, label = '原始内容') {
   return h('details', { class: 'av-raw' }, h('summary', null, label), h('pre', { class: 'body-text' }, str(text)))
@@ -549,6 +568,11 @@ export function renderContent(ctx, r, meta) {
   const text = r.snapshot ? r.snapshot.content : r.content
   const obj = !r.snapshot && r.format === 'json' ? parseJson(text) : undefined
   let body
+  const spec = type === 'doc' && !r.snapshot ? parseJson(text) : undefined
+  if (spec?.kind === 'test-spec') {
+    wrap.append(renderTestSpec(testSpecReadable(text)), rawBlock(JSON.stringify(spec, null, 2), '原始 JSON'))
+    return wrap
+  }
   if (obj && type === 'test') body = renderTest(ctx, obj, meta)
   else if (obj && type === 'deploy') body = renderDeploy(ctx, obj, meta)
   else if (obj && type === 'merge') body = renderMerge(ctx, obj, meta)

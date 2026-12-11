@@ -5,6 +5,12 @@ import { SKILLS } from '../src/skills-content.ts'
 import { at, tmp } from './helpers/tmp.ts'
 
 describe('skills', () => {
+  it('main skill tells the bot to show `readable` to people and paste the JSON only on request', () => {
+    const md = SKILLS.find(s => s.name === 'mothership')!.files.find(f => f.path === 'SKILL.md')!.content
+    expect(md).toContain('`readable`')
+    expect(md).toContain('原文 / JSON')
+  })
+
   it('every SKILL.md has the required front matter and the Codex wording', () => {
     for (const s of SKILLS) {
       const md = s.files.find(f => f.path === 'SKILL.md')!.content

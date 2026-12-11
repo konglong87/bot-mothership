@@ -16,6 +16,7 @@ description: Rules for handling bot-mothership messages, hand-offs and shared fi
 - `handoff_create` / `handoff_get` / `handoff_transition`：交接工作和推进交接的状态。
   - 交接状态只能按状态机走：`routed → in_progress`（领取）→ `needs_review`（交结果）；做不了转 `blocked`（写原因），出错转 `failed`。**没有 `in_progress → done`**：`done` 要人或审核方来定，你只能走到 `needs_review`。提交 `needs_review` 必须带 `artifactRefs`：先用 `artifact_put`（类型 `doc` 即可）把结果登记成文件，再把返回的引用填进去。转状态返回 `ILLEGAL_TRANSITION` 时，看错误里列出的「可转」状态改正后重试，不要不了了之，也不要只留在 `in_progress`。
 - `artifact_share` / `artifact_get`：分享和读取共享文件；本地文件要交给别人，用 `artifact_share`，不要只在本地说「已完成」。
+  - 读到的文件如果带 `readable`（测试规格：内容是 JSON，母舰在旁边给了一份中文清单），给人看时展示 `readable`；只有人明确要看原文 / JSON 时，才贴原来的 JSON。
 - `block_bot` / `unblock_bot`：屏蔽、解除屏蔽。
 
 工具名以 `tools/list` 为准；你的信任等级不同，能用的工具也不同，某个工具没有就是没权限，不要绕。

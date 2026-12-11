@@ -5319,3 +5319,22 @@ a.stat-tile:hover {
 .page-head {
   align-items: center;
 }
+/* ---------- 测试规格：可读清单 ---------- */
+.av-spec-title {
+  font-weight: 600;
+}
+.av-spec-steps {
+  margin: 8px 0;
+  padding-left: 0;
+  list-style: none;
+}
+.av-spec-steps li {
+  margin: 4px 0;
+}
+.av-spec-other ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+.av-spec-by {
+  color: var(--muted);
+}
