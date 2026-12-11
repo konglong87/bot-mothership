@@ -69,7 +69,7 @@ try {
     await page.screenshot({ path: join(out, `templates-edit-error-${name}.png`), fullPage: true })
     console.log('已存', `templates-edit-error-${name}.png`)
     await page.fill('.tpl-step:last-child [data-field="title"]', '上线后观察')
-    await page.fill('.tpl-reason', '补一步上线观察')
+    await page.fill('.save-bar input[name="reason"]', '补一步上线观察')
     await page.waitForTimeout(150)
     await page.screenshot({ path: join(out, `templates-edit-${name}.png`), fullPage: true })
     console.log('已存', `templates-edit-${name}.png`)

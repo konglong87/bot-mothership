@@ -271,20 +271,23 @@ export function mountTemplateEditor(ctx, host, arg) {
     )
 
     // ---------- 保存栏 ----------
-    const reason = h('input', { type: 'text', class: 'tpl-reason', autocomplete: 'off', maxlength: 300, placeholder: '修改理由（可不填）', 'aria-label': '修改理由（可不填）' })
-    const countEl = h('strong', { class: 'tpl-count' })
-    const barMsg = h('span', { class: 'tpl-bar-msg', role: 'alert' })
-    const undoBtn = h('button', { type: 'button', class: 'btn small', onclick: undo }, '撤销')
-    const saveBtn = h('button', { type: 'button', class: 'btn primary small', 'data-act': 'save', onclick: save }, '保存')
-    const refreshBtn = h('button', { type: 'button', class: 'btn small', hidden: true, onclick: () => load() }, '刷新')
-    const bar = h('div', { class: 'tpl-savebar', hidden: true, role: 'region', 'aria-label': '保存修改' }, countEl, h('span', { class: 'tpl-sep', 'aria-hidden': 'true' }, '·'), reason, barMsg, refreshBtn, h('div', { class: 'tpl-bar-btns' }, undoBtn, saveBtn))
+    // 和设置页（1.1.3）同一套：底部 .save-dock，里面是「改了 N 项 · 理由 · 撤销 · 保存」，出问题的提示放在它上面的 .save-result
+    const reason = h('input', { id: 'tpl-reason', name: 'reason', type: 'text', maxlength: 300, autocomplete: 'off', placeholder: '修改理由（可不填）', 'aria-label': '修改理由（可不填）' })
+    const countEl = h('strong', { class: 'save-count' })
+    const barMsg = h('span', { class: 'tpl-bar-msg save-result-bad', role: 'status' })
+    const undoBtn = button('撤销', { title: '把没保存的改动全部改回去', onclick: undo })
+    const saveBtn = h('button', { type: 'button', class: 'btn primary', 'data-act': 'save', onclick: save }, '保存')
+    const sep = () => h('span', { class: 'save-sep', 'aria-hidden': 'true' }, '·')
+    const bar = h('div', { class: 'save-bar', role: 'group', 'aria-label': '保存修改' }, countEl, sep(), reason, barMsg, sep(), undoBtn, saveBtn)
+    const resultHost = h('div', { class: 'save-result-host' })
+    const dock = h('div', { class: 'save-dock', hidden: true }, resultHost, bar)
 
     const layout = h('div', { class: 'tpl-layout' }, h('div', { class: 'tpl-left' }, basic, stepsPanel), preview)
     clear(root).append(
       pageHead({ title: isNew ? '新建流程模板' : `编辑流程模板：${found.name}`, intro: isNew ? '先填名称和编号，再一步一步加。保存时母舰会再检查一遍。' : '改完底部会出现保存栏；保存前会让你确认改前 → 改后。已经交了计划的任务不受影响，只有之后新提交的计划才用新的内容。', actions: back }),
       h('div', { class: 'tpl-edit-meta' }, tags, stamp),
       layout,
-      bar
+      dock
     )
 
     // ---------- 校验、保存栏、图 ----------
@@ -336,13 +339,13 @@ export function mountTemplateEditor(ctx, host, arg) {
 
     function paintBar(problems = allProblems()) {
       const n = changes().length
-      bar.hidden = n === 0 && !conflict
+      dock.hidden = n === 0 && !conflict
       countEl.textContent = `改了 ${n} 项`
       saveBtn.disabled = n === 0 || problems.length > 0
       saveBtn.title = problems.length ? `还有 ${problems.length} 处不合法，改好才能保存` : ''
-      barMsg.textContent = conflict ? '别人刚改过，请刷新再改' : problems.length ? `还有 ${problems.length} 处不合法，不能保存` : ''
-      barMsg.className = `tpl-bar-msg${conflict || problems.length ? ' bad' : ''}`
-      refreshBtn.hidden = !conflict
+      barMsg.textContent = problems.length ? `还有 ${problems.length} 处不合法，不能保存` : ''
+      resultHost.replaceChildren()
+      if (conflict) resultHost.append(h('div', { class: 'save-result', role: 'alert' }, h('div', { class: 'save-result-body' }, h('p', { class: 'save-result-bad' }, '别人刚改过，请刷新再改（你这次的修改没有保存）')), button('刷新', { tone: 'primary', title: '载入别人改过的版本（会丢掉你没保存的修改）', onclick: () => load() })))
     }
 
     async function undo() {
@@ -360,8 +363,9 @@ export function mountTemplateEditor(ctx, host, arg) {
       rebuildSteps(undefined, true)
     }
 
+    /** 「改前 → 改后」清单（样式和设置页的确认框一样）。 */
     function diffList(items) {
-      return h('ul', { class: 'tpl-diff' }, items.map(i => h('li', null, h('strong', null, i.label), i.before !== '' || i.after !== '' ? h('span', { class: 'tpl-diff-vals' }, i.before !== '' ? [h('span', { class: 'tpl-before' }, i.before), ' → '] : null, i.after !== '' ? h('span', { class: 'tpl-after-v' }, i.after) : h('span', { class: 'muted' }, '（删除）')) : null)))
+      return h('ul', { class: 'change-list' }, items.map(i => h('li', { 'data-key': i.key }, h('b', null, i.label), i.before !== '' || i.after !== '' ? '：' : null, i.before !== '' ? [h('span', { class: 'from' }, i.before), ' → '] : null, i.after !== '' ? h('span', { class: 'to' }, i.after) : i.before !== '' ? h('span', { class: 'to' }, '（删除）') : null)))
     }
 
     async function save() {
@@ -369,10 +373,10 @@ export function mountTemplateEditor(ctx, host, arg) {
       if (problems.length || changes().length === 0) return paintBar(problems)
       const items = changes()
       const done = await ctx.openDialog({
-        title: isNew ? '确认创建这个模板' : '确认保存这些修改',
-        intro: isNew ? `创建「${draft.name}」（${draft.id}）。` : `「${draft.name}」改了 ${items.length} 项，列在下面：`,
+        title: isNew ? '确认创建' : '确认保存',
+        intro: isNew ? `创建「${draft.name}」（${draft.id}）。确认后马上生效，写进审计（admin.settings.updated）${reason.value.trim() ? `，理由：${reason.value.trim()}` : ''}。` : `改了 ${items.length} 项。确认后马上生效，写进审计（admin.settings.updated）${reason.value.trim() ? `，理由：${reason.value.trim()}` : ''}。`,
         content: diffList(items),
-        confirmLabel: isNew ? '确认创建' : '确认保存',
+        confirmLabel: isNew ? '确认创建' : `确认保存（${items.length} 项）`,
         submit: async () => {
           try {
             return await ctx.api.put(`task-templates/${enc(draft.id)}`, { ...toTemplate(draft), baseUpdatedAt: meta.base, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
@@ -391,7 +395,7 @@ export function mountTemplateEditor(ctx, host, arg) {
         }
       })
       if (!done) return
-      ctx.toast?.(isNew ? `已创建「${draft.name}」` : '已保存')
+      ctx.toast?.(isNew ? `已创建「${draft.name}」` : `已保存（${items.length} 项），马上生效`)
       ctx.refreshOverview?.()
       if (isNew) ctx.navigate(`task-templates/${draft.id}`)
       else load()

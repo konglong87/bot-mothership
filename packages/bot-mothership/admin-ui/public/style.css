@@ -6050,62 +6050,9 @@ mark {
 .tpl-key.optional {
   color: var(--muted);
 }
-/* 保存栏：有改动才出现，贴在页面底部 */
-.tpl-savebar {
-  position: sticky;
-  bottom: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  margin-top: 4px;
-  padding: 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-}
-.tpl-savebar[hidden] {
-  display: none;
-}
-.tpl-sep {
-  color: var(--muted);
-}
-.tpl-reason {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-.tpl-bar-msg.bad {
-  color: var(--bad);
+.tpl-bar-msg {
   font-size: 13px;
 }
-.tpl-bar-btns {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-.tpl-diff {
-  list-style: none;
-  margin: 8px 0 12px;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-  max-height: 46vh;
-  overflow: auto;
-}
-.tpl-diff li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 8px;
-  padding: 6px 8px;
-  background: var(--bg);
-  border-radius: 6px;
-}
-.tpl-before {
-  color: var(--bad);
-  text-decoration: line-through;
-}
-.tpl-after-v {
-  color: var(--ok);
+.tpl-bar-msg:empty {
+  display: none;
 }

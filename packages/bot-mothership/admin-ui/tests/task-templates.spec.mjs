@@ -19,7 +19,7 @@ const puts = () => env.fake.requests.filter(r => r.method === 'PUT' && r.path.in
 const calls = (method, part) => env.fake.requests.filter(r => r.method === method && r.path.includes(part))
 const card = id => $(`.tpl-card[data-template="${id}"]`)
 const rows = () => $$('.tpl-step')
-const bar = () => $('.tpl-savebar')
+const bar = () => $('.save-dock') // 和设置页（1.1.3）同一个保存栏
 const saveBtn = () => $('[data-act="save"]', bar())
 const api = () => env.app.ctx.api
 
@@ -200,7 +200,7 @@ describe('流程模板页：编辑页', () => {
     expect($('.tpl-graph').textContent).toContain('架构方案')
     expect($('.tpl-graph').textContent).not.toContain('技术方案')
     expect(visible(bar())).toBe(true)
-    expect($('.tpl-count', bar()).textContent).toBe('改了 1 项')
+    expect($('.save-count', bar()).textContent).toBe('改了 1 项')
     // 别的步骤「要等」里的名字也跟着变
     expect(rows()[2].textContent).toContain('架构方案')
   })
@@ -223,7 +223,7 @@ describe('流程模板页：编辑页', () => {
     byText('button', '↓', rows()[0]).click() // 测试用例 下移一位：它和技术方案都没有要等的
     expect(rows().map(r => $('[data-field="id"]', r).value)).toEqual(['tech', 'cases', 'eval', 'dev'])
     expect(toast()).toBe('')
-    expect($('.tpl-count', bar()).textContent).toBe('改了 1 项')
+    expect($('.save-count', bar()).textContent).toBe('改了 1 项')
     expect($('[data-act="up"]', rows()[0]).disabled).toBe(true) // 第一行不能再上移
     expect($('[data-act="down"]', rows()[3]).disabled).toBe(true) // 最后一行不能再下移
     byText('button', '↑', rows()[1]).click()
@@ -249,7 +249,7 @@ describe('流程模板页：编辑页', () => {
     handle.dispatchEvent(new Event('dragend', { bubbles: true }))
     expect(rows().map(r => $('[data-field="id"]', r).value)).toEqual(['tech', 'cases', 'eval', 'dev'])
     expect(visible(bar())).toBe(true)
-    expect($('.tpl-count', bar()).textContent).toBe('改了 1 项')
+    expect($('.save-count', bar()).textContent).toBe('改了 1 项')
   })
 
   it('加一步 / 删除这一步；删掉被别人要等的步骤，别人那条「要等」一起去掉；最后一步不能删', async () => {
@@ -303,8 +303,8 @@ describe('流程模板页：编辑页', () => {
     await openEditor('bugfix')
     type($('#tpl-name'), 'Bug 修复（我们的）')
     $('[data-field="required"]', rows()[0]).click()
-    expect($('.tpl-count', bar()).textContent).toBe('改了 2 项')
-    type($('.tpl-reason', bar()), '定位分析改成必需')
+    expect($('.save-count', bar()).textContent).toBe('改了 2 项')
+    type($('input[name="reason"]', bar()), '定位分析改成必需')
     saveBtn().click()
     await waitFor(dialog)
     const text = dialog().textContent
@@ -332,7 +332,7 @@ describe('流程模板页：编辑页', () => {
     await waitFor(() => $('.form-error', dialog()).textContent.includes('别人刚改过，请刷新再改'))
     dialog().querySelector('button[type="button"]').click() // 取消
     await waitFor(() => !dialog())
-    expect($('.tpl-bar-msg', bar()).textContent).toContain('别人刚改过，请刷新再改')
+    expect($('.save-result', bar()).textContent).toContain('别人刚改过，请刷新再改')
     expect((await api().get('task-templates')).templates.find(x => x.id === 'bugfix').name).toBe('别人改的名字') // 没被覆盖
     const refresh = byText('button', '刷新', bar())
     expect(visible(refresh)).toBe(true)
@@ -431,9 +431,9 @@ describe('窄屏、暗色靠样式', () => {
   it('窄屏（900 以下）：左右两栏改成上下排，保存栏、步骤行都能折行；颜色全用变量（暗色自动跟）', () => {
     const tail = css.slice(css.indexOf('流程模板（1.2.0）'))
     expect(tail).toMatch(/@media \(max-width: 900px\) \{\s*\.tpl-layout \{\s*grid-template-columns: 1fr;/)
-    expect(tail).toMatch(/\.tpl-savebar \{[^}]*flex-wrap: wrap;/)
     expect(tail).toMatch(/\.tpl-step-head \{[^}]*flex-wrap: wrap;/)
-    expect(tail).toMatch(/\.tpl-savebar \{[^}]*position: sticky;[^}]*bottom: 0;/)
+    expect(tail).not.toContain('.tpl-savebar') // 保存栏用设置页的 .save-dock / .save-bar，不另写一套
+    expect(css).toMatch(/\.save-dock \{[^}]*position: sticky;[^}]*bottom: 0;/)
     expect(tail).not.toMatch(/#[0-9a-fA-F]{3,8}\b/) // 没有写死的颜色
   })
 })
