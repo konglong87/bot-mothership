@@ -2,7 +2,7 @@
 import React from 'react';
 import { Panel } from './Panel.jsx';
 import { createController } from './controller.js';
-import { panelText, setBrand } from './text.js';
+import { getBrand, onBrandChange, panelText, setBrand } from './text.js';
 
 export const NATIVE_ID = 'mothership:panel';
 
@@ -49,9 +49,9 @@ function registerMentions(ctx) {
   ctx.inject(['inputTriggers'], (injected) => {
     const triggers = injected && typeof injected.get === 'function' ? injected.get('inputTriggers') : undefined;
     if (!triggers || typeof triggers.registerSource !== 'function') return undefined;
-    return triggers.registerSource({
+    const source = (name) => ({
       trigger: '@',
-      name: 'mothership-members',
+      name,
       async candidates(_session, req) {
         const members = await controller.members();
         const needle = norm(req && req.query).trim();
@@ -69,6 +69,19 @@ function registerMentions(ctx) {
         return { text: `@${candidate.name} ` };
       },
     });
+    // The source's name is the title of its group in the menu ("Team members" / "<team name> members"). The team's name arrives
+    // after load, so a changed name replaces the registration (never two at once).
+    let dispose;
+    const register = () => {
+      if (dispose) { try { dispose(); } catch { /* already gone */ } }
+      dispose = triggers.registerSource(source(panelText().mentionGroup(getBrand())));
+    };
+    register();
+    const off = onBrandChange(register);
+    return () => {
+      off();
+      if (dispose) { try { dispose(); } catch { /* already gone */ } }
+    };
   });
 }
 

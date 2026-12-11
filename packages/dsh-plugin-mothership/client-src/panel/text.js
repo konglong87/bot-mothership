@@ -55,6 +55,8 @@ const TEXT = {
     groups: { doing: '进行中', waiting: '等人', todo: '待办', failed: '失败', done: '完成' },
     expand: '展开',
     collapse: '收起',
+    // title of the group in the composer's "@" menu
+    mentionGroup: (brand) => (brand ? `${brand} 成员` : '团队成员'),
     ago: (ms) => agoZh(ms),
     span: (ms) => spanZh(ms),
   },
@@ -112,6 +114,7 @@ const TEXT = {
     groups: { doing: 'In progress', waiting: 'Waiting', todo: 'To do', failed: 'Failed', done: 'Done' },
     expand: 'Expand',
     collapse: 'Collapse',
+    mentionGroup: (brand) => (brand ? `${brand} members` : 'Team members'),
     ago: (ms) => agoEn(ms),
     span: (ms) => spanEn(ms),
   },
@@ -152,7 +155,15 @@ function agoEn(ms) {
 // The team's own name for the product (set in the mothership's admin settings). When it is known it replaces the word
 // "Mothership" in the sidebar entry, the right-sidebar tab and the panel title; the rest of the texts stay as they are.
 let brand = '';
-export const setBrand = (name) => { brand = typeof name === 'string' ? name.trim() : ''; };
+const brandListeners = new Set();
+export const setBrand = (name) => {
+  const next = typeof name === 'string' ? name.trim() : '';
+  if (next === brand) return;
+  brand = next;
+  for (const fn of brandListeners) { try { fn(brand); } catch { /* a listener must not break the others */ } }
+};
+/** Called when the team's name changes (not at registration). Returns the way to stop listening. */
+export const onBrandChange = (fn) => { brandListeners.add(fn); return () => brandListeners.delete(fn); };
 export const getBrand = () => brand;
 
 export const panelText = () => {

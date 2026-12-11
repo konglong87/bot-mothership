@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 右侧栏标签页：加载真正发布的 client.js（打包产物），用假的 Host 一半（fetch）驱动，看界面。
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { act } from 'react'
@@ -179,6 +179,66 @@ describe('登记：运行时检测', () => {
   it('打包出来的 client.js 和源码一致（忘了重新打包会在这里报）', async () => {
     const { execFileSync } = await import('node:child_process')
     expect(() => execFileSync('node', ['scripts/build-client.mjs', '--check'], { cwd: join(import.meta.dirname, '..'), stdio: 'pipe' })).not.toThrow()
+  })
+})
+
+describe('样式注入：升级后旧版留下的样式不能挡住新样式', () => {
+  const pkgVersion = JSON.parse(readFileSync(join(import.meta.dirname, '..', 'package.json'), 'utf8')).version
+  const styles = () => [...document.head.querySelectorAll('style[id^="mothership-panel-style"]')]
+  beforeEach(() => { for (const el of styles()) el.remove() })
+
+  it('页面里已经有旧版（1.0）注入的 #mothership-panel-style：加载新的 client.js 以后旧的没了，只剩一份带版本号的新样式', () => {
+    const old = document.createElement('style')
+    old.id = 'mothership-panel-style'
+    old.textContent = '.old-rule { color: red }'
+    document.head.appendChild(old)
+    loadTab()
+    expect(document.getElementById('mothership-panel-style')).toBeNull()
+    expect(styles()).toHaveLength(1)
+    expect(styles()[0].id).toBe(`mothership-panel-style-${pkgVersion}`)
+    expect(styles()[0].textContent).not.toContain('old-rule')
+    expect(styles()[0].textContent).toContain('memberCard')
+  })
+
+  it('旧版带别的后缀的、同一个版本再加载一遍：都清干净，永远只有一份', () => {
+    for (const id of ['mothership-panel-style-1.0.1', 'mothership-panel-style-9.9.9', `mothership-panel-style-${pkgVersion}`]) {
+      const el = document.createElement('style')
+      el.id = id
+      el.textContent = '.stale { color: red }'
+      document.head.appendChild(el)
+    }
+    loadTab()
+    loadTab()
+    expect(styles()).toHaveLength(1)
+    expect(styles()[0].textContent).not.toContain('stale')
+  })
+
+  it('组件里用到的每个 CSS Modules 类名，打包后都在样式里有对应的规则（没有被改名、也没有写错）', () => {
+    loadTab()
+    const dir = join(import.meta.dirname, '..', 'client-src', 'panel')
+    const cssSource = readFileSync(join(dir, 'panel.module.css'), 'utf8')
+    const defined = new Set([...cssSource.matchAll(/\.([A-Za-z][A-Za-z0-9_]*)\b/g)].map(m => m[1]))
+    const used = new Set()
+    for (const f of readdirSync(dir).filter(n => /\.jsx?$/.test(n))) for (const m of readFileSync(join(dir, f), 'utf8').matchAll(/\bcss\.([A-Za-z][A-Za-z0-9_]*)/g)) used.add(m[1])
+    const missing = [...used].filter(c => !defined.has(c))
+    expect(missing).toEqual([])
+    // 打包后的样式里，类名是「panel_<类名>」（esbuild 的 local-css 按文件名加前缀）：每个用到的类名都能找到规则
+    const text = styles()[0].textContent
+    for (const c of used) expect(text, `样式里没有 ${c}`).toMatch(new RegExp(`\\.panel_${c}\\b`))
+  })
+
+  it('真的挂载出来的卡片：元素上的每个类名在注入的样式里都有规则（样式没有被跳过）', async () => {
+    fakeHost({ members: { rev: 'n.1', items: [item({ id: 'm1', title: '小星', status: { kind: 'online', label: '在线' }, member: { owner: '林舟', role: '开发', clientKind: 'ds-bot', hosted: false, self: false, online: true, lastSeenAt: null }, actions: [] })] } })
+    const stale = document.createElement('style')
+    stale.id = 'mothership-panel-style'
+    stale.textContent = '.nothing { color: red }'
+    document.head.appendChild(stale)
+    await mount(loadTab().Body)
+    await vi.waitFor(() => expect($('[data-testid="member-card"]')).not.toBeNull())
+    const css = styles().map(el => el.textContent).join('\n')
+    const classes = new Set([...container.querySelectorAll('[class]')].flatMap(el => [...el.classList]))
+    expect(classes.size).toBeGreaterThan(5)
+    for (const c of classes) expect(css, `样式里没有 .${c}`).toContain(`.${c}`)
   })
 })
 
@@ -671,10 +731,22 @@ describe('输入框里 @ 成员（DSH 的 inputTriggers 扩展点）', () => {
     world()
     loadTab({ triggers })
     expect(sources).toHaveLength(1)
-    expect(sources[0]).toMatchObject({ trigger: '@', name: 'mothership-members' })
+    expect(sources[0]).toMatchObject({ trigger: '@', name: '团队成员' }) // 弹出层里的分组标题，不是内部 id
     sources.length = 0
     loadTab({ triggers: undefined })
     expect(sources).toHaveLength(0)
+  })
+
+  it('分组标题：没有品牌名是「团队成员」；有品牌名是「<品牌名> 成员」，品牌名后来才拿到就换掉旧的登记（同一时间只有一份）；英文界面是 Team members', async () => {
+    fakeHost({ state: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
+    loadTab({ triggers })
+    expect(sources.map(x => x.name)).toEqual(['团队成员'])
+    await vi.waitFor(() => expect(sources.map(x => x.name)).toEqual(['星河协作台 成员']))
+    expect(sources[0].name).not.toContain('mothership')
+    sources.length = 0
+    fakeHost({ state: { available: true, bot: 'li-dev', revs: {} } })
+    loadTab({ triggers, lang: 'en-US' })
+    expect(sources.map(x => x.name)).toEqual(['Team members'])
   })
 
   it('候选 = 在线的别人家 bot（忙的也算在线）；不含离线的和自己；打字过滤（名字、主人、角色）；说明里写主人 · 角色', async () => {
