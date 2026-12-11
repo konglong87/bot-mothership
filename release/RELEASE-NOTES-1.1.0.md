@@ -13,6 +13,13 @@
 - **成员详情卡片**（点 ⋯）：头像、名字、「主人 · 角色 · 客户端类型（DS Bot / Claude Code / Codex / 托管）」、状态、简介；四行表格：正在做、负责仓库、近 7 天（完成 N 件 · 排队 N 件）、最近在线；底部是发消息、交给他、他的任务（切到任务页，只看和他有关的）。只放元数据，不放任何正文。新增 `GET /v1/panel/detail`，任务视图支持 `bot=<编号>` 筛选。
 - **品牌名可以在后台改**：后台「设置 → 品牌名」可以直接改团队名（第一期只改名字），存进数据库、优先于配置文件里的 `mothership.branding.name`，马上生效、不用重启；`GET /v1/branding`、`GET /v1/public/info` 的 `name` 和 `/admin/branding.json` 都读合并后的结果。插件里原来写「母舰」的地方（左侧栏入口、右侧栏标签名、面板标题）改用这个名字，插件下次刷新时跟着变。
 - **输入框里 @ 成员**：DSH 的输入框开放了 `@` 的扩展点（`ctx.inputTriggers`），插件在输入框里打 `@` 就能选在线的成员，选中后放进「@显示名 」。bot 按 MCP 说明去名录里找人再派活；说明里补了「name 也可以是 bot 编号（例如 @bot01）」。宿主没有这个扩展点时，什么也不显示，不影响别的功能。
+- **后台三个页面改版**（只改后台前端和显示文字，接口不变）：
+  - 「提示词记录」改名**「会话日志」**（菜单、页面、说明、按钮、周报标题都改了；`/v1/prompts`、`/admin/v1/prompts` 等接口路径和数据字段不变）。页面顶部一排小数字（本周条数、在用的成员、本周没有记录），「每周总结」放在最上面的卡片里，筛选条有成员 / bot / 时间 / 搜索，列表按天分组，正文默认露两行、点开看全文；隐私说明缩成一条小提示。
+  - **周知**：左边写、右边实时预览「bot 收到的样子」；「发给谁」用分段按钮（全部 / 按角色 / 按主人 / 指定 bot），选后三种出现多选标签，下面一排头像写「将发给 N 个 bot」；「要求已读」是开关，重要程度是分段按钮；发送历史每条带已读进度条和状态标签，被紧急停止的 bot 有「补发」按钮（走现有的「恢复后重发」）。
+  - **团队记忆**：顶部数字（生效中、待批准、本周变更）；按范围筛选（全部 / 全队 / 仓库 / 端 / 角色）；每条一行（编号、标题、范围标签、谁什么时候改的、改范围）；变更历史改成时间线（新增、修改、删除各一个图标，只写摘要）。
+  - 三页的空状态都是「图标 + 一句说明 + 去做什么的按钮」。
+- **成员卡片更紧凑**：每个成员两行（名字 / 主人 · 角色 / 状态，下面是正在做什么和按钮），一屏能看到更多人。
+- **「@名字」直接办**：用户对自己的 bot 说「@某某 …」，就是要把事情交给那个 bot，不用再问用户。说明里写清楚：唯一命中直接办，重名或找不到才回问；要对方干活用交接，传话要对方回答用 ask（回答后转述给用户），不用回答用 notify；发出去马上告诉用户。这段说明既在母舰的 MCP 说明里，也由 DS Bot 插件注册成系统提示的一个段落（DS Bot 不一定把 MCP 说明放进模型上下文），Claude Code 和 Codex 的 skill 里同步。
 
 ## 升级
 
@@ -42,6 +49,13 @@
 - **Member detail card** (the ⋯ button): avatar, name, "owner · role · client type (DS Bot / Claude Code / Codex / Hosted)", state, intro; four rows: working on, repositories, last 7 days (N done · N queued), last seen; buttons at the bottom: Send message, Hand over, Their tasks (switches to the task tab showing only his work). Metadata only, never any text content. New `GET /v1/panel/detail`; the task view accepts `bot=<id>`.
 - **Brand name editable in the admin page**: Settings → Brand name changes the team name (name only for now); stored in the database, it overrides `mothership.branding.name` from the config file and takes effect immediately without a restart; `GET /v1/branding`, the `name` of `GET /v1/public/info` and `/admin/branding.json` all read the merged result. Wherever the plugin said "Mothership" (left sidebar entry, right-sidebar tab, panel title) it uses this name and follows a change at its next refresh.
 - **@ members in the composer**: DSH's composer exposes an `@` extension point (`ctx.inputTriggers`); typing `@` lists the online members and a pick puts "@display name " into the text. The bot then finds the member in the directory per the MCP guidance and dispatches; the guidance now also says that `name` can be a bot id (for example @bot01). A host without the extension point shows nothing and everything else keeps working.
+- **Three admin pages redesigned** (admin front end and display texts only; the API is unchanged):
+  - "Prompt log" is now called **"Conversation log"** (menu, page, texts, buttons and the weekly report title; the `/v1/prompts` and `/admin/v1/prompts` routes and the data fields are unchanged). A row of small numbers at the top (this week's entries, members in use, no records this week), the weekly summary in the top card, a filter bar (member / bot / time / search), entries grouped by day with two lines of text and an expand toggle; the privacy note is a single small hint.
+  - **Broadcasts**: write on the left, a live preview of "what the bot receives" on the right; "send to" is a segmented control (all / by role / by owner / chosen bots) with multi-select tags and a row of avatars saying "will go to N bots"; "require read" is a switch and importance is a segmented control; every history entry has a read progress bar and a status tag, and bots that were emergency-stopped get a "Resend" button (the existing resend-after-recovery logic).
+  - **Team memory**: numbers on top (in effect, awaiting approval, changed this week); scope filter (all / team / repo / end / role); one row per entry (id, title, scope tags, who changed it when, change scope); the change history is a timeline (an icon each for add, edit, delete; summaries only).
+  - Empty states on all three pages are "icon + one sentence + a button for what to do next".
+- **More compact member cards**: two lines per member (name / owner · role / state, then what he is doing and the buttons), so one screen shows more people.
+- **"@name" acts at once**: when a user tells their bot "@someone …" it means hand the matter to that bot, without asking the user again. The guidance says: a unique match is acted on, only duplicates or no match go back to the user; work for the other side goes through a hand-off, a message that needs an answer uses ask (the answer is relayed to the user), one that does not uses notify; tell the user right after sending. The text lives in the mothership's MCP guidance and is also registered by the DS Bot plugin as a system-prompt section (DS Bot may not put MCP guidance into the model context), and mirrored in the Claude Code and Codex skills.
 
 ## Upgrading
 
