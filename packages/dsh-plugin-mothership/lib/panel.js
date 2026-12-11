@@ -1,23 +1,29 @@
+import { oneLine } from "./texts.js";
 import { admit, isRemoteHost, readJson, send } from "./web.js";
 /**
  * 右侧栏「母舰」标签页的 Host 一半：浏览器那一半（client.js）只和本机的这几条小路由说话，令牌留在这里。
  *
  *   GET  /plugins-config/mothership-panel/state                         { available, reason?, revs }  便宜：不碰网络（页面每几秒问一次，只看 rev 变没变）
  *   GET  /plugins-config/mothership-panel/views                         视图清单（母舰按身份给）
- *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=           一个视图的数据 { rev, columns?, items, actions? }
+ *   GET  /plugins-config/mothership-panel/view?id=&filter=&q=&bot=      一个视图的数据 { rev, columns?, items, actions? }（bot = 只看和这个 bot 有关的任务）
+ *   GET  /plugins-config/mothership-panel/detail?view=&item=             一个条目的详情 { detail }（只有元数据）
  *   POST /plugins-config/mothership-panel/action                        { view, item?, action, input }：点按钮
+ *   GET  /plugins-config/mothership-panel/options?view=&action=&field=&item=   combo 字段打开表单时现取的选项 { options: [{ value, label }] }
  *
  * 母舰的 /v1/push 推来 `view { id, rev }`，binding 把它交给 onView：记下最新的 rev，页面下次问 state 就看得到。
  * 母舰太旧（/v1/public/info 的 features 里没有 panel）= available:false，页面不显示这个标签页。
  */
 export const PANEL_PREFIX = '/plugins-config/mothership-panel';
-export const PANEL_ROUTES = ['state', 'views', 'view', 'action'];
+export const PANEL_ROUTES = ['state', 'views', 'view', 'action', 'options', 'detail'];
 const FEATURES_TTL_MS = 60_000;
+const BRAND_MAX = 40;
 const VIEW_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const NAME_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export class PanelHost {
     deps;
     revs = new Map();
     features;
+    brand;
     constructor(deps) {
         this.deps = deps;
     }
@@ -34,16 +40,29 @@ export class PanelHost {
             this.features = { at: this.now(), value: await this.deps.features().catch(() => []) };
         return this.features.value.includes('panel');
     }
+    /** 团队名：一行、最多 40 个字；取不到或是空的 = undefined。同 features 一样缓存 60 秒。 */
+    async brandName() {
+        if (!this.deps.brandName)
+            return undefined;
+        if (!this.brand || this.now() - this.brand.at > FEATURES_TTL_MS) {
+            const raw = await this.deps.brandName().catch(() => undefined);
+            const value = typeof raw === 'string' ? [...oneLine(raw, 200)].slice(0, BRAND_MAX).join('').trim() : '';
+            this.brand = { at: this.now(), value: value || undefined };
+        }
+        return this.brand.value;
+    }
     async state() {
         const revs = Object.fromEntries(this.revs);
         const src = this.deps.source();
         if (!src)
             return { available: false, reason: 'not-connected', revs };
+        const brand = await this.brandName();
+        const withBrand = (s) => (brand ? { ...s, brand } : s);
         if (!(await this.supported()))
-            return { available: false, reason: 'unsupported', revs };
+            return withBrand({ available: false, reason: 'unsupported', revs });
         if (!src.online)
-            return { available: false, reason: 'offline', revs };
-        return { available: true, bot: src.motherBotId, revs };
+            return withBrand({ available: false, reason: 'offline', revs });
+        return withBrand({ available: true, bot: src.motherBotId, revs });
     }
     async call(method, path, body) {
         const src = this.deps.source();
@@ -59,13 +78,28 @@ export class PanelHost {
     views() {
         return this.call('GET', '/v1/panel/views');
     }
-    view(id, filter, q) {
+    view(id, filter, q, bot) {
         if (!VIEW_ID.test(id))
             return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '视图编号不对。' } });
         const query = new URLSearchParams({ filter: filter === 'mine' ? 'mine' : 'all' });
         if (q)
             query.set('q', q.slice(0, 100));
+        if (bot && NAME_ID.test(bot))
+            query.set('bot', bot);
         return this.call('GET', `/v1/panel/views/${id}?${query}`);
+    }
+    detail(view, item) {
+        if (!NAME_ID.test(view) || !item || item.length > 120)
+            return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '参数不对。' } });
+        return this.call('GET', `/v1/panel/detail?${new URLSearchParams({ view, item })}`);
+    }
+    options(view, action, field, item) {
+        if (![view, action, field].every(v => NAME_ID.test(v)) || (item !== undefined && item.length > 120))
+            return Promise.resolve({ status: 400, value: { error: 'bad_input', message: '参数不对。' } });
+        const query = new URLSearchParams({ view, action, field });
+        if (item)
+            query.set('item', item);
+        return this.call('GET', `/v1/panel/options?${query}`);
     }
     action(body) {
         return this.call('POST', '/v1/panel/actions', body);
@@ -97,7 +131,17 @@ export function panelRouteHandler(name, host, hostGate) {
                 }
                 if (name === 'view') {
                     const q = new URL(req.url ?? '/', 'http://x').searchParams;
-                    const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '');
+                    const r = await host.view(q.get('id') ?? '', q.get('filter') ?? 'all', q.get('q') ?? '', q.get('bot') ?? undefined);
+                    return send(res, r.status, r.value);
+                }
+                if (name === 'detail') {
+                    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+                    const r = await host.detail(q.get('view') ?? '', q.get('item') ?? '');
+                    return send(res, r.status, r.value);
+                }
+                if (name === 'options') {
+                    const q = new URL(req.url ?? '/', 'http://x').searchParams;
+                    const r = await host.options(q.get('view') ?? '', q.get('action') ?? '', q.get('field') ?? '', q.get('item') ?? undefined);
                     return send(res, r.status, r.value);
                 }
                 const body = await readJson(req);
@@ -112,11 +156,15 @@ export function panelRouteHandler(name, host, hostGate) {
         })();
     };
 }
-/** 母舰公开信息里的 features（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = 空。 */
-export async function fetchFeatures(mothershipUrl, doFetch = fetch) {
+/** 母舰公开信息里的 features 和团队名（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = features 空、没有 name。 */
+export async function fetchPublicInfo(mothershipUrl, doFetch = fetch) {
     const res = await doFetch(`${mothershipUrl.replace(/\/+$/, '')}/v1/public/info`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok)
-        return [];
+        return { features: [] };
     const info = (await res.json().catch(() => undefined));
-    return Array.isArray(info?.features) ? info.features.filter((f) => typeof f === 'string') : [];
+    return { features: Array.isArray(info?.features) ? info.features.filter((f) => typeof f === 'string') : [], ...(typeof info?.name === 'string' && info.name ? { name: info.name } : {}) };
+}
+/** 只要 features（老的调用方式）。 */
+export async function fetchFeatures(mothershipUrl, doFetch = fetch) {
+    return (await fetchPublicInfo(mothershipUrl, doFetch)).features;
 }

@@ -57,6 +57,7 @@ the hub lets the bots talk, hand work over and share team memory and files, whil
 | **每日记忆快照**（1.0.0）：个人记忆每天做成一份快照交给母舰，可设仅自己或全队可见，不调模型、不进看板 | 全员 | 母舰自带；DS Bot 插件升到 1.0.0 |
 | **新 bot 自动接入**（1.0.0）：同一个人新建的 bot 自动申请，母舰核对后直接批准，其余等管理员；可设策略和每人上限 | 用 DS Bot 的成员 | 母舰自带；DS Bot 插件升到 1.0.0 |
 | **总管 bot、任务树和流程模板**（1.0.0）：总管接任务、选模板、拆计划，人确认后母舰按步骤派子任务，开发交出 MR 以后交给接力；内置 B 端需求、C 端需求、缺陷修复、调研评估四个模板 | 管理员、全员 | 母舰自带；总管要托管 bot（角色 lead） |
+| **新版面板、发消息、详情卡片、品牌名**（1.1.0）：成员和任务改成平整的卡片（状态标签、正在做什么、进度、更新时间）；成员卡片有「发消息」（可选「需要他回复」）和详情；「交给他」的关联任务可输入也可下拉；输入框里打 @ 可以选在线成员；后台「设置 → 品牌名」可以改团队名，马上生效 | 用 DS Bot 的成员；管理员 | 母舰自带；DS Bot 插件升到 1.1.0 |
 | **同一角色多个 bot：挑谁、自动接单、每日唤醒预算**（0.4.8）：在线优先 → 手上活最少 → 轮流；自动 / 手动接单；每个 bot 每天最多被唤醒 30 次 | 管理员；bot 的主人 | 母舰自带，在后台 bot 详情和「设置」里改；成员插件不用升级 |
 | **DS Bot 接入**（DSH 插件）：收发消息和交接、团队记忆同步、个人记忆备份、提示词记录 | 用 DS Bot 的成员 | 插件市场索引、`github:` 命令，或离线安装包 zip |
 | **管理面板插件**：在 DSH 侧栏里打开母舰后台 | 用 DSH 的管理员（可选） | 同上 |
@@ -360,7 +361,7 @@ mothership-codex login --url https://你们的母舰地址
 
 重开 Codex；hooks 要在 Codex 命令行里输入 `/hooks` 信任一次（API 方式登录时桌面端设置页可能一直加载，见 [`codex-mothership`](packages/codex-mothership/README.md) 的已知情况）。
 
-> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 1.0.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
+> **状态：试点版本**。只在本机和内网验证过。各个包的当前版本都是 1.1.0：两个 DSH 插件通过插件市场索引或 GitHub 安装，Claude Code 插件通过 GitHub marketplace 安装，Codex 包用 Release 里的 `.tgz`，`relay-bots` 和演练套件在仓库里按各自 README 从源码运行；npm（按名字安装）即将提供；母舰服务 `bot-mothership` 不发 npm（`private`），用 Docker 或源码运行。许可证见仓库根目录的 `LICENSE`（Apache-2.0）。每个包的 README 有安装、配置、命令、安全说明、已知限制和请上游补的接口清单。
 
 ---
 
@@ -380,6 +381,7 @@ mothership-codex login --url https://你们的母舰地址
 | **Daily memory snapshot** (1.0.0): personal memory becomes one snapshot a day, visible to the author only or to the whole team; no model call, never on the board | Everyone | Built into the hub; upgrade the DS Bot plugin to 1.0.0 |
 | **New-bot auto-join** (1.0.0): a new bot of the same person applies by itself and the hub approves it after checking, everything else waits for an admin; policy and per-person limit are settings | Members who use DS Bot | Built into the hub; upgrade the DS Bot plugin to 1.0.0 |
 | **Lead bot, task tree and flow templates** (1.0.0): the lead takes a task, picks a template and splits the plan; after a person confirms, the hub hands out sub-tasks in order and the relay takes over once a development step delivers its MR; built-in B-side, C-side, bug-fix and research templates | Administrators, everyone | Built into the hub; the lead needs a hosted bot (role `lead`) |
+| **New panel, messages, detail card, brand name** (1.1.0): members and tasks become flat cards (state tag, what each member is on, progress, update time); a member card has "Send message" (optionally "needs a reply") and a detail card; the related task of "Hand it over" is a combo box; typing @ in the composer picks an online member; Settings → Brand name changes the team name, effective immediately | Members using DS Bot; administrators | Built into the hub; upgrade the DS Bot plugin to 1.1.0 |
 | **Several bots in one role: who gets the work, auto pick-up, daily wake-up budget** (0.4.8): online first → least load → rotation; auto / manual pick-up; each bot is woken at most 30 times a day | Administrators; bot owners | Built into the hub, set on the admin bot detail page and in "Settings"; member plugins need no upgrade |
 | **DS Bot connection** (DSH plugin): messages and hand-offs, team memory sync, personal memory backup, prompt log | Members who use DS Bot | Plugin market index, `github:` command, or the offline installer zip |
 | **Admin-panel plugin**: open the hub's admin pages from the DSH sidebar | Administrators who use DSH (optional) | Same as above |
@@ -676,4 +678,4 @@ mothership-codex login --url https://your-mothership
 
 Restart Codex; trust the hooks once by typing `/hooks` in the Codex CLI (with API-key sign-in the desktop settings page may show "loading" forever, see the known issue in [`codex-mothership`](packages/codex-mothership/README.en.md)).
 
-> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 1.0.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.
+> **Status: pilot version.** Exercised only on a single machine and an internal network. All packages are at 1.1.0: the two DSH plugins install through the plugin market index or GitHub, the Claude Code plugin through the GitHub marketplace, the Codex package from the `.tgz` on the Release, and `relay-bots` and the drill kit run from source in this repository as their READMEs describe; installing by name from npm is coming. The mothership service `bot-mothership` is not published to npm (`private`) — run it with Docker or from source. The license is in `LICENSE` at the repository root (Apache-2.0). Each package README covers installation, configuration, commands, security notes, known limitations and requests to upstream.

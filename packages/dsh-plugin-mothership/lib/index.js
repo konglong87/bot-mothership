@@ -7,7 +7,7 @@ import { startAutoJoin } from "./auto-join.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
 import { connectHostGate } from "./hostgate.js";
-import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchFeatures, panelRouteHandler } from "./panel.js";
+import { PANEL_PREFIX, PANEL_ROUTES, PanelHost, fetchPublicInfo, panelRouteHandler } from "./panel.js";
 import { ROUTES, ROUTE_PREFIX, routeHandler } from "./web.js";
 import { DsBotClient } from "./dsbot.js";
 import { MothershipClient } from "./mothership.js";
@@ -81,6 +81,16 @@ export function apply(ctx, rawConfig) {
     reconcileAtStart({ cfg, store, log });
     applyPendingCapability({ store, dsHome: cfg.dsHome, log });
     let runtime;
+    // 母舰公开信息（features、团队名）：两处要用，30 秒内只问一次
+    let infoCache;
+    const publicInfo = async () => {
+        const url = effectiveConfig(cfg, store)?.mothershipUrl;
+        if (!url)
+            return { features: [] };
+        if (!infoCache || infoCache.url !== url || Date.now() - infoCache.at > 30_000)
+            infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) };
+        return infoCache.value;
+    };
     /** 右侧栏「母舰」标签页的 Host 一半（panel.ts）：用在线的第一个绑定的令牌去问母舰。 */
     const panelHost = new PanelHost({
         source: () => {
@@ -90,10 +100,8 @@ export function apply(ctx, rawConfig) {
             const st = b.status();
             return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api };
         },
-        features: async () => {
-            const url = effectiveConfig(cfg, store)?.mothershipUrl;
-            return url ? fetchFeatures(url) : [];
-        }
+        features: async () => (await publicInfo()).features,
+        brandName: async () => (await publicInfo()).name
     });
     let stopping = Promise.resolve();
     const launch = () => {
