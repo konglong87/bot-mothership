@@ -24,7 +24,7 @@
 ## 升级
 
 - **没有数据库迁移**，可以直接从 1.0.0 升级，也可以退回 1.0.0。
-- **接口只增不改**：老插件（1.0、0.9.x）连 1.1 母舰照常工作（新字段它们忽略；`combo` 当文本框，`checkbox` 当文本框，勾选框写的任意文字都不算勾）；新插件连 1.0 母舰也能用，只是没有新卡片和新按钮，保持原来的列表和看板。
+- **接口只增不改**：老插件（1.0、0.9.x）连 1.1 母舰照常工作（新字段它们忽略；`combo` 当文本框，`checkbox` 当文本框，在那个文本框里只有填 `true` 才算勾上，别的文字都不算）；新插件连 1.0 母舰也能用，只是没有新卡片和新按钮，保持原来的列表和看板。
 - 升级插件后，DS Bot 需要完全退出再打开一次，并在「设置 → 插件」里重新批准。
 - 想在后台改品牌名：到「设置 → 品牌名」；原来在配置文件里的 `mothership.branding` 仍然有效，后台改过的名字优先。
 
@@ -60,7 +60,7 @@
 ## Upgrading
 
 - **No database migration**: you can upgrade from 1.0.0 and also go back to it.
-- **The API only grows**: plugins 1.0 and 0.9.x keep working against a 1.1 mothership (they ignore the new fields; `combo` and `checkbox` show as a text box, and anything typed into the checkbox's text box does not count as ticked). A 1.1 plugin against a 1.0 mothership works too, it just shows the previous list and board without the new cards and buttons.
+- **The API only grows**: plugins 1.0 and 0.9.x keep working against a 1.1 mothership (they ignore the new fields; `combo` and `checkbox` show as a text box, and in that text box only `true` counts as ticked, anything else does not). A 1.1 plugin against a 1.0 mothership works too, it just shows the previous list and board without the new cards and buttons.
 - After upgrading the plugin, quit DS Bot completely and reopen it, then approve the plugin again under Settings → Plugins.
 - To change the brand name in the admin page: Settings → Brand name. `mothership.branding` in the config file still works; a name changed in the admin page wins.
 
