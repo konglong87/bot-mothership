@@ -67,6 +67,10 @@ export interface PutInput {
   instructor?: string
   /** 仅 requirement（需求门禁）：写这份需求时的对话记录，母舰用它核对「人的原话」。 */
   transcript?: TranscriptTurn[]
+  /** 仅 memory：谁能读（不给 = private）。 */
+  visibility?: 'private' | 'team'
+  /** 仅 memory：快照的日期（YYYY-MM-DD）。只有记忆快照接口（memory-snapshots.ts）会给；通用的写文件接口给不了，所以 memory 只能经由它写。 */
+  memoryDate?: string
 }
 
 export interface ListFilter {
@@ -211,6 +215,8 @@ export class ArtifactStore {
     if (!SAFE_ID.test(input.project)) throw new CollabError('BAD_ID', `项目名不合法：${input.project}`)
     if (!SAFE_ID.test(input.workItem)) throw new CollabError('BAD_ID', `工作项编号不合法：${input.workItem}`)
     const ref = input.ref ? MrRefSchema.parse(input.ref) : undefined
+    if (type === 'memory') this.checkMemory(ctx, input)
+    else if (input.visibility !== undefined || input.memoryDate !== undefined) throw new CollabError('BAD_CONTENT', 'visibility 只有 memory（记忆快照）能带')
     if (input.repo !== undefined && (!HUMAN_DECIDED_TYPES.includes(type) || typeof input.repo !== 'string' || input.repo.trim() === '' || input.repo.length > 200)) throw new CollabError('BAD_CONTENT', 'repo 只有 requirement / design / plan 能带，是仓库名（≤200 字）；mr 等文件的仓库写在 ref 里')
     if ((input.content === undefined) === (input.link === undefined)) throw new CollabError('BAD_INPUT', '内容二选一：content（内联，≤ 64 KB）或 link（链接，大内容用这个）')
     if (input.summary !== undefined && ([...input.summary].length > MAX_SUMMARY_CHARS || input.summary.trim() === '')) throw new CollabError('BAD_INPUT', `summary 要是 1～${MAX_SUMMARY_CHARS} 个字`)
@@ -282,6 +288,7 @@ export class ArtifactStore {
         ...(ref ? { ref } : {}),
         ...(input.repo ? { repo: input.repo.trim() } : {}),
         ...(input.summary ? { summary: input.summary.trim() } : {}),
+        ...(type === 'memory' ? { visibility: input.visibility ?? 'private' } : {}),
         ...(link ? { link } : {}),
         ...(snapshot ? { snapshot } : {}),
         // 带指示人的需求一直带着：同一个工作项里出现过指示人，后面的版本自动继承，不能靠去掉指示人绕开门禁
@@ -298,6 +305,18 @@ export class ArtifactStore {
     })
     await this.audit.append('artifact.put', ctx, { ref: formatRef(manifest.workItem, manifest.type, manifest.version), project: manifest.project, round: manifest.round, sha256: manifest.sha256, ...(manifest.link ? { link: manifest.link.url } : {}), ...(manifest.snapshot ? { snapshotSha256: manifest.snapshot.sha256, snapshotBytes: manifest.snapshot.bytes } : {}) })
     return manifest
+  }
+
+  /** memory 只能是 bot 写自己的快照（project = memory，workItem = MEM-<自己>），内联 Markdown，带日期和「日期 · N 条」的摘要。 */
+  private checkMemory(ctx: Ctx, input: PutInput): void {
+    const bad = (message: string) => new CollabError('BAD_CONTENT', message)
+    if (ctx.actor.kind !== 'bot') throw bad('memory（记忆快照）只能由 bot 写自己的')
+    if (input.project !== 'memory' || input.workItem !== `MEM-${ctx.actor.id}`) throw bad(`memory 只能写进 project = memory、workItem = MEM-${ctx.actor.id}（自己的）`)
+    if (input.memoryDate === undefined || !/^\d{4}-\d{2}-\d{2}$/.test(input.memoryDate)) throw bad('memory 要通过记忆快照接口写（PUT /v1/me/memory-snapshots/<日期>），不能用通用的写文件')
+    if (input.link !== undefined || input.snapshot !== undefined || input.ref !== undefined || input.repo !== undefined) throw bad('memory 只有内联的 Markdown 正文')
+    if (input.format !== undefined && input.format !== 'md') throw bad('memory 的内容是 Markdown')
+    if (input.visibility !== undefined && input.visibility !== 'private' && input.visibility !== 'team') throw bad('visibility 要是 private 或 team')
+    if (!input.summary?.startsWith(`${input.memoryDate} · `)) throw bad('memory 的摘要要以「日期 · 」开头')
   }
 
   private checkSnapshot(s: SnapshotInput): NonNullable<Manifest['snapshot']> {

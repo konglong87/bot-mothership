@@ -361,7 +361,9 @@ export function createAdminHandler(d: AdminDeps) {
       /** 链接文件：内容在别处，母舰只记了链接（不会去读）；null = 内容存在母舰里。 */
       link: m.link ?? null,
       /** 有内容副本：{ format, bytes, sha256, capturedAt, sourceTitle? }（只有元数据，内容要「看内容」写理由，记审计）；null = 只有链接 / 内联。 */
-      snapshot: m.snapshot ?? null
+      snapshot: m.snapshot ?? null,
+      /** 仅 memory（记忆快照）：private | team；其它类型是 null。只增字段。 */
+      visibility: m.visibility ?? null
     }
   }
   const ownersMap = async () => new Map((await bots()).map(b => [b.id, b.owner]))
@@ -553,6 +555,7 @@ export function createAdminHandler(d: AdminDeps) {
   async function boardCards(): Promise<WorkItemCard[]> {
     const groups = new Map<string, { project: string; manifests: Manifest[]; recent: string }>()
     for (const m of await d.collab.store.list()) {
+      if (m.type === 'memory') continue // 记忆快照不是工作项，不进看板
       const g = groups.get(m.workItem) ?? { project: m.project, manifests: [], recent: '' }
       g.manifests.push(m)
       for (const t of [m.createdAt, m.confirmedAt ?? '']) if (t > g.recent) g.recent = t

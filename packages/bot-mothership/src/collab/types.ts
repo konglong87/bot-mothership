@@ -28,10 +28,11 @@ export interface Ctx {
 // ---------- 文件 ----------
 
 /**
+ * memory = 每日记忆快照（每个 bot 一个工作项 MEM-<bot>，每天一份；不进看板，读权限看 visibility，见 memory-snapshots.ts）。
  * doc = 资料：分享出去的文档（来源链接 + 可选内容副本），不需要确认，bot 之间直接用。
  * deploy / test 是接力链路（合并 → 部署测试环境 → 端到端测试）里服务参与方交的结论，和 review / merge 一样内联、机器校验。
  */
-export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc'] as const
+export const ARTIFACT_TYPES = ['requirement', 'design', 'plan', 'mr', 'review', 'merge', 'deploy', 'test', 'doc', 'memory'] as const
 export const ArtifactTypeSchema = z.enum(ARTIFACT_TYPES)
 export type ArtifactType = z.infer<typeof ArtifactTypeSchema>
 
@@ -70,6 +71,8 @@ export const ManifestSchema = z.object({
   ref: MrRefSchema.optional(),
   /** ≤500 字的摘要（给人和 bot 一眼看出这份文件是什么）。 */
   summary: z.string().max(500).optional(),
+  /** 仅 memory：快照谁能读。private（默认，不写就是它）= 作者的 bot、作者的主人、管理员（要理由、留审计）；team = 全队成员的 bot 和成员本人。 */
+  visibility: z.enum(['private', 'team']).optional(),
   /** requirement / design / plan 可以带：这个工作项做在哪个仓库。该仓库开了接力（relay.repos.<repo>.enabled），确认后就按接力路由，不依赖全局 autoRoute.onConfirm。 */
   repo: z.string().min(1).max(200).optional(),
   /** 接力：新提交（新 sha）到来后，针对旧提交的 review / merge / deploy / test 被标成 superseded，这里记是哪份 mr 取代了它们。 */

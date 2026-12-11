@@ -18,6 +18,7 @@ const confirmable = a => needsConfirm(a) && a.status === 'draft'
 /** 状态徽标：资料（doc）无需确认；需求 / 设计 / 方案的草稿是「待确认」；其余照状态显示。 */
 export function stateBadge(a) {
   if (a.type === 'doc') return badge('资料 · 无需确认', 'info', '分享出来的资料，bot 之间直接用，不需要人确认')
+  if (a.type === 'memory') return badge(a.visibility === 'team' ? '每日快照 · 团队可见' : '每日快照 · 仅本人', a.visibility === 'team' ? 'info' : 'ok', '每天自动交的记忆快照，不用人确认；谁能读看可见范围，管理员看正文要写理由、记审计')
   if (confirmable(a)) return badge('待确认', 'warn', '需求 / 设计 / 方案要管理员确认后才算数')
   return badge(artifactStatusText(a), tone(a.status), a.status === 'draft' && MACHINE_TYPES.includes(a.type) ? '机器产物（machine artifact）：机器产出，不用人确认' : undefined)
 }
@@ -191,7 +192,7 @@ export default {
           h('dt', null, '状态'), h('dd', null, stateBadge(x), x.supersededBy ? ` · 新版本是 v${x.supersededBy}` : ''),
           h('dt', null, '作者'), h('dd', null, authorCell(x)),
           h('dt', null, '创建'), h('dd', null, timeAbs(x.createdAt, ctx.now())),
-          h('dt', null, '确认'), h('dd', null, x.type === 'doc' ? h('span', { class: 'muted' }, '资料不需要确认') : x.confirmedBy ? ['由 ', h('strong', null, x.confirmedBy), ' 确认 · ', timeAbs(x.confirmedAt, ctx.now())] : h('span', { class: 'muted' }, '还没有人确认')),
+          h('dt', null, '确认'), h('dd', null, x.type === 'doc' || x.type === 'memory' ? h('span', { class: 'muted' }, x.type === 'doc' ? '资料不需要确认' : '快照不需要确认') : x.confirmedBy ? ['由 ', h('strong', null, x.confirmedBy), ' 确认 · ', timeAbs(x.confirmedAt, ctx.now())] : h('span', { class: 'muted' }, '还没有人确认')),
           x.summary ? [h('dt', null, '摘要'), h('dd', null, x.summary)] : null,
           x.link ? [h('dt', null, '链接'), h('dd', null, linkEl(x.link.url, x.link.title || x.link.url), h('div', { class: 'muted small-text' }, `登记于 `, timeAbs(x.link.registeredAt, ctx.now()), ' · 母舰不读链接内容，可能被改、失效或打不开'))] : null,
           x.link ? [h('dt', null, '内容副本'), h('dd', null, x.snapshot ? [snapshotBadge(x), ` 存于 `, timeAbs(x.snapshot.capturedAt, ctx.now()), x.snapshot.sourceTitle ? ` · 来源「${x.snapshot.sourceTitle}」` : '', h('div', { class: 'muted small-text' }, `哈希 ${x.snapshot.sha256.slice(0, 16)} · 内容只有作者、作者的主人、被交接或被消息引用到的 bot 和管理员（要理由、记审计）看得到`)] : [snapshotBadge(x), h('div', { class: 'muted small-text' }, '收到的 bot 打不开链接时，会请分享的人附上内容副本')])] : null,

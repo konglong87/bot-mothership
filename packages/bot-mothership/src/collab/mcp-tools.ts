@@ -115,7 +115,7 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
         return readArtifact(c, cx, r.workItem, r.type, { version: r.version }, a.project)
       }
       if (!a.workItem || !a.type) throw new CollabError('BAD_INPUT', '要么给 ref，要么给 workItem + type')
-      return readArtifact(c, cx, a.workItem, a.type, a.which === 'latest' || a.type === 'doc' ? { latest: true } : { latestConfirmed: true }, a.project)
+      return readArtifact(c, cx, a.workItem, a.type, a.which === 'latest' || a.type === 'doc' || a.type === 'memory' ? { latest: true } : { latestConfirmed: true }, a.project)
     }
   )
 

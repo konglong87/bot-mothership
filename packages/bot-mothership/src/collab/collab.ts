@@ -50,6 +50,7 @@ export function createCollab(config: CollabConfig, now: () => Date = () => new D
  * 草稿只有作者本人、以及被交接授权的 bot（文件引用出现在派给它的交接里）能读。
  */
 export async function canRead(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean> {
+  if (m.type === 'memory') return canReadMemory(c, ctx, m)
   if (ctx.actor.kind !== 'bot') return true // 人和服务身份（服务是受信的基础设施）都能读
   if (m.type === 'doc' && (m.link || m.snapshot)) return true // 资料（分享出来的文档）：manifest 大家都能看，内容副本的读取另有规则
   if (m.snapshot) return true // 带内容副本的文件：manifest（标题、摘要、来源链接、内容副本大小）大家都能看，内容副本的读取另有规则（canReadSnapshot）
@@ -57,6 +58,21 @@ export async function canRead(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean
   if (m.author.kind === ctx.actor.kind && m.author.id === ctx.actor.id) return true
   const granted = await c.handoffs.grantedRefs(m.project, m.workItem, ctx.actor.id)
   return granted.has(formatRef(m.workItem, m.type, m.version))
+}
+
+/**
+ * 记忆快照（memory）的读权限，看 visibility：
+ *   team     全队成员的 bot 和成员本人（服务身份不读）；
+ *   private  （默认）作者本人、作者的主人。别人的 bot、同一主人的其他 bot 都不行。管理员走后台「看内容」（要理由、记审计），不在这里。
+ * 没有母舰的单机用法（没有 access）：人能读，bot 只有作者本人。
+ */
+export async function canReadMemory(c: Collab, ctx: Ctx, m: Manifest): Promise<boolean> {
+  const { actor } = ctx
+  if (m.author.kind === actor.kind && m.author.id === actor.id) return true
+  if (actor.kind === 'service') return false
+  if (m.visibility === 'team') return true
+  if (actor.kind === 'person') return !c.access || (m.author.kind === 'bot' && (await c.access.ownerOf(m.author.id)) === actor.id)
+  return false
 }
 
 /**
