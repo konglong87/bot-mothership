@@ -27,19 +27,43 @@ export function dueSlot(now, at, lastDate) {
     const slot = passed ? today : localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
     return lastDate < slot ? slot : undefined;
 }
-/** 个人记忆 → Markdown：按主题分组（没主题的放「未分类」），多行条目缩进。指纹只看内容（和日期、条目 id 无关），用来判断「没变化」。 */
-export function buildSnapshot(date, entries) {
+/** 母舰收的快照正文最多 64 KB；留一点余量给 JSON 转义和「已截断」那句话。 */
+export const MAX_SNAPSHOT_BYTES = 60 * 1024;
+const render = (date, entries, total, note) => {
     const groups = new Map();
     for (const e of entries) {
         const topic = e.topic?.trim() || '未分类';
         groups.set(topic, [...(groups.get(topic) ?? []), e.text.trim()]);
     }
     const body = [...groups].map(([topic, texts]) => `## ${topic}\n\n${texts.map(t => `- ${t.replace(/\n/g, '\n  ')}`).join('\n')}\n`).join('\n');
-    const markdown = `# 记忆快照 · ${date}\n\n共 ${entries.length} 条\n\n${body}`;
+    return `# 记忆快照 · ${date}\n\n共 ${total} 条\n\n${note}${body}`;
+};
+/**
+ * 个人记忆 → Markdown：按主题分组（没主题的放「未分类」），多行条目缩进。
+ * 超过 maxBytes 就从后面整条整条去掉，并写明「已截断」和总条数（母舰收不下太大的，收不下会反复重试）。
+ * 指纹只看内容（和日期、条目 id 无关；按全部条目算，截断不影响），用来判断「没变化」。
+ */
+export function buildSnapshot(date, entries, maxBytes = MAX_SNAPSHOT_BYTES) {
+    const total = entries.length;
+    const bytes = (md) => Buffer.byteLength(md, 'utf8');
+    let markdown = render(date, entries, total, '');
+    if (bytes(markdown) > maxBytes) {
+        const withNote = (k) => render(date, entries.slice(0, k), total, `> 已截断：快照太大，只显示前 ${k} 条，共 ${total} 条。\n\n`);
+        let lo = 0;
+        let hi = total;
+        while (lo < hi) {
+            const mid = Math.ceil((lo + hi) / 2);
+            if (bytes(withNote(mid)) <= maxBytes)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        markdown = withNote(lo);
+    }
     const hash = createHash('sha256')
         .update(JSON.stringify(entries.map(e => [e.topic?.trim() || '', e.text.trim()]).sort((a, b) => (a[0] + '\0' + a[1]).localeCompare(b[0] + '\0' + b[1]))))
         .digest('hex');
-    return { markdown, entries: entries.length, hash };
+    return { markdown, entries: total, hash };
 }
 export function createSnapshotJob(d) {
     const now = d.now ?? (() => new Date());
@@ -47,10 +71,10 @@ export function createSnapshotJob(d) {
     const ttl = d.settingsTtlMs ?? 600_000;
     let cached;
     async function settings() {
-        if (cached && Date.now() - cached.at < ttl)
+        if (cached && now().getTime() - cached.at < ttl)
             return cached.value;
         const value = (await d.mothership.settingsGet(d.getToken())).snapshot;
-        cached = { at: Date.now(), value };
+        cached = { at: now().getTime(), value };
         return value;
     }
     /** 同时只跑一次：周期任务和「上线」触发的那次撞在一起时，后来的等前一次的结果（不然两次都看到「还没交」，各交一份）。 */
@@ -66,8 +90,8 @@ export function createSnapshotJob(d) {
         if (!date)
             return 'not-due';
         const snap = buildSnapshot(date, await d.ds.botMemory(dsBotId));
-        // 空的、或和上一份一样：不交，只记下这一天处理过了（今天不会再算一遍）
-        if (snap.entries === 0 || snap.hash === state.lastHash) {
+        // 和上一份一样：不交，只记下这一天处理过了（今天不会再算一遍）。记忆清空了（0 条）也交一份空的，母舰那边才看得出来是清空而不是没交
+        if (snap.hash === state.lastHash) {
             d.store.saveSnapshotState(d.stateKey, { ...state, lastDate: date });
             return 'unchanged';
         }
@@ -79,6 +103,12 @@ export function createSnapshotJob(d) {
                 cached = undefined; // 母舰升级后马上重新问
                 log({ ev: 'memory.snapshot.unsupported', hint: '母舰没有记忆快照接口（404），暂不交快照' });
                 return 'unsupported';
+            }
+            if (error instanceof HttpFailure && (error.status === 413 || error.status === 400)) {
+                // 母舰拒收这一份：重试也不会好。当天算处理过了，下一天再来；记一条日志让人知道
+                d.store.saveSnapshotState(d.stateKey, { ...state, lastDate: date });
+                log({ ev: 'memory.snapshot.rejected', date, status: error.status, bytes: Buffer.byteLength(snap.markdown, 'utf8') });
+                return 'rejected';
             }
             throw error;
         }

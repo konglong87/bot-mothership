@@ -83,6 +83,13 @@ describe('1.0 接线', () => {
     expect(JSON.stringify(tasks.body)).not.toContain('MEM-')
   })
 
+  it('团队可见的快照：external 的接入方读不到（server 把 trustOf 接上了）', async () => {
+    const rig = await startRig()
+    const b = await bots(rig, [['zhang-dev', 'dev', 'local', 'zhangsan'], ['guest', 'dev', 'external', 'outsider']])
+    await api(rig, 'PUT', '/v1/me/memory-snapshots/2026-12-01', { token: rig.tokens.get('zhang-dev')!, body: { markdown: '# 团队\n- x', entries: 1, visibility: 'team' } })
+    expect((await b.guest!.call('artifact_get', { workItem: 'MEM-zhang-dev', type: 'memory' })).isError).toBe(true)
+  })
+
   it('面板：视图清单、成员视图、「交给他」生成任务卡片；没有总管时「新建任务」不选人返回 no_lead', async () => {
     const rig = await startRig()
     await bots(rig, [['li-dev', 'dev', 'local', 'lilei'], ['zhang-dev', 'dev', 'local', 'zhangsan']])

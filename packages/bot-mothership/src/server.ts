@@ -277,6 +277,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const collab = createCollab(opts.collab, now)
   collab.access = {
     ownerOf: async botId => (await registry.get(botId))?.owner,
+    trustOf: async botId => (await registry.get(botId))?.trust, // external 的接入方不在「全队」里，读不到团队可见的记忆快照
     sentTo: (authorBotId, recipientBotId, ref) => store.messages.referencedTo(`bot:${authorBotId}`, `bot:${recipientBotId}`, ref)
   }
   const audit = new MothershipAudit(collab.audit)
