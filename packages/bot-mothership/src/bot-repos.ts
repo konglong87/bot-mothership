@@ -92,6 +92,23 @@ export class BotRepos {
     return { auto, added, excluded, effective }
   }
 
+  /** 一个工作项做在哪个仓库：它的文件里第一份带仓库的，没有就看来源系统的上报；不知道 = null。 */
+  async repoOfWorkItem(workItem: string): Promise<string | null> {
+    try {
+      const project = await this.collab.store.findProject(workItem)
+      const fromFiles = project ? repoOfManifests(await this.collab.store.manifestsOf(project, workItem)) : undefined
+      const repo = fromFiles ?? (await this.store.reports.getItem(workItem))?.repo ?? null
+      return repo && REPO_RE.test(repo) ? repo : null
+    } catch {
+      return null
+    }
+  }
+
+  /** 这个仓库在接力设置里带的「端」标签。 */
+  async tagsOf(repo: string): Promise<readonly string[]> {
+    return (await relayRepos(this.collab))[repo]?.tags ?? []
+  }
+
   /** 这个 bot 现在在做的活所在的仓库（有进行中的交接；多个取最近的）；没有 = 纯聊天，没有仓库上下文。 */
   async currentRepo(botId: string): Promise<string | null> {
     const mine = [...((await this.scan()).get(botId)?.values() ?? [])].filter(a => a.active).sort((a, b) => b.lastAt.localeCompare(a.lastAt))

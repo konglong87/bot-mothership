@@ -57,6 +57,15 @@ export interface EntryView {
   scope?: MemoryScope
 }
 
+/** 交接时附上的记忆：编号 + 标题（不含正文）。 */
+export interface MemoryRef {
+  key: string
+  topic: string
+}
+
+/** 一次交接最多附几条记忆；`team_memory_get` 一次最多读几条。 */
+export const MAX_HANDOFF_MEMORIES = 5
+
 /** 一次最多查几条提议的结果。 */
 export const MAX_STATUS_IDS = 50
 
@@ -179,6 +188,57 @@ export class TeamMemory {
       if (unknown.length) throw new ScopeError(`scope.roles 里有不认识的角色：${unknown.join('、')}`)
     }
     return scope
+  }
+
+  /** 现在生效的条目（回放日志，删掉的不在）。 */
+  private async current(space: string): Promise<Map<string, TeamEntry>> {
+    const live = new Map<string, TeamEntry>()
+    for (const e of await this.store.teamMemory.entriesSince(space, 0, 100_000)) {
+      if (e.op === 'remove') live.delete(e.key)
+      else live.set(e.key, e)
+    }
+    return live
+  }
+
+  /**
+   * 交接到这个 bot 手上的活（工作项）时，附上适用的团队记忆的编号和标题（接手的 bot 用 team_memory_get 读全文）。
+   * 现算、不存：记忆之后被改范围 / 撤掉，下次领取看到的就是最新的。
+   * 只算「有范围」且命中的：全队的本来就同步到本机了。命中的是这个工作项的仓库（及它的标签）+ 接手 bot 的角色；
+   * 排序：命中仓库 > 命中标签 > 只命中角色，同级新的在前；最多 MAX_HANDOFF_MEMORIES 条。没有适用的 = 空数组。
+   */
+  async forHandoff(bot: BotRow, workItem: string): Promise<MemoryRef[]> {
+    if (bot.trust === 'external' || !this.botRepos) return []
+    const repo = await this.botRepos.repoOfWorkItem(workItem)
+    const tags = repo ? await this.botRepos.tagsOf(repo) : []
+    const ctx: BotScopeContext = { role: bot.role, repos: new Set(repo ? [repo] : []), repoTags: new Map(repo && tags.length ? [[repo, tags]] : []) }
+    const ranked: Array<{ e: TeamEntry; rank: number }> = []
+    for (const e of (await this.current('team')).values()) {
+      if (!e.scope || !scopeMatches(e.scope, ctx)) continue
+      ranked.push({ e, rank: e.scope.repos?.some(r => r === repo) ? 3 : e.scope.tags?.length ? 2 : 1 })
+    }
+    ranked.sort((a, b) => b.rank - a.rank || b.e.seq - a.e.seq)
+    return ranked.slice(0, MAX_HANDOFF_MEMORIES).map(({ e }) => ({ key: e.key, topic: [...e.topic].slice(0, this.limits.maxTopicChars).join('') }))
+  }
+
+  /**
+   * 读几条团队记忆的全文（team_memory_get）。只能读自己适用的：全队的、范围命中这个 bot（角色 + 它的仓库集合 + 标签）的；
+   * 不适用返回 not_applicable，不存在（或已删）返回 not_found。写审计 memory.read（编号，不含正文）。
+   */
+  async read(bot: BotRow, keys: readonly string[], ctx: Ctx): Promise<{ memories: Array<{ key: string; status: 'ok' | 'not_found' | 'not_applicable'; topic?: string; text?: string; scope?: MemoryScope; at?: string }> }> {
+    if (bot.trust === 'external') return this.notInternal(bot, 'read')
+    const unique = [...new Set(keys)]
+    if (unique.length === 0 || unique.length > MAX_HANDOFF_MEMORIES) throw new CollabError('BAD_INPUT', `keys 要带 1～${MAX_HANDOFF_MEMORIES} 个记忆编号`)
+    if (unique.some(k => !/^[A-Za-z0-9._-]{1,64}$/.test(k))) throw new CollabError('BAD_INPUT', 'keys 里有不合规的编号')
+    const live = await this.current('team')
+    const sc = await this.contextOf(bot)
+    const memories = unique.map(key => {
+      const e = live.get(key)
+      if (!e) return { key, status: 'not_found' as const }
+      if (!scopeMatches(e.scope, sc)) return { key, status: 'not_applicable' as const }
+      return { key, status: 'ok' as const, topic: e.topic, text: e.text, ...(e.scope ? { scope: e.scope } : {}), at: e.at }
+    })
+    void this.audit.append('memory.read', ctx, { bot: bot.id, keys: unique, read: memories.filter(m => m.status === 'ok').map(m => m.key) })
+    return { memories }
   }
 
   // ---------- 提议的结果（提议方查）----------

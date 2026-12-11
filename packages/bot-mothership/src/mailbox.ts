@@ -122,6 +122,8 @@ export interface Envelope {
   title?: string
   priority?: BroadcastPriority
   requireAck?: boolean
+  /** 交接（kind = handoff）才有，而且只在有适用的团队记忆时：这个工作项适用的团队记忆的编号和标题（不含正文，用 team_memory_get 读全文）。现算、不存。 */
+  memories?: Array<{ key: string; topic: string }>
 }
 
 export interface SendInput {
@@ -205,6 +207,8 @@ type SendOutcome =
  *  6. 没人来领取（对方不在线）：门铃按退避重发；超过保留期标记 expired 并通知发送方。
  */
 export class Mailbox {
+  /** 母舰装上：交接领取时算「这个工作项适用的团队记忆」（编号 + 标题）。不装就不附。 */
+  handoffMemories: ((botId: string, workItem: string) => Promise<Array<{ key: string; topic: string }>>) | undefined
   /** 门铃：`to:<botId>`。单进程内的事件；多实例部署时要换成数据库或消息通道的通知（消息本身已经在库里，不会丢）。 */
   readonly events = new EventEmitter()
   /** 0.7.0：有 bot 问某个人（ask 发给 person:<人>）并且已经落库后调用（母舰装上，发「需要人」的事件）；出错不影响发送。 */
@@ -622,7 +626,34 @@ export class Mailbox {
       if (m.broadcastId) void this.audit.append('admin.broadcast.deliver', ctx, { admin: m.sender.replace(/^admin:/, ''), broadcastId: m.broadcastId, id: m.id, botId, attempt: m.attempts })
     }
     for (const m of dead) await this.onDead(m, ctx)
-    return this.envelopes(claimed)
+    const out = await this.envelopes(claimed)
+    return this.attachMemories(botId, claimed, out, ctx)
+  }
+
+  /** 交接领取时由母舰算「这个工作项适用的团队记忆」附在信封上（装了 handoffMemories 才做；出错只是不附，不能拦住领取）。 */
+  private async attachMemories(botId: string, records: MessageRecord[], envs: Envelope[], ctx: Ctx): Promise<Envelope[]> {
+    if (!this.handoffMemories) return envs
+    const out: Envelope[] = []
+    for (let i = 0; i < envs.length; i += 1) {
+      const e = envs[i]!
+      if (e.kind !== 'handoff' || !e.workItem) {
+        out.push(e)
+        continue
+      }
+      try {
+        const memories = await this.handoffMemories(botId, e.workItem)
+        if (memories.length === 0) {
+          out.push(e)
+          continue
+        }
+        const key = records[i]!.idempotencyKey
+        void this.audit.append('handoff.memories', ctx, { bot: botId, messageId: e.id, ...(key?.startsWith('HO-') ? { handoffId: key.split(':')[0] } : {}), workItem: e.workItem, keys: memories.map(m => m.key) })
+        out.push({ ...e, memories })
+      } catch {
+        out.push(e)
+      }
+    }
+    return out
   }
 
   /**

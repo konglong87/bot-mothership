@@ -40,6 +40,8 @@ export type MothershipAuditKind =
   | 'memory.apply.self_declared'
   | 'memory.reject'
   | 'memory.denied'
+  | 'memory.read'
+  | 'handoff.memories'
   | 'profile.update'
   | 'role.request'
   | 'role.approve'

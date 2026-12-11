@@ -127,6 +127,7 @@ export default {
             'div',
             { class: 'ho-refs' },
             refs,
+            ho.memories ? h('span', { class: 'ho-memories', 'data-memories': String(ho.memories.keys.length), title: `领取时母舰附上的团队记忆：${ho.memories.keys.join('、')}（接手的 bot 用 team_memory_get 读全文）` }, `附了 ${ho.memories.keys.length} 条记忆，已读 ${ho.memories.read} 条`) : null,
             h(
               'button',
               { type: 'button', class: 'ho-hist-toggle', 'aria-expanded': String(open), onclick: () => { if (open) expandedHistory.delete(ho.id); else expandedHistory.add(ho.id); repaint() } },

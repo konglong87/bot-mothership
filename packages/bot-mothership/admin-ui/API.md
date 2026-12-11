@@ -410,7 +410,7 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 交接
 
-`GET /admin/v1/handoffs?workItem=&state=` → `{ "handoffs": [<协作层的 Handoff>] }`
+`GET /admin/v1/handoffs?workItem=&state=` → `{ "handoffs": [<协作层的 Handoff>] }`。领取时母舰附过团队记忆的交接多一项 `memories: { keys: string[], read: number, attachedAt }`（`read` = 接手的 bot 在附上之后读过其中几条，审计里读出来、缓存 20 秒；没附过的没有这一项）。
 
 直接用协作层的 Handoff（`id / project / workItem / state / assignee{kind,id,role} / createdBy / round / mr / trigger / createdAt / updatedAt / history[{from,to,by,reason,at,artifactRefs}]`，接力引擎开的交接还有 `relay{step,repo,sha,mr,env,testBranch,queued?,humanFor?}`；`assignee.kind` 多了 `service`，`role` 多了 `merge / deploy / test`）。`state`：`new / routed / in_progress / needs_review / in_review / done / blocked / failed / cancelled`。
 

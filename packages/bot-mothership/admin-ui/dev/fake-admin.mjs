@@ -709,7 +709,9 @@ export async function startFakeAdmin(options = {}) {
     let list = [...state.handoffs]
     if (query.get('workItem')) list = list.filter(h => h.workItem === query.get('workItem'))
     if (query.get('state')) list = list.filter(h => h.state === query.get('state'))
-    return { handoffs: list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }
+    // 领取时母舰附上的团队记忆（假数据：li-dev 手上那个待评审的交接附了 2 条、读了 1 条）
+    const attached = state.handoffs.find(x => x.assignee.id === 'li-dev' && x.state === 'needs_review')?.id
+    return { handoffs: list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(x => (x.id === attached ? { ...x, memories: { keys: ['TM-2', 'TM-3'], read: 1, attachedAt: x.createdAt } } : x)) }
   })
 
   route('GET', '/dead-letters', () => ({

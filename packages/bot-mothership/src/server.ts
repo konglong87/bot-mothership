@@ -295,6 +295,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const teamMemory = new TeamMemory(store, registry, audit, mailbox, { approvers: opts.memoryApprovers ?? [], botRepos, ...(opts.teamMemory ? { limits: opts.teamMemory } : {}) }, now)
   teamMemory.events.setMaxListeners(200)
   botRepos.events.on('change', () => void teamMemory.rescope())
+  // 交接领取时附上这个工作项适用的团队记忆（编号 + 标题，现算、不存）
+  mailbox.handoffMemories = async (botId, workItem) => {
+    const bot = await registry.get(botId)
+    return bot ? teamMemory.forHandoff(bot, workItem) : []
+  }
   const wakeReports = new WakeReports(store, collab.handoffs, audit, now)
   const kill = new KillSwitch(store, registry, audit, now)
   kill.events.setMaxListeners(200)

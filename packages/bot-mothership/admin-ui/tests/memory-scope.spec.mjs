@@ -244,3 +244,16 @@ describe('bot 详情：负责的仓库', () => {
     expect(env.fake.requests.some(r => r.method === 'PUT')).toBe(false)
   })
 })
+
+describe('交接页：附上的团队记忆', () => {
+  it('领取时母舰附过记忆的交接，在行里显示「附了 N 条记忆，已读 M 条」；没附过的没有', async () => {
+    env = await startEnv({ fake: {} })
+    await env.login()
+    await env.view('handoffs')
+    const tags = $$('.ho-memories')
+    expect(tags).toHaveLength(1)
+    expect(tags[0].textContent).toBe('附了 2 条记忆，已读 1 条')
+    expect(tags[0].title).toContain('TM-2')
+    expect($$('.ho-row').length).toBeGreaterThan(1)
+  })
+})

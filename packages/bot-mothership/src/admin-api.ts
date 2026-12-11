@@ -280,6 +280,33 @@ export function createAdminHandler(d: AdminDeps) {
     return { ...p, ...(latest && latest.op !== 'remove' ? { current: { topic: latest.topic, text: latest.text } } : {}) }
   }
 
+  /**
+   * 交接领取时附过的团队记忆（审计 handoff.memories）和接手 bot 之后读过几条（审计 memory.read，只算附过的编号、在附上之后、同一个 bot）。
+   * 要读整份审计，缓存 20 秒。返回 交接编号 → { keys, read, attachedAt }。
+   */
+  let memCache: { at: number; map: Map<string, { keys: string[]; read: number; attachedAt: string }> } | undefined
+  async function handoffMemories() {
+    const nowMs = d.now().getTime()
+    if (memCache && nowMs - memCache.at < 20_000) return memCache.map
+    const rows = ((await d.audit.read()) as unknown as AuditRow[]).filter(e => e.kind === 'handoff.memories' || e.kind === 'memory.read')
+    const map = new Map<string, { keys: string[]; read: number; attachedAt: string }>()
+    const owner = new Map<string, string>()
+    for (const e of rows) {
+      if (e.kind !== 'handoff.memories' || typeof e.handoffId !== 'string' || !Array.isArray(e.keys)) continue
+      const keys = e.keys.filter((k): k is string => typeof k === 'string')
+      const prev = map.get(e.handoffId)
+      map.set(e.handoffId, { keys: [...new Set([...(prev?.keys ?? []), ...keys])], read: 0, attachedAt: prev?.attachedAt ?? e.at })
+      owner.set(e.handoffId, String(e.bot ?? ''))
+    }
+    for (const [id, m] of map) {
+      const readKeys = new Set<string>()
+      for (const e of rows) if (e.kind === 'memory.read' && String(e.bot ?? '') === owner.get(id) && e.at >= m.attachedAt && Array.isArray(e.read)) for (const k of e.read) if (m.keys.includes(k as string)) readKeys.add(k as string)
+      m.read = readKeys.size
+    }
+    memCache = { at: nowMs, map }
+    return map
+  }
+
   const breakerId = (b: { pairKey: string; workItem: string }) => `${b.pairKey}~${b.workItem}`
 
   // ---------- 文件 ----------
@@ -1434,7 +1461,9 @@ export function createAdminHandler(d: AdminDeps) {
 
     if (is('GET', 'handoffs')) {
       const list = await d.collab.handoffs.list({ ...(q.get('workItem') ? { workItem: q.get('workItem')! } : {}), ...(q.get('state') ? { state: q.get('state') as never } : {}) })
-      return { handoffs: [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) }
+      const att = await handoffMemories()
+      // memories：领取交接时母舰附上的团队记忆（编号 + 被这个 bot 读过几条）；没附过的交接没有这一项
+      return { handoffs: [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(h => (att.has(h.id) ? { ...h, memories: att.get(h.id) } : h)) }
     }
 
     // 取消一个交接（0.8.0）：人在后台说「这个交接不要了」（派错了、重复了、环节已经没意义）。必须写理由，写审计；
