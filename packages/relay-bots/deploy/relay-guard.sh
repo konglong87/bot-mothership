@@ -6,37 +6,42 @@ ROLES=${RELAY_ROLES:-"merge deploy test gate"}
 GATE=${RELAY_GATE_CHECK:-/opt/relay-bots/current/deploy/relay-gate-check.sh}
 HOLD=${RELAY_HOLD_FILE:-/etc/relay-bots/hold}
 RESUME_SEC=${RELAY_GUARD_RESUME_SEC:-120}
-mkdir -p /run/relay-bots
+RUN_DIR=${RELAY_RUN_DIR:-/run/relay-bots}
+INTERVAL=${RELAY_GUARD_INTERVAL:-3}
+mkdir -p "$RUN_DIR"
 log() { echo "[$(date +%F\ %T)] $*"; logger -t relay-guard -- "$*" 2>/dev/null || true; }
 unit() { echo "relay-$1.service"; }
 any_active() { local r; for r in $ROLES; do systemctl is-active --quiet "$(unit "$r")" && return 0; done; return 1; }
 # 每个角色单独过闸门（条件不同：test 在自动修复忙时也要让路，merge / deploy / gate 不用）。
 # FLAG 目录里每个被守卫停掉的角色一个文件；条件恢复并连续通过 RESUME_SEC 秒后只把这个角色再起起来。
-FLAGDIR=/run/relay-bots/guard-stopped.d
+FLAGDIR=$RUN_DIR/guard-stopped.d
 mkdir -p "$FLAGDIR"
-declare -A ok_since
+# 每个角色连续通过闸门的起点（不用关联数组，macOS 自带的 bash 3.2 也能跑）
+get_ok() { local v="ok_since_${1//[^a-zA-Z0-9_]/_}"; echo "${!v:-0}"; }
+set_ok() { printf -v "ok_since_${1//[^a-zA-Z0-9_]/_}" %s "$2"; }
 while true; do
   for r in $ROLES; do
     if why=$("$GATE" "$r" 2>&1); then rc=0; else rc=$?; fi
     if [ "$rc" != 0 ]; then
-      ok_since[$r]=0
+      set_ok "$r" 0
       if systemctl is-active --quiet "$(unit "$r")"; then
         log "闸门不通过，停掉 $r：${why//$'\n'/ }"
         systemctl stop --no-block "$(unit "$r")" || true
         date +%s > "$FLAGDIR/$r"
       fi
     elif [ -e "$FLAGDIR/$r" ] && [ ! -e "$HOLD" ]; then
-      [ "${ok_since[$r]:-0}" = 0 ] && ok_since[$r]=$(date +%s)
-      if [ $(( $(date +%s) - ok_since[$r] )) -ge "$RESUME_SEC" ]; then
+      [ "$(get_ok "$r")" = 0 ] && set_ok "$r" "$(date +%s)"
+      if [ $(( $(date +%s) - $(get_ok "$r") )) -ge "$RESUME_SEC" ]; then
         log "闸门已连续通过 ${RESUME_SEC} 秒，重新启动 $r"
         if "$GATE" start "$r" >/dev/null 2>&1; then
           systemctl reset-failed "$(unit "$r")" 2>/dev/null; systemctl start "$(unit "$r")" || true
-          if systemctl is-active --quiet "$(unit "$r")"; then rm -f "$FLAGDIR/$r"; else log "$r 启动没成功，下一轮再试"; ok_since[$r]=0; fi
-        else ok_since[$r]=0; fi
+          if systemctl is-active --quiet "$(unit "$r")"; then rm -f "$FLAGDIR/$r"; else log "$r 启动没成功，下一轮再试"; set_ok "$r" 0; fi
+        else set_ok "$r" 0; fi
       fi
     else
-      ok_since[$r]=0
+      set_ok "$r" 0
     fi
   done
-  sleep 3
+  [ "${RELAY_GUARD_ONCE:-0}" = 1 ] && exit 0   # 只跑一轮（测试用）
+  sleep "$INTERVAL"
 done

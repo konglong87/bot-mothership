@@ -27,6 +27,7 @@ PW_HOST=${RELAY_PLAYWRIGHT_DOWNLOAD_HOST:-https://cdn.npmmirror.com/binaries/pla
 BM_NAME=${BM_NAME:-bot-mothership}               # 母舰容器名
 BM_DATA=${BM_DATA:-/var/lib/bot-mothership}
 LOGDIR=${RELAY_LOGDIR:-/root}
+RUN_DIR=${RELAY_RUN_DIR:-/run/relay-bots}        # 守卫的标记目录（和 relay-guard.sh 同一个）
 SKIP_GATE=${RELAY_SKIP_GATE:-0}                  # 本机演练用：1 = 升级时不过闸门
 
 LOG="$LOGDIR/relay-upgrade-$(date +%Y%m%d-%H%M%S).log"
@@ -273,7 +274,7 @@ service_ctl() {  # $1 = start|stop|restart，其余是角色
   for r in "${rs[@]}"; do [[ " ${ROLES[*]} " == *" $r "* ]] || die "不认识的角色 $r"; us+=("$(unit "$r")"); done
   case $op in
     stop) if [ ${#rs[@]} -eq ${#ROLES[@]} ]; then touch "$ETC/hold"; fi; systemctl stop "${us[@]}" ;;
-    start) rm -f "$ETC/hold"; rm -f /run/relay-bots/guard-stopped.d/*; systemctl reset-failed "${us[@]}" 2>/dev/null || true; systemctl start "${us[@]}" || say "有服务没起来（可能被闸门挡住）：看 journalctl -u relay-<角色>" ;;
+    start) rm -f "$ETC/hold"; rm -f "$RUN_DIR"/guard-stopped.d/*; systemctl reset-failed "${us[@]}" 2>/dev/null || true; systemctl start "${us[@]}" || say "有服务没起来（可能被闸门挡住）：看 journalctl -u relay-<角色>" ;;
     restart) systemctl restart "${us[@]}" || true ;;
   esac
   summary
