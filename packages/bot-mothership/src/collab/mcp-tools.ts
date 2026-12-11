@@ -38,10 +38,10 @@ export const SnapshotShape = z.object({
 export interface ToolKitOptions {
   /** 返回 false 的工具根本不注册（tools/list 里没有，调用是 Tool not found）。服务端强制，不是提示词。 */
   allow?: (toolName: string) => boolean
-  /** 拼在 MCP 说明最后的一段（例如总管的说明）。 */
-  extraInstructions?: string
   /** 客户端自报的名字和版本。无状态模式下拿不到 initialize 里的，由调用方补上，审计才有 client 字段。 */
   client?: { name: string; version?: string }
+  /** 母舰层再下发的提示（例如交付卡、总管），和需求门禁、@ 派活的提示拼在一起放进 MCP 说明。 */
+  instructions?: string[]
 }
 
 export type ToolFn = <S extends z.ZodRawShape>(name: string, description: string, shape: S, run: (args: z.infer<z.ZodObject<S>>, ctx: Ctx) => Promise<unknown>) => void
@@ -68,8 +68,8 @@ export function toolKit(server: McpServer, actorId: string, opts: ToolKitOptions
 
 /** 为一个 bot 建一个 MCP 服务：这个服务里所有调用都以 `actorId` 这个 bot 的身份写进审计。 */
 export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions = {}): McpServer {
-  const instructions = [c.config.reqGate.enabled ? REQ_GATE_INSTRUCTIONS : '', atDispatchInstructions(!opts.allow || opts.allow('handoff_create') ? 'local' : 'external'), opts.extraInstructions ?? ''].filter(Boolean).join('\n\n')
-  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, { instructions })
+  const instructions = [...(c.config.reqGate.enabled ? [REQ_GATE_INSTRUCTIONS] : []), atDispatchInstructions(!opts.allow || opts.allow('handoff_create') ? 'local' : 'external'), ...(opts.instructions ?? [])]
+  const server = new McpServer({ name: 'bot-team-collab', version: '0.1.0' }, { instructions: instructions.join('\n\n') })
   const { tool } = toolKit(server, actorId, opts)
 
   tool(

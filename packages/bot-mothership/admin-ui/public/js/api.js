@@ -1,12 +1,13 @@
 /** 管理接口客户端：带令牌，统一把失败变成给人看的中文错误。 */
 
 export class ApiError extends Error {
-  /** status 为 0 表示根本没连上；code 是接口的 error 代号。 */
-  constructor(status, code, message) {
+  /** status 为 0 表示根本没连上；code 是接口的 error 代号；problems 是接口附带的问题清单（交付卡内容不合格时有）。 */
+  constructor(status, code, message, problems) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
+    if (Array.isArray(problems)) this.problems = problems
   }
 }
 
@@ -60,7 +61,7 @@ export function createApi({ base, getToken, onUnauthorized, fetchImpl, timeoutMs
     }
     const message = typeof payload?.message === 'string' && payload.message ? payload.message : `${FALLBACK[res.status] ?? '出错了'}（HTTP ${res.status}）`
     if (res.status === 401) onUnauthorized?.()
-    throw new ApiError(res.status, typeof payload?.error === 'string' ? payload.error : 'http_error', message)
+    throw new ApiError(res.status, typeof payload?.error === 'string' ? payload.error : 'http_error', message, payload?.problems)
   }
   /** 取二进制（附件截图）：带令牌的 fetch，令牌只在请求头里，不进地址。返回 Blob。 */
   async function blob(path) {

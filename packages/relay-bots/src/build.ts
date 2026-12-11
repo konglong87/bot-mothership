@@ -17,12 +17,14 @@ import { mergeRole } from './roles/merge.ts'
 import { testRole } from './roles/test.ts'
 import type { Pipeline } from './adapters/pipeline.ts'
 import { ConfigError } from './config.ts'
+import type { Effective } from './cards.ts'
 
 /** 云效客户端：令牌每次请求现读（0600 文件 / 环境变量），换令牌不用重启。 */
 const yunxiaoClient = (c: CodeupConfig, dir: string): YunxiaoClient => new YunxiaoClient({ ...(c.baseUrl ? { baseUrl: c.baseUrl } : {}), ...(c.timeoutMs ? { timeoutMs: c.timeoutMs } : {}), token: () => readCodeupToken(c, dir) })
 
 /** 按配置组装角色（适配器：本机 git 或云效 Codeup / 本机脚本或云效 Flow / Playwright）。 */
-export function buildHandler(config: RelayConfig, dir: string, deps: { client?: ServiceClient } = {}): RoleHandler {
+/** eff = 交付卡合成后的按仓库设置（没有 = 只用主机 JSON）；config 传 eff.config。 */
+export function buildHandler(config: RelayConfig, dir: string, deps: { client?: ServiceClient; eff?: Pick<Effective, 'deployByRepo' | 'testByRepo' | 'testBranches'> } = {}): RoleHandler {
   const state = resolveIn(dir, config.stateDir)
   switch (config.role) {
     case 'merge': {
@@ -35,8 +37,16 @@ export function buildHandler(config: RelayConfig, dir: string, deps: { client?: 
     case 'deploy': {
       const d = config.deploy!
       const flowClient = d.codeup ? yunxiaoClient(d.codeup, dir) : undefined
+      const byRepo = deps.eff?.deployByRepo ?? {}
       const pipeline: Pipeline = {
         run: req => {
+          const card = req.repo ? byRepo[req.repo] : undefined
+          if (card?.flow) {
+            if (!flowClient) throw new ConfigError('交付卡用 Flow 部署，但本机没有 deploy.codeup 段')
+            const { branches, ...flow } = card.flow
+            return new CodeupFlowPipeline({ ...flow, runningBranches: branches, client: flowClient, organizationId: d.codeup?.organizationId }).run(req)
+          }
+          if (card?.command) return new ScriptPipeline({ ...card.command, ...(card.command.cwd ? { cwd: resolveIn(dir, card.command.cwd) } : {}), logDir: join(state, 'logs') }).run(req)
           const e = d.envs[req.env]
           if (!e) throw new ConfigError(`没有配置环境 ${req.env} 的部署命令`)
           if (e.flow) {
@@ -48,13 +58,15 @@ export function buildHandler(config: RelayConfig, dir: string, deps: { client?: 
         }
       }
       const verify = Object.fromEntries(Object.entries(d.envs).flatMap(([env, e]) => (e.verify ? [[env, e.verify]] : [])))
-      return deployRole({ pipeline, repos: d.repos, lockDir: join(state, 'locks'), ...(Object.keys(verify).length > 0 ? { verify } : {}), ...(d.lockWaitMs !== undefined ? { lockWaitMs: d.lockWaitMs } : {}) })
+      const verifyByRepo = Object.fromEntries(Object.entries(byRepo).map(([repo, b]) => [repo, b.verify]))
+      const testBranches = deps.eff?.testBranches ?? {}
+      return deployRole({ pipeline, repos: d.repos, lockDir: join(state, 'locks'), ...(Object.keys(verify).length > 0 ? { verify } : {}), ...(Object.keys(verifyByRepo).length > 0 ? { verifyByRepo } : {}), ...(Object.keys(testBranches).length > 0 ? { testBranches } : {}), ...(d.lockWaitMs !== undefined ? { lockWaitMs: d.lockWaitMs } : {}) })
     }
     case 'test': {
       const t = config.test!
       return testRole({
         driver: new PlaywrightDriver({ headless: t.browser.headless, ...(t.browser.noSandbox ? { noSandbox: true } : {}), ...(t.browser.executablePath ? { executablePath: t.browser.executablePath } : {}) }),
-        repos: Object.fromEntries(Object.entries(t.repos).map(([k, v]) => [k, { env: v.env, ...(v.specRoot ? { specRoot: resolveIn(dir, v.specRoot) } : {}) }])),
+        repos: Object.fromEntries(Object.entries(t.repos).map(([k, v]) => [k, { env: v.env, ...(v.specRoot ? { specRoot: resolveIn(dir, v.specRoot) } : {}), ...(deps.eff?.testByRepo[k] ?? {}) }])),
         envs: t.envs,
         artifactsDir: t.artifactsDir ? resolveIn(dir, t.artifactsDir) : join(state, 'artifacts'),
         ...(t.publicBaseUrl ? { publicBaseUrl: t.publicBaseUrl } : {}),

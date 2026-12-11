@@ -22,6 +22,10 @@ export interface DeployRoleOptions {
    * `waitMs` 内一直对不上 → 交 failed / infra（部署的不是这个提交：流水线部署了分支头，而分支头在合并后又动了；或服务没重启成功）。
    */
   verify?: Record<string, { url: string; waitMs?: number; pollMs?: number }>
+  /** 交付卡：按仓库的核对设置（优先于按环境的 verify）。 */
+  verifyByRepo?: Record<string, { url: string; waitMs?: number; pollMs?: number } | null>
+  /** 交付卡：仓库 → 测试分支。合并产物的 targetBranch 和它不一样 = 卡在合并之后改了测试分支，不部署。 */
+  testBranches?: Record<string, string>
   fetch?: typeof fetch
 }
 
@@ -68,6 +72,8 @@ export function deployRole(o: DeployRoleOptions): RoleHandler {
       if (!mg.ok) return fail(`找不到合并产物：${mg.why}`)
       const stale = staleRef(handoff, 'merge', mg.version)
       if (stale) return fail(`这份交接已过时：${stale}`)
+      const cardBranch = o.testBranches?.[mr.repo]
+      if (cardBranch && mg.data.targetBranch && mg.data.targetBranch !== cardBranch) return fail(`合并进的是 ${mg.data.targetBranch}，但交付卡现在的测试分支是 ${cardBranch}：交付卡在合并之后改了测试分支，请重新走一遍`)
       if (mg.data.outcome !== 'merged' || !mg.data.mergedSha) return fail(`合并产物的结论是 ${mg.data.outcome}，没有可部署的版本`)
       if (!mg.data.sourceSha || !sameSha(mg.data.sourceSha, mr.sha)) return fail(`合并产物针对的提交（${mg.data.sourceSha?.slice(0, 12) ?? '未写'}）不是当前提交 ${mr.sha.slice(0, 12)}`, 'unknown', {}, mg.data.mergedSha)
 
@@ -77,14 +83,14 @@ export function deployRole(o: DeployRoleOptions): RoleHandler {
       if (!/^[A-Za-z0-9._-]+$/.test(handoff.workItem)) return fail(`工作项编号含不安全字符：${oneLine(handoff.workItem, 40)}`)
       let result
       try {
-        result = await withEnvLock(o.lockDir, envName, { waitMs: o.lockWaitMs ?? 10 * 60_000, signal: ctx.signal }, () => o.pipeline.run({ env: envName, version, workItems: [handoff.workItem], signal: ctx.signal, log }))
+        result = await withEnvLock(o.lockDir, envName, { waitMs: o.lockWaitMs ?? 10 * 60_000, signal: ctx.signal }, () => o.pipeline.run({ env: envName, repo: mr.repo, version, workItems: [handoff.workItem], signal: ctx.signal, log }))
       } catch (error) {
         if (error instanceof EnvBusyError) return fail(error.message, 'infra', {}, version)
         throw error // 适配器自己出错：交给框架如实报 failed
       }
       const links = { ...(result.pipelineUrl ? { pipelineUrl: result.pipelineUrl } : {}), ...(result.logUrl ? { logUrl: result.logUrl } : {}) }
       if (result.ok) {
-        const v = o.verify?.[envName]
+        const v = o.verifyByRepo && mr.repo in o.verifyByRepo ? o.verifyByRepo[mr.repo] : o.verify?.[envName] // 交付卡的仓库只看卡（null = 不核对）
         if (v) {
           const deadline = Date.now() + (v.waitMs ?? 120_000)
           let last = await probeVersion(v.url, version, { ...(o.fetch ? { fetch: o.fetch } : {}), signal: ctx.signal })

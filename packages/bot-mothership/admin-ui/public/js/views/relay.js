@@ -13,6 +13,9 @@ function repoCard(ctx, r, reload) {
   enabled.checked = r.enabled
   const testBranch = h('input', { id: id('testBranch'), name: 'testBranch', type: 'text', value: r.testBranch, autocomplete: 'off' })
   const env = h('input', { id: id('env'), name: 'env', type: 'text', value: r.env, autocomplete: 'off' })
+  // 有交付卡的仓库：测试分支和测试环境以卡为准，这里只读，保存时也不再提交这两项
+  if (r.card) testBranch.readOnly = env.readOnly = true
+  const fromCard = () => h('span', null, `来自交付卡 r${r.card?.rev}　`, h('a', { href: `#/delivery-cards/${encodeURIComponent(r.repo)}` }, '去仓库交付设置修改'))
   const select = (key, value, options) => {
     const el = h('select', { id: id(key), name: key }, options.map(([v, t]) => h('option', { value: v }, t)))
     el.value = value
@@ -30,8 +33,8 @@ function repoCard(ctx, r, reload) {
 
   async function save() {
     error.textContent = ''
-    if (!testBranch.value.trim()) return void (error.textContent = '测试分支不能是空的')
-    if (ENVS_NOT_PROD.test(env.value.trim())) return void (error.textContent = '生产环境永远不在接力链路里，请填测试环境的名字')
+    if (!r.card && !testBranch.value.trim()) return void (error.textContent = '测试分支不能是空的')
+    if (!r.card && ENVS_NOT_PROD.test(env.value.trim())) return void (error.textContent = '生产环境永远不在接力链路里，请填测试环境的名字')
     const rt = Number(roundsTest.value)
     if (!Number.isInteger(rt) || rt < 1) return void (error.textContent = '测试轮数要是不小于 1 的整数')
     const rr = roundsReview.value.trim() === '' ? null : Number(roundsReview.value)
@@ -43,7 +46,7 @@ function repoCard(ctx, r, reload) {
     if (mt && !/^https:\/\/\S+$/.test(mt)) return void (error.textContent = 'MR 链接模板要以 https:// 开头，不能有空格')
     if (ct && !/^https:\/\/\S+$/.test(ct)) return void (error.textContent = '提交链接模板要以 https:// 开头，不能有空格')
     try {
-      await ctx.api.patch('settings/relay', { repo: r.repo, settings: { tags: tags.values().length ? tags.values() : null, mrUrlTemplate: mt || null, commitUrlTemplate: ct || null, routedTimeoutSec: ts, enabled: enabled.checked, testBranch: testBranch.value.trim(), env: env.value.trim(), gates: { merge: gateMerge.value, deploy: gateDeploy.value }, rounds: { review: rr, test: rt } }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+      await ctx.api.patch('settings/relay', { repo: r.repo, settings: { tags: tags.values().length ? tags.values() : null, mrUrlTemplate: mt || null, commitUrlTemplate: ct || null, routedTimeoutSec: ts, enabled: enabled.checked, ...(r.card ? {} : { testBranch: testBranch.value.trim(), env: env.value.trim() }), gates: { merge: gateMerge.value, deploy: gateDeploy.value }, rounds: { review: rr, test: rt } }, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
       ctx.toast(`${r.repo} 已保存，马上生效`)
       reload({ silent: true })
     } catch (e) {
@@ -63,8 +66,8 @@ function repoCard(ctx, r, reload) {
       'div',
       { class: 'relay-fields' },
       h('label', { class: 'relay-field relay-enabled', for: id('enabled') }, enabled, h('span', null, h('span', { class: 'relay-field-label' }, '启用接力'), h('span', { class: 'relay-field-hint' }, '关着 = 这个仓库的 mr / review 完全按原来的规则走'))),
-      field('testBranch', '测试分支', testBranch, '合并到哪个分支'),
-      field('env', '测试环境', env, '部署到哪个环境；同一个环境一次只部署一个工作项。生产环境不能填'),
+      field('testBranch', '测试分支', testBranch, r.card ? fromCard() : '合并到哪个分支'),
+      field('env', '测试环境', env, r.card ? fromCard() : '部署到哪个环境；同一个环境一次只部署一个工作项。生产环境不能填'),
       field('gateMerge', '合并关卡', gateMerge, '审核通过之后、合并之前'),
       field('gateDeploy', '部署关卡', gateDeploy, '合并之后、部署之前'),
       field('roundsReview', '审核最多退回几轮', roundsReview, '超了交给人'),

@@ -57,6 +57,7 @@ import { CAPABILITY_HEALTH } from './model.ts'
 import type { BotRow, CapabilityHealth, HealthReport } from './model.ts'
 import { Registry, TOKEN_GRACE_MS } from './registry.ts'
 import { RelaySettings } from './relay-settings.ts'
+import { DeliveryCards } from './delivery-cards.ts'
 import { ServiceTokens } from './service-auth.ts'
 import type { ServiceCap } from './service-auth.ts'
 import { WorkItemReports } from './reports.ts'
@@ -164,6 +165,8 @@ export interface Mothership {
   relaySettings: RelaySettings
   botRepos: BotRepos
   relayHub: RelayHub
+  /** 仓库交付卡（0.9.1）。 */
+  deliveryCards: DeliveryCards
   attachments: Attachments
   heartbeats: Heartbeats
   tasks: TaskService
@@ -339,6 +342,8 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const relayHub = new RelayHub({ store, collab, audit, now, mailbox, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}) })
   await relayHub.load() // 「需要人」的事件、提醒、升级、无人值守（0.7.0）
   await relaySettings.load() // 管理员在后台改过的接力设置（存在库里），启动时装到接力引擎上
+  const deliveryCards = new DeliveryCards({ store, collab, audit, now, events: relayHub, personExists: async id => !!(await store.people.get(id)) })
+  collab.relay.cards = () => deliveryCards.activeBranches() // 生效卡上的测试分支 / 环境盖过接力设置
   const serviceTokens = new ServiceTokens(store, now)
   const workReports = new WorkItemReports(store, audit, now, wi => collab.store.findProject(wi))
   const promptSummaries = new PromptSummaries({ store, audit, now, notify: text => mailbox.systemNotify({ kind: 'person', id: mailbox.limits.adminInbox }, text, undefined, SYSTEM), ownerNames: () => registry.ownerNames(), ...(summaryConfig ? { config: summaryConfig } : {}), ...(opts.promptSummaryFetch ? { fetch: opts.promptSummaryFetch } : {}), ...(opts.promptSummaryHour !== undefined ? { hour: opts.promptSummaryHour } : {}), ...(opts.log ? { log: opts.log } : { log: line => console.error(line) }) })
@@ -356,7 +361,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     templates: taskTemplates,
     exclusive: fn => store.runExclusive(fn) // 任务服务的数据库写入和母舰的事务排同一条队
   })
-  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
+  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, taskTemplates, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [], branding: opts.branding ?? {} })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
   const panel = createPanel({ registry, directory, audit, boardCards: () => adminHandler.boardCards(), activeHandoffs: () => collab.handoffs.list({ active: true }), now })
   configurePanelActions({ collab, now })
@@ -414,6 +419,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (last.event === 'connect') await store.admin.addPresence({ botId: last.botId, instance: last.instance, event: 'disconnect', at: now().toISOString(), reason: 'mothership-restart' })
   }
 
+  /** 记 lastSeenAt 只是顺手的事：写库失败只记日志，不能让请求本身（或推送连接）跟着失败。 */
+  const seenFailed = (id: string) => (error: unknown) => console.error(`[mothership] 记最后在线时间失败（${id}）：${(error as Error).message}`)
+  const markSeen = (id: string): Promise<void> => registry.seen(id).catch(seenFailed(id))
+
   async function handleMcp(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') {
       // 无状态：没有服务器主动发起的流（推送走 /v1/push），GET/DELETE 一律不支持
@@ -436,10 +445,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (init) {
       const requested = init.params?.protocolVersion
       const negotiated = requested && SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : LATEST_PROTOCOL_VERSION
-      await registry.touch(bot.id, { ...(init.params?.clientInfo?.name ? { name: init.params.clientInfo.name } : {}), ...(init.params?.clientInfo?.version ? { version: init.params.clientInfo.version } : {}), protocolVersion: negotiated })
+      await registry.touch(bot.id, { ...(init.params?.clientInfo?.name ? { name: init.params.clientInfo.name } : {}), ...(init.params?.clientInfo?.version ? { version: init.params.clientInfo.version } : {}), protocolVersion: negotiated }).catch(seenFailed(bot.id)) // 和 markSeen 一样：写失败只记日志
       void audit.append('client.initialize', { actor: { kind: 'bot', id: bot.id } }, { client: init.params?.clientInfo, requestedProtocol: requested, negotiatedProtocol: negotiated })
     } else {
-      await registry.touch(bot.id)
+      await registry.touch(bot.id).catch(seenFailed(bot.id))
     }
     const fresh = await registry.mustGet(bot.id)
     const client = fresh.clientName ? { name: fresh.clientName, ...(fresh.clientVersion ? { version: fresh.clientVersion } : {}) } : undefined
@@ -451,7 +460,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     }
 
     await refreshRoles()
-    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory, tasks }, fresh, client)
+    const server = buildMcpServer({ collab, mailbox, directory, social, profiles, registry, teamMemory, tasks, deliveryCards, personExists: async id => !!(await store.people.get(id)) }, fresh, client)
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
     res.on('close', () => {
       void transport.close()
@@ -568,7 +577,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         }
         res.write(': ping\n\n')
         await registry.acquireLease(bot.id, instance, leaseTtlMs)
-        await registry.seen(bot.id)
+        await markSeen(bot.id)
       })().catch(() => res.end())
     }, heartbeatMs)
     timer.unref()
@@ -935,7 +944,10 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     TYPE_NOT_ALLOWED: { status: 403, error: 'forbidden' },
     NOT_YOUR_ASK: { status: 409, error: 'conflict' },
     ALREADY_ANSWERED: { status: 409, error: 'conflict' },
-    ASK_EXPIRED: { status: 409, error: 'conflict' }
+    ASK_EXPIRED: { status: 409, error: 'conflict' },
+    CARD_NOT_FOUND: { status: 404, error: 'not_found' },
+    CARD_CONFLICT: { status: 409, error: 'conflict' },
+    NOT_CHECKING: { status: 409, error: 'conflict' }
   }
   async function handleService(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const service = await serviceTokens.authenticate(bearer(req))
@@ -950,7 +962,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     try {
       if (url.pathname === '/v1/service/info') {
         if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments', 'review-pending'] })
+        return json(res, 200, { mothership: PACKAGE_VERSION, contract: 1, caps: service.caps, features: ['report', 'events', 'actions', 'heartbeat', 'attachments', 'review-pending', 'delivery-cards'] })
       }
       if (url.pathname === '/v1/service/heartbeat') {
         if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
@@ -1009,6 +1021,31 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (!kind) throw new CollabError('BAD_INPUT', 'kind 要是 not_a_bug 或 test_wrong')
         const r = await relayHub.fileAppeal(wi, kind, reason, `service:${service.name}`, null, body.ofRound, who)
         return json(res, 200, { ok: true, action: 'appeal', result: r, replayed: false })
+      }
+      // 仓库交付卡（0.9.1）：relay-bots 读生效的卡（只读，ETag）、领只读在线校验任务、交校验结果（改不了卡的内容和状态）
+      if (url.pathname === '/v1/service/delivery-cards' || url.pathname === '/v1/service/delivery-cards/rev' || url.pathname === '/v1/service/delivery-card-checks') {
+        const relayRoles = service.roles.filter(r => r === 'merge' || r === 'deploy' || r === 'test')
+        if (relayRoles.length === 0) throw new CollabError('NOT_PERMITTED', `服务 ${service.name} 的令牌没有 merge / deploy / test 角色，不能读交付卡`)
+        if (url.pathname === '/v1/service/delivery-cards') {
+          if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+          const r = await deliveryCards.serviceCards()
+          if (req.headers['if-none-match'] === r.etag) {
+            res.writeHead(304, { etag: r.etag, 'cache-control': 'no-store' })
+            return void res.end()
+          }
+          return json(res, 200, r, { etag: r.etag })
+        }
+        if (url.pathname === '/v1/service/delivery-cards/rev') {
+          if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
+          return json(res, 200, await deliveryCards.serviceRev(url.searchParams.get('repo') ?? '', Number(url.searchParams.get('rev'))))
+        }
+        if (req.method === 'GET') {
+          const role = url.searchParams.get('role') ?? ''
+          if (!(relayRoles as string[]).includes(role)) throw new CollabError('NOT_PERMITTED', `服务 ${service.name} 的令牌没有 ${role || '(空)'} 角色`)
+          return json(res, 200, { jobs: await deliveryCards.checkJobs(role as 'merge' | 'deploy' | 'test') })
+        }
+        if (req.method === 'POST') return json(res, 200, await deliveryCards.submitChecks(service.name, relayRoles, await readJson(req), who))
+        return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, POST' })
       }
       const reportPath = /^\/v1\/service\/work-items\/([^/]+)(\/status)?$/.exec(url.pathname)
       if (reportPath) {
@@ -1138,7 +1175,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
           return json(res, 401, { error: 'unauthorized' }, { 'www-authenticate': 'Bearer realm="mothership"' })
         }
         const bot = auth.bot
-        if (url.pathname !== '/mcp') await registry.seen(bot.id) // /mcp 自己会 touch（还要记客户端信息）
+        if (url.pathname !== '/mcp') await markSeen(bot.id) // /mcp 自己会 touch（还要记客户端信息）
         if (url.pathname === '/mcp') return await handleMcp(req, res, bot)
         if (url.pathname === '/v1/push' && req.method === 'GET') return await handlePush(req, res, bot)
         if (url.pathname === '/v1/lease') return await handleLease(req, res, bot)
@@ -1198,6 +1235,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
             lastHubSweep = now().getTime()
             await relayHub.sweep()
             await relayHub.purge()
+            await deliveryCards.sweep() // 交付卡：在线校验超时没交齐的，记「未核对」
             attachments.purge()
             const tr = heartbeats.transitions()
             for (const r of tr.offline) {
@@ -1244,6 +1282,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     relaySettings,
     botRepos,
     relayHub,
+    deliveryCards,
     attachments,
     heartbeats,
     tasks,

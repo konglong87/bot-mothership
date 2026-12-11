@@ -36,6 +36,45 @@ describe('迁移 22（任务树）', () => {
   })
 })
 
+describe('迁移 22：21（交付卡）升上来、全新安装', () => {
+  it('从 21 的库升上来：交付卡数据不动，任务表建出来', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mig22b-'))
+    try {
+      const file = join(dir, 'm.db')
+      const old = new DatabaseSync(file)
+      for (const m of MIGRATIONS.filter(x => x.version <= 21)) {
+        old.exec(m.sql)
+        old.exec(`PRAGMA user_version = ${m.version}`)
+      }
+      old.prepare("INSERT INTO delivery_cards (repo, rev, status, content_json, meta_json, created_at, updated_at) VALUES ('g/a', 1, 'active', '{}', '{}', 'x', 'x')").run()
+      old.close()
+      void new SqliteStore(file).close()
+      const check = new DatabaseSync(file)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect((check.prepare('SELECT COUNT(*) AS n FROM delivery_cards').get() as { n: number }).n).toBe(1)
+      expect((check.prepare('SELECT COUNT(*) AS n FROM tasks').get() as { n: number }).n).toBe(0)
+      check.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('全新安装：直接到 22，迁移编号连续（20、21、22）', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mig22c-'))
+    try {
+      const file = join(dir, 'm.db')
+      void new SqliteStore(file).close()
+      const check = new DatabaseSync(file)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect(MIGRATIONS.map(m => m.version).slice(-3)).toEqual([20, 21, 22])
+      for (const t of ['tasks', 'task_events', 'delivery_cards']) expect(check.prepare("SELECT name FROM sqlite_master WHERE name = ?").get(t)).toBeTruthy()
+      check.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('老客户端（0.8.8 / 0.9.0 的插件）连 1.0 母舰', () => {
   it('老接口的返回只多不少：public/info、me/settings、directory 带 name 之外的旧参数、ask 必须写 to 的老用法照旧', async () => {
     const rig = await startRig()

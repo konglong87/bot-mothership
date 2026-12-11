@@ -27,7 +27,7 @@ const MergeCfg = z.object({
    * 本机演练：`path` = 本机裸仓库路径；纯 git 接远端（Codeup 等）：`url` = 远端 git 地址（不要带用户名密码，凭据交给 git 的凭据助手 / ssh；只推测试分支，不用云效令牌）；
    * 接 Codeup 接口（配了 `codeup` 段）：不用 path / url，可选写 `repositoryId` / `projectId`（不写就按路径查）。
    */
-  repos: z.record(z.string(), z.object({ path: z.string().min(1).optional(), url: z.string().min(1).optional(), testBranch: z.string().min(1), repositoryId: z.string().min(1).optional(), projectId: z.number().int().positive().optional() })),
+  repos: z.record(z.string(), z.object({ path: z.string().min(1).optional(), url: z.string().min(1).optional(), testBranch: z.string().min(1), repositoryId: z.string().min(1).optional(), projectId: z.number().int().positive().optional() })).default({}),
   /** 有这一段就用云效 Codeup 合并（另开 源分支 → 测试分支 的合并请求并合并）；没有就用本机裸仓库。 */
   codeup: CodeupCfg.optional(),
   /** 在内置正式分支清单之外再加的（只能加，不能删内置的）。 */
@@ -65,17 +65,34 @@ const DeployEnvCfg = z.object({
   /** 部署后核对版本：反复 GET `url`（返回 {"sha"|"commit"|"version": …}），等于这次合并提交才算成功。 */
   verify: z.object({ url: z.url(), waitMs: z.number().int().min(0).max(30 * 60_000).optional(), pollMs: z.number().int().min(500).optional() }).optional()
 })
+/** 主机上登记的部署命令（交付卡的 deploy.kind = command 只能按名字引用这里的，卡里写不了命令本身）。 */
+const DeployCommandCfg = z.object({
+  command: z.union([z.string().min(1), z.array(z.string()).min(1)]),
+  cwd: z.string().optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  timeoutMs: z.number().int().min(1000).optional(),
+  buildExitCodes: z.array(z.number().int()).optional(),
+  infraExitCodes: z.array(z.number().int()).optional(),
+  buildPattern: z.string().optional(),
+  infraPattern: z.string().optional(),
+  pipelineUrl: z.string().optional()
+})
+export type DeployCommandConfig = z.infer<typeof DeployCommandCfg>
 const DeployCfg = z.object({
-  repos: z.record(z.string(), z.object({ env: envName })),
-  envs: z.record(envName, DeployEnvCfg),
+  repos: z.record(z.string(), z.object({ env: envName })).default({}),
+  envs: z.record(envName, DeployEnvCfg).default({}),
+  /** 交付卡能引用的部署命令（名字 → 命令）。 */
+  commands: z.record(envName, DeployCommandCfg).default({}),
   /** 有环境用 `flow` 时必填（令牌、接入点、组织 ID）。 */
   codeup: CodeupCfg.optional(),
   lockWaitMs: z.number().int().min(0).optional()
 })
 
 const TestCfg = z.object({
-  repos: z.record(z.string(), z.object({ env: envName, specRoot: z.string().optional() })),
-  envs: z.record(envName, z.object({ baseUrl: z.url(), versionPath: z.string().startsWith('/').optional() })),
+  repos: z.record(z.string(), z.object({ env: envName, specRoot: z.string().optional() })).default({}),
+  envs: z.record(envName, z.object({ baseUrl: z.url(), versionPath: z.string().startsWith('/').optional() })).default({}),
+  /** 交付卡来的仓库用哪个目录放 relay-tests/（不写 = 没有仓库里的测试规格，用母舰的或内置冒烟）。 */
+  cardSpecRoot: z.string().optional(),
   artifactsDir: z.string().optional(),
   /** 截图上传到母舰存（契约 7.9，0.7.0 起）；false = 只存本机、写 file:// 链接（本机演练）。 */
   uploadScreenshots: z.boolean().default(true),
@@ -106,7 +123,20 @@ export const ConfigSchema = z.object({
   stateDir: z.string().default('.relay-bot'),
   merge: MergeCfg.optional(),
   deploy: DeployCfg.optional(),
-  test: TestCfg.optional()
+  test: TestCfg.optional(),
+  /**
+   * 仓库交付卡（母舰 0.9.1）：从母舰读每个仓库的测试分支 / 部署方式 / 测试地址，热更新，不用改这个文件、不用重启。
+   * 有生效的卡就用卡；pin 里的仓库强制用本文件；enabled = false 完全不读卡。主机护栏（正式分支、正式环境、denyPipelineIds）卡改不掉。
+   */
+  cards: z
+    .object({
+      enabled: z.boolean().default(true),
+      pollMs: z.number().int().min(1000).default(30_000),
+      pin: z.array(z.string()).default([]),
+      /** 正式环境流水线的编号：卡上出现就不用这张卡，校验也挡（有人逐个确认过也不行）。 */
+      denyPipelineIds: z.array(z.string().regex(/^\d{1,20}$/)).default([])
+    })
+    .default({ enabled: true, pollMs: 30_000, pin: [], denyPipelineIds: [] })
 })
 export type RelayConfig = z.infer<typeof ConfigSchema>
 

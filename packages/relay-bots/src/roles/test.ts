@@ -17,7 +17,7 @@ import { loadLatest, staleRef } from './common.ts'
 export interface TestRoleOptions {
   driver: StepDriver
   /** 仓库名 → 测试环境名，和（可选）放 `relay-tests/` 的目录。 */
-  repos: Record<string, { env: string; specRoot?: string }>
+  repos: Record<string, { env: string; specRoot?: string; /** 交付卡：按仓库的测试地址（优先于 envs）。 */ baseUrl?: string; versionPath?: string }>
   /** 环境名 → 访问地址；versionPath 写了就先 GET 它（返回 {"sha": ...}），不等于部署产物的 version 就交 human（部署错版本）。 */
   envs: Record<string, { baseUrl: string; versionPath?: string }>
   /** 截图 / 附件存放目录。 */
@@ -77,7 +77,7 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       if (!repoCfg) return human(`本机没有配置仓库 ${mr.repo} 的测试环境`)
       if (looksLikeProd(repoCfg.env)) return human(`环境 ${repoCfg.env} 看起来是正式环境，bot 不测正式环境`)
       if (handoff.env && handoff.env !== repoCfg.env) return human(`交接里的环境 ${handoff.env} 和本机配置的 ${repoCfg.env} 不一致`)
-      const baseUrl = o.envs[repoCfg.env]?.baseUrl
+      const baseUrl = repoCfg.baseUrl ?? o.envs[repoCfg.env]?.baseUrl
       if (!baseUrl) return human(`本机没有配置环境 ${repoCfg.env} 的访问地址`)
 
       const dp = await loadLatest(client, handoff, 'deploy', DeployContentSchema)
@@ -90,7 +90,7 @@ export function testRole(o: TestRoleOptions): RoleHandler {
       if (dp.data.env !== repoCfg.env) return human(`部署在 ${dp.data.env}，本机配置要测的是 ${repoCfg.env}`, repoCfg.env, version)
 
       // 版本核对：环境自己报告的版本必须是刚部署的那个
-      const vp = o.envs[repoCfg.env]?.versionPath
+      const vp = repoCfg.baseUrl ? repoCfg.versionPath : o.envs[repoCfg.env]?.versionPath
       if (vp) {
         const probe = await probeVersion(resolveUrl(baseUrl, vp), version, { timeoutMs: o.stepTimeoutMs ?? 10_000, ...(o.fetch ? { fetch: o.fetch } : {}) })
         if (!probe.ok) return human(probe.sha ? `${probe.reason}（部署错版本或被别人覆盖），不测` : `测试环境的版本接口 ${vp} 有问题：${probe.reason}，没法确认部署的是不是 ${version.slice(0, 12)}`, repoCfg.env, version)

@@ -29,6 +29,8 @@ export const NAV_ICONS = {
   services: [rect(3, 4, 18, 6), rect(3, 14, 18, 6), circle(7, 7, 0.6), circle(7, 17, 0.6)],
   // 接力设置：滑块
   relay: [p('M4 7h9M17 7h3M4 17h3M11 17h9'), circle(15, 7, 2), circle(9, 17, 2)],
+  // 仓库交付设置：卡片加对勾
+  'delivery-cards': [rect(3, 5, 18, 14, 2.5), p('M3 10h18'), p('m8 15 2 2 4-4')],
   // 交接：双向箭头
   handoffs: [p('M4 8h14l-3.5-3.5M20 16H6l3.5 3.5')],
   // 对话：气泡

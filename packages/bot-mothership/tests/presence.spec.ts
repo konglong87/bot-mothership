@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { api, startRig } from './helpers.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { api, connect, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 import { HEARTBEAT_WINDOW_MS, ONLINE_WINDOW_MS, onlineOf } from '../src/registry.ts'
 import type { BotRow } from '../src/model.ts'
@@ -114,5 +114,36 @@ describe('插件不调 MCP 也要有最后在线时间', () => {
     rig.clock.ms += 6000
     await api(rig, 'GET', '/v1/directory', { token: xz })
     expect((await adminView(rig, admin, 'xz-bot')).lastSeenAt).toBe(new Date(rig.clock.ms).toISOString())
+  })
+
+  it('写 lastSeenAt 失败（库出错）只记日志，请求本身照常成功', async () => {
+    const { rig, xz } = await setup()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const touch = vi.spyOn(rig.m.registry, 'touch').mockRejectedValue(new Error('disk full'))
+    try {
+      expect((await api(rig, 'GET', '/v1/directory', { token: xz })).status).toBe(200)
+      expect((await api(rig, 'POST', '/v1/health', { token: xz, body: report })).body).toEqual({ ok: true })
+      expect(touch).toHaveBeenCalled()
+      expect(log.mock.calls.some(c => String(c[0]).includes('disk full'))).toBe(true)
+    } finally {
+      touch.mockRestore()
+      log.mockRestore()
+    }
+  })
+
+  it('/mcp 也一样：记最后在线时间失败（库忙、磁盘满）只记日志，MCP 的初始化和工具调用照常成功', async () => {
+    const { rig, xz } = await setup()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const touch = vi.spyOn(rig.m.registry, 'touch').mockRejectedValue(new Error('database is locked'))
+    try {
+      const bot = await connect(rig, xz)
+      expect((await bot.client.listTools()).tools.length).toBeGreaterThan(0)
+      expect((await bot.call('bot_directory', {})).isError).toBe(false)
+      expect(touch).toHaveBeenCalled()
+      expect(log.mock.calls.some(c => String(c[0]).includes('database is locked'))).toBe(true)
+    } finally {
+      touch.mockRestore()
+      log.mockRestore()
+    }
   })
 })

@@ -192,6 +192,42 @@ export class ServiceClient {
     return json.id
   }
 
+  /**
+   * 仓库交付卡（母舰 0.9.1）：读生效的卡。带上次的 ETag，没变 = same（304，没有正文）；母舰是旧版（404）= unsupported。
+   * 返回的卡只是「原始数据」，调用方自己按卡的格式再校验一遍。
+   */
+  async getCards(etag?: string): Promise<{ status: 'same' } | { status: 'unsupported' } | { status: 'ok'; etag: string; cards: unknown[] }> {
+    const res = await this.fetchImpl(`${this.url}/v1/service/delivery-cards`, {
+      headers: { authorization: `Bearer ${this.token}`, accept: 'application/json', ...(etag ? { 'if-none-match': etag } : {}) },
+      signal: AbortSignal.timeout(this.timeoutMs)
+    })
+    if (res.status === 304) return { status: 'same' }
+    if (res.status === 404) return { status: 'unsupported' }
+    const text = await res.text()
+    if (!res.ok) throw new ApiError(res.status, undefined, `GET /v1/service/delivery-cards -> ${res.status}`)
+    const json = JSON.parse(text) as { etag?: unknown; cards?: unknown }
+    if (!Array.isArray(json.cards)) throw new ApiError(502, 'BAD_RESPONSE', 'delivery-cards returned no cards')
+    return { status: 'ok', etag: res.headers.get('etag') ?? (typeof json.etag === 'string' ? json.etag : ''), cards: json.cards }
+  }
+
+  /** 母舰支持哪些服务接口（GET /v1/service/info 的 features）。 */
+  async serviceFeatures(): Promise<string[]> {
+    const json = (await this.call('GET', '/v1/service/info')) as { features?: unknown } | undefined
+    return Array.isArray(json?.features) ? json!.features.filter((f): f is string => typeof f === 'string') : []
+  }
+
+  /** 交付卡：领本角色的只读校验任务。 */
+  async cardCheckJobs(role: string): Promise<Array<{ repo: string; rev: number; content: unknown }>> {
+    const json = (await this.call('GET', `/v1/service/delivery-card-checks?role=${encodeURIComponent(role)}`)) as { jobs?: unknown } | undefined
+    const jobs = Array.isArray(json?.jobs) ? json!.jobs : []
+    return jobs.filter((j): j is { repo: string; rev: number; content: unknown } => !!j && typeof (j as { repo?: unknown }).repo === 'string' && Number.isInteger((j as { rev?: unknown }).rev))
+  }
+
+  /** 交付卡：交校验结果（只是检查项，改不了卡）。 */
+  async submitCardChecks(body: { repo: string; rev: number; role: string; items: Array<{ id: string; level: 'block' | 'warn' | 'info'; ok: boolean; text: string }> }): Promise<void> {
+    await this.call('POST', '/v1/service/delivery-card-checks', body)
+  }
+
   /** 门铃（SSE，可选）。每来一个 `message` 事件产出一次；调用方用 signal 停。 */
   async *bell(role: string, signal: AbortSignal): AsyncGenerator<void> {
     const res = await this.fetchImpl(`${this.url}/v1/service/push?role=${encodeURIComponent(role)}`, {

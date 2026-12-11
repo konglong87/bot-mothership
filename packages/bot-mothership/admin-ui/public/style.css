@@ -4789,3 +4789,122 @@ select:disabled {
   margin: 8px 0 0;
   font-size: 13px;
 }
+
+/* ---------- 仓库交付设置（交付卡） ---------- */
+.dc-repo,
+.dc-form,
+.dc-import {
+  margin-top: 16px;
+}
+.dc-alert {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--bad);
+  border-radius: var(--radius);
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+.dc-note {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.dc-diff {
+  margin: 8px 0;
+}
+.dc-diff tr.dc-risk td {
+  background: var(--bad-bg);
+}
+.dc-diff tr.dc-risk .dc-before {
+  text-decoration: line-through;
+}
+.dc-diff tr.dc-risk .dc-after {
+  color: var(--bad);
+  font-weight: 600;
+}
+.dc-check-list {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+}
+.dc-check {
+  padding: 3px 0;
+}
+.dc-check-mark {
+  display: inline-block;
+  width: 1.2em;
+  font-weight: 700;
+}
+.dc-check-ok .dc-check-mark {
+  color: var(--ok);
+}
+.dc-check-warn .dc-check-mark {
+  color: var(--warn);
+}
+.dc-check-bad .dc-check-mark {
+  color: var(--bad);
+}
+.dc-check-bad {
+  color: var(--bad);
+}
+.dc-source ul {
+  margin: 4px 0 8px;
+  padding-left: 20px;
+}
+.dc-decide {
+  margin-top: 12px;
+}
+.dc-ack {
+  max-width: 420px;
+  margin-bottom: 10px;
+}
+.dc-history {
+  margin-top: 12px;
+}
+.dc-history ul {
+  margin: 6px 0;
+  padding-left: 20px;
+}
+.dc-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 36px;
+  align-items: center;
+}
+.dc-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dc-field-error {
+  min-height: 0;
+  font-size: 12px;
+  color: var(--bad);
+}
+.dc-field-error:empty {
+  display: none;
+}
+.dc-json {
+  box-sizing: border-box;
+  width: 100%;
+  margin-bottom: 8px;
+  padding: 8px;
+  font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.dc-import-results .dc-ok {
+  color: var(--ok);
+}
+.dc-import-results .dc-bad {
+  color: var(--bad);
+}
+.relay-field input[readonly] {
+  color: var(--muted);
+  background: var(--bg);
+}

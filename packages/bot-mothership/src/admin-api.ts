@@ -16,6 +16,7 @@ import type { JoinSettings } from './join-settings.ts'
 import type { TaskService } from './collab/tasks.ts'
 import { adminTasksRoute } from './collab/task-tools.ts'
 import type { RelaySettings } from './relay-settings.ts'
+import type { DeliveryCards } from './delivery-cards.ts'
 import type { Collab } from './collab/collab.ts'
 import type { AuditEntry } from './collab/audit.ts'
 import type { Ctx } from './collab/types.ts'
@@ -74,6 +75,8 @@ export interface AdminDeps {
   limitSettings: LimitSettings
   relaySettings: RelaySettings
   relayHub: RelayHub
+  /** 仓库交付卡（0.9.1）。 */
+  deliveryCards: DeliveryCards
   attachments: Attachments
   heartbeats: Heartbeats
   promptLog: PromptLog
@@ -151,6 +154,14 @@ const CODE_STATUS: Record<string, [number, string]> = {
   NOT_AWAITING: [409, 'conflict'],
   NOT_CANCELLABLE: [409, 'conflict'],
   STALE_SHA: [409, 'stale_sha'], // 针对旧提交，结论已作废
+  CARD_NOT_FOUND: [404, 'not_found'],
+  CARD_MANAGED: [409, 'card_managed'],
+  CARD_CONFLICT: [409, 'card_conflict'],
+  CARD_NOT_READY: [409, 'card_not_ready'],
+  CARD_BAD_CONTENT: [400, 'card_bad_content'],
+  PIPELINE_ACK_REQUIRED: [409, 'pipeline_ack_required'],
+  NOT_CHECKABLE: [409, 'conflict'],
+  REASON_REQUIRED: [400, 'reason_required'],
   RATE_LIMITED: [429, 'rate_limited']
 }
 
@@ -951,7 +962,29 @@ export function createAdminHandler(d: AdminDeps) {
       const r = await d.relayHub.markLive(seg[1]!, admin, 'admin', ctx) // 管理员标已上线（和钉钉里的同一套检查：测试环境已验收之后才行）
       return { ok: true, ...r }
     }
-    if (is('GET', 'settings', 'relay')) return d.relaySettings.view()
+    // ---------- 仓库交付卡（0.9.1）：仓库名有斜杠，一律放在查询参数或请求体里 ----------
+    if (is('GET', 'delivery-cards')) return d.deliveryCards.list()
+    if (is('GET', 'delivery-cards', 'repo')) return d.deliveryCards.repoView(q.get('repo') ?? '')
+    if (is('GET', 'delivery-cards', 'rev')) return d.deliveryCards.revView(q.get('repo') ?? '', Number(q.get('rev')))
+    if (is('POST', 'delivery-cards', 'drafts')) {
+      const b = await body()
+      return { ok: true, ...(await d.deliveryCards.draft({ repo: b.repo, content: b.content, baseRev: b.baseRev, reason: b.reason, author: { kind: 'admin', id: admin }, via: 'admin_form' }, ctx)) }
+    }
+    if (is('POST', 'delivery-cards', 'recheck')) {
+      const b = await body()
+      return d.deliveryCards.recheck(b.repo as string, b.rev as number, ctx)
+    }
+    if (is('POST', 'delivery-cards', 'confirm')) return d.deliveryCards.confirm(await body(), admin, ctx)
+    if (is('POST', 'delivery-cards', 'reject')) return d.deliveryCards.reject(await body(), admin, ctx)
+    if (is('POST', 'delivery-cards', 'rollback')) return d.deliveryCards.rollback(await body(), admin, ctx)
+    if (is('POST', 'delivery-cards', 'import')) return d.deliveryCards.importCards((await body()).cards, admin, ctx)
+
+    if (is('GET', 'settings', 'relay')) {
+      // 有生效交付卡的仓库：测试分支 / 环境来自卡（页面上只读），标出卡的版本
+      const v = await d.relaySettings.view()
+      const cards = new Map((await d.deliveryCards.serviceCards()).cards.map(c => [c.repo, c.rev]))
+      return { ...v, repos: v.repos.map(r => ({ ...r, card: cards.has(r.repo) ? { rev: cards.get(r.repo)! } : null })) }
+    }
     if (is('PATCH', 'settings', 'relay')) {
       const b = await body()
       const reason = str(b.reason)
@@ -1621,7 +1654,8 @@ export function createAdminHandler(d: AdminDeps) {
       if (error instanceof ApiFail) send(res, error.status, { error: error.code, message: error.message })
       else if (error instanceof CollabError) {
         const [status, code] = CODE_STATUS[error.code] ?? [400, 'bad_request']
-        send(res, status, { error: code, message: error.message })
+        const problems = (error as { problems?: unknown }).problems
+        send(res, status, { error: code, message: error.message, ...(problems ? { problems } : {}) })
       } else {
         console.error(`[mothership] 管理接口：${(error as Error).stack}`)
         send(res, 500, { error: 'internal_error', message: '母舰出错了' })

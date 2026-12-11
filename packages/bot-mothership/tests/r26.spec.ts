@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { runCli } from '../src/cli.ts'
 import { shortId, slugOwner, suggestBotId, suggestOwnerId } from '../src/ids.ts'
 import { MIGRATIONS, SqliteStore } from '../src/store/sqlite.ts'
+import { StoreConflictError } from '../src/store/types.ts'
 import { api, startRig } from './helpers.ts'
 import type { Rig } from './helpers.ts'
 

@@ -172,7 +172,7 @@ describe('成员改资料（PATCH /v1/me/profile）和改角色申请（POST /v1
     expect((await patch({})).status).toBe(400)
     expect((await patch({ role: 'backend' })).status).toBe(400) // 角色不能直接改
     expect((await patch({ displayName: 'a\u001b[2J' })).status).toBe(400)
-    expect((await patch({ avatar: 'http://x.com/a.png' })).status).toBe(400)
+    expect((await patch({ avatar: 'http://img.example.com/a.png' })).status).toBe(400)
     expect((await patch([])).status).toBe(400)
     expect((await api(rig, 'GET', '/v1/me/profile', { token: t })).status).toBe(405)
     expect((await api(rig, 'PATCH', '/v1/me/profile', { body: {} })).status).toBe(401)
