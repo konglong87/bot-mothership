@@ -1378,6 +1378,12 @@ class SqliteAdmin implements AdminRepo {
     const { botId, reportedAt, ...report } = row
     return this.wrap(() => void this.db.prepare('INSERT INTO bot_health (bot_id, reported_at, report_json) VALUES (?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET reported_at = excluded.reported_at, report_json = excluded.report_json').run(botId, reportedAt, JSON.stringify(report)))
   }
+  getHealth(botId: string): Promise<HealthRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_health WHERE bot_id = ?').get(botId) as { bot_id: string; reported_at: string; report_json: string } | undefined
+      return r && { botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<HealthRow, 'botId' | 'reportedAt'>) }
+    })
+  }
   listHealth(): Promise<HealthRow[]> {
     return this.wrap(() => (this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_health').all() as Array<{ bot_id: string; reported_at: string; report_json: string }>).map(r => ({ botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<HealthRow, 'botId' | 'reportedAt'>) })))
   }

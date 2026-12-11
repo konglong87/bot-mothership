@@ -4,11 +4,11 @@
 
 An **optional** DSH plugin: adds a "Mothership admin" entry to the administrator's own DSH sidebar that opens your configured [bot-mothership](../bot-mothership/README.en.md) admin page (`/admin/`) — in a new window by default, or embedded in the panel. Only administrators need it; ordinary members just need `dsh-plugin-mothership`.
 
-> Status: pilot version (0.8.7). Install through the plugin market index or GitHub; installing by name from npm is coming.
+> Status: pilot version (0.8.8). Install through the plugin market index or GitHub; installing by name from npm is coming.
 
 ## Version requirements
 
-DSH 0.2.1-rc.3 (the verified version); `bot-mothership` from the same repository, preferably the same version (now 0.8.7); Node ≥ 22.19.
+DSH 0.2.1-rc.3 (the verified version); `bot-mothership` from the same repository, preferably the same version (now 0.8.8); Node ≥ 22.19.
 
 ## Install
 
@@ -17,8 +17,8 @@ DSH 0.2.1-rc.3 (the verified version); `bot-mothership` from the same repository
 
 ```bash
 cd packages/dsh-plugin-mothership-admin
-pnpm install && pnpm pack                       # produces dsh-plugin-mothership-admin-0.8.7.tgz (no build step, plain JavaScript)
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.8.7.tgz
+pnpm install && pnpm pack                       # produces dsh-plugin-mothership-admin-0.8.8.tgz (no build step, plain JavaScript)
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-admin-0.8.8.tgz
 ```
 
 This adds a `mothership-admin` row to the profile (disabled by default). Enable it and set the address in `~/.dsh/profiles/<profile>/cordis.patch.yml` (this overrides the row the bundle inserted, so it is not an `insert`):

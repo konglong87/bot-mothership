@@ -43,7 +43,7 @@ import type { PromptLog } from './prompt-log.ts'
 import type { PromptSummaries } from './prompt-summary.ts'
 import type { Social } from './social.ts'
 import type { BotRole, BotRow, HealthRow, MessageRecord, PresenceRow, Trust } from './model.ts'
-import type { Registry } from './registry.ts'
+import { onlineOf, type Registry } from './registry.ts'
 import type { MothershipStore } from './store/types.ts'
 import type { TeamMemory } from './team-memory.ts'
 import type { BotRepos } from './bot-repos.ts'
@@ -192,7 +192,7 @@ export function createAdminHandler(d: AdminDeps) {
     const lease = ctx.leases.get(b.id)
     const h = ctx.health.get(b.id)
     const paused = pausedIn(ctx.kills, b)
-    const online = b.status === 'active' && !b.disabledAt && (!!lease || (!!b.lastSeenAt && d.now().getTime() - Date.parse(b.lastSeenAt) < 120_000))
+    const online = onlineOf(b, { lease: !!lease, heartbeatAt: h?.reportedAt ?? null }, d.now().getTime())
     return {
       id: b.id,
       displayName: b.displayName ?? '',

@@ -24,15 +24,34 @@ export const TOKEN_GRACE_MS = 5 * 60_000
 export const newToken = (): string => `${TOKEN_PREFIX}${randomBytes(32).toString('base64url')}`
 export const hashToken = sha256
 
+/** 最近这么久内有过请求（MCP、推送心跳、健康上报、别的接口）= 在线。 */
+export const ONLINE_WINDOW_MS = 120_000
+/** 插件每 5 分钟报一次健康（它的心跳）；窗口盖住一次再留 1 分钟余量，长连接掉了也不会在两次上报之间闪成离线。 */
+export const HEARTBEAT_WINDOW_MS = 6 * 60_000
+/** 同一个 bot 写 lastSeenAt 的最小间隔（推送心跳 15 秒一次，每次都写没必要）。 */
+const SEEN_THROTTLE_MS = 10_000
+
 const expired = (bot: BotRow, nowMs: number): boolean => !!bot.expiresAt && Date.parse(bot.expiresAt) <= nowMs
 
 /** 能用 = 没吊销、没被管理员停用、令牌没过期。 */
 export const usable = (bot: BotRow, nowMs: number): boolean => bot.status === 'active' && !bot.disabledAt && !expired(bot, nowMs)
 
+/**
+ * 在线判断（全站唯一的规则）：能用（没吊销、没停用、令牌没过期），并且满足其一：
+ * 持有租约（常驻连接还活着）、最近 2 分钟内有过请求（lastSeenAt）、最近 6 分钟内报过健康（插件心跳）。
+ */
+export const onlineOf = (bot: BotRow, signals: { lease: boolean; heartbeatAt?: string | null }, nowMs: number): boolean => {
+  if (!usable(bot, nowMs)) return false
+  if (signals.lease) return true
+  const within = (iso: string | null | undefined, ms: number) => !!iso && nowMs - Date.parse(iso) < ms
+  return within(bot.lastSeenAt, ONLINE_WINDOW_MS) || within(signals.heartbeatAt, HEARTBEAT_WINDOW_MS)
+}
+
 /** bot 注册表、令牌认证和租约。规则在这里，存储在 store 后面。 */
 export class Registry {
   private readonly store: MothershipStore
   private readonly now: () => Date
+  private readonly seenAt = new Map<string, number>()
   /** 角色清单（管理员维护）。 */
   readonly roles: Roles
   /** 新 bot 默认的名录可见范围（配置文件给的；没给 = 团队可见）。管理员在后台「设置」页改的存在数据库里，优先于它。 */
@@ -182,6 +201,15 @@ export class Registry {
     return this.store.bots.touch(id, at, client?.name ? { name: client.name, ...(client.version ? { version: client.version } : {}), ...(client.protocolVersion ? { protocolVersion: client.protocolVersion } : {}) } : undefined)
   }
 
+  /** 认证通过的请求都算「它在」：记下 lastSeenAt（同一个 bot 10 秒内只写一次）。插件走长连接和健康上报，不调 MCP，只靠这一条才有 lastSeenAt。 */
+  async seen(id: string): Promise<void> {
+    const nowMs = this.now().getTime()
+    const last = this.seenAt.get(id)
+    if (last !== undefined && nowMs - last < SEEN_THROTTLE_MS) return
+    this.seenAt.set(id, nowMs)
+    await this.touch(id)
+  }
+
   // ---------- 租约：同一个 bot 同一时间只有一个常驻实例 ----------
 
   /** 拿租约或续租。别的实例持有且没过期 → 拒绝（不顶掉：顶掉会让被盗令牌的人踢掉真正的实例，而且旧实例可能还在写）。 */
@@ -207,10 +235,9 @@ export class Registry {
     return { instance: lease.instance, acquiredAt: lease.acquiredAt, expiresAt: lease.expiresAt }
   }
 
-  /** 在线 = 持有租约，或最近 2 分钟内有过请求。 */
+  /** 在线判断见 onlineOf；这里取出租约和最近一次健康上报。 */
   async isOnline(bot: BotRow): Promise<boolean> {
-    if (await this.leaseOf(bot.id)) return true
-    return !!bot.lastSeenAt && this.now().getTime() - Date.parse(bot.lastSeenAt) < 120_000
+    return onlineOf(bot, { lease: !!(await this.leaseOf(bot.id)), heartbeatAt: (await this.store.admin.getHealth(bot.id))?.reportedAt ?? null }, this.now().getTime())
   }
 
   /** 能用的 bot：没吊销、令牌没过期，按注册顺序。 */
