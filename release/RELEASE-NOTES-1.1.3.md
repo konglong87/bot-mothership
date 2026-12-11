@@ -4,6 +4,7 @@
 
 ## 新增 / 改进
 
+- **bot 自己的会话里，团队协作说明现在能真正送到模型**：团队说明改成作为运行时上下文加进去（以前作为提示段落，bot 会话装配完整提示时会把监听器加的段落丢掉）；同时，后面的监听器抛出的错误会原样抛出，只有我们自己的检查和注入永远不抛异常。
 - **管理后台「设置」页重构**（只改后台前端，后端接口、设置键名、校验、审计都没变）：
   - 设置分成 4 组：**团队**（品牌名、新 bot 自动接入、新 bot 默认名录可见范围、主人的显示名）、**唤醒与发送**（每天唤醒上限、发送上限、来回熔断、自动隔离）、**隐私与记录**（会话日志、查看正文要不要填理由）、**其他入口**（接力设置、仓库交付设置的快捷链接）。页面左边是分组目录，窄屏时变成顶部标签。
   - 每一项都是一行：左边名称加一句说明，右边是控件（数字用带单位的输入框，是 / 否用开关，几个固定选项用分段按钮）。改过的项显示「已修改」和「恢复默认」；每张卡片右上角有「恢复本卡默认」。
@@ -14,7 +15,7 @@
 
 ## 升级
 
-- 没有数据库迁移，接口没有变化；升级母舰后台即可。
+- 没有数据库迁移，接口没有变化；升级母舰后台和 DSH 成员插件。升级插件后，DS Bot 需要完全退出再打开一次，并在「设置 → 插件」里重新批准。
 - 审计：以前一次保存一个小节写一条 `admin.settings.updated`，现在每改一项写一条（带同一个理由和那一项的改前改后）。
 
 ---
@@ -25,6 +26,7 @@
 
 ## New / improved
 
+- **In a bot's own conversations the team-collaboration instructions now actually reach the model**: they are delivered as a runtime context instead of a prompt section (a bot session's complete prompt drops sections added by listeners); and an error thrown by the next listener is rethrown as is — only our own checking and injecting never throws.
 - **Admin "Settings" page restructured** (admin front end only: the API, setting keys, validation and audit are unchanged):
   - Settings are in four groups: **Team** (brand name, auto-join for new bots, default directory visibility for new bots, owners' display names), **Wake and send** (daily wake limit, send limits, ping-pong circuit breaker, auto-quarantine), **Privacy and records** (conversation log, whether viewing bodies needs a reason) and **Other entries** (shortcuts to the relay settings and repository delivery settings). A group index sits on the left and becomes tabs on top on narrow screens.
   - Every setting is one row: name and a one-line explanation on the left, the control on the right (a unit-labelled box for numbers, a switch for yes/no, segmented buttons for a few fixed choices). Changed settings show "Changed" and "Restore default"; each card has "Restore this card's defaults".
@@ -35,5 +37,5 @@
 
 ## Upgrading
 
-- No database migration and no API change; upgrade the mothership back end.
+- No database migration and no API change; upgrade the mothership back end and the DSH member plugin. After upgrading the plugin, quit DS Bot completely and reopen it, then approve the plugin again under Settings → Plugins.
 - Audit: a save used to write one `admin.settings.updated` entry per section; now each changed item writes its own entry (same reason, that item's before and after).
