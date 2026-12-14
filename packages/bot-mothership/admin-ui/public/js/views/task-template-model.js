@@ -10,9 +10,10 @@ export const GATE_LABEL = { auto: '自动', human: '人工确认' }
 export const LIMITS = { nameMax: 40, descriptionMax: 200, stepsMax: 20, stepIdMax: 40, titleMax: 40 }
 const TEMPLATE_ID = /^[a-z0-9-]{2,40}$/
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/
-const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029\u00a0]/gu
+// 和服务端一样：控制字符和不可见字符去掉；零宽连接符（U+200D，emoji 组合要用）留着；不换行空格换成普通空格
+const INVISIBLE = /(?!\u200d)[\p{Cc}\p{Cf}\u2028\u2029]/gu
 const len = s => [...s].length
-export const clean = v => (typeof v === 'string' ? v.replace(INVISIBLE, '').trim() : '')
+export const clean = v => (typeof v === 'string' ? v.replace(/\u00a0/g, ' ').replace(INVISIBLE, '').trim() : '')
 
 /** 服务端给的模板 → 编辑用的草稿（每一步带一个不变的 uid，拖动、改编号时用来认人）。 */
 export function toDraft(t) {
@@ -46,12 +47,13 @@ export function blankStep(existing) {
 
 /**
  * 找出所有不合法的地方：[{ path, message }]，path 是 `id` / `name` / `description` / `steps` / `steps.2.after`（数字是第几步，从 0 数）。
- * roles / artifacts 是服务端给的可选清单。
+ * roles / artifacts 是服务端给的可选清单；takenIds（新建页用）是已经有的模板编号，撞上就标红。
  */
-export function checkDraft(d, { roles = Object.keys(ROLE_LABEL), artifacts = Object.keys(ARTIFACT_LABEL), requireId = true } = {}) {
+export function checkDraft(d, { roles = Object.keys(ROLE_LABEL), artifacts = Object.keys(ARTIFACT_LABEL), requireId = true, takenIds } = {}) {
   const problems = []
   const add = (path, message) => void problems.push({ path, message })
   if (requireId && !TEMPLATE_ID.test(d.id)) add('id', '编号只能用小写字母、数字和连字符（-），2 到 40 个字符')
+  else if (requireId && takenIds?.has(d.id)) add('id', '编号已经被占用，请换一个（要改它请回列表点「编辑」）')
   const name = clean(d.name)
   if (len(name) < 1) add('name', '名称不能为空')
   else if (len(name) > LIMITS.nameMax) add('name', `名称最多 ${LIMITS.nameMax} 个字`)

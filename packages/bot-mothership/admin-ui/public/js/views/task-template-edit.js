@@ -64,6 +64,7 @@ export function mountTemplateEditor(ctx, host, arg) {
 
   function build(data, found) {
     const roles = data.roles?.length ? data.roles : Object.keys(ROLE_LABEL)
+    const takenIds = isNew ? new Set(data.templates.map(t => t.id)) : undefined
     const artifacts = data.artifacts?.length ? data.artifacts : Object.keys(ARTIFACT_LABEL)
     const meta = { builtin: !!found?.builtin, modified: !!found?.modified, enabled: found ? found.enabled : true, updatedAt: found?.updatedAt ?? null, updatedBy: found?.updatedBy ?? null, base: found ? (found.updatedAt ?? null) : null }
     const orig = found ? toDraft(found) : { id: '', name: '', description: '', steps: [blankStep([])] }
@@ -299,7 +300,7 @@ export function mountTemplateEditor(ctx, host, arg) {
     const allProblems = () => {
       if (!touched) return []
       const seen = new Set()
-      return [...checkDraft(draft, { roles, artifacts, requireId: isNew }), ...serverProblems].filter(p => (seen.has(`${p.path}|${p.message}`) ? false : seen.add(`${p.path}|${p.message}`)))
+      return [...checkDraft(draft, { roles, artifacts, requireId: isNew, takenIds }), ...serverProblems].filter(p => (seen.has(`${p.path}|${p.message}`) ? false : seen.add(`${p.path}|${p.message}`)))
     }
 
     function derive() {
@@ -379,7 +380,7 @@ export function mountTemplateEditor(ctx, host, arg) {
         confirmLabel: isNew ? '确认创建' : `确认保存（${items.length} 项）`,
         submit: async () => {
           try {
-            return await ctx.api.put(`task-templates/${enc(draft.id)}`, { ...toTemplate(draft), baseUpdatedAt: meta.base, ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
+            return await ctx.api.put(`task-templates/${enc(draft.id)}`, { ...toTemplate(draft), baseUpdatedAt: meta.base, ...(isNew ? { create: true } : {}), ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) })
           } catch (error) {
             if (error?.status === 409) {
               conflict = true

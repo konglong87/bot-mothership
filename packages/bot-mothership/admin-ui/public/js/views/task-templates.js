@@ -50,8 +50,9 @@ function card(ctx, t, all, reload) {
         confirmLabel: '复制并去编辑',
         submit: async v => {
           const id = v.id || copyId(t.id, taken)
+          if (taken.has(id)) throw new Error(`编号 ${id} 已经被占用，请换一个（已有的模板不会被覆盖）`)
           const { id: _a, builtin: _b, modified: _c, enabled: _d, usedBy: _e, updatedAt: _f, updatedBy: _g, ...body } = t
-          await ctx.api.put(`task-templates/${encodeURIComponent(id)}`, { ...body, name: v.name, baseUpdatedAt: null })
+          await ctx.api.put(`task-templates/${encodeURIComponent(id)}`, { ...body, name: v.name, baseUpdatedAt: null, create: true })
           return id
         }
       })

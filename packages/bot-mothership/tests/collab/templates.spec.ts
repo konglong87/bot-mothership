@@ -213,11 +213,20 @@ describe('checkTemplate：1.2 的校验规则，一次列出全部问题（编�
     expect(paths({ ...ok(), steps: many.slice(0, 20) })).toEqual([])
   })
 
+  it('零宽连接符（emoji 组合要用）留着；不换行空格变成普通空格，不是直接删掉', () => {
+    const t = ok()
+    t.name = '团\u00a0队'
+    t.steps[0].title = '👨\u200d👩\u200d👧 家庭'
+    const r = checkTemplate(t)
+    expect(r.template!.name).toBe('团 队')
+    expect(r.template!.steps[0]!.title).toBe('👨\u200d👩\u200d👧 家庭')
+  })
+
   it('控制字符和不可见字符都去掉（零宽、方向符、换行、不换行空格），去完是空的就算空', () => {
     const t = ok()
     t.name = '我\u200b的\n流\u202e程\u00a0\ufeff'
     t.description = '说\u2066明\r\n'
-    t.steps[0].title = '\u0000资\u200d料'
+    t.steps[0].title = '\u0000资\u200b料'
     const r = checkTemplate(t)
     expect(r.template).toMatchObject({ name: '我的流程', description: '说明' })
     expect(r.template!.steps[0]!.title).toBe('资料')

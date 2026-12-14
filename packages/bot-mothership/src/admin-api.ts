@@ -166,6 +166,7 @@ const CODE_STATUS: Record<string, [number, string]> = {
   REASON_REQUIRED: [400, 'reason_required'],
   TEMPLATE_NOT_FOUND: [404, 'not_found'],
   TEMPLATE_CONFLICT: [409, 'conflict'],
+  TEMPLATE_EXISTS: [409, 'conflict'],
   TEMPLATE_BUILTIN: [409, 'conflict'],
   TEMPLATE_CUSTOM: [409, 'conflict'],
   RATE_LIMITED: [429, 'rate_limited']

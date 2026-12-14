@@ -1040,6 +1040,7 @@ export async function startFakeAdmin(options = {}) {
     if (problems.length) throw new ApiError(400, 'bad_request', `模板不合法：${problems.map(p => `${p.path}：${p.message}`).join('；')}`, { problems })
     const cur = state.templates.find(t => t.id === params.id)
     const base = body.baseUpdatedAt
+    if (body.create === true && cur) throw conflict(`编号 ${params.id} 已经被占用，请换一个编号；要改它请去编辑`)
     if (cur ? base === undefined || (base ?? null) !== (cur.updatedAt ?? null) : base !== undefined && base !== null) throw conflict('别人刚改过这份模板，请刷新页面再改（你这次的修改没有保存）')
     const next = { id: params.id, name: clean(body.name), ...(clean(body.description) ? { description: clean(body.description) } : {}), steps: draft.steps.map(({ uid, ...s }) => ({ id: s.id, title: clean(s.title), role: s.role, artifact: s.artifact, required: s.required, gate: s.gate, ...(s.perRepo ? { perRepo: true } : {}), ...(s.after.length ? { after: s.after } : {}) })) }
     const reason = typeof body.reason === 'string' ? body.reason.trim() : ''

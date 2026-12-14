@@ -96,7 +96,7 @@ describe('流程模板页：列表', () => {
     dialogOk().click()
     await waitFor(() => puts().length === 1)
     expect(puts()[0].path).toContain('/task-templates/b-feature-copy')
-    expect(puts()[0].body).toMatchObject({ name: 'B 端需求 副本', baseUpdatedAt: null })
+    expect(puts()[0].body).toMatchObject({ name: 'B 端需求 副本', baseUpdatedAt: null, create: true })
     expect(puts()[0].body.steps).toHaveLength(4)
     await waitFor(() => location.hash === '#/task-templates/b-feature-copy')
     await waitFor(() => $('.tpl-edit .tpl-step'))
@@ -104,6 +104,24 @@ describe('流程模板页：列表', () => {
     await openList()
     expect(card('b-feature-copy').textContent).toContain('自建')
     expect($$('.tpl-actions > *', card('b-feature-copy')).map(x => x.textContent)).toEqual(['编辑', '复制…', '停用…', '删除…'])
+  })
+
+  it('复制时把编号改成已有的（内置、自建都一样）：弹窗里说编号被占用，什么都不覆盖', async () => {
+    await api().put('task-templates/my-flow', { name: '我的流程', steps: [{ id: 'a', title: '资料', role: 'dev', artifact: 'doc', required: true, gate: 'auto' }], baseUpdatedAt: null, create: true })
+    await openList()
+    for (const taken of ['research', 'my-flow']) {
+      byText('button', '复制…', card('bugfix')).click()
+      await waitFor(dialog)
+      type($('input[name="id"]', dialog()), taken)
+      dialogOk().click()
+      await waitFor(() => $('.form-error', dialog()).textContent.includes('已经被占用'))
+      dialog().querySelector('button[type="button"]').click()
+      await waitFor(() => !dialog())
+    }
+    expect(puts().filter(p => p.path.includes('/research') || p.body.name?.includes('副本'))).toHaveLength(0) // 一个请求都没发出去
+    const t = (await api().get('task-templates')).templates
+    expect(t.find(x => x.id === 'research').updatedAt).toBeNull()
+    expect(t.find(x => x.id === 'my-flow').name).toBe('我的流程')
   })
 
   it('复制时编号留空：自动生成；编号不合法：弹窗里报错，不建', async () => {
@@ -402,9 +420,23 @@ describe('流程模板页：编辑页', () => {
     dialogOk().click()
     await waitFor(() => puts().length === 1)
     expect(puts()[0].path).toContain('/task-templates/new-flow')
-    expect(puts()[0].body).toMatchObject({ name: '新流程', baseUpdatedAt: null })
+    expect(puts()[0].body).toMatchObject({ name: '新流程', baseUpdatedAt: null, create: true })
     await waitFor(() => location.hash === '#/task-templates/new-flow')
     await waitFor(() => $('#tpl-id')?.value === 'new-flow' && $('#tpl-id').hasAttribute('readonly'))
+  })
+
+  it('新建页：编号撞上已有的模板（内置没改过的也算）→ 标红「编号已经被占用」，保存按钮灰着，不发请求', async () => {
+    await goto('task-templates/new')
+    await waitFor(() => $('.tpl-edit .tpl-step'))
+    type($('#tpl-name'), '想覆盖内置的')
+    type($('[data-field="title"]', rows()[0]), '第一步')
+    type($('#tpl-id'), 'b-feature')
+    expect($('[data-error="id"]').textContent).toContain('已经被占用')
+    expect(saveBtn().disabled).toBe(true)
+    type($('#tpl-id'), 'b-feature-2')
+    expect($('[data-error="id"]').textContent).toBe('')
+    expect(saveBtn().disabled).toBe(false)
+    expect(puts()).toHaveLength(0)
   })
 
   it('步骤最多 20 个：到了就不能再加；模板不存在时给一句话和返回链接', async () => {

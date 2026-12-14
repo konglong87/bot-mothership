@@ -52,9 +52,9 @@ export class TemplateInvalid extends CollabError {
   }
 }
 
-/** 控制字符和不可见字符（零宽、方向符、行分隔符、不换行空格）一律去掉。 */
-const INVISIBLE = /[\p{Cc}\p{Cf}\u2028\u2029\u00a0]/gu
-const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(INVISIBLE, '').trim() : '')
+// 控制字符和不可见字符去掉；零宽连接符（U+200D，emoji 组合要用）留着；不换行空格换成普通空格
+const INVISIBLE = /(?!\u200d)[\p{Cc}\p{Cf}\u2028\u2029]/gu
+const clean = (v: unknown): string => (typeof v === 'string' ? v.replace(/\u00a0/g, ' ').replace(INVISIBLE, '').trim() : '')
 const len = (s: string): number => [...s].length
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v)

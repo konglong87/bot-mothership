@@ -87,7 +87,7 @@ export class TemplateSettings {
     return this.view(t, await this.d.usage())
   }
 
-  /** 新建或保存。body = 整个模板 + reason? + baseUpdatedAt（编辑页打开时看到的 updatedAt；新建、或内置模板还没人动过就是 null）。 */
+  /** 新建或保存。body = 整个模板 + reason? + baseUpdatedAt（编辑页打开时看到的 updatedAt；新建、或内置模板还没人动过就是 null）+ create?（新建 / 复制写 true：编号已经存在就 409 TEMPLATE_EXISTS，不会当成一次编辑把它覆盖掉）。 */
   async save(admin: string, id: string, body: Record<string, unknown>, ctx: Ctx) {
     if (body.id !== undefined && body.id !== id) throw new TemplateInvalid([{ path: 'id', message: '编号和请求地址里的编号不一样' }])
     const checked = checkTemplate({ ...body, id })
@@ -95,12 +95,16 @@ export class TemplateSettings {
     const next = checked.template
     const reason = reasonOf(body.reason)
     const base = body.baseUpdatedAt
+    if (body.create !== undefined && typeof body.create !== 'boolean') throw bad('create 要写 true 或 false')
+    const create = body.create === true
     if (base !== undefined && base !== null && typeof base !== 'string') throw bad('baseUpdatedAt 要是文字或 null')
     const at = this.d.now().toISOString()
 
     const out = await this.d.store.transaction(async tx => {
       const rows = await this.rows(tx)
       const cur = effectiveTemplates(rows).find(t => t.id === id)
+      // 新建 / 复制：编号已经被占用（内置模板没改过时 updatedAt 也是 null，不能靠 baseUpdatedAt 认出来）
+      if (create && cur) throw new CollabError('TEMPLATE_EXISTS', `编号 ${id} 已经被占用（${isBuiltinTemplate(id) ? '内置模板' : '已有的模板'}「${cur.name}」），请换一个编号；要改它请去编辑`)
       if (cur) {
         if (base === undefined || (base ?? null) !== (cur.updatedAt ?? null)) throw new CollabError('TEMPLATE_CONFLICT', '别人刚改过这份模板，请刷新页面再改（你这次的修改没有保存）')
       } else if (base !== undefined && base !== null) throw new CollabError('TEMPLATE_CONFLICT', '这份模板刚被别人删掉了，请刷新页面')
@@ -197,7 +201,7 @@ function reasonOf(v: unknown): string | undefined {
 /**
  * 后台接口（seg = /admin/v1 之后的路径分段；不认识返回 undefined，让别的路由继续）：
  *   GET    /task-templates                 全部模板（含 builtin / modified / enabled / usedBy / updatedAt / updatedBy）和可选的角色、产物
- *   PUT    /task-templates/:id             新建或保存：整个模板 + reason? + baseUpdatedAt（对不上 409）
+ *   PUT    /task-templates/:id             新建或保存：整个模板 + reason? + baseUpdatedAt（对不上 409）+ create?（新建 / 复制写 true，编号已存在 → 409 TEMPLATE_EXISTS）
  *   POST   /task-templates/:id/enable      启用
  *   POST   /task-templates/:id/disable     停用
  *   POST   /task-templates/:id/restore     恢复内置（只给内置模板）

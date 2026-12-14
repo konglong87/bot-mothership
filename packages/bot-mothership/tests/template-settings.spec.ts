@@ -54,7 +54,7 @@ describe('GET /task-templates：内置四个 + 状态字段', () => {
 describe('PUT /task-templates/:id：新建、保存、校验', () => {
   it('新建自建模板：出现在列表里（builtin=false，启用，谁什么时候建的）；总管能用它交计划', async () => {
     const { rig, admin } = await setup()
-    const r = await adm(rig, admin, 'PUT', 'task-templates/doc-flow', flow())
+    const r = await adm(rig, admin, 'PUT', 'task-templates/doc-flow', flow({ create: true }))
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ ok: true, changed: true, created: true, template: { id: 'doc-flow', name: '资料流程', builtin: false, modified: false, enabled: true, usedBy: 0, updatedBy: 'lilei', description: '先收集，再评审' } })
     expect(r.body.template.updatedAt).toEqual(expect.any(String))
@@ -101,11 +101,13 @@ describe('PUT /task-templates/:id：新建、保存、校验', () => {
   it('名称、步骤名称里的控制字符和不可见字符被去掉；存下来的是干净的', async () => {
     const { rig, admin } = await setup()
     const body = flow({ name: '资\u200b料\n流\u202e程' })
-    body.steps[0].title = '\u0000收\u200d集'
+    body.steps[0].title = '\u0000收\u00a0集'
+    body.steps[1].title = '评\u200d审' // 零宽连接符留着（emoji 组合要用）
     const r = await adm(rig, admin, 'PUT', 'task-templates/doc-flow', body)
     expect(r.status).toBe(200)
     expect(r.body.template.name).toBe('资料流程')
-    expect(r.body.template.steps[0].title).toBe('收集')
+    expect(r.body.template.steps[0].title).toBe('收 集') // 不换行空格变成普通空格，不是直接删掉
+    expect(r.body.template.steps[1].title).toBe('评\u200d审')
   })
 
   it('没改什么再保存：changed=false，不写审计、不动修改时间', async () => {
@@ -301,5 +303,49 @@ describe('审计：记改前改后的摘要和理由，不记正文', () => {
     const { rig, admin } = await setup()
     const r = await adm(rig, admin, 'PUT', 'task-templates/doc-flow', flow({ reason: '理'.repeat(301) }))
     expect(r.status).toBe(400)
+  })
+})
+
+describe('新建 / 复制不会覆盖已有的模板：create=true 撞上已有编号 → 409 TEMPLATE_EXISTS', () => {
+  const untouched = async (rig: Rig, admin: string, id: string) => JSON.stringify(await find(rig, admin, id))
+
+  it('编号撞上没改过的内置模板：409，内置模板原样（内容、修改时间都没变）', async () => {
+    const { rig, admin } = await setup()
+    const before = await untouched(rig, admin, 'b-feature')
+    const r = await adm(rig, admin, 'PUT', 'task-templates/b-feature', flow({ name: '想偷偷覆盖', create: true }))
+    expect(r.status).toBe(409)
+    expect(r.body.message).toContain('已经被占用')
+    expect(await untouched(rig, admin, 'b-feature')).toBe(before)
+    expect((await find(rig, admin, 'b-feature')).updatedAt).toBeNull()
+  })
+
+  it('编号撞上改过的内置模板：409，已经改好的内容还在', async () => {
+    const { rig, admin } = await setup()
+    const b = await find(rig, admin, 'bugfix')
+    await adm(rig, admin, 'PUT', 'task-templates/bugfix', { id: 'bugfix', name: '我们改过的', steps: b.steps, baseUpdatedAt: null })
+    const before = await untouched(rig, admin, 'bugfix')
+    // 就算带的 baseUpdatedAt 正好对上，create=true 也不能当编辑
+    const r = await adm(rig, admin, 'PUT', 'task-templates/bugfix', flow({ create: true, baseUpdatedAt: (await find(rig, admin, 'bugfix')).updatedAt }))
+    expect(r.status).toBe(409)
+    expect(await untouched(rig, admin, 'bugfix')).toBe(before)
+  })
+
+  it('编号撞上自建模板：409，自建模板原样', async () => {
+    const { rig, admin } = await setup()
+    await adm(rig, admin, 'PUT', 'task-templates/doc-flow', flow({ create: true }))
+    const before = await untouched(rig, admin, 'doc-flow')
+    const r = await adm(rig, admin, 'PUT', 'task-templates/doc-flow', flow({ name: '又来一个', create: true }))
+    expect(r.status).toBe(409)
+    expect(await untouched(rig, admin, 'doc-flow')).toBe(before)
+  })
+
+  it('编辑和新建各走各的：没撞上的编号 create=true 照常建；编辑已有的（不带 create）还是看 baseUpdatedAt；create 写成别的值 → 400', async () => {
+    const { rig, admin } = await setup()
+    expect((await adm(rig, admin, 'PUT', 'task-templates/fresh-flow', flow({ create: true }))).status).toBe(200)
+    const cur = await find(rig, admin, 'fresh-flow')
+    rig.clock.ms += 60_000 // 时间走了，旧的 updatedAt 才会和新的不一样
+    expect((await adm(rig, admin, 'PUT', 'task-templates/fresh-flow', flow({ name: '改名', baseUpdatedAt: cur.updatedAt }))).status).toBe(200)
+    expect((await adm(rig, admin, 'PUT', 'task-templates/fresh-flow', flow({ name: '改名二', baseUpdatedAt: cur.updatedAt }))).status).toBe(409) // 旧的时间
+    expect((await adm(rig, admin, 'PUT', 'task-templates/other-flow', flow({ create: 'yes' }))).status).toBe(400)
   })
 })
