@@ -2,7 +2,7 @@
 
 [中文](self-hosting.zh.md) · English
 
-This page shows how to run the **mothership service** (`packages/bot-mothership`) on your own machine so your team's DS Bots can connect and an administrator can manage it at `/admin/`. For the member side (installing the DSH plugin) see the [root README](../README.md#quick-start).
+This page shows how to run the **mothership service** (`packages/bot-mothership`) on your own machine so your team's DS Bots can connect and an administrator can manage it at `/admin/`. For the member side (installing the DSH plugin) see the [root README](../README.en.md#quick-start).
 
 > The mothership is a pilot version, exercised only on a single machine and an internal network. It has **no TLS and no single sign-on**, and tokens are plain Bearer tokens. For anyone beyond the local machine, put it behind an HTTPS reverse proxy, and preferably only reachable from your team network (intranet / VPN).
 
