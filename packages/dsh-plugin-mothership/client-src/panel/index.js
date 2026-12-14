@@ -15,13 +15,13 @@ function Icon({ size }) {
 /** The tab body: one controller per open tab, polling only while it is mounted. */
 function TabBody() {
   const controller = React.useMemo(() => createController(), []);
-  return React.createElement(Panel, { controller });
+  return React.createElement(Panel, { controller, place: 'right' });
 }
 
 /** The left-sidebar page: the same panel plus the 接入 tab (`connect` = { Page, fetchStatus } from the connect page). */
 const mergedBody = (connect) => function MergedBody() {
   const controller = React.useMemo(() => createController(), []);
-  return React.createElement(Panel, { controller, connect });
+  return React.createElement(Panel, { controller, connect, place: 'left' });
 };
 
 const FALLBACK_ID = 'mothership-panel';

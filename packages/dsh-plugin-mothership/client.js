@@ -2,7 +2,7 @@
 window.__ModuleLoader__.load({
   id: 'dsh-plugin-mothership',
   factory(require) {
-(function () { if (typeof document === 'undefined') return; var id = 'mothership-panel-style-1.2.0'; var old = document.querySelectorAll('style[id^="mothership-panel-style"]'); for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]); var s = document.createElement('style'); s.id = id; s.textContent = "/* client-src/panel/panel.module.css */\n.panel_root {\n  --fb-bg: #ffffff;\n  --fb-layer: #f5f6f8;\n  --fb-text: #1c1e21;\n  --fb-text2: #5b6370;\n  --fb-text3: #8b93a1;\n  --fb-line1: #e6e8ec;\n  --fb-line2: #d5d9e0;\n  --fb-line3: #bcc2cc;\n  --fb-hover: rgba(127, 127, 127, 0.12);\n  --fb-accent: #2f6fed;\n  --fb-ok: #2e9d5b;\n  --fb-warn: #d98a00;\n  --fb-bad: #d14343;\n  --fb-mask: rgba(0, 0, 0, 0.35);\n  --bg: var(--dsw-alias-bg-base, var(--fb-bg));\n  --layer: var(--dsw-alias-bg-layer-2, var(--fb-layer));\n  --text: var(--dsw-alias-label-primary, var(--fb-text));\n  --text2: var(--dsw-alias-label-secondary, var(--fb-text2));\n  --text3: var(--dsw-alias-label-tertiary, var(--fb-text3));\n  --line1: var(--dsw-alias-border-l1, var(--fb-line1));\n  --line2: var(--dsw-alias-border-l2, var(--fb-line2));\n  --line3: var(--dsw-alias-border-l3, var(--fb-line3));\n  --hover: var(--dsw-alias-interactive-bg-hover, var(--fb-hover));\n  --input: var(--dsw-specific-input-major, var(--bg));\n  --accent: var(--dsw-alias-state-business-primary, var(--fb-accent));\n  --ok: var(--dsw-alias-state-success-primary, var(--fb-ok));\n  --warn: var(--dsw-alias-state-warn-primary, var(--fb-warn));\n  --bad: var(--dsw-alias-state-error-primary, var(--fb-bad));\n  --btn: var(--dsw-alias-button-info-fill, var(--fb-accent));\n  --btn-hover: var(--dsw-alias-button-info-hover, var(--fb-accent));\n  --btn-text: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mask: var(--dsw-alias-bg-mask-1, var(--fb-mask));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  height: 100%;\n  min-width: 0;\n  min-height: 0;\n  padding: 10px 12px 12px;\n  gap: 10px;\n  background: var(--bg);\n  color: var(--text);\n  font-family: var(--dsw-font-family, inherit);\n  font-size: 13px;\n}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=light]) .panel_root {\n    --fb-bg: #1b1d21;\n    --fb-layer: #23262b;\n    --fb-text: #eceef1;\n    --fb-text2: #b0b6c0;\n    --fb-text3: #858c98;\n    --fb-line1: #2e3239;\n    --fb-line2: #3a3f48;\n    --fb-line3: #4b515c;\n    --fb-accent: #5b93ff;\n    --fb-ok: #4cc17d;\n    --fb-warn: #f0a93a;\n    --fb-bad: #ef6b6b;\n    --fb-mask: rgba(0, 0, 0, 0.6);\n  }\n}\n:root[data-theme=dark] .panel_root {\n  --fb-bg: #1b1d21;\n  --fb-layer: #23262b;\n  --fb-text: #eceef1;\n  --fb-text2: #b0b6c0;\n  --fb-text3: #858c98;\n  --fb-line1: #2e3239;\n  --fb-line2: #3a3f48;\n  --fb-line3: #4b515c;\n  --fb-accent: #5b93ff;\n  --fb-ok: #4cc17d;\n  --fb-warn: #f0a93a;\n  --fb-bad: #ef6b6b;\n  --fb-mask: rgba(0, 0, 0, 0.6);\n}\n.panel_root * {\n  box-sizing: border-box;\n}\n.panel_header {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: none;\n  min-width: 0;\n}\n.panel_viewTabs {\n  display: flex;\n  gap: 4px;\n  flex: 1;\n  min-width: 0;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.panel_viewTab {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_viewTab:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_viewTab[aria-selected=true] {\n  color: var(--text);\n  font-weight: 700;\n  background: var(--hover);\n}\n.panel_toolbar {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  flex: none;\n}\n.panel_seg {\n  display: inline-flex;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_segBtn {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_segBtn + .panel_segBtn {\n  border-left: 1px solid var(--line2);\n}\n.panel_segBtn[aria-pressed=true] {\n  background: var(--btn);\n  color: var(--btn-text);\n}\n.panel_search {\n  flex: 1 1 120px;\n  min-width: 90px;\n  padding: 5px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n}\n.panel_search::placeholder {\n  color: var(--text3);\n}\n.panel_body {\n  display: flex;\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  gap: 10px;\n}\n.panel_message {\n  margin: 0;\n  padding: 24px 8px;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--text3);\n}\n.panel_banner {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: var(--hover);\n  color: var(--text2);\n}\n.panel_list {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_row {\n  box-sizing: border-box;\n  display: grid;\n  grid-template-columns: 32px minmax(0, 1fr) auto;\n  align-items: center;\n  gap: 10px;\n  width: 100%;\n  padding: 8px 8px;\n  font: inherit;\n  text-align: left;\n  color: var(--text);\n  background: transparent;\n  border: none;\n  border-radius: 10px;\n  cursor: pointer;\n}\n.panel_row:hover {\n  background: var(--hover);\n}\n.panel_avatar {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 50%;\n  background: color-mix(in srgb, var(--accent) 16%, transparent);\n  color: var(--accent);\n  font-size: 14px;\n  font-weight: 700;\n  overflow: hidden;\n  flex: none;\n}\n.panel_avatar img {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n}\n.panel_rowText {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n}\n.panel_rowTitle {\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowSub {\n  font-size: 12px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowBadges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: 2px;\n}\n.panel_status {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  font-size: 12px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_dot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--text3);\n  flex: none;\n}\n.panel_status[data-kind=online] .panel_dot,\n.panel_status[data-kind=done] .panel_dot {\n  background: var(--ok);\n}\n.panel_status[data-kind=busy] .panel_dot,\n.panel_status[data-kind=waiting] .panel_dot {\n  background: var(--warn);\n}\n.panel_status[data-kind=failed] .panel_dot {\n  background: var(--bad);\n}\n.panel_status[data-kind=todo] .panel_dot {\n  background: var(--accent);\n}\n.panel_status[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_spinner {\n  width: 10px;\n  height: 10px;\n  flex: none;\n  border: 2px solid var(--warn);\n  border-top-color: transparent;\n  border-radius: 50%;\n  animation: panel_mspSpin 800ms linear infinite;\n}\n@keyframes panel_mspSpin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n.panel_badge {\n  flex: none;\n  padding: 1px 7px;\n  font-size: 11px;\n  line-height: 1.5;\n  white-space: nowrap;\n  border-radius: 999px;\n  color: var(--text2);\n  background: var(--hover);\n}\n.panel_badge[data-tone=info] {\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n.panel_badge[data-tone=ok] {\n  color: var(--ok);\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n}\n.panel_badge[data-tone=warn] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_badge[data-tone=bad] {\n  color: var(--bad);\n  background: color-mix(in srgb, var(--bad) 14%, transparent);\n}\n.panel_columns {\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(210px, 1fr);\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  overscroll-behavior-inline: contain;\n  padding-bottom: 6px;\n  scrollbar-color: var(--line3) var(--hover);\n  scrollbar-width: thin;\n}\n.panel_column {\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: var(--layer);\n  border: 1px solid var(--line1);\n  border-radius: 12px;\n  overflow: hidden;\n}\n.panel_columnHeader {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 9px 12px;\n  flex: none;\n}\n.panel_columnTitle {\n  margin: 0;\n  flex: 1;\n  font-size: 13px;\n  font-weight: 700;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_columnCount {\n  flex: none;\n  font-size: 12px;\n  color: var(--text3);\n  background: var(--hover);\n  border-radius: 999px;\n  padding: 1px 8px;\n}\n.panel_statusDot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  flex: none;\n  background: var(--text3);\n}\n.panel_statusDot[data-column=todo] {\n  background: var(--accent);\n}\n.panel_statusDot[data-column=doing],\n.panel_statusDot[data-column=waiting] {\n  background: var(--warn);\n}\n.panel_statusDot[data-column=done] {\n  background: var(--ok);\n}\n.panel_statusDot[data-column=failed] {\n  background: var(--bad);\n}\n.panel_cards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 2px 8px 10px;\n  overflow-y: auto;\n  flex: 1;\n  min-height: 0;\n}\n.panel_columnEmpty {\n  padding: 22px 8px;\n  text-align: center;\n  font-size: 12px;\n  color: var(--text3);\n}\n.panel_card {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  cursor: pointer;\n  color: var(--text);\n  font-family: inherit;\n  transition: border-color 120ms ease;\n}\n.panel_card:hover {\n  border-color: var(--line3);\n}\n.panel_card[data-busy=true] {\n  border-color: var(--warn);\n}\n.panel_cardTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_cardSub {\n  font-size: 12px;\n  line-height: 1.4;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_cardMeta {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 4px 6px;\n  font-size: 11px;\n  color: var(--text3);\n}\n.panel_cardActions {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n  margin-top: 2px;\n}\n.panel_primaryButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_primaryButton:hover:not(:disabled) {\n  background: var(--btn-hover);\n  filter: brightness(1.08);\n}\n.panel_primaryButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_ghostButton {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_ghostButton:hover:not(:disabled) {\n  background: var(--hover);\n}\n.panel_ghostButton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n.panel_dangerButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: #fff;\n  background: var(--bad);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_iconButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  background: transparent;\n  border: none;\n  border-radius: 6px;\n  color: var(--text2);\n  cursor: pointer;\n  font-size: 14px;\n}\n.panel_iconButton:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_linkButton {\n  padding: 0;\n  font: inherit;\n  font-size: 12px;\n  color: var(--accent);\n  background: none;\n  border: none;\n  cursor: pointer;\n  text-decoration: none;\n}\n.panel_linkButton:hover {\n  text-decoration: underline;\n}\n.panel_modalBackdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 1300;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: var(--mask);\n}\n.panel_modal {\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  width: min(460px, calc(100vw - 32px));\n  max-height: calc(100vh - 64px);\n  overflow-y: auto;\n  padding: 16px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 14px;\n  color: var(--text);\n}\n.panel_modalTitle {\n  margin: 0;\n  font-size: 15px;\n  font-weight: 700;\n  overflow-wrap: anywhere;\n}\n.panel_confirmMessage {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.5;\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_modalFooter {\n  display: flex;\n  justify-content: flex-end;\n  gap: 10px;\n  margin-top: 4px;\n}\n.panel_field {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n}\n.panel_fieldLabel {\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--text2);\n}\n.panel_input {\n  padding: 7px 10px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n  resize: vertical;\n}\n.panel_input:focus {\n  border-color: var(--accent);\n}\n.panel_input::placeholder {\n  color: var(--text3);\n}\n.panel_botList {\n  display: flex;\n  flex-direction: column;\n  max-height: 180px;\n  overflow-y: auto;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n}\n.panel_botOption {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 13px;\n  cursor: pointer;\n}\n.panel_botOption:hover {\n  background: var(--hover);\n}\n.panel_formError {\n  margin: 0;\n  font-size: 12px;\n  color: var(--bad);\n}\n.panel_detailHeader {\n  display: flex;\n  align-items: flex-start;\n  gap: 10px;\n}\n.panel_detailSection {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n.panel_detailSection h4 {\n  margin: 0;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text3);\n}\n.panel_detailText {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_note {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n  color: var(--text);\n}\n.panel_brand {\n  font-weight: 600;\n  font-size: 13px;\n  margin-right: 8px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  max-width: 40%;\n}\n.panel_checkField {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  margin: 4px 0 8px;\n  font-size: 12px;\n}\n.panel_checkField input {\n  margin-top: 2px;\n}\n.panel_combo {\n  position: relative;\n}\n.panel_comboList {\n  position: static;\n  margin: 4px 0 0;\n  padding: 2px;\n  list-style: none;\n  max-height: 180px;\n  overflow-y: auto;\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n}\n.panel_comboOption {\n  padding: 5px 8px;\n  border-radius: 4px;\n  font-size: 12px;\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_comboOption[aria-selected=true] {\n  background: var(--hover);\n}\n.panel_headerSpacer {\n  flex: 1;\n}\n.panel_busyChip {\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_header .panel_brand {\n  max-width: 55%;\n}\n.panel_cardList {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_memberCard {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n}\n.panel_memberCard:hover {\n  border-color: var(--line3);\n}\n.panel_memberCard[data-offline=true] {\n  opacity: 0.55;\n  background: var(--layer);\n}\n.panel_memberTop {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberName {\n  flex: 1;\n  min-width: 0;\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_hostedTag {\n  flex: none;\n  padding: 0 6px;\n  font-size: 10px;\n  line-height: 1.7;\n  color: var(--accent);\n  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);\n  border-radius: 4px;\n}\n.panel_stateTag {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_stateTag[data-kind=online] {\n  color: var(--ok);\n}\n.panel_stateTag[data-kind=online] .panel_dot {\n  background: var(--ok);\n  width: 6px;\n  height: 6px;\n}\n.panel_stateTag[data-kind=busy] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_stateTag[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_memberOwner {\n  font-size: 12px;\n  color: var(--text2);\n  padding-left: 40px;\n}\n.panel_memberDoing {\n  font-size: 12px;\n  color: var(--text);\n  padding-left: 40px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberDoing[data-idle=true] {\n  color: var(--text3);\n}\n.panel_memberButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  padding-left: 40px;\n  margin-top: 4px;\n}\n.panel_smallButton {\n  padding: 2px 9px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_smallButton:hover:not(:disabled) {\n  color: var(--text);\n  border-color: var(--line3);\n  background: var(--hover);\n}\n.panel_smallButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_primarySmall {\n  padding: 2px 10px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: 1px solid var(--btn);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_primarySmall:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_inlineActions {\n  display: inline-flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.panel_filterChip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  align-self: flex-start;\n  padding: 2px 4px 2px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 12%, transparent);\n  border-radius: 999px;\n}\n.panel_filterChip button {\n  border: none;\n  background: transparent;\n  color: inherit;\n  cursor: pointer;\n  font-size: 14px;\n  line-height: 1;\n  padding: 0 4px;\n}\n.panel_toast {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-left: 3px solid var(--ok);\n  border-radius: 8px;\n}\n.panel_requiredStar {\n  margin-left: 3px;\n  color: var(--bad);\n}\n.panel_groups {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_group {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.panel_groupHeader {\n  display: flex;\n}\n.panel_groupToggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 2px 2px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_chevron {\n  display: inline-block;\n  transition: transform 120ms ease;\n}\n.panel_chevron[data-open=true] {\n  transform: rotate(90deg);\n}\n.panel_groupTitle {\n  white-space: nowrap;\n}\n.panel_groupCards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.panel_taskCard {\n  --accent-bar: var(--text3);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 9px 12px 9px 14px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n  overflow: hidden;\n}\n.panel_taskCard::before {\n  content: \"\";\n  position: absolute;\n  left: 0;\n  top: 0;\n  bottom: 0;\n  width: 3px;\n  background: var(--accent-bar);\n}\n.panel_taskCard:hover {\n  border-color: var(--line3);\n}\n.panel_taskCard[data-accent=doing] {\n  --accent-bar: var(--accent);\n}\n.panel_taskCard[data-accent=waiting] {\n  --accent-bar: var(--warn);\n}\n.panel_taskCard[data-accent=failed] {\n  --accent-bar: var(--bad);\n}\n.panel_taskCard[data-accent=done] {\n  --accent-bar: var(--ok);\n}\n.panel_taskMeta {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_taskId {\n  font-family:\n    ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    Consolas,\n    monospace;\n  font-size: 11px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_stageTag {\n  padding: 0 7px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 13%, transparent);\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.panel_taskUpdated {\n  margin-left: auto;\n  font-size: 11px;\n  color: var(--text3);\n  white-space: nowrap;\n}\n.panel_taskTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_taskProgress {\n  font-size: 12px;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_taskButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  margin-top: 2px;\n}\n.panel_detailHeadText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.panel_detailMeta {\n  font-size: 12px;\n  color: var(--text2);\n}\n.panel_detailTable {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  border: 1px solid var(--line1);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_detailRow {\n  display: grid;\n  grid-template-columns: 76px minmax(0, 1fr);\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 12px;\n}\n.panel_detailRow + .panel_detailRow {\n  border-top: 1px solid var(--line1);\n}\n.panel_detailRow dt {\n  color: var(--text3);\n}\n.panel_detailRow dd {\n  margin: 0;\n  color: var(--text);\n  overflow-wrap: anywhere;\n}\n.panel_planSteps {\n  margin: 4px 0 0;\n  padding-left: 20px;\n  font-size: 12px;\n  line-height: 1.7;\n}\n.panel_spinner[data-light=true] {\n  border-color: currentColor;\n  border-top-color: transparent;\n  margin-right: 6px;\n  display: inline-block;\n  vertical-align: -1px;\n}\n.panel_viewTabs {\n  flex: none;\n  flex-direction: row;\n  border-bottom: 1px solid var(--line1);\n  padding-bottom: 0;\n  gap: 2px;\n}\n.panel_viewTab {\n  border-radius: 6px 6px 0 0;\n  padding: 5px 12px 6px;\n  border-bottom: 2px solid transparent;\n  margin-bottom: -1px;\n}\n.panel_viewTab[aria-selected=true] {\n  background: transparent;\n  border-bottom-color: var(--accent);\n}\n.panel_cardList {\n  gap: 6px;\n}\n.panel_memberCard {\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  border-radius: 8px;\n}\n.panel_memberCard .panel_avatar {\n  width: 28px;\n  height: 28px;\n  font-size: 13px;\n}\n.panel_memberMain {\n  display: flex;\n  flex-direction: column;\n  gap: 3px;\n  min-width: 0;\n  flex: 1;\n}\n.panel_memberTop {\n  gap: 6px;\n}\n.panel_memberName {\n  flex: none;\n  max-width: 45%;\n}\n.panel_memberOwner {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 11px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberBottom {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberDoing {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 12px;\n}\n.panel_memberButtons {\n  display: inline-flex;\n  flex: none;\n  gap: 4px;\n  padding-left: 0;\n  margin-top: 0;\n}\n.panel_memberCard .panel_smallButton {\n  padding: 0 7px;\n}\n.panel_stateTag {\n  padding: 0 6px;\n}\n.panel_row {\n  padding: 6px 8px;\n  gap: 8px;\n}\n.panel_rowText {\n  flex-direction: row;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px 8px;\n}\n.panel_rowText .panel_rowBadges {\n  margin-top: 0;\n}\n.panel_list {\n  gap: 0;\n}\n.panel_tabBadge {\n  display: inline-block;\n  min-width: 16px;\n  margin-left: 6px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--warn);\n  color: #fff;\n  font-size: 11px;\n  font-weight: 700;\n  line-height: 16px;\n  text-align: center;\n}\n.panel_reminder {\n  flex: none;\n  align-self: flex-start;\n  max-width: 100%;\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: rgba(224, 160, 40, 0.16);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  text-align: left;\n}\n.panel_reminder:hover {\n  background: rgba(224, 160, 40, 0.26);\n}\n"; (document.head || document.documentElement).appendChild(s); })();
+(function () { if (typeof document === 'undefined') return; var id = 'mothership-panel-style-1.2.0'; var old = document.querySelectorAll('style[id^="mothership-panel-style"]'); for (var i = 0; i < old.length; i++) old[i].parentNode.removeChild(old[i]); var s = document.createElement('style'); s.id = id; s.textContent = "/* client-src/panel/panel.module.css */\n.panel_root {\n  --fb-bg: #ffffff;\n  --fb-layer: #f5f6f8;\n  --fb-text: #1c1e21;\n  --fb-text2: #5b6370;\n  --fb-text3: #8b93a1;\n  --fb-line1: #e6e8ec;\n  --fb-line2: #d5d9e0;\n  --fb-line3: #bcc2cc;\n  --fb-hover: rgba(127, 127, 127, 0.12);\n  --fb-accent: #2f6fed;\n  --fb-ok: #2e9d5b;\n  --fb-warn: #d98a00;\n  --fb-bad: #d14343;\n  --fb-mask: rgba(0, 0, 0, 0.35);\n  --bg: var(--dsw-alias-bg-base, var(--fb-bg));\n  --layer: var(--dsw-alias-bg-layer-2, var(--fb-layer));\n  --text: var(--dsw-alias-label-primary, var(--fb-text));\n  --text2: var(--dsw-alias-label-secondary, var(--fb-text2));\n  --text3: var(--dsw-alias-label-tertiary, var(--fb-text3));\n  --line1: var(--dsw-alias-border-l1, var(--fb-line1));\n  --line2: var(--dsw-alias-border-l2, var(--fb-line2));\n  --line3: var(--dsw-alias-border-l3, var(--fb-line3));\n  --hover: var(--dsw-alias-interactive-bg-hover, var(--fb-hover));\n  --input: var(--dsw-specific-input-major, var(--bg));\n  --accent: var(--dsw-alias-state-business-primary, var(--fb-accent));\n  --ok: var(--dsw-alias-state-success-primary, var(--fb-ok));\n  --warn: var(--dsw-alias-state-warn-primary, var(--fb-warn));\n  --bad: var(--dsw-alias-state-error-primary, var(--fb-bad));\n  --btn: var(--dsw-alias-button-info-fill, var(--fb-accent));\n  --btn-hover: var(--dsw-alias-button-info-hover, var(--fb-accent));\n  --btn-text: var(--dsw-alias-label-primary-foreground, #ffffff);\n  --mask: var(--dsw-alias-bg-mask-1, var(--fb-mask));\n  display: flex;\n  flex-direction: column;\n  box-sizing: border-box;\n  height: 100%;\n  min-width: 0;\n  min-height: 0;\n  padding: 10px 12px 12px;\n  gap: 10px;\n  background: var(--bg);\n  color: var(--text);\n  font-family: var(--dsw-font-family, inherit);\n  font-size: 13px;\n}\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=light]) .panel_root {\n    --fb-bg: #1b1d21;\n    --fb-layer: #23262b;\n    --fb-text: #eceef1;\n    --fb-text2: #b0b6c0;\n    --fb-text3: #858c98;\n    --fb-line1: #2e3239;\n    --fb-line2: #3a3f48;\n    --fb-line3: #4b515c;\n    --fb-accent: #5b93ff;\n    --fb-ok: #4cc17d;\n    --fb-warn: #f0a93a;\n    --fb-bad: #ef6b6b;\n    --fb-mask: rgba(0, 0, 0, 0.6);\n  }\n}\n:root[data-theme=dark] .panel_root {\n  --fb-bg: #1b1d21;\n  --fb-layer: #23262b;\n  --fb-text: #eceef1;\n  --fb-text2: #b0b6c0;\n  --fb-text3: #858c98;\n  --fb-line1: #2e3239;\n  --fb-line2: #3a3f48;\n  --fb-line3: #4b515c;\n  --fb-accent: #5b93ff;\n  --fb-ok: #4cc17d;\n  --fb-warn: #f0a93a;\n  --fb-bad: #ef6b6b;\n  --fb-mask: rgba(0, 0, 0, 0.6);\n}\n.panel_root * {\n  box-sizing: border-box;\n}\n.panel_header {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex: none;\n  min-width: 0;\n}\n.panel_viewTabs {\n  display: flex;\n  gap: 4px;\n  flex: 1;\n  min-width: 0;\n  overflow-x: auto;\n  scrollbar-width: none;\n}\n.panel_viewTab {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_viewTab:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_viewTab[aria-selected=true] {\n  color: var(--text);\n  font-weight: 700;\n  background: var(--hover);\n}\n.panel_toolbar {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 8px;\n  flex: none;\n}\n.panel_seg {\n  display: inline-flex;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_segBtn {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_segBtn + .panel_segBtn {\n  border-left: 1px solid var(--line2);\n}\n.panel_segBtn[aria-pressed=true] {\n  background: var(--btn);\n  color: var(--btn-text);\n}\n.panel_search {\n  flex: 1 1 120px;\n  min-width: 90px;\n  padding: 5px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n}\n.panel_search::placeholder {\n  color: var(--text3);\n}\n.panel_body {\n  display: flex;\n  flex-direction: column;\n  flex: 1;\n  min-height: 0;\n  gap: 10px;\n}\n.panel_message {\n  margin: 0;\n  padding: 24px 8px;\n  text-align: center;\n  font-size: 12px;\n  line-height: 1.6;\n  color: var(--text3);\n}\n.panel_banner {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: var(--hover);\n  color: var(--text2);\n}\n.panel_list {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_row {\n  box-sizing: border-box;\n  display: grid;\n  grid-template-columns: 32px minmax(0, 1fr) auto;\n  align-items: center;\n  gap: 10px;\n  width: 100%;\n  padding: 8px 8px;\n  font: inherit;\n  text-align: left;\n  color: var(--text);\n  background: transparent;\n  border: none;\n  border-radius: 10px;\n  cursor: pointer;\n}\n.panel_row:hover {\n  background: var(--hover);\n}\n.panel_avatar {\n  display: grid;\n  place-items: center;\n  width: 32px;\n  height: 32px;\n  border-radius: 50%;\n  background: color-mix(in srgb, var(--accent) 16%, transparent);\n  color: var(--accent);\n  font-size: 14px;\n  font-weight: 700;\n  overflow: hidden;\n  flex: none;\n}\n.panel_avatar img {\n  width: 100%;\n  height: 100%;\n  object-fit: cover;\n}\n.panel_rowText {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 0;\n}\n.panel_rowTitle {\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowSub {\n  font-size: 12px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_rowBadges {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 4px;\n  margin-top: 2px;\n}\n.panel_status {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  font-size: 12px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_dot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  background: var(--text3);\n  flex: none;\n}\n.panel_status[data-kind=online] .panel_dot,\n.panel_status[data-kind=done] .panel_dot {\n  background: var(--ok);\n}\n.panel_status[data-kind=busy] .panel_dot,\n.panel_status[data-kind=waiting] .panel_dot {\n  background: var(--warn);\n}\n.panel_status[data-kind=failed] .panel_dot {\n  background: var(--bad);\n}\n.panel_status[data-kind=todo] .panel_dot {\n  background: var(--accent);\n}\n.panel_status[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_spinner {\n  width: 10px;\n  height: 10px;\n  flex: none;\n  border: 2px solid var(--warn);\n  border-top-color: transparent;\n  border-radius: 50%;\n  animation: panel_mspSpin 800ms linear infinite;\n}\n@keyframes panel_mspSpin {\n  to {\n    transform: rotate(360deg);\n  }\n}\n.panel_badge {\n  flex: none;\n  padding: 1px 7px;\n  font-size: 11px;\n  line-height: 1.5;\n  white-space: nowrap;\n  border-radius: 999px;\n  color: var(--text2);\n  background: var(--hover);\n}\n.panel_badge[data-tone=info] {\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 14%, transparent);\n}\n.panel_badge[data-tone=ok] {\n  color: var(--ok);\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n}\n.panel_badge[data-tone=warn] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_badge[data-tone=bad] {\n  color: var(--bad);\n  background: color-mix(in srgb, var(--bad) 14%, transparent);\n}\n.panel_columns {\n  display: grid;\n  grid-auto-flow: column;\n  grid-auto-columns: minmax(210px, 1fr);\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-x: auto;\n  overflow-y: hidden;\n  overscroll-behavior-inline: contain;\n  padding-bottom: 6px;\n  scrollbar-color: var(--line3) var(--hover);\n  scrollbar-width: thin;\n}\n.panel_column {\n  display: flex;\n  flex-direction: column;\n  min-height: 0;\n  background: var(--layer);\n  border: 1px solid var(--line1);\n  border-radius: 12px;\n  overflow: hidden;\n}\n.panel_columnHeader {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  padding: 9px 12px;\n  flex: none;\n}\n.panel_columnTitle {\n  margin: 0;\n  flex: 1;\n  font-size: 13px;\n  font-weight: 700;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_columnCount {\n  flex: none;\n  font-size: 12px;\n  color: var(--text3);\n  background: var(--hover);\n  border-radius: 999px;\n  padding: 1px 8px;\n}\n.panel_statusDot {\n  width: 8px;\n  height: 8px;\n  border-radius: 50%;\n  flex: none;\n  background: var(--text3);\n}\n.panel_statusDot[data-column=todo] {\n  background: var(--accent);\n}\n.panel_statusDot[data-column=doing],\n.panel_statusDot[data-column=waiting] {\n  background: var(--warn);\n}\n.panel_statusDot[data-column=done] {\n  background: var(--ok);\n}\n.panel_statusDot[data-column=failed] {\n  background: var(--bad);\n}\n.panel_cards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  padding: 2px 8px 10px;\n  overflow-y: auto;\n  flex: 1;\n  min-height: 0;\n}\n.panel_columnEmpty {\n  padding: 22px 8px;\n  text-align: center;\n  font-size: 12px;\n  color: var(--text3);\n}\n.panel_card {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: 10px 12px;\n  text-align: left;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  cursor: pointer;\n  color: var(--text);\n  font-family: inherit;\n  transition: border-color 120ms ease;\n}\n.panel_card:hover {\n  border-color: var(--line3);\n}\n.panel_card[data-busy=true] {\n  border-color: var(--warn);\n}\n.panel_cardTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_cardSub {\n  font-size: 12px;\n  line-height: 1.4;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_cardMeta {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 4px 6px;\n  font-size: 11px;\n  color: var(--text3);\n}\n.panel_cardActions {\n  display: flex;\n  gap: 6px;\n  flex-wrap: wrap;\n  margin-top: 2px;\n}\n.panel_primaryButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_primaryButton:hover:not(:disabled) {\n  background: var(--btn-hover);\n  filter: brightness(1.08);\n}\n.panel_primaryButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_ghostButton {\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_ghostButton:hover:not(:disabled) {\n  background: var(--hover);\n}\n.panel_ghostButton:disabled {\n  opacity: 0.45;\n  cursor: default;\n}\n.panel_dangerButton {\n  padding: 5px 12px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 600;\n  color: #fff;\n  background: var(--bad);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  white-space: nowrap;\n}\n.panel_iconButton {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  padding: 0;\n  background: transparent;\n  border: none;\n  border-radius: 6px;\n  color: var(--text2);\n  cursor: pointer;\n  font-size: 14px;\n}\n.panel_iconButton:hover {\n  background: var(--hover);\n  color: var(--text);\n}\n.panel_linkButton {\n  padding: 0;\n  font: inherit;\n  font-size: 12px;\n  color: var(--accent);\n  background: none;\n  border: none;\n  cursor: pointer;\n  text-decoration: none;\n}\n.panel_linkButton:hover {\n  text-decoration: underline;\n}\n.panel_modalBackdrop {\n  position: fixed;\n  inset: 0;\n  z-index: 1300;\n  display: flex;\n  align-items: center;\n  justify-content: center;\n  background: var(--mask);\n}\n.panel_modal {\n  display: flex;\n  flex-direction: column;\n  gap: 12px;\n  width: min(460px, calc(100vw - 32px));\n  max-height: calc(100vh - 64px);\n  overflow-y: auto;\n  padding: 16px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 14px;\n  color: var(--text);\n}\n.panel_modalTitle {\n  margin: 0;\n  font-size: 15px;\n  font-weight: 700;\n  overflow-wrap: anywhere;\n}\n.panel_confirmMessage {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.5;\n  color: var(--text2);\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_modalFooter {\n  display: flex;\n  justify-content: flex-end;\n  gap: 10px;\n  margin-top: 4px;\n}\n.panel_field {\n  display: flex;\n  flex-direction: column;\n  gap: 5px;\n}\n.panel_fieldLabel {\n  font-size: 12px;\n  font-weight: 600;\n  color: var(--text2);\n}\n.panel_input {\n  padding: 7px 10px;\n  font: inherit;\n  font-size: 13px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n  resize: vertical;\n}\n.panel_input:focus {\n  border-color: var(--accent);\n}\n.panel_input::placeholder {\n  color: var(--text3);\n}\n.panel_botList {\n  display: flex;\n  flex-direction: column;\n  max-height: 180px;\n  overflow-y: auto;\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n}\n.panel_botOption {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 13px;\n  cursor: pointer;\n}\n.panel_botOption:hover {\n  background: var(--hover);\n}\n.panel_formError {\n  margin: 0;\n  font-size: 12px;\n  color: var(--bad);\n}\n.panel_detailHeader {\n  display: flex;\n  align-items: flex-start;\n  gap: 10px;\n}\n.panel_detailSection {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n.panel_detailSection h4 {\n  margin: 0;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text3);\n}\n.panel_detailText {\n  margin: 0;\n  font-size: 13px;\n  line-height: 1.55;\n  white-space: pre-wrap;\n  overflow-wrap: anywhere;\n}\n.panel_note {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  border-radius: 8px;\n  background: color-mix(in srgb, var(--ok) 14%, transparent);\n  color: var(--text);\n}\n.panel_brand {\n  font-weight: 600;\n  font-size: 13px;\n  margin-right: 8px;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  max-width: 40%;\n}\n.panel_checkField {\n  display: flex;\n  align-items: flex-start;\n  gap: 8px;\n  margin: 4px 0 8px;\n  font-size: 12px;\n}\n.panel_checkField input {\n  margin-top: 2px;\n}\n.panel_combo {\n  position: relative;\n}\n.panel_comboList {\n  position: static;\n  margin: 4px 0 0;\n  padding: 2px;\n  list-style: none;\n  max-height: 180px;\n  overflow-y: auto;\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n}\n.panel_comboOption {\n  padding: 5px 8px;\n  border-radius: 4px;\n  font-size: 12px;\n  cursor: pointer;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_comboOption[aria-selected=true] {\n  background: var(--hover);\n}\n.panel_headerSpacer {\n  flex: 1;\n}\n.panel_busyChip {\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 14%, transparent);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_header .panel_brand {\n  max-width: 55%;\n}\n.panel_cardList {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n}\n.panel_memberCard {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 10px 12px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n}\n.panel_memberCard:hover {\n  border-color: var(--line3);\n}\n.panel_memberCard[data-offline=true] {\n  opacity: 0.55;\n  background: var(--layer);\n}\n.panel_memberTop {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberName {\n  flex: 1;\n  min-width: 0;\n  font-size: 13px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_hostedTag {\n  flex: none;\n  padding: 0 6px;\n  font-size: 10px;\n  line-height: 1.7;\n  color: var(--accent);\n  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);\n  border-radius: 4px;\n}\n.panel_stateTag {\n  display: inline-flex;\n  align-items: center;\n  gap: 5px;\n  flex: none;\n  padding: 1px 8px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  border-radius: 999px;\n  white-space: nowrap;\n}\n.panel_stateTag[data-kind=online] {\n  color: var(--ok);\n}\n.panel_stateTag[data-kind=online] .panel_dot {\n  background: var(--ok);\n  width: 6px;\n  height: 6px;\n}\n.panel_stateTag[data-kind=busy] {\n  color: var(--warn);\n  background: color-mix(in srgb, var(--warn) 16%, transparent);\n}\n.panel_stateTag[data-kind=offline] {\n  color: var(--text3);\n}\n.panel_memberOwner {\n  font-size: 12px;\n  color: var(--text2);\n  padding-left: 40px;\n}\n.panel_memberDoing {\n  font-size: 12px;\n  color: var(--text);\n  padding-left: 40px;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberDoing[data-idle=true] {\n  color: var(--text3);\n}\n.panel_memberButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  padding-left: 40px;\n  margin-top: 4px;\n}\n.panel_smallButton {\n  padding: 2px 9px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--text2);\n  background: transparent;\n  border: 1px solid var(--line2);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_smallButton:hover:not(:disabled) {\n  color: var(--text);\n  border-color: var(--line3);\n  background: var(--hover);\n}\n.panel_smallButton:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_primarySmall {\n  padding: 2px 10px;\n  font: inherit;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--btn-text);\n  background: var(--btn);\n  border: 1px solid var(--btn);\n  border-radius: 6px;\n  cursor: pointer;\n}\n.panel_primarySmall:disabled {\n  opacity: 0.5;\n  cursor: default;\n}\n.panel_inlineActions {\n  display: inline-flex;\n  flex-wrap: wrap;\n  gap: 6px;\n}\n.panel_filterChip {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  align-self: flex-start;\n  padding: 2px 4px 2px 10px;\n  font-size: 12px;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 12%, transparent);\n  border-radius: 999px;\n}\n.panel_filterChip button {\n  border: none;\n  background: transparent;\n  color: inherit;\n  cursor: pointer;\n  font-size: 14px;\n  line-height: 1;\n  padding: 0 4px;\n}\n.panel_toast {\n  margin: 0;\n  padding: 6px 10px;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--layer);\n  border: 1px solid var(--line2);\n  border-left: 3px solid var(--ok);\n  border-radius: 8px;\n}\n.panel_requiredStar {\n  margin-left: 3px;\n  color: var(--bad);\n}\n.panel_groups {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  flex: 1;\n  min-height: 0;\n  overflow-y: auto;\n  overflow-x: hidden;\n}\n.panel_group {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n}\n.panel_groupHeader {\n  display: flex;\n}\n.panel_groupToggle {\n  display: inline-flex;\n  align-items: center;\n  gap: 6px;\n  padding: 2px 2px;\n  font: inherit;\n  font-size: 12px;\n  font-weight: 700;\n  color: var(--text2);\n  background: transparent;\n  border: none;\n  cursor: pointer;\n}\n.panel_chevron {\n  display: inline-block;\n  transition: transform 120ms ease;\n}\n.panel_chevron[data-open=true] {\n  transform: rotate(90deg);\n}\n.panel_groupTitle {\n  white-space: nowrap;\n}\n.panel_groupCards {\n  display: flex;\n  flex-direction: column;\n  gap: 8px;\n}\n.panel_taskCard {\n  --accent-bar: var(--text3);\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  padding: 9px 12px 9px 14px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n  overflow: hidden;\n}\n.panel_taskCard::before {\n  content: \"\";\n  position: absolute;\n  left: 0;\n  top: 0;\n  bottom: 0;\n  width: 3px;\n  background: var(--accent-bar);\n}\n.panel_taskCard:hover {\n  border-color: var(--line3);\n}\n.panel_taskCard[data-accent=doing] {\n  --accent-bar: var(--accent);\n}\n.panel_taskCard[data-accent=waiting] {\n  --accent-bar: var(--warn);\n}\n.panel_taskCard[data-accent=failed] {\n  --accent-bar: var(--bad);\n}\n.panel_taskCard[data-accent=done] {\n  --accent-bar: var(--ok);\n}\n.panel_taskMeta {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_taskId {\n  font-family:\n    ui-monospace,\n    SFMono-Regular,\n    Menlo,\n    Consolas,\n    monospace;\n  font-size: 11px;\n  color: var(--text2);\n  white-space: nowrap;\n}\n.panel_stageTag {\n  padding: 0 7px;\n  font-size: 11px;\n  line-height: 1.6;\n  color: var(--accent);\n  background: color-mix(in srgb, var(--accent) 13%, transparent);\n  border-radius: 4px;\n  white-space: nowrap;\n}\n.panel_taskUpdated {\n  margin-left: auto;\n  font-size: 11px;\n  color: var(--text3);\n  white-space: nowrap;\n}\n.panel_taskTitle {\n  font-size: 13px;\n  font-weight: 600;\n  line-height: 1.35;\n  overflow: hidden;\n  display: -webkit-box;\n  -webkit-line-clamp: 2;\n  -webkit-box-orient: vertical;\n}\n.panel_taskProgress {\n  font-size: 12px;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_taskButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  margin-top: 2px;\n}\n.panel_detailHeadText {\n  flex: 1;\n  min-width: 0;\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n}\n.panel_detailMeta {\n  font-size: 12px;\n  color: var(--text2);\n}\n.panel_detailTable {\n  margin: 0;\n  display: flex;\n  flex-direction: column;\n  border: 1px solid var(--line1);\n  border-radius: 8px;\n  overflow: hidden;\n}\n.panel_detailRow {\n  display: grid;\n  grid-template-columns: 76px minmax(0, 1fr);\n  gap: 8px;\n  padding: 6px 10px;\n  font-size: 12px;\n}\n.panel_detailRow + .panel_detailRow {\n  border-top: 1px solid var(--line1);\n}\n.panel_detailRow dt {\n  color: var(--text3);\n}\n.panel_detailRow dd {\n  margin: 0;\n  color: var(--text);\n  overflow-wrap: anywhere;\n}\n.panel_planSteps {\n  margin: 4px 0 0;\n  padding-left: 20px;\n  font-size: 12px;\n  line-height: 1.7;\n}\n.panel_spinner[data-light=true] {\n  border-color: currentColor;\n  border-top-color: transparent;\n  margin-right: 6px;\n  display: inline-block;\n  vertical-align: -1px;\n}\n.panel_viewTabs {\n  flex: none;\n  flex-direction: row;\n  border-bottom: 1px solid var(--line1);\n  padding-bottom: 0;\n  gap: 2px;\n}\n.panel_viewTab {\n  border-radius: 6px 6px 0 0;\n  padding: 5px 12px 6px;\n  border-bottom: 2px solid transparent;\n  margin-bottom: -1px;\n}\n.panel_viewTab[aria-selected=true] {\n  background: transparent;\n  border-bottom-color: var(--accent);\n}\n.panel_cardList {\n  gap: 6px;\n}\n.panel_memberCard {\n  flex-direction: row;\n  align-items: center;\n  gap: 8px;\n  padding: 6px 10px;\n  border-radius: 8px;\n}\n.panel_memberCard .panel_avatar {\n  width: 28px;\n  height: 28px;\n  font-size: 13px;\n}\n.panel_memberMain {\n  display: flex;\n  flex-direction: column;\n  gap: 3px;\n  min-width: 0;\n  flex: 1;\n}\n.panel_memberTop {\n  gap: 6px;\n}\n.panel_memberName {\n  flex: none;\n  max-width: 45%;\n}\n.panel_memberOwner {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 11px;\n  color: var(--text3);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_memberBottom {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  min-width: 0;\n}\n.panel_memberDoing {\n  flex: 1;\n  min-width: 0;\n  padding-left: 0;\n  font-size: 12px;\n}\n.panel_memberButtons {\n  display: inline-flex;\n  flex: none;\n  gap: 4px;\n  padding-left: 0;\n  margin-top: 0;\n}\n.panel_memberCard .panel_smallButton {\n  padding: 0 7px;\n}\n.panel_stateTag {\n  padding: 0 6px;\n}\n.panel_row {\n  padding: 6px 8px;\n  gap: 8px;\n}\n.panel_rowText {\n  flex-direction: row;\n  flex-wrap: wrap;\n  align-items: center;\n  gap: 2px 8px;\n}\n.panel_rowText .panel_rowBadges {\n  margin-top: 0;\n}\n.panel_list {\n  gap: 0;\n}\n.panel_tabBadge {\n  display: inline-block;\n  min-width: 16px;\n  margin-left: 6px;\n  padding: 0 5px;\n  border-radius: 999px;\n  background: var(--warn);\n  color: #fff;\n  font-size: 11px;\n  font-weight: 700;\n  line-height: 16px;\n  text-align: center;\n}\n.panel_reminder {\n  flex: none;\n  align-self: flex-start;\n  max-width: 100%;\n  padding: 4px 10px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: rgba(224, 160, 40, 0.16);\n  border: none;\n  border-radius: 8px;\n  cursor: pointer;\n  text-align: left;\n}\n.panel_reminder:hover {\n  background: rgba(224, 160, 40, 0.26);\n}\n.panel_groupPick {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  flex: none;\n  font-size: 12px;\n  color: var(--text2);\n}\n.panel_groupPick select {\n  max-width: 110px;\n  padding: 4px 6px;\n  font: inherit;\n  font-size: 12px;\n  color: var(--text);\n  background: var(--input);\n  border: 1px solid var(--line2);\n  border-radius: 8px;\n  outline: none;\n}\n.panel_groupTitle {\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n.panel_groupToggle {\n  max-width: 100%;\n}\n.panel_tiles {\n  display: grid;\n  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));\n  gap: 10px;\n  min-width: 0;\n}\n.panel_tile {\n  position: relative;\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n  box-sizing: border-box;\n  min-width: 0;\n  padding: 12px;\n  background: var(--bg);\n  border: 1px solid var(--line2);\n  border-radius: 10px;\n  color: var(--text);\n  cursor: pointer;\n}\n.panel_tile:hover {\n  border-color: var(--line3);\n}\n.panel_tile[data-offline=true] {\n  opacity: 0.55;\n  background: var(--layer);\n}\n.panel_tileAvatar {\n  width: 40px;\n  height: 40px;\n  font-size: 17px;\n  margin-bottom: 4px;\n}\n.panel_tileStatus {\n  position: absolute;\n  top: 10px;\n  right: 10px;\n  display: grid;\n  place-items: center;\n  width: 14px;\n  height: 14px;\n}\n.panel_tileStatus .panel_dot {\n  width: 10px;\n  height: 10px;\n}\n.panel_tileStatus .panel_spinner {\n  width: 10px;\n  height: 10px;\n}\n.panel_tileStatus[data-kind=online] .panel_dot {\n  background: var(--ok);\n}\n.panel_tileStatus[data-kind=busy] .panel_spinner {\n  border-color: var(--warn);\n  border-top-color: transparent;\n}\n.panel_tileStatus[data-kind=offline] .panel_dot {\n  background: var(--text3);\n}\n.panel_tileNameRow {\n  display: flex;\n  align-items: center;\n  gap: 6px;\n  min-width: 0;\n}\n.panel_tileName {\n  min-width: 0;\n  font-size: 14px;\n  font-weight: 600;\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_tileOwner {\n  font-size: 12px;\n  color: var(--text2);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_tileDoing {\n  font-size: 12px;\n  color: var(--text);\n  overflow: hidden;\n  text-overflow: ellipsis;\n  white-space: nowrap;\n}\n.panel_tileDoing[data-idle=true] {\n  color: var(--text3);\n}\n.panel_tileButtons {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 6px;\n  margin-top: auto;\n  padding-top: 8px;\n}\n"; (document.head || document.documentElement).appendChild(s); })();
 "use strict";
 var __plugin = (() => {
   var __create = Object.create;
@@ -23,9 +23,9 @@ var __plugin = (() => {
   };
   var __copyProps = (to, from, except, desc) => {
     if (from && typeof from === "object" || typeof from === "function") {
-      for (let key of __getOwnPropNames(from))
-        if (!__hasOwnProp.call(to, key) && key !== except)
-          __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+      for (let key2 of __getOwnPropNames(from))
+        if (!__hasOwnProp.call(to, key2) && key2 !== except)
+          __defProp(to, key2, { get: () => from[key2], enumerable: !(desc = __getOwnPropDesc(from, key2)) || desc.enumerable });
     }
     return to;
   };
@@ -44,7 +44,7 @@ var __plugin = (() => {
   __export(entry_exports, {
     default: () => entry_default
   });
-  var import_react12 = __toESM(__require("react"), 1);
+  var import_react14 = __toESM(__require("react"), 1);
 
   // client-src/connect-page.js
   var PANEL_ID = "mothership-connect";
@@ -376,8 +376,8 @@ var __plugin = (() => {
 .msc-sub { margin: 4px 0 0; font-size: 12px; opacity: .7; line-height: 1.5; }
 .msc-adv summary { cursor: pointer; font-size: 13px; opacity: .8; }
 `;
-  function createConnectPage(React13) {
-    const h = React13.createElement;
+  function createConnectPage(React15) {
+    const h = React15.createElement;
     function Icon2({ size }) {
       const s = size || 20;
       return h(
@@ -455,7 +455,7 @@ var __plugin = (() => {
       }
     };
     function useBot(status) {
-      const [botId, setBotId] = React13.useState("");
+      const [botId, setBotId] = React15.useState("");
       const effective = botId && (status.bots || []).some((b) => b.id === botId) ? botId : status.defaultBotId || "";
       return [effective, setBotId];
     }
@@ -474,14 +474,14 @@ var __plugin = (() => {
       );
     }
     function InviteForm({ t, status, onDone, onBack, botState }) {
-      const [invite, setInvite] = React13.useState("");
-      const [person, setPerson] = React13.useState(knownPerson(status));
-      const [needName, setNeedName] = React13.useState(false);
-      const [token, setToken] = React13.useState("");
+      const [invite, setInvite] = React15.useState("");
+      const [person, setPerson] = React15.useState(knownPerson(status));
+      const [needName, setNeedName] = React15.useState(false);
+      const [token, setToken] = React15.useState("");
       const own = useBot(status);
       const [botId, setBotId] = botState || own;
-      const [busy, setBusy] = React13.useState(false);
-      const [error, setError] = React13.useState("");
+      const [busy, setBusy] = React15.useState(false);
+      const [error, setError] = React15.useState("");
       const submit = async (event) => {
         event.preventDefault();
         setBusy(true);
@@ -525,18 +525,18 @@ var __plugin = (() => {
     }
     function ApplyForm({ t, status, onDone, onBack, botState }) {
       const preset = (status.bindings && status.bindings.length ? status.mothershipUrl : "") || status.presetUrl || "";
-      const [mothership, setMothership] = React13.useState("");
-      const [person, setPerson] = React13.useState(knownPerson(status));
-      const [role, setRole] = React13.useState("");
-      const [roles, setRoles] = React13.useState([]);
-      const [applyOff, setApplyOff] = React13.useState(false);
-      const [token, setToken] = React13.useState("");
+      const [mothership, setMothership] = React15.useState("");
+      const [person, setPerson] = React15.useState(knownPerson(status));
+      const [role, setRole] = React15.useState("");
+      const [roles, setRoles] = React15.useState([]);
+      const [applyOff, setApplyOff] = React15.useState(false);
+      const [token, setToken] = React15.useState("");
       const own = useBot(status);
       const [botId, setBotId] = botState || own;
-      const [busy, setBusy] = React13.useState(false);
-      const [error, setError] = React13.useState("");
+      const [busy, setBusy] = React15.useState(false);
+      const [error, setError] = React15.useState("");
       const addr = mothership.trim() || preset;
-      const loadRoles = React13.useCallback(async (a) => {
+      const loadRoles = React15.useCallback(async (a) => {
         if (!a) {
           setRoles([]);
           setApplyOff(false);
@@ -546,7 +546,7 @@ var __plugin = (() => {
         setRoles(r && r.ok && Array.isArray(r.roles) ? r.roles : []);
         setApplyOff(!!(r && r.applyEnabled === false));
       }, []);
-      React13.useEffect(() => {
+      React15.useEffect(() => {
         if (preset) loadRoles(preset);
       }, [preset]);
       const submit = async (event) => {
@@ -611,10 +611,10 @@ var __plugin = (() => {
       );
     }
     function Home({ t, status, onDone, onCancel, adding }) {
-      const [view, setView] = React13.useState("home");
-      const [applyOn, setApplyOn] = React13.useState(true);
+      const [view, setView] = React15.useState("home");
+      const [applyOn, setApplyOn] = React15.useState(true);
       const botState = useBot(status);
-      React13.useEffect(() => {
+      React15.useEffect(() => {
         if (!status.presetUrl) return;
         let alive = true;
         call("info", { mothershipUrl: status.presetUrl }, "").then((r) => {
@@ -686,9 +686,9 @@ var __plugin = (() => {
     };
     const avatar = (name) => h("span", { className: "msc-avatar", "aria-hidden": "true" }, [...name || "?"][0]);
     function MoreMenu({ t, disabled, onDisconnect }) {
-      const [open, setOpen] = React13.useState(false);
-      const wrap = React13.useRef(null);
-      React13.useEffect(() => {
+      const [open, setOpen] = React15.useState(false);
+      const wrap = React15.useRef(null);
+      React15.useEffect(() => {
         if (!open) return void 0;
         const away = (e) => {
           if (wrap.current && !wrap.current.contains(e.target)) setOpen(false);
@@ -741,8 +741,8 @@ var __plugin = (() => {
     function BindingItem({ t, status, b, mode, result, busy, onRetry, onDisconnect }) {
       const managed = b.source === "config";
       const v = stateView(t, b);
-      const [confirming, setConfirming] = React13.useState(false);
-      const [expanded, setExpanded] = React13.useState(false);
+      const [confirming, setConfirming] = React15.useState(false);
+      const [expanded, setExpanded] = React15.useState(false);
       const who = [b.ownerName || b.owner, b.role].filter(Boolean).join(" \xB7 ");
       const actions = h(
         "span",
@@ -752,7 +752,7 @@ var __plugin = (() => {
       );
       const nameCell = h("span", { className: "msc-name" }, h("strong", { className: "msc-name-main" }, b.localBotName), h("small", { className: "msc-sub-line" }, `\u2192 ${b.motherBotId}`));
       const extras = h(
-        React13.Fragment,
+        React15.Fragment,
         null,
         v.note ? h("p", { className: v.retry ? "msc-warn" : "msc-note", role: "status" }, v.note) : null,
         // 成功的结果不再另说一遍（状态标签已经说了）；只有失败才显示（多个 bot 时只显示在对应的那个上）
@@ -818,18 +818,18 @@ var __plugin = (() => {
     }
     function PromptRow({ t, status }) {
       const pl = status.promptLog;
-      const [team, setTeam] = React13.useState(null);
-      const [enabled, setEnabled] = React13.useState(pl ? pl.enabled : true);
-      const [busy, setBusy] = React13.useState(false);
-      React13.useEffect(() => {
+      const [team, setTeam] = React15.useState(null);
+      const [enabled, setEnabled] = React15.useState(pl ? pl.enabled : true);
+      const [busy, setBusy] = React15.useState(false);
+      React15.useEffect(() => {
         if (pl) setEnabled(pl.enabled);
       }, [pl && pl.enabled]);
       const active = !!pl && pl.configEnabled;
-      const loadTeam = React13.useCallback(async () => {
+      const loadTeam = React15.useCallback(async () => {
         const r = await call("prompts", void 0, "");
         setTeam(r && typeof r === "object" ? r : null);
       }, []);
-      React13.useEffect(() => {
+      React15.useEffect(() => {
         if (!active) return void 0;
         loadTeam();
         const timer = setInterval(loadTeam, 15e3);
@@ -853,7 +853,7 @@ var __plugin = (() => {
       else if (enabled && unsupported) note = t.plUnsupported;
       else note = "";
       return h(
-        React13.Fragment,
+        React15.Fragment,
         null,
         h("dt", null, t.plLabel),
         h(
@@ -866,22 +866,22 @@ var __plugin = (() => {
     }
     function Page(props) {
       const embedded = !!(props && props.embedded);
-      const [status, setStatus] = React13.useState(null);
+      const [status, setStatus] = React15.useState(null);
       const t = pick(!!(status && status.remote));
-      const [failed, setFailed] = React13.useState(false);
-      const [reconnecting, setReconnecting] = React13.useState(false);
-      const [result, setResult] = React13.useState(null);
-      const [busy, setBusy] = React13.useState(false);
-      const [note, setNote] = React13.useState("");
-      const [viewMode, setViewMode] = React13.useState(readView);
-      const load = React13.useCallback(async () => {
+      const [failed, setFailed] = React15.useState(false);
+      const [reconnecting, setReconnecting] = React15.useState(false);
+      const [result, setResult] = React15.useState(null);
+      const [busy, setBusy] = React15.useState(false);
+      const [note, setNote] = React15.useState("");
+      const [viewMode, setViewMode] = React15.useState(readView);
+      const load = React15.useCallback(async () => {
         const s = await call("status", void 0, t.loadFailed);
         if (s && Array.isArray(s.bindings)) {
           setStatus(s);
           setFailed(false);
         } else setFailed(true);
       }, []);
-      React13.useEffect(() => {
+      React15.useEffect(() => {
         load();
         const timer = setInterval(load, 5e3);
         return () => clearInterval(timer);
@@ -927,7 +927,7 @@ var __plugin = (() => {
         const seg = (m, label) => h("button", { type: "button", className: `msc-seg-btn${viewMode === m ? " on" : ""}`, "aria-pressed": String(viewMode === m), "data-view": m, onClick: () => setMode(m) }, label);
         const items = status.bindings.map((b) => h(BindingItem, { key: b.localBotId, t, status, b, mode: viewMode, result, busy, onRetry: retry, onDisconnect: disconnect }));
         body = h(
-          React13.Fragment,
+          React15.Fragment,
           null,
           // 页头：左边母舰地址和版本（共用的信息只写这一次），右边显示方式、接入另一个 bot
           h(
@@ -974,10 +974,10 @@ var __plugin = (() => {
   }
 
   // client-src/panel/index.js
-  var import_react11 = __toESM(__require("react"), 1);
+  var import_react13 = __toESM(__require("react"), 1);
 
   // client-src/panel/Panel.jsx
-  var import_react10 = __toESM(__require("react"), 1);
+  var import_react12 = __toESM(__require("react"), 1);
 
   // client-src/panel/ActionForm.jsx
   var import_react = __toESM(__require("react"), 1);
@@ -1085,7 +1085,17 @@ var __plugin = (() => {
     memberMain: "panel_memberMain",
     memberBottom: "panel_memberBottom",
     tabBadge: "panel_tabBadge",
-    reminder: "panel_reminder"
+    reminder: "panel_reminder",
+    groupPick: "panel_groupPick",
+    tiles: "panel_tiles",
+    tile: "panel_tile",
+    tileAvatar: "panel_tileAvatar",
+    tileStatus: "panel_tileStatus",
+    tileNameRow: "panel_tileNameRow",
+    tileName: "panel_tileName",
+    tileOwner: "panel_tileOwner",
+    tileDoing: "panel_tileDoing",
+    tileButtons: "panel_tileButtons"
   };
 
   // client-src/panel/ActionForm.jsx
@@ -1408,10 +1418,14 @@ var __plugin = (() => {
     const text = kind === "offline" ? m.lastSeenAt ? t.offlineAgo(t.ago(now - Date.parse(m.lastSeenAt))) : t.offline : kind === "busy" ? item.status.label === "\u5FD9" ? t.busyTag : item.status.label : t.online;
     return /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.stateTag, "data-kind": kind, "data-testid": "status" }, kind === "busy" ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.spinner, "aria-hidden": "true" }) : kind === "online" ? /* @__PURE__ */ import_react7.default.createElement("span", { className: panel_default.dot, "aria-hidden": "true" }) : null, /* @__PURE__ */ import_react7.default.createElement("span", null, text));
   }
+  function doingText(item, t, now) {
+    const m = item.member;
+    return m.working ? `${t.doing} ${m.working.workItem} \xB7 ${m.working.step}${m.working.since ? ` \xB7 ${t.span(now - Date.parse(m.working.since))}` : ""}` : item.status.kind === "busy" ? item.status.label === "\u5FD9" ? t.onTask : item.status.label : t.idle;
+  }
   function MemberCard({ item, t, now, onOpen, onPress, disabled }) {
     const m = item.member;
     const offline = item.status.kind === "offline";
-    const doing = m.working ? `${t.doing} ${m.working.workItem} \xB7 ${m.working.step}${m.working.since ? ` \xB7 ${t.span(now - Date.parse(m.working.since))}` : ""}` : item.status.kind === "busy" ? item.status.label === "\u5FD9" ? t.onTask : item.status.label : t.idle;
+    const doing = doingText(item, t, now);
     const actions = sortActions(item.actions);
     return /* @__PURE__ */ import_react7.default.createElement(
       "div",
@@ -1420,6 +1434,7 @@ var __plugin = (() => {
         role: "button",
         tabIndex: 0,
         "data-testid": "member-card",
+        "data-layout": "row",
         "data-item": item.id,
         "data-offline": offline ? "true" : void 0,
         onClick: () => onOpen(item),
@@ -1498,9 +1513,6 @@ var __plugin = (() => {
   var import_react9 = __toESM(__require("react"), 1);
   function List({ items, t, now, onOpen, onPress, disabled }) {
     if (!items.length) return /* @__PURE__ */ import_react9.default.createElement("p", { className: panel_default.message }, t.empty);
-    if (items.some((i) => i.member)) {
-      return /* @__PURE__ */ import_react9.default.createElement("div", { className: panel_default.cardList, "data-testid": "list" }, items.map((item) => item.member ? /* @__PURE__ */ import_react9.default.createElement(MemberCard, { key: item.id, item, t, now, onOpen, onPress, disabled }) : null));
-    }
     return /* @__PURE__ */ import_react9.default.createElement("div", { className: panel_default.list, "data-testid": "list" }, items.map((item) => /* @__PURE__ */ import_react9.default.createElement(
       "div",
       {
@@ -1522,6 +1534,130 @@ var __plugin = (() => {
       /* @__PURE__ */ import_react9.default.createElement("span", { className: panel_default.rowText }, /* @__PURE__ */ import_react9.default.createElement("span", { className: panel_default.rowTitle }, item.title), item.subtitle ? /* @__PURE__ */ import_react9.default.createElement("span", { className: panel_default.rowSub }, item.subtitle) : null, item.badges.length ? /* @__PURE__ */ import_react9.default.createElement("span", { className: panel_default.rowBadges }, /* @__PURE__ */ import_react9.default.createElement(Badges, { badges: item.badges })) : null, item.actions.length ? /* @__PURE__ */ import_react9.default.createElement(ActionButtons, { actions: item.actions, onPress: (a) => onPress(item, a), className: panel_default.cardActions, disabled }) : null),
       /* @__PURE__ */ import_react9.default.createElement(Status, { status: item.status })
     )));
+  }
+
+  // client-src/panel/Members.jsx
+  var import_react11 = __toESM(__require("react"), 1);
+
+  // client-src/panel/MemberTile.jsx
+  var import_react10 = __toESM(__require("react"), 1);
+  function MemberTile({ item, t, now, onOpen, onPress, disabled }) {
+    const m = item.member;
+    const kind = item.status.kind;
+    const offline = kind === "offline";
+    const statusText = offline ? t.offline : kind === "busy" ? item.status.label === "\u5FD9" ? t.busyTag : item.status.label : t.online;
+    const doing = offline && !m.working ? m.lastSeenAt ? t.offlineAgo(t.ago(now - Date.parse(m.lastSeenAt))) : t.offline : doingText(item, t, now);
+    const idle = !m.working && kind !== "busy";
+    const actions = sortActions(item.actions);
+    return /* @__PURE__ */ import_react10.default.createElement(
+      "div",
+      {
+        className: panel_default.tile,
+        role: "button",
+        tabIndex: 0,
+        "data-testid": "member-card",
+        "data-layout": "cards",
+        "data-item": item.id,
+        "data-offline": offline ? "true" : void 0,
+        onClick: () => onOpen(item),
+        onKeyDown: (event) => {
+          if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            onOpen(item);
+          }
+        }
+      },
+      /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.tileStatus, role: "img", "aria-label": statusText, title: statusText, "data-kind": kind, "data-testid": "status" }, kind === "busy" ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.spinner, "aria-hidden": "true" }) : /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.dot, "aria-hidden": "true" })),
+      /* @__PURE__ */ import_react10.default.createElement("span", { "data-testid": "avatar", className: `${panel_default.avatar} ${panel_default.tileAvatar}` }, item.avatar ? /* @__PURE__ */ import_react10.default.createElement("img", { src: item.avatar, alt: "" }) : [...item.title || "?"][0]),
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.tileNameRow }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.tileName, "data-testid": "member-name" }, item.title), m.hosted ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.hostedTag, "data-testid": "hosted-tag" }, t.hosted) : null),
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.tileOwner, "data-testid": "member-owner" }, `${m.owner} \xB7 ${m.role}`),
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.tileDoing, "data-idle": idle ? "true" : void 0, "data-testid": "member-doing" }, doing),
+      /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.tileButtons }, actions.map((a) => /* @__PURE__ */ import_react10.default.createElement("button", { key: a.id, type: "button", className: panel_default.smallButton, "data-action": a.id, disabled: !!disabled, onClick: (event) => {
+        event.stopPropagation();
+        onPress(item, a);
+      } }, a.label)), /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.smallButton, "data-action": "more", "aria-label": t.moreLabel(item.title), title: t.more, onClick: (event) => {
+        event.stopPropagation();
+        onOpen(item);
+      } }, "\u22EF"))
+    );
+  }
+
+  // client-src/panel/Members.jsx
+  var STATE_ORDER = ["busy", "online", "offline"];
+  var stateOf = (item) => item.status.kind === "busy" ? "busy" : item.status.kind === "offline" ? "offline" : "online";
+  var isOnline = (item) => item.status.kind !== "offline";
+  var offlineLast = (items) => [...items.filter((i) => !(i.status.kind === "offline")), ...items.filter((i) => i.status.kind === "offline")];
+  function buildGroups(items, mode, { t, selfOwner }) {
+    if (mode === "state") {
+      return STATE_ORDER.map((s) => ({ key: `state:${s}`, title: t.stateGroupTitle(s, items.filter((i) => stateOf(i) === s).length), items: items.filter((i) => stateOf(i) === s), foldedByDefault: s === "offline" })).filter((g) => g.items.length > 0);
+    }
+    const byOwner = /* @__PURE__ */ new Map();
+    for (const item of items) {
+      const owner = item.member.owner || "\u2014";
+      if (!byOwner.has(owner)) byOwner.set(owner, []);
+      byOwner.get(owner).push(item);
+    }
+    return [...byOwner.entries()].map(([owner, list]) => ({ owner, list, online: list.filter(isOnline).length, mine: !!selfOwner && owner === selfOwner || list.some((i) => i.member.self) })).sort((a, b) => (a.mine === b.mine ? 0 : a.mine ? -1 : 1) || b.online - a.online || a.owner.localeCompare(b.owner, t.locale)).map((g) => ({ key: `owner:${g.owner}`, title: t.ownerGroupTitle(g.owner, g.list.length, g.online), items: g.list, mine: g.mine }));
+  }
+  function Members({ items, layout, group, fold, onFold, selfOwner, t, now, onOpen, onPress, disabled }) {
+    const Item = layout === "cards" ? MemberTile : MemberCard;
+    const cardsOf = (list) => (layout === "cards" ? offlineLast(list) : list).map((item) => /* @__PURE__ */ import_react11.default.createElement(Item, { key: item.id, item, t, now, onOpen, onPress, disabled }));
+    if (group === "none") {
+      return layout === "cards" ? /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.groups, "data-testid": "list" }, /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.tiles }, cardsOf(items))) : /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.cardList, "data-testid": "list" }, cardsOf(items));
+    }
+    return /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.groups, "data-testid": "member-groups" }, buildGroups(items, group, { t, selfOwner }).map((g) => {
+      const folded = g.key in fold ? fold[g.key] : !!g.foldedByDefault;
+      return /* @__PURE__ */ import_react11.default.createElement("section", { key: g.key, className: panel_default.group, "data-testid": "member-group", "data-group": g.key, "data-mine": g.mine ? "true" : void 0, "data-collapsed": folded ? "true" : void 0 }, /* @__PURE__ */ import_react11.default.createElement("header", { className: panel_default.groupHeader }, /* @__PURE__ */ import_react11.default.createElement(
+        "button",
+        {
+          type: "button",
+          className: panel_default.groupToggle,
+          "data-testid": "member-group-toggle",
+          "aria-expanded": !folded,
+          "aria-label": `${g.title} ${folded ? t.expand : t.collapse}`,
+          onClick: () => onFold(g.key, !folded)
+        },
+        /* @__PURE__ */ import_react11.default.createElement("span", { className: panel_default.chevron, "data-open": folded ? void 0 : "true", "aria-hidden": "true" }, "\u203A"),
+        /* @__PURE__ */ import_react11.default.createElement("span", { className: panel_default.groupTitle, "data-testid": "member-group-title" }, g.title)
+      )), folded ? null : layout === "cards" ? /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.tiles }, cardsOf(g.items)) : /* @__PURE__ */ import_react11.default.createElement("div", { className: panel_default.groupCards }, cardsOf(g.items)));
+    }));
+  }
+
+  // client-src/panel/prefs.js
+  var key = (name, place) => `mothership-members-${name}-${place}`;
+  var VIEW_MODES = ["list", "cards"];
+  var GROUP_MODES = ["none", "owner", "state"];
+  var defaultViewMode = (place) => place === "left" ? "cards" : "list";
+  function readChoice(name, place, allowed, fallback) {
+    try {
+      const value = window.localStorage.getItem(key(name, place));
+      return allowed.includes(value) ? value : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+  function writeChoice(name, place, value) {
+    try {
+      window.localStorage.setItem(key(name, place), value);
+    } catch {
+    }
+  }
+  function readFold(place) {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(key("fold", place)) || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const out = {};
+      for (const [k, v] of Object.entries(parsed)) if (typeof v === "boolean") out[k] = v;
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  function writeFold(place, fold) {
+    try {
+      window.localStorage.setItem(key("fold", place), JSON.stringify(fold));
+    } catch {
+    }
   }
 
   // client-src/panel/text.js
@@ -1581,6 +1717,17 @@ var __plugin = (() => {
       groups: { doing: "\u8FDB\u884C\u4E2D", waiting: "\u7B49\u4EBA", todo: "\u5F85\u529E", failed: "\u5931\u8D25", done: "\u5B8C\u6210" },
       expand: "\u5C55\u5F00",
       collapse: "\u6536\u8D77",
+      // 1.2.1 member page: layout and groups
+      locale: "zh",
+      viewLabel: "\u663E\u793A\u65B9\u5F0F",
+      viewList: "\u5217\u8868",
+      viewCards: "\u5361\u7247",
+      groupLabel: "\u5206\u7EC4",
+      groupNone: "\u4E0D\u5206\u7EC4",
+      groupOwner: "\u6309\u4E3B\u4EBA",
+      groupState: "\u6309\u72B6\u6001",
+      ownerGroupTitle: (owner, n, online) => `${owner} \xB7 ${n} \u4E2A bot \xB7 ${online} \u4E2A\u5728\u7EBF`,
+      stateGroupTitle: (state, n) => `${{ busy: "\u5FD9", online: "\u5728\u7EBF", offline: "\u79BB\u7EBF" }[state]} \xB7 ${n}`,
       tabConnect: "\u63A5\u5165",
       waitingRestart: (n) => `${n} \u4E2A bot \u7B49\u4F60\u91CD\u5F00 App`,
       waitingRestartWeb: (n) => `${n} \u4E2A bot \u7B49\u7BA1\u7406\u5458\u91CD\u542F DSH`,
@@ -1643,6 +1790,16 @@ var __plugin = (() => {
       groups: { doing: "In progress", waiting: "Waiting", todo: "To do", failed: "Failed", done: "Done" },
       expand: "Expand",
       collapse: "Collapse",
+      locale: "en",
+      viewLabel: "Layout",
+      viewList: "List",
+      viewCards: "Cards",
+      groupLabel: "Group",
+      groupNone: "No grouping",
+      groupOwner: "By owner",
+      groupState: "By status",
+      ownerGroupTitle: (owner, n, online) => `${owner} \xB7 ${n} bot${n === 1 ? "" : "s"} \xB7 ${online} online`,
+      stateGroupTitle: (state, n) => `${{ busy: "Busy", online: "Online", offline: "Offline" }[state]} \xB7 ${n}`,
       tabConnect: "Connect",
       waitingRestart: (n) => `${n} bot${n === 1 ? "" : "s"} waiting for you to reopen the app`,
       waitingRestartWeb: (n) => `${n} bot${n === 1 ? "" : "s"} waiting for the admin to restart DSH`,
@@ -1708,26 +1865,32 @@ var __plugin = (() => {
 
   // client-src/panel/Panel.jsx
   var unavailableText = (t, reason) => reason === "offline" ? t.unavailableOffline : reason === "unsupported" ? t.unavailableUnsupported : t.unavailableNotConnected;
-  function Panel({ controller, connect }) {
+  function Panel({ controller, connect, place: placeProp }) {
     const t = panelText();
-    const [state, setState] = import_react10.default.useState(controller.getState());
-    const [dialog, setDialog] = import_react10.default.useState(null);
-    const [openId, setOpenId] = import_react10.default.useState("");
-    const [search, setSearch] = import_react10.default.useState("");
-    const root = import_react10.default.useRef(null);
-    const [onConnect, setOnConnect] = import_react10.default.useState(false);
-    const chosen = import_react10.default.useRef(false);
-    const elementVisible = import_react10.default.useRef(true);
-    const onConnectRef = import_react10.default.useRef(false);
-    const [conn, setConn] = import_react10.default.useState(null);
-    const [busy, setBusy] = import_react10.default.useState(false);
-    const busyRef = import_react10.default.useRef(false);
-    const [now, setNow] = import_react10.default.useState(() => Date.now());
-    import_react10.default.useEffect(() => {
+    const place = placeProp || (connect ? "left" : "right");
+    const [memberLayout, setMemberLayout] = import_react12.default.useState(() => readChoice("view", place, VIEW_MODES, defaultViewMode(place)));
+    const [memberGroup, setMemberGroup] = import_react12.default.useState(() => readChoice("group", place, GROUP_MODES, "none"));
+    const [fold, setFold] = import_react12.default.useState(() => readFold(place));
+    const selfOwner = import_react12.default.useRef("");
+    const structuredMembers = import_react12.default.useRef(false);
+    const [state, setState] = import_react12.default.useState(controller.getState());
+    const [dialog, setDialog] = import_react12.default.useState(null);
+    const [openId, setOpenId] = import_react12.default.useState("");
+    const [search, setSearch] = import_react12.default.useState("");
+    const root = import_react12.default.useRef(null);
+    const [onConnect, setOnConnect] = import_react12.default.useState(false);
+    const chosen = import_react12.default.useRef(false);
+    const elementVisible = import_react12.default.useRef(true);
+    const onConnectRef = import_react12.default.useRef(false);
+    const [conn, setConn] = import_react12.default.useState(null);
+    const [busy, setBusy] = import_react12.default.useState(false);
+    const busyRef = import_react12.default.useRef(false);
+    const [now, setNow] = import_react12.default.useState(() => Date.now());
+    import_react12.default.useEffect(() => {
       const timer = setInterval(() => setNow(Date.now()), 3e4);
       return () => clearInterval(timer);
     }, []);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       const off = controller.subscribe(() => setState(controller.getState()));
       controller.start();
       return () => {
@@ -1735,7 +1898,7 @@ var __plugin = (() => {
         controller.stop();
       };
     }, [controller]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       if (!connect) return void 0;
       let stopped = false;
       const load = async () => {
@@ -1749,7 +1912,7 @@ var __plugin = (() => {
         clearInterval(timer);
       };
     }, [connect]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       if (!connect || chosen.current) return;
       if (conn) {
         chosen.current = true;
@@ -1759,7 +1922,7 @@ var __plugin = (() => {
         setOnConnect(true);
       }
     }, [connect, conn, state.phase, state.reason]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       const el = root.current;
       if (!el || typeof IntersectionObserver === "undefined") return void 0;
       const io = new IntersectionObserver((entries) => {
@@ -1771,21 +1934,21 @@ var __plugin = (() => {
       io.observe(el);
       return () => io.disconnect();
     }, [controller]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       if (search === state.query) return void 0;
       const timer = setTimeout(() => controller.setQuery(search), 300);
       return () => clearTimeout(timer);
     }, [search]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       setSearch(state.query);
     }, [state.active]);
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       if (!state.note) return void 0;
       const timer = setTimeout(() => controller.clearNote(), 4e3);
       return () => clearTimeout(timer);
     }, [state.note]);
     onConnectRef.current = onConnect;
-    import_react10.default.useEffect(() => {
+    import_react12.default.useEffect(() => {
       controller.setVisible(elementVisible.current && !onConnect);
     }, [controller, onConnect]);
     const waiting = conn ? conn.bindings.filter((b) => b.capability === "pending-restart").length : 0;
@@ -1803,6 +1966,26 @@ var __plugin = (() => {
     const view = state.views.find((v) => v.id === state.active);
     const data = state.data && state.data.id === state.active ? state.data : null;
     const opened = data && openId ? data.items.find((i) => i.id === openId) : null;
+    const memberRows = view && view.kind !== "board" && data ? data.items.filter((i) => i.member) : [];
+    if (memberRows.length) {
+      structuredMembers.current = true;
+      const own = memberRows.find((i) => i.member.self);
+      if (own) selfOwner.current = own.member.owner || "";
+    }
+    const memberControls = !!view && view.id === "members" && structuredMembers.current;
+    const chooseLayout = (next) => {
+      setMemberLayout(next);
+      writeChoice("view", place, next);
+    };
+    const chooseGroup = (next) => {
+      setMemberGroup(next);
+      writeChoice("group", place, next);
+    };
+    const setFolded = (groupKey, folded) => {
+      const next = { ...fold, [groupKey]: folded };
+      setFold(next);
+      writeFold(place, next);
+    };
     const run = async (item, action, input) => {
       if (busyRef.current) return { ok: false, message: "", skipped: true };
       busyRef.current = true;
@@ -1820,18 +2003,18 @@ var __plugin = (() => {
       else void run(item, action, {});
     };
     let body;
-    if (onConnect && connect) body = /* @__PURE__ */ import_react10.default.createElement(connect.Page, { embedded: true });
-    else if (state.phase === "loading") body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
-    else if (state.phase === "unavailable") body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message, "data-testid": "unavailable" }, unavailableText(t, state.reason));
-    else if (!view) body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
-    else if (!data) body = /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
+    if (onConnect && connect) body = /* @__PURE__ */ import_react12.default.createElement(connect.Page, { embedded: true });
+    else if (state.phase === "loading") body = /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
+    else if (state.phase === "unavailable") body = /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.message, "data-testid": "unavailable" }, unavailableText(t, state.reason));
+    else if (!view) body = /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
+    else if (!data) body = /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.message }, state.error ? t.loadFailed : t.loading);
     else {
-      body = view.kind === "board" ? /* @__PURE__ */ import_react10.default.createElement(Board, { columns: data.columns || [], items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy }) : /* @__PURE__ */ import_react10.default.createElement(List, { items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy });
+      body = view.kind === "board" ? /* @__PURE__ */ import_react12.default.createElement(Board, { columns: data.columns || [], items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy }) : memberRows.length ? /* @__PURE__ */ import_react12.default.createElement(Members, { items: data.items.filter((i) => i.member), layout: memberLayout, group: memberGroup, fold, onFold: setFolded, selfOwner: selfOwner.current, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy }) : /* @__PURE__ */ import_react12.default.createElement(List, { items: data.items, t, now, onOpen: (i) => setOpenId(i.id), onPress: press, disabled: busy });
     }
-    return /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.brand, "data-testid": "brand" }, t.title), busyCount > 0 ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.busyChip, "data-testid": "busy-count" }, t.busyCount(busyCount)) : null, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.headerSpacer }), onConnect ? null : /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => {
+    return /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.root, ref: root, "data-testid": "mothership-panel" }, /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.header }, /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.brand, "data-testid": "brand" }, t.title), busyCount > 0 ? /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.busyChip, "data-testid": "busy-count" }, t.busyCount(busyCount)) : null, /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.headerSpacer }), onConnect ? null : /* @__PURE__ */ import_react12.default.createElement("button", { type: "button", className: panel_default.iconButton, "aria-label": t.refresh, title: t.refresh, onClick: () => controller.refresh() }, "\u21BB")), /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.viewTabs, role: "tablist", "aria-label": t.title }, state.views.map((v) => {
       const c = state.counts[v.id];
-      return /* @__PURE__ */ import_react10.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": !onConnect && v.id === state.active, "data-view": v.id, onClick: () => pickView(v.id) }, c ? `${v.title} ${c.n}` : v.title);
-    }), connect ? /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": onConnect, "data-view": "connect", title: waitingText || void 0, onClick: pickConnect }, t.tabConnect, waiting > 0 ? /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.tabBadge, "data-testid": "connect-badge" }, waiting) : null) : null), connect && !onConnect && waiting > 0 ? /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", className: panel_default.reminder, "data-testid": "connect-reminder", onClick: pickConnect }, waitingText) : null, !onConnect && state.phase === "ready" && view ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react10.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react10.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), /* @__PURE__ */ import_react10.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), data && data.actions ? /* @__PURE__ */ import_react10.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true, disabled: busy }) : null) : null, !onConnect && state.botFilter && state.active === "tasks" ? /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.filterChip, "data-testid": "bot-filter" }, /* @__PURE__ */ import_react10.default.createElement("span", null, t.hisTasksOf(state.botFilter.name)), /* @__PURE__ */ import_react10.default.createElement("button", { type: "button", "aria-label": t.clearFilter, title: t.clearFilter, onClick: () => controller.clearBotFilter() }, "\xD7")) : null, !onConnect && state.note ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.toast, role: "status", "data-testid": "toast" }, state.note) : null, !onConnect && state.error && data ? /* @__PURE__ */ import_react10.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react10.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react10.default.createElement(Detail, { item: opened, t, controller, view: state.active, onClose: () => setOpenId(""), onPress: press, disabled: busy }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react10.default.createElement(
+      return /* @__PURE__ */ import_react12.default.createElement("button", { key: v.id, type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": !onConnect && v.id === state.active, "data-view": v.id, onClick: () => pickView(v.id) }, c ? `${v.title} ${c.n}` : v.title);
+    }), connect ? /* @__PURE__ */ import_react12.default.createElement("button", { type: "button", role: "tab", className: panel_default.viewTab, "aria-selected": onConnect, "data-view": "connect", title: waitingText || void 0, onClick: pickConnect }, t.tabConnect, waiting > 0 ? /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.tabBadge, "data-testid": "connect-badge" }, waiting) : null) : null), connect && !onConnect && waiting > 0 ? /* @__PURE__ */ import_react12.default.createElement("button", { type: "button", className: panel_default.reminder, "data-testid": "connect-reminder", onClick: pickConnect }, waitingText) : null, !onConnect && state.phase === "ready" && view ? /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.toolbar }, /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.filterLabel }, ["mine", "all"].map((f) => /* @__PURE__ */ import_react12.default.createElement("button", { key: f, type: "button", className: panel_default.segBtn, "aria-pressed": controller.filterOf(state.active) === f, "data-filter": f, onClick: () => controller.setFilter(f) }, f === "mine" ? t.mine : t.all))), memberControls ? /* @__PURE__ */ import_react12.default.createElement("span", { className: panel_default.seg, role: "group", "aria-label": t.viewLabel }, [["list", t.viewList], ["cards", t.viewCards]].map(([mode, label]) => /* @__PURE__ */ import_react12.default.createElement("button", { key: mode, type: "button", className: panel_default.segBtn, "aria-pressed": memberLayout === mode, "data-view-mode": mode, onClick: () => chooseLayout(mode) }, label))) : null, /* @__PURE__ */ import_react12.default.createElement("input", { className: panel_default.search, type: "search", placeholder: t.search, "aria-label": t.search, value: search, onChange: (e) => setSearch(e.target.value) }), memberControls ? /* @__PURE__ */ import_react12.default.createElement("label", { className: panel_default.groupPick }, /* @__PURE__ */ import_react12.default.createElement("span", null, t.groupLabel), /* @__PURE__ */ import_react12.default.createElement("select", { "aria-label": t.groupLabel, value: memberGroup, onChange: (e) => chooseGroup(GROUP_MODES.includes(e.target.value) ? e.target.value : "none") }, [["none", t.groupNone], ["owner", t.groupOwner], ["state", t.groupState]].map(([value, label]) => /* @__PURE__ */ import_react12.default.createElement("option", { key: value, value }, label)))) : null, data && data.actions ? /* @__PURE__ */ import_react12.default.createElement(ActionButtons, { actions: data.actions, onPress: (a) => press(null, a), primary: true, disabled: busy }) : null) : null, !onConnect && state.botFilter && state.active === "tasks" ? /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.filterChip, "data-testid": "bot-filter" }, /* @__PURE__ */ import_react12.default.createElement("span", null, t.hisTasksOf(state.botFilter.name)), /* @__PURE__ */ import_react12.default.createElement("button", { type: "button", "aria-label": t.clearFilter, title: t.clearFilter, onClick: () => controller.clearBotFilter() }, "\xD7")) : null, !onConnect && state.note ? /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.toast, role: "status", "data-testid": "toast" }, state.note) : null, !onConnect && state.error && data ? /* @__PURE__ */ import_react12.default.createElement("p", { className: panel_default.banner, role: "status" }, t.loadFailed) : null, /* @__PURE__ */ import_react12.default.createElement("div", { className: panel_default.body }, body), opened && !dialog ? /* @__PURE__ */ import_react12.default.createElement(Detail, { item: opened, t, controller, view: state.active, onClose: () => setOpenId(""), onPress: press, disabled: busy }) : null, dialog && dialog.kind === "form" ? /* @__PURE__ */ import_react12.default.createElement(
       ActionForm,
       {
         title: dialog.action.label,
@@ -1846,7 +2029,7 @@ var __plugin = (() => {
           return r;
         }
       }
-    ) : null, dialog && dialog.kind === "confirm" ? /* @__PURE__ */ import_react10.default.createElement(
+    ) : null, dialog && dialog.kind === "confirm" ? /* @__PURE__ */ import_react12.default.createElement(
       ConfirmDialog,
       {
         title: t.confirmTitle,
@@ -2054,21 +2237,21 @@ var __plugin = (() => {
   var NATIVE_ID = "mothership:panel";
   function Icon({ size }) {
     const s = size || 16;
-    return import_react11.default.createElement(
+    return import_react13.default.createElement(
       "svg",
       { viewBox: "0 0 24 24", width: s, height: s, fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
-      import_react11.default.createElement("path", { d: "M12 3v7" }),
-      import_react11.default.createElement("path", { d: "M8 7l4 3 4-3" }),
-      import_react11.default.createElement("path", { d: "M4 14h16l-2 5H6z" })
+      import_react13.default.createElement("path", { d: "M12 3v7" }),
+      import_react13.default.createElement("path", { d: "M8 7l4 3 4-3" }),
+      import_react13.default.createElement("path", { d: "M4 14h16l-2 5H6z" })
     );
   }
   function TabBody() {
-    const controller = import_react11.default.useMemo(() => createController(), []);
-    return import_react11.default.createElement(Panel, { controller });
+    const controller = import_react13.default.useMemo(() => createController(), []);
+    return import_react13.default.createElement(Panel, { controller, place: "right" });
   }
   var mergedBody = (connect) => function MergedBody() {
-    const controller = import_react11.default.useMemo(() => createController(), []);
-    return import_react11.default.createElement(Panel, { controller, connect });
+    const controller = import_react13.default.useMemo(() => createController(), []);
+    return import_react13.default.createElement(Panel, { controller, connect, place: "left" });
   };
   var FALLBACK_ID = "mothership-panel";
   var LEGACY_CONNECT_ID = "mothership-connect";
@@ -2172,11 +2355,11 @@ var __plugin = (() => {
           kind: "mothership-panel",
           priority: "extension",
           title,
-          guide: [{ order: 90, title, icon: (props) => import_react11.default.createElement(Icon, { size: props && props.size || 16 }) }]
+          guide: [{ order: 90, title, icon: (props) => import_react13.default.createElement(Icon, { size: props && props.size || 16 }) }]
         });
         const disposers = [
           ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({ name: "sidebar.right.pane.tab", key: NATIVE_ID, inject: (sessionId) => ({ sessionId }) }, TabBody)),
-          ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: NATIVE_ID, inject: () => ({}) }, () => import_react11.default.createElement("span", null, title())))
+          ctx.slots.inject("sidebar.right.pane.tab.title", () => ctx.slots.register({ name: "sidebar.right.pane.tab.title", key: NATIVE_ID, inject: () => ({}) }, () => import_react13.default.createElement("span", null, title())))
         ];
         return () => {
           for (const d of disposers.reverse()) {
@@ -2207,7 +2390,7 @@ var __plugin = (() => {
   var entry_default = {
     inject: ["slots"],
     apply(ctx) {
-      const { Page, Icon: Icon2 } = createConnectPage(import_react12.default);
+      const { Page, Icon: Icon2 } = createConnectPage(import_react14.default);
       if (typeof ctx.inject !== "function") {
         ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({ name: "sidebar.panellist", id: PANEL_ID, order: 89, label: () => pick().label }, Icon2));
         ctx.slots.inject("main", () => ctx.slots.register({ name: "main", key: PANEL_ID }, Page));

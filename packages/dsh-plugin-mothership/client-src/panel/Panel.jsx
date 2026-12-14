@@ -7,6 +7,8 @@ import { ConfirmDialog } from './ConfirmDialog.jsx';
 import { ActionButtons } from './Common.jsx';
 import { Detail } from './Detail.jsx';
 import { List } from './List.jsx';
+import { Members } from './Members.jsx';
+import { GROUP_MODES, VIEW_MODES, defaultViewMode, readChoice, readFold, writeChoice, writeFold } from './prefs.js';
 import { panelText } from './text.js';
 import css from './panel.module.css';
 
@@ -16,9 +18,17 @@ const unavailableText = (t, reason) => (reason === 'offline' ? t.unavailableOffl
  * `connect` (optional) turns this into the merged left-sidebar page: one more tab "接入" at the end of the view tabs, showing the whole connect page
  * (`connect.Page`), a reminder when bots wait for an app restart, and the first tab chosen by state (nobody connected yet = 接入, else the first view).
  * Without it (the right-sidebar tab) the panel is only the views.
+ * `place` ('left' | 'right', by default decided by `connect`) names where the panel lives: the member page's layout / grouping / folded groups are
+ * remembered per place.
  */
-export function Panel({ controller, connect }) {
+export function Panel({ controller, connect, place: placeProp }) {
   const t = panelText();
+  const place = placeProp || (connect ? 'left' : 'right');
+  const [memberLayout, setMemberLayout] = React.useState(() => readChoice('view', place, VIEW_MODES, defaultViewMode(place)));
+  const [memberGroup, setMemberGroup] = React.useState(() => readChoice('group', place, GROUP_MODES, 'none'));
+  const [fold, setFold] = React.useState(() => readFold(place));
+  const selfOwner = React.useRef(''); // the owner name of the person's own bot, kept while a search hides that bot
+  const structuredMembers = React.useRef(false); // the mothership sends structured member info (the layout / group controls belong to it)
   const [state, setState] = React.useState(controller.getState());
   const [dialog, setDialog] = React.useState(null); // { kind: 'form' | 'confirm', item?, action }
   const [openId, setOpenId] = React.useState('');
@@ -95,6 +105,16 @@ export function Panel({ controller, connect }) {
   const view = state.views.find((v) => v.id === state.active);
   const data = state.data && state.data.id === state.active ? state.data : null;
   const opened = data && openId ? data.items.find((i) => i.id === openId) : null;
+  const memberRows = view && view.kind !== 'board' && data ? data.items.filter((i) => i.member) : [];
+  if (memberRows.length) {
+    structuredMembers.current = true;
+    const own = memberRows.find((i) => i.member.self);
+    if (own) selfOwner.current = own.member.owner || '';
+  }
+  const memberControls = !!view && view.id === 'members' && structuredMembers.current;
+  const chooseLayout = (next) => { setMemberLayout(next); writeChoice('view', place, next); };
+  const chooseGroup = (next) => { setMemberGroup(next); writeChoice('group', place, next); };
+  const setFolded = (groupKey, folded) => { const next = { ...fold, [groupKey]: folded }; setFold(next); writeFold(place, next); };
 
   const run = async (item, action, input) => {
     if (busyRef.current) return { ok: false, message: '', skipped: true };
@@ -122,7 +142,9 @@ export function Panel({ controller, connect }) {
   else {
     body = view.kind === 'board'
       ? <Board columns={data.columns || []} items={data.items} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />
-      : <List items={data.items} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />;
+      : memberRows.length
+        ? <Members items={data.items.filter((i) => i.member)} layout={memberLayout} group={memberGroup} fold={fold} onFold={setFolded} selfOwner={selfOwner.current} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />
+        : <List items={data.items} t={t} now={now} onOpen={(i) => setOpenId(i.id)} onPress={press} disabled={busy} />;
   }
 
   return (
@@ -159,7 +181,22 @@ export function Panel({ controller, connect }) {
               <button key={f} type="button" className={css.segBtn} aria-pressed={controller.filterOf(state.active) === f} data-filter={f} onClick={() => controller.setFilter(f)}>{f === 'mine' ? t.mine : t.all}</button>
             ))}
           </span>
+          {memberControls ? (
+            <span className={css.seg} role="group" aria-label={t.viewLabel}>
+              {[['list', t.viewList], ['cards', t.viewCards]].map(([mode, label]) => (
+                <button key={mode} type="button" className={css.segBtn} aria-pressed={memberLayout === mode} data-view-mode={mode} onClick={() => chooseLayout(mode)}>{label}</button>
+              ))}
+            </span>
+          ) : null}
           <input className={css.search} type="search" placeholder={t.search} aria-label={t.search} value={search} onChange={(e) => setSearch(e.target.value)} />
+          {memberControls ? (
+            <label className={css.groupPick}>
+              <span>{t.groupLabel}</span>
+              <select aria-label={t.groupLabel} value={memberGroup} onChange={(e) => chooseGroup(GROUP_MODES.includes(e.target.value) ? e.target.value : 'none')}>
+                {[['none', t.groupNone], ['owner', t.groupOwner], ['state', t.groupState]].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          ) : null}
           {data && data.actions ? <ActionButtons actions={data.actions} onPress={(a) => press(null, a)} primary disabled={busy} /> : null}
         </div>
       ) : null}

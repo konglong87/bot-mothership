@@ -23,12 +23,18 @@ function StateTag({ item, t, now }) {
   );
 }
 
+/** "Working on <item> · <step> · <time>", or what we can say when the mothership gave no detail; "Idle" when there is nothing to do. */
+export function doingText(item, t, now) {
+  const m = item.member;
+  return m.working
+    ? `${t.doing} ${m.working.workItem} · ${m.working.step}${m.working.since ? ` · ${t.span(now - Date.parse(m.working.since))}` : ''}`
+    : item.status.kind === 'busy' ? (item.status.label === '忙' ? t.onTask : item.status.label) : t.idle;
+}
+
 export function MemberCard({ item, t, now, onOpen, onPress, disabled }) {
   const m = item.member;
   const offline = item.status.kind === 'offline';
-  const doing = m.working
-    ? `${t.doing} ${m.working.workItem} · ${m.working.step}${m.working.since ? ` · ${t.span(now - Date.parse(m.working.since))}` : ''}`
-    : item.status.kind === 'busy' ? (item.status.label === '忙' ? t.onTask : item.status.label) : t.idle;
+  const doing = doingText(item, t, now);
   const actions = sortActions(item.actions);
   return (
     <div
@@ -36,6 +42,7 @@ export function MemberCard({ item, t, now, onOpen, onPress, disabled }) {
       role="button"
       tabIndex={0}
       data-testid="member-card"
+      data-layout="row"
       data-item={item.id}
       data-offline={offline ? 'true' : undefined}
       onClick={() => onOpen(item)}

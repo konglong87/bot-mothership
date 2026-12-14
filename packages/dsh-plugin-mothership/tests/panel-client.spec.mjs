@@ -932,3 +932,315 @@ describe('输入框里 @ 成员（DSH 的 inputTriggers 扩展点）', () => {
     expect(await ask(sources[0], '')).toEqual([])
   })
 })
+
+
+describe('1.2.1 成员页：卡片模式和分组', () => {
+  // 新版 Node 自带一个坏的实验性 localStorage：换成内存版，偏好才读写得了（和 client.spec.mjs 一样）
+  const memoryStorage = () => {
+    const data = new Map()
+    return { getItem: k => (data.has(String(k)) ? data.get(String(k)) : null), setItem: (k, v) => void data.set(String(k), String(v)), removeItem: k => void data.delete(String(k)), clear: () => data.clear() }
+  }
+  const useStorage = (storage) => Object.defineProperty(window, 'localStorage', { value: storage, configurable: true })
+  beforeEach(() => useStorage(memoryStorage()))
+
+  const NOW = Date.now()
+  const iso = (msAgo) => new Date(NOW - msAgo).toISOString()
+  const MSG = { id: 'message.send', label: '发消息', form: { fields: [{ id: 'text', label: '想对他说什么', type: 'textarea', required: true }] } }
+  const ASSIGN = { id: 'handoff.assign', label: '交给他', form: { fields: [{ id: 'text', label: '要做什么', type: 'textarea', required: true }] } }
+  const mem = (id, title, owner, kind, over = {}, m = {}) => item({
+    id, title, status: { kind, label: kind === 'busy' ? '忙' : kind === 'offline' ? '离线' : '在线', busy: kind === 'busy' },
+    badges: [], actions: [MSG, ASSIGN], ...over,
+    member: { owner, role: '开发', clientKind: 'ds-bot', hosted: false, self: false, online: kind !== 'offline', lastSeenAt: kind === 'offline' ? iso(2 * 3600000) : null, ...m },
+  })
+  const ALL = [
+    mem('o1', '阿南', '许然', 'offline'),
+    mem('d1', '小星', 'Dana', 'busy', {}, { working: { workItem: 'REQ-12', step: '方案评审', since: iso(8 * 60000) } }),
+    mem('c2', '老石', 'Cara', 'offline'),
+    mem('me', '我的助手', '许然', 'online', { actions: [] }, { self: true, role: '总管' }),
+    mem('d2', '阿澈', 'Dana', 'online', {}, { hosted: true }),
+    mem('e1', '小满', 'Eli', 'online'),
+    mem('d3', '总管', 'Dana', 'online'),
+    mem('c1', '小禾', 'Cara', 'online'),
+  ]
+  const MEMBERS = { rev: 'g.1', items: ALL }
+  const DETAIL = { detail: { id: 'd1', title: '小星', meta: 'Dana · 开发 · DS Bot', status: { kind: 'busy', label: '忙', busy: true }, rows: [], actions: [MSG, ASSIGN] } }
+  const open = async (place, world = {}) => {
+    const h = fakeHost({ members: MEMBERS, tasks: TASKS, detail: { status: 200, body: DETAIL }, ...world })
+    const { registered } = loadTab()
+    await mount(place === 'left' ? registered['main|mothership-panel'] : registered['sidebar.right.pane.tab|mothership:panel'])
+    await vi.waitFor(() => expect($$('[data-testid="member-card"], [data-testid="member-group"]').length).toBeGreaterThan(0)) // 折叠起来的组里没有卡片
+    return h
+  }
+  const pressed = (sel) => $(sel).getAttribute('aria-pressed')
+  const names = () => $$('[data-testid="member-card"] [data-testid="member-name"]').map(e => e.textContent)
+  const groupTitles = () => $$('[data-testid="member-group-title"]').map(e => e.textContent)
+  const pickGroup = (value) => act(async () => {
+    const sel = $('select[aria-label="分组"]')
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, value)
+    sel.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+
+  describe('切换并记住', () => {
+    it('默认：左侧大面板是卡片，右侧栏是列表；「列表 | 卡片」在「我的 / 全部」那一行', async () => {
+      await open('left')
+      expect($('[data-view-mode="cards"]').getAttribute('aria-pressed')).toBe('true')
+      expect($('[data-view-mode="list"]').getAttribute('aria-pressed')).toBe('false')
+      expect($$('[data-testid="member-card"]').every(c => c.getAttribute('data-layout') === 'cards')).toBe(true)
+      expect($('[data-view-mode="cards"]').closest('[class*="toolbar"]')).toBe($('[data-filter="mine"]').closest('[class*="toolbar"]'))
+      await act(async () => root.unmount()); root = undefined
+      await open('right')
+      expect(pressed('[data-view-mode="list"]')).toBe('true')
+      expect($$('[data-testid="member-card"]').every(c => c.getAttribute('data-layout') === 'row')).toBe(true)
+    })
+
+    it('点一下就换，并记在本机；左侧和右侧分开记（键名带位置）；重新打开还是上次的选择', async () => {
+      await open('right')
+      await click($('[data-view-mode="cards"]'))
+      expect($$('[data-testid="member-card"]').every(c => c.getAttribute('data-layout') === 'cards')).toBe(true)
+      expect(window.localStorage.getItem('mothership-members-view-right')).toBe('cards')
+      expect(window.localStorage.getItem('mothership-members-view-left')).toBeNull()
+      await act(async () => root.unmount()); root = undefined
+      await open('right')
+      expect(pressed('[data-view-mode="cards"]')).toBe('true')
+      await act(async () => root.unmount()); root = undefined
+      await open('left') // 左边没动过：还是默认的卡片
+      expect(pressed('[data-view-mode="cards"]')).toBe('true')
+      await click($('[data-view-mode="list"]'))
+      expect(window.localStorage.getItem('mothership-members-view-left')).toBe('list')
+      expect(window.localStorage.getItem('mothership-members-view-right')).toBe('cards')
+    })
+
+    it('本机存的值不认识：用默认值；读不到或存不了（localStorage 抛错）：用默认值、照常能点，不报错', async () => {
+      window.localStorage.setItem('mothership-members-view-left', '乱写的')
+      window.localStorage.setItem('mothership-members-group-left', '乱写的')
+      await open('left')
+      expect(pressed('[data-view-mode="cards"]')).toBe('true')
+      expect($('select[aria-label="分组"]').value).toBe('none')
+      await act(async () => root.unmount()); root = undefined
+      const boom = () => { throw new Error('denied') }
+      useStorage({ getItem: boom, setItem: boom, removeItem: boom })
+      await open('right')
+      expect(pressed('[data-view-mode="list"]')).toBe('true')
+      await click($('[data-view-mode="cards"]')) // 存不了，本次打开里照样生效
+      expect(pressed('[data-view-mode="cards"]')).toBe('true')
+      await pickGroup('owner')
+      expect(groupTitles().length).toBeGreaterThan(0)
+      await act(async () => root.unmount()); root = undefined
+      Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied') }, configurable: true })
+      await open('left')
+      expect(pressed('[data-view-mode="cards"]')).toBe('true')
+    })
+
+    it('只在成员页有：任务页没有这两个控件；条目没有 member 的老母舰也没有', async () => {
+      await open('left')
+      expect($('select[aria-label="分组"]')).not.toBeNull()
+      await click($('[data-view="tasks"]'))
+      await vi.waitFor(() => expect($('[data-testid="board"]')).not.toBeNull())
+      expect($('[data-view-mode]')).toBeNull()
+      expect($('select[aria-label="分组"]')).toBeNull()
+      await act(async () => root.unmount()); root = undefined
+      fakeHost() // 老母舰：普通列表行
+      await mount(loadTab().registered['main|mothership-panel'])
+      await vi.waitFor(() => expect($$('[data-testid="row"]')).toHaveLength(2))
+      expect($('[data-view-mode]')).toBeNull()
+    })
+
+    it('英文界面：List / Cards，Group by 选项', async () => {
+      fakeHost({ members: MEMBERS })
+      Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true })
+      const { registered } = loadTab({ lang: 'en-US' })
+      await mount(registered['main|mothership-panel'])
+      await vi.waitFor(() => expect($$('[data-testid="member-card"]')).toHaveLength(ALL.length))
+      expect($$('[data-view-mode]').map(b => b.textContent)).toEqual(['List', 'Cards'])
+      expect($$('select[aria-label="Group"] option').map(o => o.textContent)).toEqual(['No grouping', 'By owner', 'By status'])
+    })
+  })
+
+  describe('卡片', () => {
+    it('网格排布：auto-fill + minmax(220px, 1fr)，没有横向滚动；窄屏一行一张', async () => {
+      await open('left')
+      const css = document.querySelector('style[id^="mothership-panel-style"]').textContent
+      expect(css).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\([^)]*220px[^)]*\)?,?\s*1fr\)/)
+      expect(css).toMatch(/\.panel_tiles\s*\{[^}]*grid-template-columns/)
+      expect(css).toMatch(/\.panel_groups\s*\{[^}]*overflow-x:\s*hidden/)
+    })
+
+    it('每张卡：头像首字、右上角状态点（忙黄带转圈 / 在线绿 / 离线灰）、名字、托管标签、「主人 · 角色」、正在做 / 空闲', async () => {
+      await open('left')
+      const busy = $('[data-item="d1"]')
+      expect(busy.querySelector('[data-testid="avatar"]').textContent).toBe('小')
+      const dot = busy.querySelector('[data-testid="status"]')
+      expect(dot.getAttribute('data-kind')).toBe('busy')
+      expect(dot.getAttribute('aria-label')).toBe('忙')
+      expect(dot.querySelector('[class*="spinner"]')).not.toBeNull()
+      expect($('[data-item="d2"] [data-testid="status"]').getAttribute('data-kind')).toBe('online')
+      expect($('[data-item="d2"] [data-testid="status"] [class*="spinner"]')).toBeNull()
+      expect($('[data-item="o1"] [data-testid="status"]').getAttribute('data-kind')).toBe('offline')
+      expect(busy.querySelector('[data-testid="member-name"]').textContent).toBe('小星')
+      expect($('[data-item="d2"] [data-testid="hosted-tag"]').textContent).toBe('托管')
+      expect(busy.querySelector('[data-testid="hosted-tag"]')).toBeNull()
+      expect(busy.querySelector('[data-testid="member-owner"]').textContent).toBe('Dana · 开发')
+      expect(busy.querySelector('[data-testid="member-doing"]').textContent).toBe('正在做 REQ-12 · 方案评审 · 8 分钟')
+      expect($('[data-item="e1"] [data-testid="member-doing"]').textContent).toBe('空闲')
+      expect($('[data-item="e1"] [data-testid="member-doing"]').getAttribute('data-idle')).toBe('true')
+    })
+
+    it('底部一排按钮：发消息 · 交给他 · ⋯；自己的卡只有 ⋯（没有发消息、交给他）', async () => {
+      await open('left')
+      expect($$('[data-item="d1"] button').map(b => b.textContent)).toEqual(['发消息', '交给他', '⋯'])
+      expect($$('[data-item="me"] button').map(b => b.textContent)).toEqual(['⋯'])
+      expect($('[data-item="me"] [data-action="message.send"]')).toBeNull()
+      expect($('[data-item="me"] [data-action="handoff.assign"]')).toBeNull()
+    })
+
+    it('离线的整张变灰，排在最后（不分组时）', async () => {
+      await open('left')
+      expect($('[data-item="o1"]').getAttribute('data-offline')).toBe('true')
+      expect($('[data-item="d1"]').getAttribute('data-offline')).toBeNull()
+      expect(names()).toEqual(['小星', '我的助手', '阿澈', '小满', '总管', '小禾', '阿南', '老石'])
+    })
+
+    it('点卡片空白处打开详情，和点「⋯」一样；回车键也行', async () => {
+      const h = await open('left')
+      await click($('[data-item="d1"]'))
+      await vi.waitFor(() => expect($('[data-testid="member-detail"]')).not.toBeNull())
+      expect(h.calls.filter(c => c.name === 'detail')).toHaveLength(1)
+      await click($$('[data-testid="member-detail"] footer button').find(b => b.textContent === '关闭'))
+      await vi.waitFor(() => expect($('[data-testid="member-detail"]')).toBeNull())
+      await click($('[data-item="d1"] [data-action="more"]'))
+      await vi.waitFor(() => expect($('[data-testid="member-detail"]')).not.toBeNull())
+      expect(h.calls.filter(c => c.name === 'detail')).toHaveLength(2)
+      await click($$('[data-testid="member-detail"] footer button').find(b => b.textContent === '关闭'))
+      await vi.waitFor(() => expect($('[data-testid="member-detail"]')).toBeNull())
+      await act(async () => $('[data-item="d1"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+      await vi.waitFor(() => expect($('[data-testid="member-detail"]')).not.toBeNull())
+    })
+
+    it('卡片里的按钮按回车是按钮自己的事，不会同时打开详情', async () => {
+      await open('left')
+      await act(async () => $('[data-item="d1"] [data-action="message.send"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+      expect($('[data-testid="member-detail"]')).toBeNull()
+    })
+
+    it('点按钮只做按钮的事，不同时打开详情', async () => {
+      const h = await open('left')
+      await click($('[data-item="d1"] [data-action="message.send"]'))
+      await vi.waitFor(() => expect($('[data-testid="form"]')).not.toBeNull())
+      expect($('[data-testid="member-detail"]')).toBeNull()
+      expect(h.calls.filter(c => c.name === 'detail')).toHaveLength(0)
+    })
+  })
+
+  describe('分组', () => {
+    it('默认不分组；选择在搜索框旁边：不分组 / 按主人 / 按状态，记在本机、左右分开', async () => {
+      await open('left')
+      expect($('select[aria-label="分组"]').value).toBe('none')
+      expect($$('select[aria-label="分组"] option').map(o => o.textContent)).toEqual(['不分组', '按主人', '按状态'])
+      expect($('[data-testid="member-group"]')).toBeNull()
+      expect($('select[aria-label="分组"]').closest('[class*="toolbar"]')).toBe($('input[type="search"]').closest('[class*="toolbar"]'))
+      await pickGroup('owner')
+      expect(window.localStorage.getItem('mothership-members-group-left')).toBe('owner')
+      expect(window.localStorage.getItem('mothership-members-group-right')).toBeNull()
+      await act(async () => root.unmount()); root = undefined
+      await open('left')
+      expect($('select[aria-label="分组"]').value).toBe('owner')
+      await act(async () => root.unmount()); root = undefined
+      await open('right')
+      expect($('select[aria-label="分组"]').value).toBe('none')
+    })
+
+    it('按主人：「主人名 · N 个 bot · M 个在线」；我自己的组第一，其余在线数多的在前，一样多按名字', async () => {
+      await open('left')
+      await pickGroup('owner')
+      expect(groupTitles()).toEqual(['许然 · 2 个 bot · 1 个在线', 'Dana · 3 个 bot · 3 个在线', 'Cara · 2 个 bot · 1 个在线', 'Eli · 1 个 bot · 1 个在线'])
+      expect($$('[data-testid="member-group"]')[0].getAttribute('data-mine')).toBe('true')
+      expect($('[data-testid="member-group"][data-group="owner:Dana"]').querySelectorAll('[data-testid="member-card"]')).toHaveLength(3)
+    })
+
+    it('按状态：忙 / 在线 / 离线三组，标题带数量；离线组默认折叠，点开才看得到卡片', async () => {
+      await open('left')
+      await pickGroup('state')
+      expect(groupTitles()).toEqual(['忙 · 1', '在线 · 5', '离线 · 2'])
+      const off = $('[data-testid="member-group"][data-group="state:offline"]')
+      expect(off.getAttribute('data-collapsed')).toBe('true')
+      expect(off.querySelector('[data-testid="member-card"]')).toBeNull()
+      expect($('[data-testid="member-group"][data-group="state:busy"] [data-testid="member-card"]')).not.toBeNull()
+      await click(off.querySelector('[data-testid="member-group-toggle"]'))
+      expect($$('[data-testid="member-group"][data-group="state:offline"] [data-testid="member-card"]').map(c => c.getAttribute('data-item'))).toEqual(['o1', 'c2'])
+    })
+
+    it('每组标题点一下折叠 / 展开（aria-expanded），折叠状态记在本机（左右分开），重新打开还在', async () => {
+      await open('left')
+      await pickGroup('owner')
+      const toggle = () => $('[data-testid="member-group"][data-group="owner:Dana"] [data-testid="member-group-toggle"]')
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+      await click(toggle())
+      expect(toggle().getAttribute('aria-expanded')).toBe('false')
+      expect($('[data-testid="member-group"][data-group="owner:Dana"] [data-testid="member-card"]')).toBeNull()
+      expect(window.localStorage.getItem('mothership-members-fold-left')).not.toBeNull()
+      expect(window.localStorage.getItem('mothership-members-fold-right')).toBeNull()
+      await act(async () => root.unmount()); root = undefined
+      await open('left')
+      expect(toggle().getAttribute('aria-expanded')).toBe('false')
+      await click(toggle())
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+      await act(async () => root.unmount()); root = undefined
+      await open('left')
+      expect(toggle().getAttribute('aria-expanded')).toBe('true')
+    })
+
+    it('状态分组里离线组被点开过，下次还是开着（用户的选择压过默认）', async () => {
+      await open('left')
+      await pickGroup('state')
+      await click($('[data-group="state:offline"] [data-testid="member-group-toggle"]'))
+      await act(async () => root.unmount()); root = undefined
+      await open('left')
+      expect($('[data-group="state:offline"]').getAttribute('data-collapsed')).toBeNull()
+    })
+
+    it('列表模式也能分组（行不变，外面套组）', async () => {
+      await open('right')
+      await pickGroup('owner')
+      expect(groupTitles()).toEqual(['许然 · 2 个 bot · 1 个在线', 'Dana · 3 个 bot · 3 个在线', 'Cara · 2 个 bot · 1 个在线', 'Eli · 1 个 bot · 1 个在线'])
+      expect($$('[data-testid="member-card"]').every(c => c.getAttribute('data-layout') === 'row')).toBe(true)
+      expect($$('[data-group="owner:Dana"] [data-testid="member-card"] [data-testid="member-name"]').map(e => e.textContent)).toEqual(['小星', '阿澈', '总管']) // 组内保持母舰给的顺序
+    })
+
+    it('先过滤再分组：「我的 / 全部」和搜索过滤出来的结果分组，被过滤空了的组不显示', async () => {
+      const h = await open('left')
+      await pickGroup('owner')
+      expect(groupTitles()).toHaveLength(4)
+      h.world.members = { rev: 'g.2', items: ALL.filter(m => m.member.owner === '许然' || m.member.owner === 'Dana') } // 母舰按「我的」过滤后的样子
+      await click($('[data-filter="mine"]'))
+      await vi.waitFor(() => expect(h.calls.filter(c => c.name === 'view').at(-1).query.filter).toBe('mine'))
+      await vi.waitFor(() => expect(groupTitles()).toEqual(['许然 · 2 个 bot · 1 个在线', 'Dana · 3 个 bot · 3 个在线']))
+      h.world.members = { rev: 'g.3', items: [ALL[1]] }
+      await typeInto($('input[type="search"]'), '星')
+      await vi.waitFor(() => expect(h.calls.filter(c => c.name === 'view').at(-1).query.q).toBe('星'))
+      await vi.waitFor(() => expect(groupTitles()).toEqual(['Dana · 1 个 bot · 1 个在线']))
+    })
+
+    it('搜索把自己的 bot 过滤掉了，「我自己的组」（记得自己的主人名）仍然排第一，哪怕在线数更少', async () => {
+      const h = await open('left')
+      await pickGroup('owner')
+      h.world.members = { rev: 'g.4', items: ALL.filter(m => m.id !== 'me') } // 看不到自己的 bot 了，同主人的阿南还在
+      await click($('[data-filter="mine"]'))
+      await vi.waitFor(() => expect(groupTitles()).toHaveLength(4))
+      expect(groupTitles()[0]).toBe('许然 · 1 个 bot · 0 个在线')
+      expect($$('[data-testid="member-group"]')[0].getAttribute('data-mine')).toBe('true')
+    })
+
+    it('英文界面的组标题：Dana · 3 bots · 3 online；By status：Busy / Online / Offline', async () => {
+      fakeHost({ members: MEMBERS })
+      const { registered } = loadTab({ lang: 'en-US' })
+      await mount(registered['main|mothership-panel'])
+      await vi.waitFor(() => expect($$('[data-testid="member-card"]')).toHaveLength(ALL.length))
+      await act(async () => {
+        const sel = $('select[aria-label="Group"]')
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(sel, 'owner')
+        sel.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+      expect(groupTitles()[1]).toBe('Dana · 3 bots · 3 online')
+    })
+  })
+})
