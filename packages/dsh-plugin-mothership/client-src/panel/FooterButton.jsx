@@ -31,8 +31,21 @@ export function findRow() {
   }
 }
 
-/** The first character of the team's name (default "母"), the way the member cards use an initial. */
-const initial = (name) => Array.from(String(name || '').trim())[0] || '母';
+/**
+ * What the round button shows for the team's name (at most two characters, so it fits the 36 px circle):
+ *  - Chinese / other non-Latin names: the first two characters ("星河协作台" → "星河"; a one-character name stays one);
+ *  - Latin names: the initials of the first two words ("Star Team" → "ST"), a single word gives its first two letters ("Galaxy" → "Ga").
+ * Characters are cut with Array.from, so an emoji is never split. An empty name gives "母舰".
+ */
+export function initials(name) {
+  const text = String(name || '').trim();
+  const chars = Array.from(text);
+  if (!chars.length) return '母舰';
+  if (!/^[A-Za-z0-9]/.test(text)) return chars.slice(0, 2).join('');
+  const words = text.split(/[\s\-_.·]+/).filter(Boolean);
+  if (words.length >= 2) return words.slice(0, 2).map((w) => Array.from(w)[0].toUpperCase()).join('');
+  return chars.slice(0, 2).join('');
+}
 
 const CHECK_DELAY_MS = 150; // one look per burst of DOM changes
 const SLOW_CHECK_MS = 3000; // a stylesheet switch that changes no node is caught here
@@ -74,11 +87,12 @@ export function createFooterButton(sidebar) {
     if (!row || !can || !row.isConnected) return null;
     const t = panelText();
     const label = t.openSidebarItem(getBrand());
+    const face = initials(getBrand() || t.tab);
     const press = () => { const r = sidebar.open(); setNote(r.ok ? '' : t.footerNote); };
     return createPortal(
       <span className={css.footerWrap}>
         <button type="button" className={`${css.footerEntry} bt-account`} data-testid="footer-entry" aria-label={label} title={label} onClick={press}>
-          <span className={`${css.footerFace} bt-you`} aria-hidden="true">{initial(getBrand() || t.tab)}</span>
+          <span className={`${css.footerFace}${Array.from(face).length > 1 ? ` ${css.footerFaceTwo}` : ''} bt-you`} aria-hidden="true">{face}</span>
         </button>
         {note ? <span className={css.footerNote} role="status" data-testid="footer-note">{note}</span> : null}
       </span>,

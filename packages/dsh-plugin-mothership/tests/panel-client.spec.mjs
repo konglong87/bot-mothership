@@ -1354,10 +1354,11 @@ describe('1.3.1 DS Bot 左下角按钮行里的「母舰」按钮（DS Bot 把�
     expect(row.contains(button())).toBe(true)
     expect([...row.children].map(c => c.id || c.tagName)).toEqual(['gear', 'plug', 'SPAN']) // 最后一个
     expect(button().classList.contains('bt-account')).toBe(true)
-    expect(button().querySelector('.bt-you').textContent).toBe('母')
+    expect(button().querySelector('.bt-you').textContent).toBe('母舰')
+    expect(button().querySelector('.bt-you').className).toMatch(/footerFaceTwo/)
     expect(button().getAttribute('aria-label')).toBe('打开 母舰 侧栏')
     expect(button().title).toBe('打开 母舰 侧栏')
-    expect(button().textContent).toBe('母')
+    expect(button().textContent).toBe('母舰')
     await click(button())
     expect(right.openTab).toHaveBeenCalledTimes(1)
     expect(right.openTab).toHaveBeenCalledWith('mothership-panel')
@@ -1428,14 +1429,25 @@ describe('1.3.1 DS Bot 左下角按钮行里的「母舰」按钮（DS Bot 把�
     }
   })
 
-  it('团队名：图标是名字的第一个字、提示文字是「打开 <团队名> 侧栏」，改名后跟着变；英文界面', async () => {
+  it('团队名：图标是名字的前两个字、提示文字是「打开 <团队名> 侧栏」，改名后跟着变；英文界面', async () => {
     addNav('none'); addRow()
     await openFooter({ openTab: vi.fn() }, { brandState: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
     await vi.waitFor(() => expect(button().title).toBe('打开 星河协作台 侧栏'))
-    expect(button().textContent).toBe('星')
+    expect(button().textContent).toBe('星河')
     await act(async () => root.unmount()); root = undefined
     await openFooter({ openTab: vi.fn() }, { lang: 'en-US' })
     expect(button().title).toBe('Open Mothership sidebar')
+  })
+
+  it('图标文字：中文取前两个字（一个字的名字就一个字）；英文取前两个词的首字母，单个词取前两个字母；emoji 不被切开；两个字时用小一号的字', async () => {
+    addNav('none'); addRow()
+    const cases = [['星河协作台', '星河'], ['星', '星'], ['Star Team', 'ST'], ['star team alpha', 'ST'], ['Star-Team', 'ST'], ['Galaxy', 'Ga'], ['X', 'X'], ['🚀火箭队', '🚀火']]
+    for (const [brand, face] of cases) {
+      await openFooter({ openTab: vi.fn() }, { brandState: { available: true, bot: 'li-dev', revs: {}, brand } })
+      await vi.waitFor(() => expect(button().querySelector('.bt-you').textContent).toBe(face), { timeout: 3000 })
+      expect(/footerFaceTwo/.test(button().querySelector('.bt-you').className)).toBe(Array.from(face).length === 2)
+      await act(async () => root.unmount()); root = undefined
+    }
   })
 
   it('组件卸载：按钮（portal）从 DS Bot 的行里拿走，监听和定时器都清掉（不再查 DOM）', async () => {

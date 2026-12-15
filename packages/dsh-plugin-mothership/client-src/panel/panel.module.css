@@ -1096,6 +1096,11 @@
   transition: background-color 0.12s ease;
 }
 
+.footerFaceTwo {
+  font-size: 12px;
+  letter-spacing: -0.2px;
+}
+
 .footerEntry:hover .footerFace { background: color-mix(in srgb, var(--bt-ink, currentColor) 9%, var(--bt-sidebar, transparent)); }
 
 .footerNote {
