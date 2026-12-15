@@ -3,6 +3,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { listArtifacts, readArtifact, routeAfterPut } from './collab.ts'
 import type { Collab } from './collab.ts'
+import { relayAfterTransition } from './relay.ts'
 import { checkBrief, submitCheck, waiveProblem } from './req-gate.ts'
 import { CHECKER_GUIDE, PRODUCT_BOT_GUIDE, TranscriptSchema } from '../vendor/req-gate/index.ts'
 import { ArtifactFormatSchema, ArtifactStatusSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, RefSchema, TriggerSchema, formatRef, parseRef } from './types.ts'
@@ -157,7 +158,12 @@ export function createMcpServer(c: Collab, actorId: string, opts: ToolKitOptions
     'handoff_transition',
     '推进交接状态：new → routed → in_progress → needs_review → in_review → done；另有 blocked / failed / cancelled。from blocked/failed 转 routed 表示改派（同角色换一个 bot，没有就转人）。提交审核（needs_review）必须带 artifactRefs。reason 简短，不要写正文。',
     { handoffId: z.string(), to: HandoffStateSchema, reason: z.string().min(1).max(200), artifactRefs: z.array(RefSchema).optional() },
-    async (a, cx) => c.handoffs.transition(cx, a.handoffId, a.to, a.reason, a.artifactRefs ?? [])
+    async (a, cx) => {
+      const updated = await c.handoffs.transition(cx, a.handoffId, a.to, a.reason, a.artifactRefs ?? [])
+      // 接力里的交接标 failed / blocked：没有产物可路由，和服务走 REST 一样转人并通知（取消则放环境锁）；不属于接力的交接原样返回
+      const route = await relayAfterTransition(c, cx, updated, a.to, a.reason)
+      return route ? { ...(await c.handoffs.get(a.handoffId)), route } : updated
+    }
   )
 
   tool(
