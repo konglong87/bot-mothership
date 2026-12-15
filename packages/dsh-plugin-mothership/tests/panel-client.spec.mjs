@@ -56,7 +56,7 @@ const keysOf = (registered) => Object.keys(registered).filter(k => registered[k]
  * 假的宿主 ctx：slots.inject 登记「槽开了就调 make」，返回的撤销函数会撤掉 make 登记的东西；
  * native = true 时 ctx.inject 马上给出原生右侧栏的标签页登记表，false = 老宿主（没有这个服务）。
  */
-function makeCtx({ native, triggers }) {
+function makeCtx({ native, triggers, sidebarRight }) {
   const registered = {}
   const types = []
   const log = [] // every slot registration: { key, opts, alive }
@@ -86,18 +86,20 @@ function makeCtx({ native, triggers }) {
     },
     inject: (deps, cb) => cb({ get: name => (name === 'sidebarRightTabs' && native ? { register: def => { const rec = { def, alive: true }; types.push(def); typeLog.push(rec); return () => { rec.alive = false } } } : name === 'inputTriggers' ? triggers : undefined) }),
   }
+  // 宿主的右侧栏服务：ctx.get('sidebarRight') 是控制器（openTab），ctx.get('sidebarRightTabs') 按 kind 查已登记的标签类型
+  if (sidebarRight !== undefined) ctx.get = name => (name === 'sidebarRight' ? sidebarRight : name === 'sidebarRightTabs' ? { get: kind => typeLog.find(r => r.alive && r.def.kind === kind)?.def } : undefined)
   const open = () => { for (const e of entries) if (e.active && !e.dispose) e.dispose = e.make() }
   return { ctx, registered, types, open, log, typeLog }
 }
 
 /** 加载 client.js 并 apply；返回登记结果和面板组件（原生右侧栏的标签页，或退回方案的主页面）。 */
-function loadTab({ lang = 'zh-CN', native = true, triggers } = {}) {
+function loadTab({ lang = 'zh-CN', native = true, triggers, sidebarRight } = {}) {
   Object.defineProperty(navigator, 'language', { value: lang, configurable: true })
   let definition
   window.__ModuleLoader__ = { load: def => (definition = def) }
   new Function(source)()
   const plugin = definition.factory(id => require_(id))
-  const host = makeCtx({ native, triggers })
+  const host = makeCtx({ native, triggers, sidebarRight })
   plugin.apply(host.ctx)
   host.open()
   const Body = host.registered['sidebar.right.pane.tab|mothership:panel'] ?? host.registered['main|mothership-panel']
@@ -926,6 +928,66 @@ describe('输入框里 @ 成员（DSH 的 inputTriggers 扩展点）', () => {
     expect(sources[0].onPick({ candidate: c, session, position: 'inline', via: 'menu', action: 'pick', span: {} })).toEqual({ text: '@小星 ' })
   })
 
+  describe('1.3.0 底部一项「打开 <团队名> 侧栏」', () => {
+    const OPEN = '打开 母舰 侧栏'
+    const pick = (src, candidate) => src.onPick({ candidate, session, position: 'inline', via: 'menu', action: 'pick', span: {} })
+    const sidebarRight = () => ({ openTab: vi.fn() })
+
+    it('宿主有右侧栏、我们的标签类型已登记：我们这一组的最后一项是「打开 母舰 侧栏」（成员之后）；有品牌名就是「打开 <品牌名> 侧栏」', async () => {
+      world()
+      loadTab({ triggers, sidebarRight: sidebarRight() })
+      const rows = await ask(sources[0], '')
+      expect(rows.map(c => c.name)).toEqual(['小星', '阿澈', OPEN])
+      expect(rows.at(-1).description).toBeTruthy()
+      fakeHost({ members: { rev: 'm.1', items: [] }, state: { available: true, bot: 'li-dev', revs: {}, brand: '星河' } })
+      sources.length = 0
+      loadTab({ triggers, sidebarRight: sidebarRight() })
+      await vi.waitFor(() => expect(sources.map(x => x.name)).toEqual(['星河 成员']))
+      expect((await ask(sources[0], '')).map(c => c.name)).toEqual(['打开 星河 侧栏'])
+    })
+
+    it('选这一项：调用 sidebarRight.openTab(我们的标签类型 kind)，不往输入框插任何文字；选成员照旧放「@显示名 」', async () => {
+      world()
+      const right = sidebarRight()
+      loadTab({ triggers, sidebarRight: right })
+      const rows = await ask(sources[0], '星')
+      expect(pick(sources[0], rows.at(-1))).toEqual({ text: '' })
+      expect(right.openTab).toHaveBeenCalledTimes(1)
+      expect(right.openTab).toHaveBeenCalledWith('mothership-panel')
+      expect(pick(sources[0], rows[0])).toEqual({ text: '@小星 ' })
+      expect(right.openTab).toHaveBeenCalledTimes(1)
+    })
+
+    it('没有右侧栏服务、或我们的标签类型没登记（老宿主）：不出现这一项', async () => {
+      world()
+      loadTab({ triggers }) // 没有 ctx.get
+      expect((await ask(sources[0], '')).map(c => c.name)).toEqual(['小星', '阿澈'])
+      sources.length = 0
+      loadTab({ triggers, sidebarRight: sidebarRight(), native: false }) // 有右侧栏服务，但没有 sidebarRightTabs 登记表 → 标签类型没登记
+      expect((await ask(sources[0], '')).map(c => c.name)).toEqual(['小星', '阿澈'])
+      sources.length = 0
+      loadTab({ triggers, sidebarRight: { } }) // 服务没有 openTab
+      expect((await ask(sources[0], '')).map(c => c.name)).toEqual(['小星', '阿澈'])
+    })
+
+    it('openTab 抛错：只记一条警告，选择照常返回（不往外抛）', async () => {
+      world()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const right = { openTab: vi.fn(() => { throw new Error('boom') }) }
+      loadTab({ triggers, sidebarRight: right })
+      const rows = await ask(sources[0], '')
+      expect(() => pick(sources[0], rows.at(-1))).not.toThrow()
+      expect(right.openTab).toHaveBeenCalled()
+      warn.mockRestore()
+    })
+
+    it('没有人在线时这一项也在（单独一行）；英文界面是 Open Mothership sidebar', async () => {
+      fakeHost({ members: { rev: 'm.1', items: [] } })
+      loadTab({ triggers, sidebarRight: sidebarRight(), lang: 'en-US' })
+      expect((await ask(sources[0], '')).map(c => c.name)).toEqual(['Open Mothership sidebar'])
+    })
+  })
+
   it('取不到成员（母舰不可用、请求失败）：候选是空的，不抛', async () => {
     globalThis.fetch = vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }))
     loadTab({ triggers })
@@ -1242,5 +1304,54 @@ describe('1.2.1 成员页：卡片模式和分组', () => {
       })
       expect(groupTitles()[1]).toBe('Dana · 3 bots · 3 online')
     })
+  })
+})
+
+
+describe('1.3.0 左侧页「在右侧打开」', () => {
+  const openLeft = async (sidebarRight, over = {}) => {
+    fakeHost({ members: MEMBERS, tasks: TASKS, ...over })
+    const { registered } = loadTab({ sidebarRight })
+    await mount(registered['main|mothership-panel'])
+    return registered
+  }
+
+  it('宿主有右侧栏、标签类型已登记：页头有「在右侧打开」，点了调 sidebarRight.openTab(我们的 kind)', async () => {
+    const right = { openTab: vi.fn() }
+    await openLeft(right)
+    const button = $('[data-testid="open-right"]')
+    expect(button.textContent).toBe('在右侧打开')
+    await click(button)
+    expect(right.openTab).toHaveBeenCalledTimes(1)
+    expect(right.openTab).toHaveBeenCalledWith('mothership-panel')
+    expect($('[data-testid="open-right-note"]')).toBeNull()
+  })
+
+  it('没有右侧栏服务（或标签类型没登记）：没有这个按钮；右侧栏里的面板自己也不放这个按钮', async () => {
+    await openLeft(undefined)
+    expect($('[data-testid="open-right"]')).toBeNull()
+    await act(async () => root.unmount()); root = undefined
+    fakeHost({ members: MEMBERS, tasks: TASKS })
+    const { registered } = loadTab({ sidebarRight: { openTab: vi.fn() } })
+    await mount(registered['sidebar.right.pane.tab|mothership:panel'])
+    expect($('[data-testid="open-right"]')).toBeNull()
+  })
+
+  it('openTab 抛错：页面不坏，只在页头下面提示怎么打开（右侧栏要在会话里；在会话里打 @ 选最后一项）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await openLeft({ openTab: vi.fn(() => { throw new Error('boom') }) })
+    await click($('[data-testid="open-right"]'))
+    expect($('[data-testid="open-right-note"]').textContent).toContain('右侧栏要在会话里才用得上')
+    expect($('[data-testid="open-right-note"]').textContent).toContain('@')
+    expect($('[data-testid="mothership-panel"]')).not.toBeNull()
+    warn.mockRestore()
+  })
+
+  it('英文界面：Open on the right', async () => {
+    Object.defineProperty(navigator, 'language', { value: 'en-US', configurable: true })
+    fakeHost({ members: MEMBERS, tasks: TASKS })
+    const { registered } = loadTab({ lang: 'en-US', sidebarRight: { openTab: vi.fn() } })
+    await mount(registered['main|mothership-panel'])
+    expect($('[data-testid="open-right"]').textContent).toBe('Open on the right')
   })
 })

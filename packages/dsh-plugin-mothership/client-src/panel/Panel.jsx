@@ -18,10 +18,11 @@ const unavailableText = (t, reason) => (reason === 'offline' ? t.unavailableOffl
  * `connect` (optional) turns this into the merged left-sidebar page: one more tab "接入" at the end of the view tabs, showing the whole connect page
  * (`connect.Page`), a reminder when bots wait for an app restart, and the first tab chosen by state (nobody connected yet = 接入, else the first view).
  * Without it (the right-sidebar tab) the panel is only the views.
+ * `sidebar` (optional, left page only): { can(), open() } from sidebar.js; with it (and the host's right sidebar there) the header gets a button "在右侧打开".
  * `place` ('left' | 'right', by default decided by `connect`) names where the panel lives: the member page's layout / grouping / folded groups are
  * remembered per place.
  */
-export function Panel({ controller, connect, place: placeProp }) {
+export function Panel({ controller, connect, sidebar, place: placeProp }) {
   const t = panelText();
   const place = placeProp || (connect ? 'left' : 'right');
   const [memberLayout, setMemberLayout] = React.useState(() => readChoice('view', place, VIEW_MODES, defaultViewMode(place)));
@@ -41,11 +42,28 @@ export function Panel({ controller, connect, place: placeProp }) {
   const [conn, setConn] = React.useState(null); // the connect status (merged page only)
   const [busy, setBusy] = React.useState(false); // a button press is in flight: every button waits
   const busyRef = React.useRef(false);
+  const [canOpenRight, setCanOpenRight] = React.useState(() => !!sidebar && sidebar.can());
+  const [rightNote, setRightNote] = React.useState('');
   const [now, setNow] = React.useState(() => Date.now()); // relative times ("8 min") move on by themselves
   React.useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30000);
     return () => clearInterval(timer);
   }, []);
+
+  // The right sidebar and our tab type may be registered a moment after this page: look again every few seconds.
+  React.useEffect(() => {
+    if (!sidebar) return undefined;
+    const check = () => setCanOpenRight(sidebar.can());
+    check();
+    const timer = setInterval(check, 3000);
+    return () => clearInterval(timer);
+  }, [sidebar]);
+  React.useEffect(() => {
+    if (!rightNote) return undefined;
+    const timer = setTimeout(() => setRightNote(''), 4000);
+    return () => clearTimeout(timer);
+  }, [rightNote]);
+  const openRight = () => { const r = sidebar ? sidebar.open() : { ok: false }; setRightNote(r.ok ? '' : t.openRightFailed); };
 
   React.useEffect(() => {
     const off = controller.subscribe(() => setState(controller.getState()));
@@ -153,6 +171,7 @@ export function Panel({ controller, connect, place: placeProp }) {
         <span className={css.brand} data-testid="brand">{t.title}</span>
         {busyCount > 0 ? <span className={css.busyChip} data-testid="busy-count">{t.busyCount(busyCount)}</span> : null}
         <span className={css.headerSpacer} />
+        {canOpenRight ? <button type="button" className={css.openRight} data-testid="open-right" onClick={openRight}>{t.openRight}</button> : null}
         {onConnect ? null : <button type="button" className={css.iconButton} aria-label={t.refresh} title={t.refresh} onClick={() => controller.refresh()}>↻</button>}
       </div>
       <div className={css.viewTabs} role="tablist" aria-label={t.title}>
@@ -206,6 +225,7 @@ export function Panel({ controller, connect, place: placeProp }) {
           <button type="button" aria-label={t.clearFilter} title={t.clearFilter} onClick={() => controller.clearBotFilter()}>×</button>
         </div>
       ) : null}
+      {rightNote ? <p className={css.toast} role="status" data-testid="open-right-note">{rightNote}</p> : null}
       {!onConnect && state.note ? <p className={css.toast} role="status" data-testid="toast">{state.note}</p> : null}
       {!onConnect && state.error && data ? <p className={css.banner} role="status">{t.loadFailed}</p> : null}
       <div className={css.body}>{body}</div>

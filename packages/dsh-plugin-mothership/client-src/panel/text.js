@@ -71,6 +71,11 @@ const TEXT = {
     waitingRestartWeb: (n) => `${n} 个 bot 等管理员重启 DSH`,
     // title of the group in the composer's "@" menu
     mentionGroup: (brand) => (brand ? `${brand} 成员` : '团队成员'),
+    // last row of that group, and the left page's button: both open this tab in the right sidebar
+    openSidebarItem: (brand) => `打开 ${brand || '母舰'} 侧栏`,
+    openSidebarHint: '在右侧栏里看成员和任务',
+    openRight: '在右侧打开',
+    openRightFailed: '这一页打不开右侧栏：右侧栏要在会话里才用得上。进入任意一个会话，在输入框里打「@」，选最下面的「打开 … 侧栏」。',
     ago: (ms) => agoZh(ms),
     span: (ms) => spanZh(ms),
   },
@@ -142,6 +147,10 @@ const TEXT = {
     waitingRestart: (n) => `${n} bot${n === 1 ? '' : 's'} waiting for you to reopen the app`,
     waitingRestartWeb: (n) => `${n} bot${n === 1 ? '' : 's'} waiting for the admin to restart DSH`,
     mentionGroup: (brand) => (brand ? `${brand} members` : 'Team members'),
+    openSidebarItem: (brand) => `Open ${brand || 'Mothership'} sidebar`,
+    openSidebarHint: 'See members and tasks in the right sidebar',
+    openRight: 'Open on the right',
+    openRightFailed: 'The right sidebar cannot be opened from this page: it belongs to a conversation. Open any conversation, type "@" in the box and pick the last row, "Open … sidebar".',
     ago: (ms) => agoEn(ms),
     span: (ms) => spanEn(ms),
   },

@@ -2,6 +2,7 @@
 import React from 'react';
 import { Panel } from './Panel.jsx';
 import { createController } from './controller.js';
+import { createSidebarOpener } from './sidebar.js';
 import { getBrand, onBrandChange, panelText, setBrand } from './text.js';
 
 export const NATIVE_ID = 'mothership:panel';
@@ -19,9 +20,9 @@ function TabBody() {
 }
 
 /** The left-sidebar page: the same panel plus the 接入 tab (`connect` = { Page, fetchStatus } from the connect page). */
-const mergedBody = (connect) => function MergedBody() {
+const mergedBody = (connect, sidebar) => function MergedBody() {
   const controller = React.useMemo(() => createController(), []);
-  return React.createElement(Panel, { controller, connect, place: 'left' });
+  return React.createElement(Panel, { controller, connect, sidebar, place: 'left' });
 };
 
 const FALLBACK_ID = 'mothership-panel';
@@ -47,12 +48,16 @@ function loadBrand() {
   } catch { /* no brand, the default text stays */ }
 }
 
+/** The pick value of the "open the sidebar" row (not a member id). */
+const OPEN_SIDEBAR = '\u0000open-sidebar';
+
 /**
  * "@" in the composer lists the members who are online (DSH's input-trigger service, `ctx.inputTriggers`). Picking one puts
  * "@<display name> " into the text; the bot then finds him with bot_directory({ name }) like any "@name" in a message.
  * Hosts without the service never call back, so nothing is registered there.
+ * The last row of the group opens this plugin's tab in the right sidebar (when the host has one): it inserts nothing into the text.
  */
-function registerMentions(ctx) {
+function registerMentions(ctx, sidebar) {
   const controller = createController();
   const norm = (v) => String(v || '').toLowerCase();
   ctx.inject(['inputTriggers'], (injected) => {
@@ -64,7 +69,7 @@ function registerMentions(ctx) {
       async candidates(_session, req) {
         const members = await controller.members();
         const needle = norm(req && req.query).trim();
-        return members
+        const rows = members
           .filter((m) => m.member && !m.member.self && m.member.online && m.status.kind !== 'offline')
           .filter((m) => !needle || [m.title, m.member.owner, m.member.role].some((v) => norm(v).includes(needle)))
           .slice(0, 8)
@@ -73,8 +78,14 @@ function registerMentions(ctx) {
             description: `${m.member.owner} · ${m.member.role}${m.status.kind === 'busy' ? ` · ${panelText().busyTag}` : ''}`,
             value: m.id,
           }));
+        if (sidebar && sidebar.can()) rows.push({ name: panelText().openSidebarItem(getBrand()), description: panelText().openSidebarHint, value: OPEN_SIDEBAR });
+        return rows;
       },
       onPick({ candidate }) {
+        if (candidate.value === OPEN_SIDEBAR) {
+          if (sidebar) sidebar.open();
+          return { text: '' };
+        }
         return { text: `@${candidate.name} ` };
       },
     });
@@ -98,9 +109,10 @@ export function registerPanel(ctx, opts = {}) {
   // A real host always has ctx.inject (it is how services are found); without it there is no host to place a panel in.
   if (typeof ctx.inject !== 'function') return;
   const connect = opts.connect;
-  const MainBody = connect ? mergedBody(connect) : TabBody;
+  const sidebar = createSidebarOpener(ctx);
+  const MainBody = connect ? mergedBody(connect, sidebar) : TabBody;
   loadBrand();
-  registerMentions(ctx);
+  registerMentions(ctx, sidebar);
   // The host reads a sidebar entry's label when it is registered, so a changed team name registers the entry again (dispose first, never two at once).
   ctx.slots.inject('sidebar.panellist', () => {
     const register = () => ctx.slots.register({ name: 'sidebar.panellist', id: FALLBACK_ID, order: 88, label: () => panelText().tab }, Icon);
