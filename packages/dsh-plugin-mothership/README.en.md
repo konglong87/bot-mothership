@@ -242,7 +242,7 @@ Ordinary sessions under "DSH Agent" in DS Bot used to have no mothership tools (
 - **Never throws, never blocks a session**: mounting runs in the background with a time limit; a failure is logged and retried later, the session works as usual.
 - **Switch**: "Ordinary sessions can use the mothership too" at the bottom of the Connect tab, **on by default**, with a status line (attached to N sessions / no bot connected yet / why it cannot attach / off). Turning it off also removes what is already mounted.
 
-Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar", which opens the mothership panel in the right sidebar (it inserts no text); a bot's chat page has no DSH button for the right sidebar, so this is how to open it there. The "Open on the right" button at the top right of the left "Mothership" page only works while a conversation is on screen; on that page it is not, and the note tells how to use `@` instead.
+Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar", which opens the mothership panel in the right sidebar (it inserts no text); a bot's chat page has no DSH button for the right sidebar, so this is how to open it there.
 
 ## Conversation log (upload what you say to your bot, for a weekly summary)
 

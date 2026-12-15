@@ -1,4 +1,4 @@
-// Opening this plugin's tab in the host's right sidebar by hand: the "@" menu item and the left page's button both come here.
+// Opening this plugin's tab in the host's right sidebar by hand: the "@" menu item comes here.
 // A bot's chat page replaces the host's own top bar, so the right sidebar has no visible switch there; `sidebarRight.openTab(kind)`
 // is what the host's own "new terminal" button calls (DS Bot's terminal / files buttons do the same).
 

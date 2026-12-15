@@ -11,7 +11,7 @@
   - **永远不抛、不卡会话**（1.1.1 在会话创建的路上抛过错，这次专门防它）：监听同步返回，判断和挂载都在后台、有超时；连不上只记日志并稍后重试，会话照常能用。会话结束、关开关、令牌续期、插件卸载时都会卸掉或重挂。
   - **开关**：「接入」页签底部新增「普通会话也能用母舰」，**默认开**，下面一行状态（已挂上 N 个会话 / 还没有接入任何 bot / 挂不上的原因 / 已关闭）。
   - 团队规则的提示里补了一句：没有 `inbox_pull` 的会话，回复会进它的 bot 的收件箱，请用户到 bot 对话里看。
-- **bot 会话里也能打开右侧栏的母舰面板**：DS Bot 把会话顶栏换成了自己的，DSH 原来的右侧栏按钮看不到。现在输入框里打 `@`，「<团队名> 成员」那一组的最后一项是「打开 <团队名> 侧栏」，选它就打开右侧栏里的母舰面板（不往输入框里放字）。普通 DSH 的会话里同样可用。左侧「母舰」页面右上角也有「在右侧打开」按钮，但 DSH 的右侧栏只在有会话显示时才能打开，这一页上没有会话，所以点它会提示怎么用 `@` 打开。
+- **bot 会话里也能打开右侧栏的母舰面板**：DS Bot 把会话顶栏换成了自己的，DSH 原来的右侧栏按钮看不到。现在输入框里打 `@`，「<团队名> 成员」那一组的最后一项是「打开 <团队名> 侧栏」，选它就打开右侧栏里的母舰面板（不往输入框里放字）。普通 DSH 的会话里同样可用。
 
 ## 升级
 
@@ -39,7 +39,7 @@
   - **Never throws, never blocks a session** (1.1.1 threw on the session-creation path; this was built against that): the listener returns synchronously, deciding and mounting run in the background with a time limit; a failure is logged and retried later, the session works as usual. The mount is removed or redone when the session ends, the switch is turned off, the token is renewed or the plugin unloads.
   - **Switch**: "Ordinary sessions can use the mothership too" at the bottom of the Connect tab, **on by default**, with a status line (attached to N sessions / no bot connected yet / why it cannot attach / off).
   - The team-rules prompt gained one sentence: in a session without `inbox_pull`, replies land in its bot's inbox, so tell the user to look in the bot's chat.
-- **Open the mothership panel in the right sidebar from a bot's chat**: DS Bot replaces the session's top bar with its own, so DSH's right-sidebar button is not visible there. Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar"; picking it opens the mothership panel in the right sidebar (no text is inserted). It works in plain DSH sessions too. The left "Mothership" page also has an "Open on the right" button, but DSH's right sidebar can only be opened while a conversation is on screen and that page has none, so clicking it explains how to use `@`.
+- **Open the mothership panel in the right sidebar from a bot's chat**: DS Bot replaces the session's top bar with its own, so DSH's right-sidebar button is not visible there. Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar"; picking it opens the mothership panel in the right sidebar (no text is inserted). It works in plain DSH sessions too.
 
 ## Upgrading
 

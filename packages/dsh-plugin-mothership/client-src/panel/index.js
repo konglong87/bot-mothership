@@ -20,9 +20,9 @@ function TabBody() {
 }
 
 /** The left-sidebar page: the same panel plus the 接入 tab (`connect` = { Page, fetchStatus } from the connect page). */
-const mergedBody = (connect, sidebar) => function MergedBody() {
+const mergedBody = (connect) => function MergedBody() {
   const controller = React.useMemo(() => createController(), []);
-  return React.createElement(Panel, { controller, connect, sidebar, place: 'left' });
+  return React.createElement(Panel, { controller, connect, place: 'left' });
 };
 
 const FALLBACK_ID = 'mothership-panel';
@@ -110,7 +110,7 @@ export function registerPanel(ctx, opts = {}) {
   if (typeof ctx.inject !== 'function') return;
   const connect = opts.connect;
   const sidebar = createSidebarOpener(ctx);
-  const MainBody = connect ? mergedBody(connect, sidebar) : TabBody;
+  const MainBody = connect ? mergedBody(connect) : TabBody;
   loadBrand();
   registerMentions(ctx, sidebar);
   // The host reads a sidebar entry's label when it is registered, so a changed team name registers the entry again (dispose first, never two at once).
