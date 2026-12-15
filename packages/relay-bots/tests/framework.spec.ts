@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ApiError, ServiceClient } from '../src/client.ts'
-import { createBot } from '../src/framework.ts'
+import { DEFAULT_TUNING, createBot } from '../src/framework.ts'
 import type { RoleHandler } from '../src/framework.ts'
 import { makeLog } from '../src/log.ts'
 import { startFakeMothership } from './fake-mothership.ts'
@@ -144,6 +144,65 @@ describe('服务 bot 运行框架 + 假母舰往返', () => {
     expect(await bot.tick()).toBe('handled')
     expect(h.state).toBe('done')
     expect(m.artifacts).toHaveLength(1) // 重试没有多交
+  })
+
+  it('母舰长时间不可达（交产物、改状态各失败很多次）：持续退避重试，母舰恢复后把这一棒交上去，先产物后状态', async () => {
+    const h = m.addHandoff({ role: 'merge', workItem: 'WI-1' })
+    m.failNext.set('POST /v1/service/artifacts', 8)
+    m.failNext.set(`POST /v1/service/handoffs/${h.id}/transition`, 8)
+    const { bot, lines } = mk(okHandler())
+    expect(await bot.tick()).toBe('handled')
+    expect(h.state).toBe('done')
+    expect(h.history.at(-1)).toMatchObject({ reason: 'merge 完成', artifactRefs: ['WI-1/merge@v1'] })
+    expect(m.artifacts).toHaveLength(1)
+    expect(lines.join('\n')).not.toContain('artifact.failed')
+    expect(lines.join('\n')).not.toContain('transition.failed')
+    const posts = m.requests.filter(r => r.method === 'POST' && (r.path === '/v1/service/artifacts' || r.path.endsWith('/transition'))).map(r => (r.path.endsWith('/transition') ? 'transition' : 'artifact'))
+    expect(posts.lastIndexOf('artifact')).toBeLessThan(posts.indexOf('transition')) // 产物交上去以后才改状态
+  })
+
+  it('网络错误（连不上，不是 HTTP 响应）也按「不可达」持续重试', async () => {
+    const h = m.addHandoff({ role: 'merge', workItem: 'WI-1' })
+    let down = 6
+    const flaky: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if ((url.endsWith('/v1/service/artifacts') || url.endsWith('/transition')) && init?.method === 'POST' && down-- > 0) throw new TypeError('fetch failed')
+      return fetch(input, init)
+    }
+    const lines: string[] = []
+    const bot = createBot({ client: new ServiceClient({ url: m.url, token: TOKEN, fetch: flaky }), handler: okHandler(), log: makeLog(l => lines.push(l), () => [TOKEN]), tuning: { retryMs: 1 } })
+    expect(await bot.tick()).toBe('handled')
+    expect(h.state).toBe('done')
+    expect(m.artifacts).toHaveLength(1)
+  })
+
+  it('总时长有上限：一直不可达就在上限到了以后放弃，不会无限重试', async () => {
+    const h = m.addHandoff({ role: 'merge', workItem: 'WI-1' })
+    m.failNext.set('POST /v1/service/artifacts', 1_000_000)
+    m.failNext.set(`POST /v1/service/handoffs/${h.id}/transition`, 1_000_000)
+    const { bot, lines } = mk(okHandler(), { retryBudgetMs: 150 })
+    const t0 = Date.now()
+    expect(await bot.tick()).toBe('handled')
+    expect(Date.now() - t0).toBeLessThan(5000)
+    expect(h.state).toBe('in_progress') // 交不上去：交接留在原状态，由母舰的超时扫描接手
+    expect(lines.join('\n')).toContain('artifact.failed')
+    expect(lines.join('\n')).toContain('transition.failed')
+  })
+
+  it('默认上限是几分钟，不是几秒', () => {
+    expect(DEFAULT_TUNING.retryBudgetMs).toBeGreaterThanOrEqual(3 * 60_000)
+  })
+
+  it('重试中收到 stop：马上收手，不等到上限', async () => {
+    const h = m.addHandoff({ role: 'merge', workItem: 'WI-1' })
+    m.failNext.set('POST /v1/service/artifacts', 1_000_000)
+    m.failNext.set(`POST /v1/service/handoffs/${h.id}/transition`, 1_000_000)
+    const { bot } = mk(okHandler(), { pollMs: 50, retryMs: 200, retryBudgetMs: 60_000 })
+    bot.start()
+    await expect.poll(() => m.requests.filter(r => r.path === '/v1/service/artifacts').length, { timeout: 3000 }).toBeGreaterThanOrEqual(1)
+    const t0 = Date.now()
+    await bot.stop()
+    expect(Date.now() - t0).toBeLessThan(3000)
   })
 
   it('令牌被吊销（401）：tick 报 error，不崩', async () => {
