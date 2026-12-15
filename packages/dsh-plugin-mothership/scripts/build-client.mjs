@@ -1,7 +1,7 @@
 // Bundles client-src/ into the single client.js the host loads (a classic script, no import / export).
 //   node scripts/build-client.mjs          write client.js
 //   node scripts/build-client.mjs --check  fail if client.js is not what the sources build to
-// React and its JSX runtime are not bundled: the host provides them through the module loader's `require`.
+// React, react-dom (for the portal button) and the JSX runtime are not bundled: the host provides them through the module loader's `require`.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -21,7 +21,7 @@ const result = await build({
   globalName: '__plugin',
   platform: 'browser',
   target: 'es2020',
-  external: ['react'],
+  external: ['react', 'react-dom'],
   jsx: 'transform',
   jsxFactory: 'React.createElement',
   jsxFragment: 'React.Fragment',

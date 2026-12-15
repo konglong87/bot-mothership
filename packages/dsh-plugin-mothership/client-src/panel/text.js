@@ -74,6 +74,8 @@ const TEXT = {
     // last row of that group: opens this tab in the right sidebar
     openSidebarItem: (brand) => `打开 ${brand || '母舰'} 侧栏`,
     openSidebarHint: '在右侧栏里看成员和任务',
+    // the sidebar-footer button: shown when it cannot open (DSH opens the right sidebar only for a conversation that is on screen)
+    footerNote: '先打开一个会话，再点这里。',
     ago: (ms) => agoZh(ms),
     span: (ms) => spanZh(ms),
   },
@@ -147,6 +149,7 @@ const TEXT = {
     mentionGroup: (brand) => (brand ? `${brand} members` : 'Team members'),
     openSidebarItem: (brand) => `Open ${brand || 'Mothership'} sidebar`,
     openSidebarHint: 'See members and tasks in the right sidebar',
+    footerNote: 'Open a conversation first, then click here.',
     ago: (ms) => agoEn(ms),
     span: (ms) => spanEn(ms),
   },

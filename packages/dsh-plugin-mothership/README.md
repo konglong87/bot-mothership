@@ -6,7 +6,7 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（1.3.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
+> 状态：试点版本（1.3.1）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
 
 ## 版本要求
 
@@ -15,7 +15,7 @@
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
 | ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7、0.4.9** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测；0.4.9 对着 npm 包源码和本机真实数据目录核对过（令牌 / Secrets / state.json / state.lock 格式不变）。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
-| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 1.3.0） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
+| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 1.3.1） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
 
 ```
  成员的电脑                                                     母舰（团队共用）
@@ -78,8 +78,8 @@ dsh plugin --profile <profile> add ds-bot@0.4.3
 **2. 构建并装上本插件**（在这个目录）
 
 ```bash
-pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-1.3.0.tgz
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.0.tgz
+pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-1.3.1.tgz
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.1.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 
@@ -258,7 +258,7 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 
 ## 普通会话也能用母舰（1.3.0）
 
-DS Bot 里「DSH Agent」名下的普通会话本来没有母舰的工具（母舰工具只挂给 bot 自己的会话）。1.3.0 起，插件监听 DSH 的 `agent/created`，给这样的会话直接挂上母舰的远程 MCP，模型不用再自己去找令牌、写客户端。
+DS Bot 里「DSH Agent」名下的普通会话本来没有母舰的工具（母舰工具只挂给 bot 自己的会话）。1.3.1 起，插件监听 DSH 的 `agent/created`，给这样的会话直接挂上母舰的远程 MCP，模型不用再自己去找令牌、写客户端。
 
 - **挂哪些会话**：只挂 `state.json` 里确认登记在「DSH Agent」名下的会话。bot 自己的会话、历史段、任务和群会话、子会话、还没登记归属的会话一律**不挂**（宁可少挂，bot 会话里不会出现重复的工具）。
 - **用谁的身份**：这台电脑上接入的 bot（能力名 `mothership` 的优先），工具名和 bot 会话里一样（`mcp__mothership__…`）。令牌放在请求头里，不进提示词、工具说明和日志。
@@ -267,6 +267,8 @@ DS Bot 里「DSH Agent」名下的普通会话本来没有母舰的工具（母�
 - **开关**：「接入」页签底部「普通会话也能用母舰」，**默认开**；页面显示状态（已挂上 N 个会话 / 还没有接入任何 bot / 挂不上的原因 / 已关闭）。关掉后已经挂上的也会卸掉。
 
 输入框里打 `@`，列表里「<团队名> 成员」那一组的最后一项是「打开 <团队名> 侧栏」：选它直接打开右侧栏里的母舰面板（不往输入框里放字）；bot 的会话里没有 DSH 自己的右侧栏按钮，靠它打开。
+
+**DS Bot 左下角的「母舰」按钮（1.3.1）**：DS Bot 把 DSH 左栏的插件入口藏了，bot 模式下看不到「母舰」。插件在 DS Bot 自己的左下角按钮行（齿轮、插头那一排）后面放了一个圆按钮（图标是团队名的第一个字，提示文字「打开 <团队名> 侧栏」，改名后跟着变），点了打开右侧栏的母舰面板；当时没有会话显示就提示「先打开一个会话，再点这里」。只在「插件列表被藏起来」并且 DS Bot 的按钮行存在时才出现：纯 DSH 和经典 Agent 模式里原来的左侧入口照旧，不多出按钮；DS Bot 改版找不到那一行时按钮直接消失，不会错位。
 
 ## 会话日志（上传你对 bot 说的话，做每周总结）
 

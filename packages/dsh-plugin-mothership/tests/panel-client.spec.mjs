@@ -139,14 +139,14 @@ describe('登记：运行时检测', () => {
     expect(types[0]).toMatchObject({ id: 'mothership:panel', kind: 'mothership-panel', priority: 'extension' })
     expect(types[0].title()).toBe('母舰')
     expect(types[0].guide[0].title()).toBe('母舰')
-    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'shell.overlay|mothership-footer', 'sidebar.panellist|mothership-panel', 'sidebar.right.pane.tab.title|mothership:panel', 'sidebar.right.pane.tab|mothership:panel'])
     expect(keysOf(registered).filter(k => k.startsWith('sidebar.panellist'))).toHaveLength(1)
   })
 
   it('没有原生右侧栏（老宿主）：退回到侧栏入口 + 主页面，不登记标签页，也不报错', () => {
     const { registered, types } = loadTab({ native: false })
     expect(types).toEqual([])
-    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'sidebar.panellist|mothership-panel'])
+    expect(keysOf(registered)).toEqual(['main|mothership-connect', 'main|mothership-panel', 'shell.overlay|mothership-footer', 'sidebar.panellist|mothership-panel'])
   })
 
   it('没有 ctx.inject 的不是真宿主（只有槽）：只放「接入母舰」，不放面板', () => {
@@ -1307,3 +1307,153 @@ describe('1.2.1 成员页：卡片模式和分组', () => {
   })
 })
 
+describe('1.3.1 DS Bot 左下角按钮行里的「母舰」按钮（DS Bot 把左栏的插件入口藏了）', () => {
+  const OVERLAY = 'shell.overlay|mothership-footer'
+  const addNav = (display) => {
+    const nav = document.createElement('nav')
+    nav.className = 'SidebarRoot_panelList_x1'
+    if (display) nav.style.display = display
+    document.body.appendChild(nav)
+    return nav
+  }
+  const addRow = () => {
+    const row = document.createElement('div')
+    row.className = 'bt-leftcol-foot'
+    row.innerHTML = '<button class="bt-round" id="gear"></button><button class="bt-account" id="plug"></button>'
+    document.body.appendChild(row)
+    return row
+  }
+  afterEach(() => { document.querySelectorAll('nav[class*="_panelList"], .bt-leftcol-foot').forEach(n => n.remove()) })
+  // 这个组件自己不画东西（只把按钮放进 DS Bot 的行里）：不等 data-testid="mothership-panel"
+  const mount = async (Body) => {
+    root = createRoot(container)
+    await act(async () => root.render(require_('react').createElement(Body)))
+  }
+  const openFooter = async (sidebarRight, { lang, brandState } = {}) => {
+    fakeHost({ members: MEMBERS, tasks: TASKS, ...(brandState ? { state: brandState } : {}) })
+    const { registered } = loadTab({ sidebarRight, ...(lang ? { lang } : {}) })
+    await mount(registered[OVERLAY])
+    return registered
+  }
+  const button = () => document.querySelector('[data-testid="footer-entry"]')
+  const later = (ms) => act(async () => { await new Promise(r => setTimeout(r, ms)) })
+
+  it('登记在 shell.overlay 槽位（id mothership-footer），不再登记 sidebar.footer.action', () => {
+    const { host } = loadTab({ sidebarRight: { openTab: vi.fn() } })
+    const rec = host.log.find(r => r.key === OVERLAY)
+    expect(rec.opts).toMatchObject({ name: 'shell.overlay', id: 'mothership-footer' })
+    expect(host.log.some(r => r.key.startsWith('sidebar.footer.action'))).toBe(false)
+  })
+
+  it('插件列表被藏起来、DS Bot 的行在：按钮放进这一行，排在齿轮和插头后面，带 DS Bot 自己插头按钮的样式类（bt-account > bt-you）；提示文字「打开 母舰 侧栏」；点了调 openTab(我们的 kind)', async () => {
+    addNav('none')
+    const row = addRow()
+    const right = { openTab: vi.fn() }
+    await openFooter(right)
+    expect(button()).not.toBeNull()
+    expect(row.contains(button())).toBe(true)
+    expect([...row.children].map(c => c.id || c.tagName)).toEqual(['gear', 'plug', 'SPAN']) // 最后一个
+    expect(button().classList.contains('bt-account')).toBe(true)
+    expect(button().querySelector('.bt-you').textContent).toBe('母')
+    expect(button().getAttribute('aria-label')).toBe('打开 母舰 侧栏')
+    expect(button().title).toBe('打开 母舰 侧栏')
+    expect(button().textContent).toBe('母')
+    await click(button())
+    expect(right.openTab).toHaveBeenCalledTimes(1)
+    expect(right.openTab).toHaveBeenCalledWith('mothership-panel')
+    expect(document.querySelector('[data-testid="footer-note"]')).toBeNull()
+  })
+
+  it('找不到 DS Bot 的行（改版了、窄栏模式）：什么都不显示，不按固定位置去猜；插件列表看得见（纯 DSH、经典 Agent 模式）：也没有按钮，哪怕有那一行', async () => {
+    addNav('none')
+    await openFooter({ openTab: vi.fn() })
+    expect(button()).toBeNull()
+    expect(document.body.querySelectorAll('[data-testid="footer-entry"]')).toHaveLength(0)
+    await act(async () => root.unmount()); root = undefined
+    document.querySelectorAll('nav[class*="_panelList"]').forEach(n => n.remove())
+    addNav('') // 插件列表看得见
+    addRow()
+    await openFooter({ openTab: vi.fn() })
+    expect(button()).toBeNull()
+    await act(async () => root.unmount()); root = undefined
+    document.querySelectorAll('nav[class*="_panelList"]').forEach(n => n.remove()) // 没有这个 nav
+    await openFooter({ openTab: vi.fn() })
+    expect(button()).toBeNull()
+  })
+
+  it('宿主没有右侧栏服务、或我们的标签类型没登记：没有按钮（没东西可开）', async () => {
+    addNav('none'); addRow()
+    await openFooter(undefined)
+    expect(button()).toBeNull()
+    await act(async () => root.unmount()); root = undefined
+    await openFooter({})
+    expect(button()).toBeNull()
+  })
+
+  it('当前没有会话显示（openTab 抛 no session surface is mounted）：不抛、页面不坏，按钮旁边提示「先打开一个会话，再点这里。」，几秒后消失', async () => {
+    addNav('none'); addRow()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const right = { openTab: vi.fn(() => { throw new Error('sidebarRight: no session surface is mounted') }) }
+    await openFooter(right)
+    await click(button())
+    expect(right.openTab).toHaveBeenCalled()
+    expect(document.querySelector('[data-testid="footer-note"]').textContent).toBe('先打开一个会话，再点这里。')
+    expect(button()).not.toBeNull()
+    warn.mockRestore()
+  })
+
+  it('DS Bot 的行后来才出现 / 后来消失（布局切换）：按钮跟着出现 / 消失；行被 DS Bot 换成新节点时按钮放进新的那个', async () => {
+    addNav('none')
+    await openFooter({ openTab: vi.fn() })
+    expect(button()).toBeNull()
+    const row = addRow()
+    await vi.waitFor(() => expect(row.contains(button())).toBe(true))
+    row.remove()
+    await vi.waitFor(() => expect(button()).toBeNull())
+    const row2 = addRow()
+    await vi.waitFor(() => expect(row2.contains(button())).toBe(true))
+  })
+
+  it('插件列表后来才被藏起来（宿主样式晚到，没有节点变化）：慢速检查几秒内把按钮放出来', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      const nav = addNav(''); addRow()
+      await openFooter({ openTab: vi.fn() })
+      expect(button()).toBeNull()
+      nav.style.display = 'none'
+      await act(async () => { await vi.advanceTimersByTimeAsync(3100) })
+      expect(button()).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('团队名：图标是名字的第一个字、提示文字是「打开 <团队名> 侧栏」，改名后跟着变；英文界面', async () => {
+    addNav('none'); addRow()
+    await openFooter({ openTab: vi.fn() }, { brandState: { available: true, bot: 'li-dev', revs: {}, brand: '星河协作台' } })
+    await vi.waitFor(() => expect(button().title).toBe('打开 星河协作台 侧栏'))
+    expect(button().textContent).toBe('星')
+    await act(async () => root.unmount()); root = undefined
+    await openFooter({ openTab: vi.fn() }, { lang: 'en-US' })
+    expect(button().title).toBe('Open Mothership sidebar')
+  })
+
+  it('组件卸载：按钮（portal）从 DS Bot 的行里拿走，监听和定时器都清掉（不再查 DOM）', async () => {
+    addNav('none')
+    const row = addRow()
+    const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+    const find = vi.spyOn(document, 'querySelector')
+    await openFooter({ openTab: vi.fn() })
+    expect(row.contains(button())).toBe(true)
+    await act(async () => root.unmount()); root = undefined
+    expect(disconnect).toHaveBeenCalled()
+    expect(button()).toBeNull()
+    expect([...row.children].map(c => c.id)).toEqual(['gear', 'plug'])
+    find.mockClear()
+    await later(3300)
+    row.appendChild(document.createElement('i')) // 卸载后 DOM 变化不再触发检查
+    await later(300)
+    expect(find).not.toHaveBeenCalled()
+    disconnect.mockRestore(); find.mockRestore()
+  })
+})

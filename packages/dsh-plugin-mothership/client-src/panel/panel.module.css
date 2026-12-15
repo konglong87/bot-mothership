@@ -1062,3 +1062,55 @@
 .tileDoing { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tileDoing[data-idle='true'] { color: var(--text3); }
 .tileButtons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 8px; }
+
+/* ===== button in DS Bot's bottom-left row (carries the same two classes as DS Bot's plug button) ===== */
+.footerWrap { position: relative; display: inline-flex; flex: none; }
+
+/* The same two-class shape as DS Bot's own plug button (button.bt-account > span.bt-you): DS Bot's rules style it when they exist,
+   these are the fallback with the same values. */
+.footerEntry {
+  display: inline-flex;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font: inherit;
+  background: none;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+
+.footerFace {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--bt-ink-2, inherit);
+  background: color-mix(in srgb, var(--bt-ink, currentColor) 5%, var(--bt-sidebar, transparent));
+  box-shadow: inset 0 0 0 1px var(--bt-line, rgba(127, 127, 127, 0.35));
+  border-radius: 50%;
+  transition: background-color 0.12s ease;
+}
+
+.footerEntry:hover .footerFace { background: color-mix(in srgb, var(--bt-ink, currentColor) 9%, var(--bt-sidebar, transparent)); }
+
+.footerNote {
+  position: absolute;
+  left: 0;
+  bottom: 44px;
+  z-index: 1000;
+  width: max-content;
+  max-width: 200px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--bt-ink, inherit);
+  background: var(--bt-main, #fff);
+  border: 1px solid var(--bt-line, rgba(127, 127, 127, 0.35));
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.15);
+}

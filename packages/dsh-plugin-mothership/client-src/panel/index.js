@@ -2,6 +2,7 @@
 import React from 'react';
 import { Panel } from './Panel.jsx';
 import { createController } from './controller.js';
+import { createFooterButton } from './FooterButton.jsx';
 import { createSidebarOpener } from './sidebar.js';
 import { getBrand, onBrandChange, panelText, setBrand } from './text.js';
 
@@ -129,6 +130,9 @@ export function registerPanel(ctx, opts = {}) {
       if (dispose) { try { dispose(); } catch { /* already gone */ } }
     };
   });
+  // A round button in DS Bot's bottom-left button row (DS Bot hides the left plugin list): it opens the right-sidebar tab. Shows itself only there.
+  const FooterButton = createFooterButton(sidebar);
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'mothership-footer', order: 70 }, FooterButton));
   ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: FALLBACK_ID }, MainBody));
   // No second entry: the old 接入母舰 entry is gone, but its page key still resolves (to the merged page) in case the host remembers it.
   if (connect) ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: LEGACY_CONNECT_ID }, MainBody));
