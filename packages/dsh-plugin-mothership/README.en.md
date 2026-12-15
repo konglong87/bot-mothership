@@ -6,7 +6,7 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (1.3.1). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
+> Status: pilot version (1.3.2). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
 
 ## Version requirements
 
@@ -15,7 +15,7 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 | DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
 | ds-bot | **0.4.3, 0.4.5, 0.4.6, 0.4.7, 0.4.9** | the verified versions, pin them, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot. **0.4.5 needs DSH 0.2.2-rc.5 or older**: 0.4.4 / 0.4.5 fail to start on DSH 0.2.3 and above (`cannot get property "root" without inject`, DS Bot does not come up); 0.4.6 fixed that (the whole flow was tried on desktop 0.2.3-alpha.2 + 0.4.6); 0.4.7 was added to the list ahead of time and has not been tried; 0.4.9 was checked against the npm package source and a real data directory (token / Secrets / `state.json` / `state.lock` formats unchanged). Other versions work too, but the token is not created automatically, you create it yourself (see below) |
 | Node | ≥ 22.19 (24 recommended) | |
-| Mothership | `bot-mothership` from the same repository, preferably the same version (now 1.3.1) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
+| Mothership | `bot-mothership` from the same repository, preferably the same version (now 1.3.2) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
 
 ```
  member's machine                                               mothership (shared)
@@ -78,8 +78,8 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-1.3.1.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.1.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-1.3.2.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.2.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
@@ -234,7 +234,7 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 
 ## Ordinary sessions can use the mothership too (1.3.0)
 
-Ordinary sessions under "DSH Agent" in DS Bot used to have no mothership tools (those are mounted on a bot's own sessions only). Since 1.3.1 the plugin listens to DSH's `agent/created` and mounts the mothership's remote MCP into such sessions, so the model no longer looks for a token or writes a client itself.
+Ordinary sessions under "DSH Agent" in DS Bot used to have no mothership tools (those are mounted on a bot's own sessions only). Since 1.3.0 the plugin listens to DSH's `agent/created` and mounts the mothership's remote MCP into such sessions, so the model no longer looks for a token or writes a client itself.
 
 - **Which sessions**: only those that `state.json` lists under "DSH Agent". A bot's own sessions, old segments, task and group sessions, subagent sessions and sessions whose owner is not recorded yet are **never** mounted (better too few than duplicates: bot sessions never get a second copy of the tools).
 - **Whose identity**: the bot connected on this computer (the one with capability `mothership` first); tool names are the same as in a bot session (`mcp__mothership__…`). The token goes into a request header, never into the prompt, a tool description or a log.
@@ -244,7 +244,7 @@ Ordinary sessions under "DSH Agent" in DS Bot used to have no mothership tools (
 
 Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar", which opens the mothership panel in the right sidebar (it inserts no text); a bot's chat page has no DSH button for the right sidebar, so this is how to open it there.
 
-**The Mothership button at DS Bot's bottom left (1.3.1)**: DS Bot hides DSH's left plugin list, so in its bot mode there is no "Mothership" entry. The plugin puts a round button after DS Bot's own button row (the gear and the plug): its icon is the first character of the team name, its tooltip "Open <team> sidebar" (both follow a rename); a click opens the mothership panel in the right sidebar, or says "Open a conversation first, then click here" when no conversation is on screen. It appears only while the plugin list is hidden **and** DS Bot's button row exists: plain DSH and DS Bot's classic Agent mode keep their normal left entry and get no extra button; if a DS Bot redesign removes that row the button simply disappears, it never lands in a guessed place.
+**The Mothership button at DS Bot's bottom left (1.3.1; two characters since 1.3.2)**: DS Bot hides DSH's left plugin list, so in its bot mode there is no "Mothership" entry. The plugin puts a round button after DS Bot's own button row (the gear and the plug): its icon is the first two characters of the team name (Chinese: the first two characters, "星河协作台" shows "星河", the default is "母舰"; Latin: the initials of the first two words, "Star Team" shows "ST", a single word gives its first two letters), its tooltip "Open <team> sidebar" (both follow a rename); a click opens the mothership panel in the right sidebar, or says "Open a conversation first, then click here" when no conversation is on screen. It appears only while the plugin list is hidden **and** DS Bot's button row exists: plain DSH and DS Bot's classic Agent mode keep their normal left entry and get no extra button; if a DS Bot redesign removes that row the button simply disappears, it never lands in a guessed place.
 
 ## Conversation log (upload what you say to your bot, for a weekly summary)
 
