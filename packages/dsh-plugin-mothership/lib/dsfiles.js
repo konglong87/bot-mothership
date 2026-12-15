@@ -234,6 +234,56 @@ export function listBotsInState(home) {
         return undefined;
     }
 }
+const ownerIndexes = new Map();
+/** 一份东西里出现过的所有字符串（值和键）；层数封顶，免得坏数据拖垮。 */
+function collectStrings(value, into, depth = 0) {
+    if (typeof value === 'string')
+        into.add(value);
+    else if (depth > 24 || typeof value !== 'object' || value === null)
+        return;
+    else if (Array.isArray(value))
+        for (const v of value)
+            collectStrings(v, into, depth + 1);
+    else {
+        for (const [k, v] of Object.entries(value)) {
+            into.add(k);
+            collectStrings(v, into, depth + 1);
+        }
+    }
+}
+function ownerIndex(home) {
+    const path = join(home, 'state.json');
+    const st = statSync(path);
+    const held = ownerIndexes.get(path);
+    if (held && held.mtimeMs === st.mtimeMs && held.ino === st.ino && held.size === st.size)
+        return held;
+    const state = JSON.parse(readFileSync(path, 'utf8'));
+    const team = new Set();
+    for (const part of [state.bots, state.rooms, state.privateArchives])
+        collectStrings(part, team);
+    const plain = new Set();
+    for (const a of Object.values(state.agents ?? {}))
+        if (Array.isArray(a?.sessions))
+            for (const id of a.sessions)
+                if (typeof id === 'string')
+                    plain.add(id);
+    const index = { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, plain, team };
+    ownerIndexes.set(path, index);
+    return index;
+}
+export function sessionOwner(home, sessionId) {
+    try {
+        const index = ownerIndex(home);
+        if (!index)
+            return 'unknown';
+        if (index.team.has(sessionId))
+            return 'bot';
+        return index.plain.has(sessionId) ? 'plain' : 'unknown';
+    }
+    catch {
+        return 'unknown';
+    }
+}
 /** 只读：state.json 里所有 bot（id、名字、是不是主 bot）；读不出来返回 undefined。「接入母舰」页面让成员选 bot 用，不用问 DS Bot 本机 API。 */
 export function listLocalBots(home) {
     try {

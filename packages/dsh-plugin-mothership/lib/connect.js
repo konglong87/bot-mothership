@@ -201,6 +201,11 @@ export function createConnector(deps) {
         const version = dsBotVersion();
         return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version };
     }
+    function sessionMcpState() {
+        const enabled = store.loadSessionMcpPref() ?? true;
+        const st = deps.sessionMcp?.status() ?? { state: enabled ? 'ready' : 'off', mounted: 0 };
+        return { enabled, state: st.state, mounted: st.mounted, ...(st.error ? { error: st.error } : {}) };
+    }
     function status() {
         const runtime = deps.runtimeStatus();
         const localBots = listLocalBots(cfg.dsHome) ?? [];
@@ -209,7 +214,7 @@ export function createConnector(deps) {
         const unbound = bots.filter(b => !b.bound);
         const approval = store.loadApproval();
         const all = bound();
-        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (unbound.find(b => b.isMain) ?? unbound[0] ?? bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.listDisconnects().length > 0, apiUrl: apiUrl(), ready: true, promptLog: promptLogState(), canAdd: all.length > 0 && unbound.length > 0 && approval?.status !== 'waiting' };
+        const base = { presetUrl: undefined, versions: versions(), bots, defaultBotId: (unbound.find(b => b.isMain) ?? unbound[0] ?? bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.listDisconnects().length > 0, apiUrl: apiUrl(), ready: true, promptLog: promptLogState(), sessionMcp: sessionMcpState(), canAdd: all.length > 0 && unbound.length > 0 && approval?.status !== 'waiting' };
         const out = (o) => {
             const r = { ...base, ...o };
             if (presetUrl)
@@ -553,7 +558,15 @@ export function createConnector(deps) {
         log({ ev: input.enabled ? 'prompt-log.member-on' : 'prompt-log.member-off' });
         return { ok: true, message: '', status: status() };
     }
-    return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval, autoJoin, setAutoJoin };
+    function setSessionMcp(input) {
+        if (typeof input.enabled !== 'boolean')
+            return { ok: false, message: '请求内容不对。' };
+        store.saveSessionMcpPref(input.enabled);
+        log({ ev: input.enabled ? 'session-mcp.member-on' : 'session-mcp.member-off' });
+        deps.sessionMcp?.sync();
+        return { ok: true, message: '', status: status() };
+    }
+    return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, setSessionMcp, completeApproval, autoJoin, setAutoJoin };
 }
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）
 /** 插件启动时（DS Bot 读 state.json 之前）补上每个 bot 待完成的能力。DS Bot 已在运行（state.lock 有效）就不动：它在内存里有一份，我们改了会被覆盖。 */

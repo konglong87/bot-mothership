@@ -73,6 +73,7 @@ export class PluginStore {
     profilePath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`);
     promptCursorPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`);
     promptPrefPath = () => join(this.dir, 'prompt-log.json');
+    sessionMcpPrefPath = () => join(this.dir, 'session-mcp.json');
     snapshotPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.snapshot.json`);
     autoJoinPath = () => join(this.dir, 'auto-join.json');
     echoPath = (localBotId) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`);
@@ -320,6 +321,14 @@ export class PluginStore {
         const pref = { enabled, at: this.now().getTime() };
         writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`);
         return pref;
+    }
+    /** 成员在「接入母舰」页面里对「普通会话也能用母舰」的选择：没选过 = undefined（默认打开）。 */
+    loadSessionMcpPref() {
+        const v = readJson(this.sessionMcpPrefPath());
+        return v && typeof v.enabled === 'boolean' ? v.enabled : undefined;
+    }
+    saveSessionMcpPref(enabled) {
+        writeAtomic(this.sessionMcpPrefPath(), `${JSON.stringify({ enabled, at: this.now().getTime() })}\n`);
     }
     // ---- 每日记忆快照 ----
     /** 上次交到哪一天、当时的内容指纹（没变化就不再交）。单独一个文件（理由同名录资料快照）。 */

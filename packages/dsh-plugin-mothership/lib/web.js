@@ -10,6 +10,7 @@
  *   POST /plugins-config/mothership-connect/finish    {botId?}                     接入时没写成的，再试一次
  *   GET  /plugins-config/mothership-connect/prompts   母舰的会话日志团队总开关（页面不显示上传过的内容）
  *   POST /plugins-config/mothership-connect/prompt-log {enabled}                   开 / 关「上传我对 bot 说的话」
+ *   POST /plugins-config/mothership-connect/session-mcp {enabled}                  开 / 关「普通会话也能用母舰」
  *
  * 鉴权：先过 DSH 自己的准入检查（hostgate.ts：connection.requestRejection / admit，有就必须过）；再加下面我们自己的。
  * DSH 0.2.3 的 webServer 默认要求已登录（auth: required，桌面版靠私有 cookie、网页版靠启动令牌）；
@@ -25,7 +26,7 @@
  * 它不走浏览器的 cookie，别的网页也碰不到它的私有凭据。
  */
 export const ROUTE_PREFIX = '/plugins-config/mothership-connect';
-export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log', 'auto-join'];
+export const ROUTES = ['status', 'info', 'connect', 'apply', 'cancel', 'disconnect', 'finish', 'prompts', 'prompt-log', 'session-mcp', 'auto-join'];
 const MAX_BODY = 64 * 1024;
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 const isLoopbackAddress = (a) => a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1' || (a?.startsWith('127.') ?? false);
@@ -158,6 +159,8 @@ export function routeHandler(name, connector, hostGate) {
                     return send(res, 200, withRemote(connector.disconnect(body.value), req));
                 if (name === 'prompt-log')
                     return send(res, 200, connector.setPromptLog(body.value));
+                if (name === 'session-mcp')
+                    return send(res, 200, connector.setSessionMcp(body.value));
                 if (name === 'auto-join')
                     return send(res, 200, connector.setAutoJoin(body.value));
                 return send(res, 200, withRemote(await connector.finish(body.value), req));
