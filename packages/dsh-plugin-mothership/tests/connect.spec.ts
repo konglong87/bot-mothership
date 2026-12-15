@@ -27,6 +27,7 @@ interface Setup {
   connector: Connector
   reload: ReturnType<typeof vi.fn>
   kick: ReturnType<typeof vi.fn>
+  sessionMcp: { state: string; mounted: number; error: string | undefined; synced: number }
 }
 
 /** 还没接入的状态（配置里什么都没写）：假母舰 + 假 DS Bot 的 state.json（主 bot 叫「主助手」，另有「审核员」）。 */
@@ -44,8 +45,9 @@ async function setup(o: { config?: Record<string, unknown>; dsBotVersion?: strin
   if (o.withToken) provisionApiToken({ dsHome: e.dsHome, stateDir: e.stateDir, dsBotVersion: '0.4.3', store: e.store, log: () => {} })
   const reload = vi.fn()
   const kick = vi.fn()
-  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, kickApproval: kick, runtimeStatus: () => [], dsBotVersion: () => (o.dsBotVersion === undefined ? '0.4.3' : o.dsBotVersion), machine: () => '小王的MacBook', versions: () => ({ plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }), ...(o.preset ? { preset: { mothershipUrl: o.preset } } : { preset: {} }) })
-  return { e, connector, reload, kick }
+  const sessionMcp = { state: 'ready', mounted: 0, error: undefined as string | undefined, synced: 0 }
+  const connector = createConnector({ cfg, store: e.store, log: x => e.logs.push(x), reload, kickApproval: kick, sessionMcp: { status: () => ({ state: sessionMcp.state, mounted: sessionMcp.mounted, ...(sessionMcp.error ? { error: sessionMcp.error } : {}) }), sync: () => void (sessionMcp.synced += 1) }, runtimeStatus: () => [], dsBotVersion: () => (o.dsBotVersion === undefined ? '0.4.3' : o.dsBotVersion), machine: () => '小王的MacBook', versions: () => ({ plugin: '0.4.1', dsh: '0.2.3-alpha.2', dsBot: '0.4.3' }), ...(o.preset ? { preset: { mothershipUrl: o.preset } } : { preset: {} }) })
+  return { e, connector, reload, kick, sessionMcp }
 }
 
 describe('邀请链接', () => {
@@ -502,5 +504,46 @@ describe('DS Bot 本机接口地址', () => {
     writeFileSync(join(e.dsHome, 'api-endpoint.json'), JSON.stringify({ pid: process.pid, baseUrl: 'http://evil.example:80' }))
     expect(discoverApiUrl(e.dsHome)).toBeUndefined()
     expect(parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: 'http://127.0.0.1:1/' }, logFile: false }, {}).dsBot.apiUrlNow()).toBe('http://127.0.0.1:1')
+  })
+})
+
+describe('普通会话也能用母舰（页面开关和状态）', () => {
+  it('状态里默认开着（没动过 = 开）；带插件算出的状态（已挂上几个会话）；出错时带原因', async () => {
+    const { connector, sessionMcp } = await setup()
+    expect(connector.status().sessionMcp).toEqual({ enabled: true, state: 'ready', mounted: 0 })
+    sessionMcp.state = 'mounted'
+    sessionMcp.mounted = 2
+    expect(connector.status().sessionMcp).toEqual({ enabled: true, state: 'mounted', mounted: 2 })
+    sessionMcp.state = 'error'
+    sessionMcp.mounted = 0
+    sessionMcp.error = '连接母舰超时（15 秒）'
+    expect(connector.status().sessionMcp).toEqual({ enabled: true, state: 'error', mounted: 0, error: '连接母舰超时（15 秒）' })
+  })
+
+  it('setSessionMcp：存下选择（重启还在），通知插件核对；状态里 enabled 跟着变；不是布尔值就拒绝、什么也不改', async () => {
+    const { e, connector, sessionMcp } = await setup()
+    const off = connector.setSessionMcp({ enabled: false })
+    expect(off.ok).toBe(true)
+    expect(off.status?.sessionMcp.enabled).toBe(false)
+    expect(sessionMcp.synced).toBe(1)
+    expect(e.store.loadSessionMcpPref()).toBe(false)
+    expect(e.logs.some(l => l.ev === 'session-mcp.member-off')).toBe(true)
+    expect(connector.setSessionMcp({ enabled: 'yes' }).ok).toBe(false)
+    expect(connector.setSessionMcp({}).ok).toBe(false)
+    expect(e.store.loadSessionMcpPref()).toBe(false)
+    expect(sessionMcp.synced).toBe(1)
+    connector.setSessionMcp({ enabled: true })
+    expect(e.store.loadSessionMcpPref()).toBe(true)
+    expect(connector.status().sessionMcp.enabled).toBe(true)
+  })
+
+  it('没有插件算出的状态（直接用 createConnector）：开着是 ready，关着是 off', async () => {
+    const e = await makeEnv({ login: false })
+    env = e
+    const cfg = parseConfig({ stateDir: e.stateDir, dsBot: { home: e.dsHome, apiUrl: e.ds.url }, logFile: false }, {})
+    const connector = createConnector({ cfg, store: e.store, log: () => {}, reload: () => {}, runtimeStatus: () => [], preset: {} })
+    expect(connector.status().sessionMcp).toEqual({ enabled: true, state: 'ready', mounted: 0 })
+    connector.setSessionMcp({ enabled: false })
+    expect(connector.status().sessionMcp).toEqual({ enabled: false, state: 'off', mounted: 0 })
   })
 })

@@ -195,6 +195,7 @@ export class PluginStore {
   private profilePath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.profile.json`)
   private promptCursorPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.prompts.json`)
   private promptPrefPath = () => join(this.dir, 'prompt-log.json')
+  private sessionMcpPrefPath = () => join(this.dir, 'session-mcp.json')
   private snapshotPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.snapshot.json`)
   private autoJoinPath = () => join(this.dir, 'auto-join.json')
   private echoPath = (localBotId: string) => join(this.dir, 'state', `${keyOf(localBotId)}.echo`)
@@ -461,6 +462,16 @@ export class PluginStore {
     const pref = { enabled, at: this.now().getTime() }
     writeAtomic(this.promptPrefPath(), `${JSON.stringify(pref)}\n`)
     return pref
+  }
+
+  /** 成员在「接入母舰」页面里对「普通会话也能用母舰」的选择：没选过 = undefined（默认打开）。 */
+  loadSessionMcpPref(): boolean | undefined {
+    const v = readJson<{ enabled?: unknown }>(this.sessionMcpPrefPath())
+    return v && typeof v.enabled === 'boolean' ? v.enabled : undefined
+  }
+
+  saveSessionMcpPref(enabled: boolean): void {
+    writeAtomic(this.sessionMcpPrefPath(), `${JSON.stringify({ enabled, at: this.now().getTime() })}\n`)
   }
 
   // ---- 每日记忆快照 ----

@@ -16,6 +16,9 @@ import { ROUTES, ROUTE_PREFIX, routeHandler } from './web.ts'
 import { DsBotClient } from './dsbot.ts'
 import { MothershipClient } from './mothership.ts'
 import { PluginStore } from './store.ts'
+import { sessionOwner } from './dsfiles.ts'
+import { createSessionMcp } from './session-mcp.ts'
+import type { SessionIdentity } from './session-mcp.ts'
 import { teamPromptListener } from './team-prompt.ts'
 import type { Log } from './types.ts'
 
@@ -155,8 +158,34 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   }
   let stoppedAll = false
 
+  // 普通会话（DSH Agent 名下）直接用母舰：身份 = 这台电脑上接入的 bot（能力名 mothership 的优先）；开关在「接入」页，默认开（见 session-mcp.ts）
+  const sessionIdentity = (): SessionIdentity | undefined => {
+    const eff = effectiveConfig(cfg, store)
+    if (!eff) return undefined
+    const ordered = [...eff.bindings].sort((a, b) => Number(b.capability === 'mothership') - Number(a.capability === 'mothership'))
+    for (const b of ordered) {
+      const c = store.loadCredentials(b.localBotId)
+      if (c?.token && !c.revokedAt && c.mothershipUrl === eff.mothershipUrl) return { url: eff.mothershipUrl, token: c.token, capability: b.capability }
+    }
+    return undefined
+  }
+  let mcpClient: Promise<unknown> | undefined
+  const loadMcp = (): Promise<unknown> => {
+    mcpClient ??= (async () => {
+      const loader = ctx.get?.('loader') as { import?: (name: string) => Promise<unknown>; unwrapExports?: (m: unknown) => unknown } | undefined
+      if (typeof loader?.import !== 'function') throw new Error('这个 DSH 不能加载 MCP 客户端')
+      const m = await loader.import('@deepseek-ai/dsh-mcp-client')
+      return loader.unwrapExports?.(m) ?? (m as { default?: unknown } | undefined)?.default ?? m
+    })()
+    mcpClient.catch(() => {
+      mcpClient = undefined // 这次没加载成：下次再试
+    })
+    return mcpClient
+  }
+  const sessionMcp = createSessionMcp({ enabled: () => store.loadSessionMcpPref() ?? true, identity: sessionIdentity, owner: id => sessionOwner(cfg.dsHome, id), loadMcp, warm: () => { if ((store.loadSessionMcpPref() ?? true) && sessionIdentity()) void loadMcp().catch(() => {}) }, log })
+
   let watcher: ReturnType<typeof createApprovalWatcher> | undefined
-  const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset() })
+  const connector = createConnector({ cfg, store, log, reload, runtimeStatus: () => runtime?.status() ?? [], kickApproval: () => watcher?.kick(), preset: readPreset(), sessionMcp })
   const hostGate = connectHostGate(ctx)
   const routes = (webServer: WebServerLike) => {
     const disposers = [
@@ -186,6 +215,22 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['systemPrompt'], c => registerTeamPrompt(c))
   else registerTeamPrompt(ctx)
+
+  // 新会话出现（agent/created）：交给 sessionMcp 在后台判断、挂载；监听本身不抛、不等
+  if (typeof ctx.on === 'function' && typeof ctx.effect === 'function') {
+    const on = ctx.on.bind(ctx)
+    ctx.effect(() => {
+      const off = on('agent/created', (payload: unknown) => sessionMcp.onCreated(payload) as never)
+      return () => {
+        try {
+          off()
+        } catch {
+          /* 已经没了 */
+        }
+        void sessionMcp.stop()
+      }
+    }, 'mothership: session mcp')
+  }
 
   const start = () => {
     stoppedAll = false

@@ -915,6 +915,73 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(visible()).toContain('已接入')
     })
   })
+  describe('普通会话也能用母舰（页面底部一行，默认开）', () => {
+    const SM = (over = {}) => ({ enabled: true, state: 'ready', mounted: 0, ...over })
+    const connected = (sm = {}) => ({ ...CONNECTED(), sessionMcp: SM(sm) })
+    const sw = () => container.querySelector('[data-testid="session-mcp-switch"]')
+    const note = () => container.querySelector('[data-testid="session-mcp-note"]')?.textContent
+
+    it('已接入时有这一行：标题、一句说明、开关（默认开）、一句状态', async () => {
+      fakeRoutes({ status: () => connected() })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="session-mcp-row"]')).not.toBeNull()
+      expect(visible()).toContain('普通会话也能用母舰')
+      expect(sw().getAttribute('aria-checked')).toBe('true')
+      expect(note()).toContain('新开的普通会话会自动带上母舰工具')
+    })
+
+    it('状态文字：已挂上 N 个 / 没接入任何 bot / 出错原因（说明不影响会话）/ 已关闭', async () => {
+      fakeRoutes({ status: () => connected({ state: 'mounted', mounted: 2 }) })
+      await render(load().registered[1].component)
+      expect(note()).toBe('已挂上：2 个普通会话里有母舰工具。')
+      await act(async () => root.unmount()); root = undefined
+      fakeRoutes({ status: () => connected({ state: 'no-bot' }) })
+      await render(load().registered[1].component)
+      expect(note()).toContain('还没有接入任何 bot')
+      await act(async () => root.unmount()); root = undefined
+      fakeRoutes({ status: () => connected({ state: 'error', error: '连接母舰超时（15 秒）' }) })
+      await render(load().registered[1].component)
+      expect(note()).toContain('连接母舰超时（15 秒）')
+      expect(note()).toContain('不影响会话使用')
+      await act(async () => root.unmount()); root = undefined
+      fakeRoutes({ status: () => connected({ enabled: false, state: 'off' }) })
+      await render(load().registered[1].component)
+      expect(sw().getAttribute('aria-checked')).toBe('false')
+      expect(note()).toContain('已关闭')
+    })
+
+    it('点开关：POST session-mcp { enabled }，页面按返回的状态更新；再点打开', async () => {
+      let enabled = true
+      const calls = fakeRoutes({ status: () => connected({ enabled, state: enabled ? 'ready' : 'off' }), 'session-mcp': body => { enabled = body.enabled; return { ok: true, message: '', status: connected({ enabled, state: enabled ? 'ready' : 'off' }) } } })
+      await render(load().registered[1].component)
+      await click(sw())
+      await settle()
+      expect(calls.filter(c => c.name === 'session-mcp').map(c => c.body)).toEqual([{ enabled: false }])
+      expect(sw().getAttribute('aria-checked')).toBe('false')
+      expect(note()).toContain('已关闭')
+      await click(sw())
+      await settle()
+      expect(calls.filter(c => c.name === 'session-mcp').map(c => c.body)).toEqual([{ enabled: false }, { enabled: true }])
+      expect(sw().getAttribute('aria-checked')).toBe('true')
+    })
+
+    it('老插件的状态里没有 sessionMcp：这一行不出现；还没接入（待接入页面）也没有', async () => {
+      fakeRoutes({ status: () => CONNECTED() })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="session-mcp-row"]')).toBeNull()
+      await act(async () => root.unmount()); root = undefined
+      fakeRoutes({ status: () => PENDING })
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="session-mcp-row"]')).toBeNull()
+    })
+
+    it('英文界面', async () => {
+      fakeRoutes({ status: () => connected({ state: 'mounted', mounted: 1 }) })
+      await render(load('en-US').registered[1].component)
+      expect(visible()).toContain('Ordinary sessions can use the mothership too')
+      expect(note()).toBe('Attached: 1 ordinary session has the mothership tools.')
+    })
+  })
   describe('新 bot 自动接入的「不接入」开关', () => {
     const FREE = [{ id: 'bot-main', name: '主助手', isMain: true, bound: true }, { id: 'bot-new', name: '新建的助手', isMain: false }, { id: 'bot-skip', name: '先不接入的', isMain: false, noJoin: true }]
     const connected = () => ({ ...CONNECTED(), bots: FREE })

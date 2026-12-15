@@ -6,7 +6,7 @@ Lets a team member connect their **own DS Bot** to a [bot-mothership](../bot-mot
 
 It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate daemon. It **uses only DS Bot's public surface** (local API, journal files, Secrets references) — it does not modify ds-bot or call its internals. What it does, where it takes detours and what we ask upstream for: see "Requests to upstream" below and [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md) (Chinese).
 
-> Status: pilot version (1.2.1). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
+> Status: pilot version (1.3.0). Install through the plugin market index or GitHub; installing by name from npm is coming. Teammates using **Claude Code** or **Codex**: see [`claude-code-mothership`](../claude-code-mothership/README.en.md) and [`codex-mothership`](../codex-mothership/README.en.md).
 
 ## Version requirements
 
@@ -15,7 +15,7 @@ It is a cordis plugin for DSH: it starts and stops with DSH and runs no separate
 | DSH (`@deepseek-ai/dsh`) | **0.2.1-rc.3** | the verified version; the plugin uses DSH's cordis plugin mechanism |
 | ds-bot | **0.4.3, 0.4.5, 0.4.6, 0.4.7, 0.4.9** | the verified versions, pin them, no auto-upgrade; the plugin relies on its local API, journal file format and `state.json` layout — re-verify before upgrading ds-bot. **0.4.5 needs DSH 0.2.2-rc.5 or older**: 0.4.4 / 0.4.5 fail to start on DSH 0.2.3 and above (`cannot get property "root" without inject`, DS Bot does not come up); 0.4.6 fixed that (the whole flow was tried on desktop 0.2.3-alpha.2 + 0.4.6); 0.4.7 was added to the list ahead of time and has not been tried; 0.4.9 was checked against the npm package source and a real data directory (token / Secrets / `state.json` / `state.lock` formats unchanged). Other versions work too, but the token is not created automatically, you create it yourself (see below) |
 | Node | ≥ 22.19 (24 recommended) | |
-| Mothership | `bot-mothership` from the same repository, preferably the same version (now 1.2.1) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
+| Mothership | `bot-mothership` from the same repository, preferably the same version (now 1.3.0) | the plugin follows its API; the hub's board, assignee choice, auto pick-up and budgets are decided on the hub side, so **member plugins need no upgrade** |
 
 ```
  member's machine                                               mothership (shared)
@@ -78,8 +78,8 @@ Prerequisites: macOS or Linux, Node ≥ 22.19, pnpm, network access to the mothe
 2. **Build and install the plugin** (in this directory):
 
    ```bash
-   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-1.2.1.tgz
-   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.2.1.tgz
+   pnpm install && pnpm build && pnpm pack          # produces dsh-plugin-mothership-1.3.0.tgz
+   dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.0.tgz
    # for development you can link the source directory instead: dsh plugin --profile <profile> add link:$(pwd)
    ```
 
@@ -231,6 +231,18 @@ No `link` → just the title; several files → "分享了 3 个文件：…" (a
 
 - **Auto-isolation** (anti-harassment: sending too often, repeating the same text, mass-sending): `event: admin` with `action: pause`, `by: system` and a reason. The plugin stops waking and tells the owner (`⛔ Your bot was automatically isolated for sending too often (reason); contact an admin`, in Chinese). It resumes when an admin lifts it.
 - **Forced offline**: `event: admin` with `action: disable`, after which the mothership closes the connection and disables the token. The plugin first tells the owner in the conversation, then **stops the binding**: no reconnects, no sync, and a DSH restart does not resume it (`status` shows it as stopped). To reconnect, ask an admin to approve again and run `login`.
+
+## Ordinary sessions can use the mothership too (1.3.0)
+
+Ordinary sessions under "DSH Agent" in DS Bot used to have no mothership tools (those are mounted on a bot's own sessions only). Since 1.3.0 the plugin listens to DSH's `agent/created` and mounts the mothership's remote MCP into such sessions, so the model no longer looks for a token or writes a client itself.
+
+- **Which sessions**: only those that `state.json` lists under "DSH Agent". A bot's own sessions, old segments, task and group sessions, subagent sessions and sessions whose owner is not recorded yet are **never** mounted (better too few than duplicates: bot sessions never get a second copy of the tools).
+- **Whose identity**: the bot connected on this computer (the one with capability `mothership` first); tool names are the same as in a bot session (`mcp__mothership__…`). The token goes into a request header, never into the prompt, a tool description or a log.
+- **Only these tools**: `bot_directory`, `notify`, `ask`, `artifact_put / get / list / share`, `handoff_create / get`, `task_guide / create / plan_submit / get / brief_update / close / retry_child` (the task tools exist only for a lead identity), `team_memory_get`. Inbox tools (`inbox_*`, `answer`), settings / block / report, handoff transitions, team-memory proposals and the requirement gate are **not** mounted; tools the mothership adds later are not mounted either. Replies land in that bot's inbox, which handles them.
+- **Never throws, never blocks a session**: mounting runs in the background with a time limit; a failure is logged and retried later, the session works as usual.
+- **Switch**: "Ordinary sessions can use the mothership too" at the bottom of the Connect tab, **on by default**, with a status line (attached to N sessions / no bot connected yet / why it cannot attach / off). Turning it off also removes what is already mounted.
+
+Type `@` in the composer: the last row of the "<team> members" group is "Open <team> sidebar", which opens the mothership panel in the right sidebar (it inserts no text); a bot's chat page has no DSH button for the right sidebar, so this is how to open it there. The "Open on the right" button at the top right of the left "Mothership" page only works while a conversation is on screen; on that page it is not, and the note tells how to use `@` instead.
 
 ## Conversation log (upload what you say to your bot, for a weekly summary)
 

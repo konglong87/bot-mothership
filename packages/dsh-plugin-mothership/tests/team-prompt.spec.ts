@@ -37,6 +37,12 @@ describe('团队协作说明（注册进 DSH 的系统提示，模型一定看�
     expect(TEAM_PROMPT).toContain('已转给') // 发出去马上告诉用户
   })
 
+  it('没有 inbox_pull 的会话（普通会话挂上母舰工具时没有收件箱）：说明告诉模型回复会进它的 bot 的收件箱，请用户到 bot 对话里看，不要等 inbox_pull', () => {
+    expect(TEAM_PROMPT).toContain('没有 inbox_pull')
+    expect(TEAM_PROMPT).toContain('收件箱')
+    expect(TEAM_PROMPT).toContain('bot 对话')
+  })
+
   it('说明里不写死任何真名；够短（系统提示里每次都带）', () => {
     expect(TEAM_PROMPT).not.toMatch(/zhang|li-dev/i)
     expect([...TEAM_PROMPT].length).toBeLessThan(900)

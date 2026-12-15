@@ -203,6 +203,11 @@ export interface ConnectStatus {
    * 两个都为 true 才会上传（还要母舰的团队总开关开着：页面另外问母舰，见 promptLog()）。不看 DS Bot 版本：只读会话文件，认不出来的一律当没有（见 prompt-log.ts）。
    */
   promptLog: { configEnabled: boolean; enabled: boolean; dsBotVersion: string | null }
+  /**
+   * 「普通会话也能用母舰」：enabled = 成员的开关（默认开）；state = off 关着 | no-bot 没接入任何 bot | ready 开着、等普通会话 | mounted 已挂上 | error 挂不上（error = 原因）；
+   * mounted = 现在挂着的会话数。
+   */
+  sessionMcp: { enabled: boolean; state: string; mounted: number; error?: string }
 }
 
 /** 页面那一行要知道的团队总开关：向母舰问的结果。supported = false：母舰没有这个功能（老母舰）。页面不显示、也不取上传过的内容（私密）。 */
@@ -242,6 +247,8 @@ export interface ConnectorDeps {
   machine?: () => string
   /** DS Bot（ds-bot 包）的版本；默认从 profile 里读。 */
   dsBotVersion?: () => string | null
+  /** 普通会话挂母舰（session-mcp.ts）：页面显示它的状态，开关变了通知它核对。 */
+  sessionMcp?: { status: () => { state: string; mounted: number; error?: string }; sync: () => void }
 }
 
 export interface Connector {
@@ -258,6 +265,8 @@ export interface Connector {
   promptLog: () => Promise<PromptLogView>
   /** 成员在页面里开 / 关「上传我对 bot 说的话」：马上生效（运行时每次上传前都读）。 */
   setPromptLog: (input: { enabled?: unknown }) => ConnectResult
+  /** 成员在页面里开 / 关「普通会话也能用母舰」：马上生效（开关关了就卸掉已经挂上的）。 */
+  setSessionMcp: (input: { enabled?: unknown }) => ConnectResult
   /** 审核通过后由 approval.ts 调：和邀请兑换成功一样收尾。 */
   completeApproval: (a: PendingApproval, r: IssuedToken) => void
   /** 新 bot 自动接入：看一眼 DS Bot 里有没有还没接入的新 bot，有就用已接入的 bot 的令牌替同一个人自动申请一个（一次一个）。由 auto-join.ts 每 60 秒调一次。 */
@@ -352,6 +361,12 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { configEnabled: cfg.settings.promptLog.enabled, enabled: store.loadPromptPref()?.enabled ?? true, dsBotVersion: version }
   }
 
+  function sessionMcpState(): ConnectStatus['sessionMcp'] {
+    const enabled = store.loadSessionMcpPref() ?? true
+    const st = deps.sessionMcp?.status() ?? { state: enabled ? 'ready' : 'off', mounted: 0 }
+    return { enabled, state: st.state, mounted: st.mounted, ...(st.error ? { error: st.error } : {}) }
+  }
+
   function status(): ConnectStatus {
     const runtime = deps.runtimeStatus()
     const localBots = listLocalBots(cfg.dsHome) ?? []
@@ -360,7 +375,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     const unbound = bots.filter(b => !b.bound)
     const approval = store.loadApproval()
     const all = bound()
-    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (unbound.find(b => b.isMain) ?? unbound[0] ?? bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.listDisconnects().length > 0, apiUrl: apiUrl(), ready: true, promptLog: promptLogState(), canAdd: all.length > 0 && unbound.length > 0 && approval?.status !== 'waiting' }
+    const base = { presetUrl: undefined as string | undefined, versions: versions(), bots, defaultBotId: (unbound.find(b => b.isMain) ?? unbound[0] ?? bots.find(b => b.isMain) ?? bots[0])?.id ?? '', needsApiToken: needsApiToken(), supportedDsBot: [...VERIFIED_DS_BOT], disconnecting: store.listDisconnects().length > 0, apiUrl: apiUrl(), ready: true, promptLog: promptLogState(), sessionMcp: sessionMcpState(), canAdd: all.length > 0 && unbound.length > 0 && approval?.status !== 'waiting' }
     const out = <T extends object>(o: T): T & typeof base => {
       const r = { ...base, ...o }
       if (presetUrl) r.presetUrl = presetUrl
@@ -671,7 +686,15 @@ export function createConnector(deps: ConnectorDeps): Connector {
     return { ok: true, message: '', status: status() }
   }
 
-  return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, completeApproval, autoJoin, setAutoJoin }
+  function setSessionMcp(input: { enabled?: unknown }): ConnectResult {
+    if (typeof input.enabled !== 'boolean') return { ok: false, message: '请求内容不对。' }
+    store.saveSessionMcpPref(input.enabled)
+    log({ ev: input.enabled ? 'session-mcp.member-on' : 'session-mcp.member-off' })
+    deps.sessionMcp?.sync()
+    return { ok: true, message: '', status: status() }
+  }
+
+  return { status, info, connect, apply, cancel, finish, disconnect, promptLog, setPromptLog, setSessionMcp, completeApproval, autoJoin, setAutoJoin }
 }
 
 // ---------------------------------------------------------------- 启动时（DS Bot 还没读它的文件）

@@ -6,7 +6,7 @@
 
 它是一个 DSH 的 cordis 插件，跟着 DSH 一起启停，不另起常驻进程；**只用 DS Bot 的公开面**（本机 API、journal 文件、Secrets 引用），不改 ds-bot，也不调它的内部模块。做了什么、哪些地方绕了路、请上游补什么，见下面「请上游补的接口」和 [`docs/pilot-report.zh.md`](docs/pilot-report.zh.md)。
 
-> 状态：试点版本（1.2.1）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
+> 状态：试点版本（1.3.0）。通过插件市场索引或 GitHub 安装；npm（按名字安装）即将提供。用 **Claude Code** 或 **Codex** 的同事见 [`claude-code-mothership`](../claude-code-mothership/README.md) 和 [`codex-mothership`](../codex-mothership/README.md)。
 
 ## 版本要求
 
@@ -15,7 +15,7 @@
 | DSH（`@deepseek-ai/dsh`） | **0.2.1-rc.3** | 验证过的版本；插件用 DSH 的 cordis 插件机制 |
 | ds-bot | **0.4.3、0.4.5、0.4.6、0.4.7、0.4.9** | 验证过的版本，锁定，不要自动升级；插件依赖它的本机 API、journal 文件格式和 `state.json` 结构，ds-bot 升级后先重新验证。**0.4.5 要配 DSH 0.2.2-rc.5 或以下**：0.4.4 / 0.4.5 在 DSH 0.2.3 及以上启动就报错（`cannot get property "root" without inject`，DS Bot 没起来），0.4.6 修了这个（桌面版 0.2.3-alpha.2 + 0.4.6 整条流程实测通过）；0.4.7 是预先加进名单的，还没实测；0.4.9 对着 npm 包源码和本机真实数据目录核对过（令牌 / Secrets / state.json / state.lock 格式不变）。其他版本也能用，只是不会自动建令牌，要自己建（见下） |
 | Node | ≥ 22.19（推荐 24） | |
-| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 1.2.1） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
+| 母舰 | 同仓库的 `bot-mothership`，建议用同一个版本（现在 1.3.0） | 接口按它的约定；母舰新增的看板、挑 bot、自动接单、预算都在母舰那边判断，**不用升级成员插件** |
 
 ```
  成员的电脑                                                     母舰（团队共用）
@@ -78,8 +78,8 @@ dsh plugin --profile <profile> add ds-bot@0.4.3
 **2. 构建并装上本插件**（在这个目录）
 
 ```bash
-pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-1.2.1.tgz
-dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.2.1.tgz
+pnpm install && pnpm build && pnpm pack          # 得到 dsh-plugin-mothership-1.3.0.tgz
+dsh plugin --profile <profile> add file:$(pwd)/dsh-plugin-mothership-1.3.0.tgz
 # 开发时也可以直接链接源码目录：dsh plugin --profile <profile> add link:$(pwd)
 ```
 
@@ -255,6 +255,18 @@ bot 发消息遇到 `RECIPIENT_NOT_ACCEPTING` / `NOT_IN_ALLOWLIST` / `BLOCKED` /
 
 - **自动隔离**（母舰防骚扰：发送太频繁、同样内容反复发、短时间群发很多人）：门铃 `event: admin`，`action: pause`、`by: system`，带原因。插件停止唤醒，并在对话里说：`⛔ 你的 bot 因为发送太频繁被自动隔离（原因），请联系管理员`。管理员恢复后自动接着收。
 - **强制下线**：门铃 `event: admin`，`action: disable`，随后母舰关掉连接、停用令牌。插件先在对话里说：`⛔ 管理员已让你的 bot 下线（理由），本 bot 已停止和团队通信`，然后**停止这个绑定**：不再重连、不再同步，重启 DSH 也不会接着连。`status` 里显示「已停止」。要重新接入，联系管理员重新批准后再运行 `login`。
+
+## 普通会话也能用母舰（1.3.0）
+
+DS Bot 里「DSH Agent」名下的普通会话本来没有母舰的工具（母舰工具只挂给 bot 自己的会话）。1.3.0 起，插件监听 DSH 的 `agent/created`，给这样的会话直接挂上母舰的远程 MCP，模型不用再自己去找令牌、写客户端。
+
+- **挂哪些会话**：只挂 `state.json` 里确认登记在「DSH Agent」名下的会话。bot 自己的会话、历史段、任务和群会话、子会话、还没登记归属的会话一律**不挂**（宁可少挂，bot 会话里不会出现重复的工具）。
+- **用谁的身份**：这台电脑上接入的 bot（能力名 `mothership` 的优先），工具名和 bot 会话里一样（`mcp__mothership__…`）。令牌放在请求头里，不进提示词、工具说明和日志。
+- **只有这些工具**：`bot_directory`、`notify`、`ask`、`artifact_put / get / list / share`、`handoff_create / get`、`task_guide / create / plan_submit / get / brief_update / close / retry_child`（后面这组只有总管身份才有）、`team_memory_get`。收件箱类（`inbox_*`、`answer`）、设置 / 屏蔽 / 举报、交接推进、团队记忆提议、需求门禁等**都不挂**；以后母舰新增的工具默认也不挂。回复会进这个 bot 的收件箱，由它处理。
+- **永远不抛、不卡会话**：挂载在后台做，有超时，失败只记日志并稍后重试，会话照常能用。
+- **开关**：「接入」页签底部「普通会话也能用母舰」，**默认开**；页面显示状态（已挂上 N 个会话 / 还没有接入任何 bot / 挂不上的原因 / 已关闭）。关掉后已经挂上的也会卸掉。
+
+输入框里打 `@`，列表里「<团队名> 成员」那一组的最后一项是「打开 <团队名> 侧栏」：选它直接打开右侧栏里的母舰面板（不往输入框里放字）；bot 的会话里没有 DSH 自己的右侧栏按钮，靠它打开。左侧「母舰」页面右上角的「在右侧打开」只是在宿主里有会话在屏幕上时才起作用；这一页上没有，会提示怎么用 `@` 打开。
 
 ## 会话日志（上传你对 bot 说的话，做每周总结）
 

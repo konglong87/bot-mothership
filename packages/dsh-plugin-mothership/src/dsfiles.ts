@@ -254,6 +254,61 @@ export function listBotsInState(home: string): Array<{ id: string; name: string 
   }
 }
 
+/**
+ * 只读：state.json 里这个会话是谁的。plain = 登记在「DSH Agent」名下的普通会话；bot = 出现在任何 bot / 群的名下（自己的会话、历史段、任务、群会话）；
+ * unknown = 两边都没找到，或文件读不出来。**只有 plain 才会挂上母舰工具**：刚创建的会话在 DS Bot 登记归属之前也是 unknown，所以一个新 bot 会话不会被误判成普通会话。
+ * 新会话刚出现时会每几十毫秒问一次：文件的大小和修改时间没变就用上次解析的结果，不重新解析。
+ */
+export type SessionOwner = 'plain' | 'bot' | 'unknown'
+
+interface OwnerIndex {
+  mtimeMs: number
+  ino: number
+  size: number
+  plain: Set<string>
+  team: Set<string>
+}
+const ownerIndexes = new Map<string, OwnerIndex>()
+
+/** 一份东西里出现过的所有字符串（值和键）；层数封顶，免得坏数据拖垮。 */
+function collectStrings(value: unknown, into: Set<string>, depth = 0): void {
+  if (typeof value === 'string') into.add(value)
+  else if (depth > 24 || typeof value !== 'object' || value === null) return
+  else if (Array.isArray(value)) for (const v of value) collectStrings(v, into, depth + 1)
+  else {
+    for (const [k, v] of Object.entries(value)) {
+      into.add(k)
+      collectStrings(v, into, depth + 1)
+    }
+  }
+}
+
+function ownerIndex(home: string): OwnerIndex | undefined {
+  const path = join(home, 'state.json')
+  const st = statSync(path)
+  const held = ownerIndexes.get(path)
+  if (held && held.mtimeMs === st.mtimeMs && held.ino === st.ino && held.size === st.size) return held
+  const state = JSON.parse(readFileSync(path, 'utf8')) as { agents?: Record<string, { sessions?: unknown }>; bots?: unknown; rooms?: unknown; privateArchives?: unknown }
+  const team = new Set<string>()
+  for (const part of [state.bots, state.rooms, state.privateArchives]) collectStrings(part, team)
+  const plain = new Set<string>()
+  for (const a of Object.values(state.agents ?? {})) if (Array.isArray(a?.sessions)) for (const id of a.sessions) if (typeof id === 'string') plain.add(id)
+  const index = { mtimeMs: st.mtimeMs, ino: st.ino, size: st.size, plain, team }
+  ownerIndexes.set(path, index)
+  return index
+}
+
+export function sessionOwner(home: string, sessionId: string): SessionOwner {
+  try {
+    const index = ownerIndex(home)
+    if (!index) return 'unknown'
+    if (index.team.has(sessionId)) return 'bot'
+    return index.plain.has(sessionId) ? 'plain' : 'unknown'
+  } catch {
+    return 'unknown'
+  }
+}
+
 /** 只读：state.json 里所有 bot（id、名字、是不是主 bot）；读不出来返回 undefined。「接入母舰」页面让成员选 bot 用，不用问 DS Bot 本机 API。 */
 export function listLocalBots(home: string): Array<{ id: string; name: string; isMain: boolean }> | undefined {
   try {

@@ -11,6 +11,7 @@
 //   POST plugins-config/mothership-connect/finish       {}                    retry the last step
 //   GET  plugins-config/mothership-connect/prompts                            the mothership's team switch for the prompt log (no content is ever shown here)
 //   POST plugins-config/mothership-connect/prompt-log   { enabled }           member's switch for uploading what they say to the bot
+//   POST plugins-config/mothership-connect/session-mcp  { enabled }           switch for giving ordinary sessions the mothership tools
 //   POST plugins-config/mothership-connect/auto-join    { botId, enabled }    member's "don't connect this one" switch for new-bot auto-join
 // Relative URLs on purpose: the desktop app serves the page from its own scheme and forwards these paths to its Host.
 //
@@ -125,6 +126,13 @@ const TEXT = {
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
     plTeamOff: '母舰管理员关闭了团队的会话日志，现在不会上传。',
     plUnsupported: '这个母舰还不支持，现在不会上传。',
+    smLabel: '普通会话也能用母舰',
+    smHelp: 'DS Bot 里「DSH Agent」名下的普通会话，直接带上母舰的工具（发消息、问、派任务、查名录），不用自己找令牌。',
+    smOff: '已关闭：普通会话里没有母舰工具。',
+    smNoBot: '还没有接入任何 bot，现在挂不上。',
+    smReady: '已开启：新开的普通会话会自动带上母舰工具。',
+    smMounted: (n) => `已挂上：${n} 个普通会话里有母舰工具。`,
+    smError: (why) => `没挂上${why ? `：${why}` : ''}。不影响会话使用，会自动重试。`,
   },
   en: {
     label: 'Connect to Mothership',
@@ -231,6 +239,13 @@ const TEXT = {
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
     plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
     plUnsupported: 'This mothership does not support it yet; nothing is uploaded right now.',
+    smLabel: 'Ordinary sessions can use the mothership too',
+    smHelp: 'Ordinary sessions under "DSH Agent" in DS Bot get the mothership tools (message, ask, hand off, look up the directory) directly; no need to look for a token.',
+    smOff: 'Off: ordinary sessions have no mothership tools.',
+    smNoBot: 'No bot is connected yet, so nothing can be attached.',
+    smReady: 'On: newly opened ordinary sessions get the mothership tools automatically.',
+    smMounted: (n) => `Attached: ${n} ordinary session${n === 1 ? ' has' : 's have'} the mothership tools.`,
+    smError: (why) => `Could not attach${why ? `: ${why}` : ''}. Sessions work as usual; it retries by itself.`,
   },
 };
 
@@ -713,6 +728,26 @@ export function createConnectPage(React) {
           note ? h('p', { className: 'msc-sub', role: 'status', 'data-testid': 'prompt-log-note' }, note) : null));
     }
 
+    /** 页面底部一行：「普通会话也能用母舰」+ 开关（默认开）+ 一句状态（已挂上 / 没接入任何 bot / 出错原因 / 已关闭）。 */
+    function SessionMcpRow({ t, status, busy, onToggle }) {
+      const sm = status.sessionMcp;
+      if (!sm) return null;
+      let note;
+      if (!sm.enabled || sm.state === 'off') note = t.smOff;
+      else if (sm.state === 'no-bot') note = t.smNoBot;
+      else if (sm.state === 'error') note = t.smError(sm.error);
+      else if (sm.state === 'mounted') note = t.smMounted(sm.mounted);
+      else note = t.smReady;
+      return h('div', { className: 'msc-panel', 'data-testid': 'session-mcp-row' },
+        h('div', { className: 'msc-item msc-lrow' },
+          h('span', { className: 'msc-name' },
+            h('strong', { className: 'msc-name-main' }, t.smLabel),
+            h('small', { className: 'msc-sub-line' }, t.smHelp),
+            h('small', { className: sm.state === 'error' && sm.enabled ? 'msc-warn' : 'msc-sub-line', role: 'status', 'data-testid': 'session-mcp-note' }, note)),
+          h('span', { className: 'msc-lrow-actions' },
+            h('button', { type: 'button', role: 'switch', className: 'msc-switch', 'aria-checked': !!sm.enabled, 'aria-label': t.smLabel, disabled: busy, onClick: () => onToggle(!sm.enabled), 'data-testid': 'session-mcp-switch' }))));
+    }
+
     function Page(props) {
       const embedded = !!(props && props.embedded); // inside the merged 母舰 page: the page's own title is the tab, not repeated
       const [status, setStatus] = React.useState(null);
@@ -749,6 +784,7 @@ export function createConnectPage(React) {
       const disconnect = (b) => act('disconnect', (r) => { setResult({ ...r, botId: b.localBotId }); setNote(r.ok ? t.disconnected : ''); }, { botId: b.localBotId });
       const again = () => act('cancel', () => setResult(null));
       const toggleJoin = (b, enabled) => act('auto-join', undefined, { botId: b.id, enabled });
+      const toggleSessionMcp = (enabled) => act('session-mcp', undefined, { enabled });
       const done = (r) => { setReconnecting(false); setResult(r); setNote(''); if (r.status) setStatus(r.status); load(); };
 
       const several = !!status && status.bindings.length > 1;
@@ -772,7 +808,8 @@ export function createConnectPage(React) {
           // 再接入另一个 bot 时的申请（等审核 / 被拒 / 过期）：放在最上面，一次只处理一个
           status.approval ? h(Awaiting, { t, status, onAgain: again }) : null,
           viewMode === 'cards' ? h('div', { className: 'msc-cards', 'data-testid': 'bots' }, items) : h('div', { className: 'msc-panel', 'data-testid': 'bots' }, items),
-          h(UnboundBots, { t, status, busy, onToggle: toggleJoin }));
+          h(UnboundBots, { t, status, busy, onToggle: toggleJoin }),
+          h(SessionMcpRow, { t, status, busy, onToggle: toggleSessionMcp }));
       }
 
       const intro = !status || status.mode === 'pending' || reconnecting;
