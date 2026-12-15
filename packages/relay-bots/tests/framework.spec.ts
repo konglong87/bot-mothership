@@ -138,7 +138,7 @@ describe('服务 bot 运行框架 + 假母舰往返', () => {
     const h = m.addHandoff({ role: 'merge', workItem: 'WI-1' })
     m.failNext.set('POST /v1/service/artifacts', 2)
     m.failNext.set('POST /v1/service/handoffs/', 1) // claim 也抖一次 → tick 报 error，下一轮再来
-    const { bot } = mk(okHandler(), { retries: 3 })
+    const { bot } = mk(okHandler())
     expect(await bot.tick()).toBe('error')
     expect(h.state).toBe('routed')
     expect(await bot.tick()).toBe('handled')

@@ -65,6 +65,7 @@ One JSON file; `role` decides which section is read. Paths may be relative (to t
 | `pollMs` | `15000` | how often to look for work when there is no doorbell (ms) |
 | `push` | `false` | `true` also opens the doorbell (SSE) and fetches immediately when it rings; polling continues if the stream drops |
 | `timeoutMs` | `600000` | timeout per hand-off (ms) |
+| `retryBudgetMs` | `300000` | how long putting artifacts / advancing a hand-off keeps retrying while the mothership is unreachable (connection errors, timeouts, 5xx), in ms, exponential backoff capped at 30 s per wait |
 | `stateDir` | `.relay-bot` | lock files, deploy logs, test screenshots |
 | `merge.repos.<repo>.path` / `.url` | one of them (neither once `merge.codeup` is set) | local bare repository path / remote git address (plain-git merge) |
 | `merge.repos.<repo>.testBranch` | required | test branch; **must not be a protected branch**, otherwise the config is rejected |
@@ -386,7 +387,7 @@ The online rehearsal runs the same scenarios A–I against a test repository on 
 
 - **Business outcomes travel as artifacts**: a merge conflict, a failed deployment, a failing test are all *normal* artifacts (`outcome` for merge, `verdict` for deploy / test). The hand-off moves to `done`; the mothership decides what happens next.
 - **Program error / timeout**: the bot tries to put an honest artifact explaining why (merge→`blocked`, deploy→`failed`, test→`human`) and moves the hand-off to `failed` with the reason. If it cannot even do that (e.g. the `mr` cannot be read) it only moves to `failed`.
-- Putting artifacts / advancing retries on 5xx and network errors (3 times by default); 4xx is not retried and is reported as `failed`.
+- Putting artifacts / advancing retries on 5xx, timeouts and network errors (mothership unreachable) with exponential backoff for up to `retryBudgetMs` (5 minutes by default), so the hand-off is delivered once the mothership is back (artifact first, then the state); after that it gives up and leaves the hand-off to the mothership's timeout sweep. 4xx (an explicit refusal) is not retried and is reported as `failed`.
 - At most one hand-off at a time per process; `once` handles at most one.
 
 ## Assumptions about the mothership API

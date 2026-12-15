@@ -65,6 +65,7 @@ bot-mothership service token create --name relay-test   --types test   --roles t
 | `pollMs` | `15000` | 没有门铃时看待办的间隔（毫秒） |
 | `push` | `false` | `true` 时再连门铃（SSE），响了立刻领；断了照样轮询 |
 | `timeoutMs` | `600000` | 单个交接的超时（毫秒） |
+| `retryBudgetMs` | `300000` | 母舰不可达（连不上、超时、5xx）时，交产物 / 推进交接最多重试多久（毫秒，指数退避，单次最多等 30 秒） |
 | `stateDir` | `.relay-bot` | 锁文件、部署日志、测试截图放这里 |
 | `merge.repos.<repo>.path` / `.url` | 二选一（配了 `merge.codeup` 就都不用） | 本机裸仓库路径 / 远端 git 地址（纯 git 合并，见[不用云效令牌](#不用云效令牌纯-git-合并mergereposrepourl)） |
 | `merge.repos.<repo>.testBranch` | 必填 | 测试分支；**不能是正式分支**，否则配置直接被拒 |
@@ -435,7 +436,7 @@ relay-bot card export --config /etc/relay-bots/merge.json --config /etc/relay-bo
 
 - **业务结论走产物**：合并冲突、部署失败、测试不通过都是**正常产物**（merge 用 `outcome`，deploy / test 用 `verdict`），交接推进到 `done`，由母舰按规则表决定去向。
 - **程序出错 / 超时**：尽量如实交一份说明原因的产物（merge→`blocked`，deploy→`failed`，test→`human`），交接推进到 `failed`，`reason` 写原因；连产物都交不了（例如读不到 mr）就只推进 `failed`。
-- 交产物 / 推进交接遇到 5xx、网络抖动会重试（默认 3 次）；4xx 不重试，如实记 `failed`。
+- 交产物 / 推进交接遇到 5xx、网络抖动、母舰暂时连不上，会指数退避重试，最多 `retryBudgetMs`（默认 5 分钟），母舰恢复后把这一棒交上去（先产物、后状态）；超过上限才放弃，交接留在原状态等母舰的超时扫描。4xx（母舰明确拒绝）不重试，如实记 `failed`。
 - 同一个 bot 进程里同时只做 1 个；`once` 一次最多处理 1 个。
 
 ## 对母舰接口的假设

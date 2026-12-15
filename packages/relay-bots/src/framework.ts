@@ -27,14 +27,18 @@ export interface BotTuning {
   pollMs: number
   /** 单个交接的超时（默认 10 分钟）。 */
   timeoutMs: number
-  /** 交产物 / 推进交接失败时的重试次数和间隔。 */
-  retries: number
+  /**
+   * 交产物 / 推进交接遇到「母舰不可达」（连不上、超时、5xx、408、429）时指数退避重试：第一次等 retryMs，之后翻倍，单次最多等 retryMaxMs，
+   * 总共最多重试 retryBudgetMs（默认 5 分钟，母舰重启、短暂断网都能熬过去）；4xx（母舰明确拒绝）不重试。
+   */
   retryMs: number
+  retryMaxMs: number
+  retryBudgetMs: number
   /** 门铃断线后的重连等待。 */
   bellRetryMs: number
 }
 
-export const DEFAULT_TUNING: BotTuning = { pollMs: 15_000, timeoutMs: 10 * 60_000, retries: 3, retryMs: 1000, bellRetryMs: 5000 }
+export const DEFAULT_TUNING: BotTuning = { pollMs: 15_000, timeoutMs: 10 * 60_000, retryMs: 1000, retryMaxMs: 30_000, retryBudgetMs: 5 * 60_000, bellRetryMs: 5000 }
 
 export type TickResult = 'idle' | 'handled' | 'busy' | 'error'
 
@@ -78,16 +82,34 @@ export function createBot(opts: BotOptions): { tick(): Promise<TickResult>; star
       else stopCtl.signal.addEventListener('abort', done, { once: true })
     })
 
+  /** 等 ms 毫秒；bot 要停了就提前醒（返回 false）。 */
+  const pause = (ms: number): Promise<boolean> =>
+    new Promise(resolve => {
+      const done = (ok: boolean): void => {
+        clearTimeout(timer)
+        stopCtl.signal.removeEventListener('abort', onAbort)
+        resolve(ok)
+      }
+      const onAbort = (): void => done(false)
+      const timer = setTimeout(() => done(true), ms)
+      if (stopCtl.signal.aborted) done(false)
+      else stopCtl.signal.addEventListener('abort', onAbort, { once: true })
+    })
+
   async function withRetry<T>(what: string, fn: () => Promise<T>): Promise<T> {
+    const started = Date.now()
+    let wait = t.retryMs
     for (let i = 1; ; i++) {
       try {
         return await fn()
       } catch (error) {
-        // 4xx（除超时 / 限流）重试没用
+        // 4xx（除超时 / 限流）是母舰明确拒绝，重试没用；其余（连不上、超时、5xx）等母舰回来
         const fatal = error instanceof ApiError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429
-        if (fatal || i >= t.retries) throw error
-        log({ ev: 'retry', what, attempt: i, error: oneLine((error as Error).message, 200) })
-        await new Promise(r => setTimeout(r, t.retryMs))
+        const delay = Math.min(wait, t.retryMaxMs)
+        if (fatal || stopCtl.signal.aborted || Date.now() - started + delay > t.retryBudgetMs) throw error
+        log({ ev: 'retry', what, attempt: i, waitMs: delay, error: oneLine((error as Error).message, 200) })
+        if (!(await pause(delay))) throw error
+        wait *= 2
       }
     }
   }

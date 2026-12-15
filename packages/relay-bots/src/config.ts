@@ -114,6 +114,8 @@ export const ConfigSchema = z.object({
   serviceName: z.string().min(1).optional(),
   pollMs: z.number().int().min(1000).default(15_000),
   timeoutMs: z.number().int().min(1000).default(10 * 60_000),
+  /** 母舰不可达时，交产物 / 推进交接最多重试多久（毫秒，指数退避）。默认 5 分钟。 */
+  retryBudgetMs: z.number().int().min(0).default(5 * 60_000),
   push: z.boolean().default(false),
   /** 给母舰报心跳（契约 7.8，每 30 秒）。母舰是旧版（没有接口）时自动静默。 */
   heartbeat: z.boolean().default(true),

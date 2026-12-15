@@ -81,7 +81,7 @@ export async function runCli(args: string[], io: { out: (s: string) => void; err
       }
       return built.handler
     }
-    const bot = createBot({ client, handler: dynamicHandler(config.role, current), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs } })
+    const bot = createBot({ client, handler: dynamicHandler(config.role, current), log, push: config.push, tuning: { pollMs: config.pollMs, timeoutMs: config.timeoutMs, retryBudgetMs: config.retryBudgetMs } })
     if (cmd === 'once') {
       if (cards) {
         if ((await cards.refresh()) !== 'unsupported')
