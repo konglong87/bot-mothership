@@ -429,6 +429,12 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   await mailbox.wake.load() // 管理员改过的全局每天唤醒上限（存在库里）
   // 自动隔离（限速 / 刷屏 / 群发命中）：和管理员紧急停止走同一条路，推 paused 和 admin 门铃（by: system）
   mailbox.events.on('quarantine', (c: KillChange) => kill.events.emit('change', c))
+  // 紧急停止解除：停止期间发不出的交接消息马上补发（不用等调度器的退避期，也不用重启母舰）
+  kill.events.on('change', (c: KillChange) => {
+    if (c.on) return
+    dispatcher.resume()
+    void dispatcher.scan(SYSTEM).catch(error => console.error(`[mothership] 调度器：${(error as Error).message}`))
+  })
   const leaseTtlMs = opts.leaseTtlMs ?? 45_000
   const heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS
 

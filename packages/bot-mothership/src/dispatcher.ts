@@ -17,8 +17,15 @@ export class HandoffDispatcher {
   private readonly registry: Registry | undefined
   private queued: Promise<number> | undefined
   private current: Promise<unknown> | undefined
-  /** 已经处理过（发出、重复、被拒）的 key，下次扫描直接跳过，免得每次都往审计里写同一条拒绝。 */
+  /** 已经处理过（发出、重复、永久被拒）的 key，下次扫描直接跳过，免得每次都往审计里写同一条拒绝。 */
   private readonly handled = new Set<string>()
+  /** 暂时发不出（被紧急停止、限速、意外错误）的 key → 最早什么时候再试；没有记进 handled，退避期过了（或停止被解除）会再发。 */
+  private readonly deferred = new Map<string, number>()
+
+  /** 暂时性失败的退避时间；紧急停止解除时不用等它（见 resume）。 */
+  static readonly RETRY_MS = 60_000
+  /** 这些拒绝是暂时的（解除停止 / 过一会儿就能发）；其余的 CollabError（对方已吊销、不收、熔断、跳数超限……）是永久的，不重试。 */
+  private static readonly TRANSIENT = new Set(['PAUSED', 'RATE_LIMITED'])
 
   constructor(collab: Collab, mailbox: Mailbox, registry?: Registry) {
     this.collab = collab
@@ -42,8 +49,14 @@ export class HandoffDispatcher {
     return run
   }
 
+  /** 紧急停止解除了：暂时发不出的交接不用等退避期，下一轮扫描就补发。 */
+  resume(): void {
+    this.deferred.clear()
+  }
+
   private async doScan(ctx: Ctx): Promise<number> {
     let sent = 0
+    const nowMs = this.collab.now().getTime()
     for (const h of await this.collab.handoffs.list({ active: true })) {
       if (h.state !== 'routed') continue
       if (h.assignee.kind === 'service') continue // 服务参与方走 REST（/v1/service/handoffs），不发邮箱消息、不按门铃
@@ -51,8 +64,7 @@ export class HandoffDispatcher {
       const to = `${h.assignee.kind}:${h.assignee.id}`
       if (from.kind !== 'system' && `${from.kind}:${from.id}` === to) continue
       const dedupeKey = `${h.id}:${h.state}:${h.assignee.kind}:${h.assignee.id}`
-      if (this.handled.has(dedupeKey)) continue
-      this.handled.add(dedupeKey)
+      if (this.handled.has(dedupeKey) || nowMs < (this.deferred.get(dedupeKey) ?? 0)) continue
       try {
         const sentMessage = await this.mailbox.send(
           from,
@@ -68,12 +80,17 @@ export class HandoffDispatcher {
           },
           ctx
         )
+        this.handled.add(dedupeKey) // 发出或确认重复才算处理过
+        this.deferred.delete(dedupeKey)
         if (!sentMessage.duplicate) {
           sent += 1
           await this.notifyOwnerIfManual(h, ctx)
         }
       } catch (error) {
-        // 已经通知过、对方已被吊销、熔断：都不该让扫描停下来（审计里有记录）
+        // 对方已被吊销、不收、熔断：永久失败，记下并跳过，不让扫描停下来（审计里有记录）
+        if (error instanceof CollabError && !HandoffDispatcher.TRANSIENT.has(error.code)) this.handled.add(dedupeKey)
+        // 被紧急停止 / 限速 / 意外错误：不记为已处理，退避后（或解除停止后）再发；意外错误照旧抛给调用方记录
+        else this.deferred.set(dedupeKey, nowMs + HandoffDispatcher.RETRY_MS)
         if (!(error instanceof CollabError)) throw error
       }
     }
