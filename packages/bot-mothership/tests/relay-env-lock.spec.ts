@@ -154,6 +154,6 @@ describe('超时取消后，原服务迟到的结果被拒绝（不再推进链�
     expect(late.status).toBe(409)
     expect(late.body.code).toBe('HANDOFF_CANCELLED')
     expect((await rg.m.collab.handoffs.list({ workItem: 'W-A' })).filter(h => h.relay?.step === 'test')).toEqual([])
-    expect((await rg.m.audit.read()).filter(e => e.kind === 'service.denied' || e.kind === 'relay.late.denied').length).toBeGreaterThanOrEqual(1)
+    expect((await rg.m.collab.audit.read()).filter(e => e.kind === 'relay.late.denied').map(e => e.via)).toEqual(['artifact', 'transition']) // 产物和汇报各记一条
   })
 })

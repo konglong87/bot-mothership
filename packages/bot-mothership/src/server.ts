@@ -8,7 +8,7 @@ import { createCollab } from './collab/collab.ts'
 import type { Collab } from './collab/collab.ts'
 import type { CollabConfig } from './collab/config.ts'
 import { canRead, readArtifact, routeAfterPut } from './collab/collab.ts'
-import { relayHandoffStopped, relaySweep } from './collab/relay.ts'
+import { relayAfterTransition, relayGuardLate, relaySweep } from './collab/relay.ts'
 import { ArtifactFormatSchema, ArtifactTypeSchema, CollabError, HandoffStateSchema, MrRefSchema, ROLES, tryParseRef } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import { dirname, join as joinPath, resolve as resolvePath } from 'node:path'
@@ -948,6 +948,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     NO_REVIEW: { status: 409, error: 'conflict' },
     NOT_ALLOWED: { status: 403, error: 'forbidden' },
     HANDOFF_NOT_FOUND: { status: 404, error: 'not_found' },
+    HANDOFF_CANCELLED: { status: 409, error: 'conflict' },
     ILLEGAL_TRANSITION: { status: 409, error: 'conflict' },
     STATE_CHANGED: { status: 409, error: 'conflict' },
     BAD_STATE: { status: 400, error: 'bad_request' },
@@ -1164,10 +1165,11 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     if (!to.success) return json(res, 400, { error: 'bad_request', code: 'BAD_STATE', message: `未知状态：${parsed.data.to}` })
     const cur = await visible(id)
     if (cur.state === to.data) return json(res, 200, { ...cur, note: '已经是这个状态' }) // 幂等：引擎在产物到达时已经结案
+    await relayGuardLate(collab, who, cur) // 已被取消（超时 / 被人取消）的交接，迟到的汇报不再接收
     const updated = await collab.handoffs.transition(who, id, to.data, parsed.data.reason, parsed.data.artifactRefs ?? [])
-    // 服务自己说做不了（failed / blocked）：没有产物可路由，引擎转人
-    const route = to.data === 'failed' || to.data === 'blocked' ? await relayHandoffStopped(collab, who, updated, parsed.data.reason) : undefined
-    return json(res, 200, { ...updated, ...(route ? { route } : {}) })
+    // 服务自己说做不了（failed / blocked）：没有产物可路由，引擎转人（blocked 的原交接随之结案成 failed，环境锁放开）；取消：放锁
+    const route = await relayAfterTransition(collab, who, updated, to.data, parsed.data.reason)
+    return json(res, 200, { ...(route ? await collab.handoffs.get(id) : updated), ...(route ? { route } : {}) })
   }
 
   const hosts = new Set<string>(opts.extraHosts ?? [])

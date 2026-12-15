@@ -8,6 +8,7 @@ import type { Collab } from './collab.ts'
 import { loadConfig } from './config.ts'
 import type { CollabConfig, LoadConfigOptions } from './config.ts'
 import { isMain } from './is-main.ts'
+import { relayAfterCancel } from './relay.ts'
 import { ArtifactTypeSchema, CollabError, HandoffStateSchema, ArtifactStatusSchema, SAFE_ID, formatRef, parseRef, tryParseRef } from './types.ts'
 import type { Ctx } from './types.ts'
 
@@ -200,6 +201,9 @@ export async function runCli(argv: string[], io: CliIo, preset?: { config?: Coll
       if (sub === 'move') {
         if (!values.by) throw new CollabError('USAGE', '推进交接必须用 --by 写明是谁')
         const h = await c.handoffs.transition(ctx, need(rest[0], '<交接编号>'), HandoffStateSchema.parse(need(rest[1], '<状态>')), need(values.reason, '--reason'), values.ref ?? [])
+        // 取消占着测试环境的接力交接：放环境锁、拉起排队的。命令行没有母舰的后台设置，只在本配置文件里启用了这个仓库时才动手；
+        // 其余情况留给母舰的维护扫描补上（它按后台设置判断，不会误取消排队的）
+        if (h.state === 'cancelled' && h.relay && c.config.relay.repos[h.relay.repo]?.enabled) await relayAfterCancel(c, ctx, h)
         json({ id: h.id, state: h.state, assignee: h.assignee })
         return 0
       }

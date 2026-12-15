@@ -645,6 +645,14 @@ export async function relayGuard(c: Collab, ctx: Ctx, input: PutInput): Promise<
     throw new CollabError('STALE_SHA', message)
   }
   if (sha && !shaMatches(sha, st.sha)) await stale(`${input.type} 针对的提交是 ${sha.slice(0, 8)}，但工作项 ${st.workItem} 当前的提交是 ${st.sha.slice(0, 8)}（有了新提交，旧提交的结论作废），请针对当前提交重做`)
+  // 服务迟到：这一棒派给服务的交接全都被取消了（超时 / 被人取消），人已经接手或重派，迟到的结果不再推进链路
+  if (ctx.actor.kind === 'service' && (input.type === 'merge' || input.type === 'deploy' || input.type === 'test')) {
+    const mine = (await c.handoffs.list({ workItem: st.workItem })).filter(h => h.relay?.step === input.type && h.assignee.kind === 'service' && shaMatches(h.relay.sha, st.sha))
+    if (mine.length > 0 && mine.every(h => h.state === 'cancelled')) {
+      await audit(c, ctx, 'relay.late.denied', { workItem: st.workItem, type: input.type, sha: st.sha, handoffIds: mine.map(h => h.id), via: 'artifact' })
+      throw new CollabError('HANDOFF_CANCELLED', lateMessage(input.type, mine.map(h => h.id)))
+    }
+  }
   if (input.type !== 'merge' || content.outcome !== 'merged') return
   const reviewRef = typeof content.reviewRef === 'string' ? content.reviewRef : undefined
   const reviews = st.manifests.filter(m => m.type === 'review')
@@ -697,6 +705,8 @@ export async function relayHandoffStopped(c: Collab, ctx: Ctx, h: Handoff, reaso
   try {
     const st = await resolve(c, h.workItem)
     if (!st || !shaMatches(st.sha, h.relay.sha)) return undefined
+    // blocked 是「暂停」，仍算占着环境锁；这一棒已经转给人了，原交接结案成 failed（做不下去，和服务自己标 failed 一样），锁随之放开
+    if ((await c.handoffs.get(h.id)).state === 'blocked') await c.handoffs.force(ctx, h.id, 'failed', `${reason}（已转人，原交接结案）`.slice(0, 200))
     const res = await toHuman(c, ctx, st, h.relay.step, `${h.assignee.kind}:${h.assignee.id} 没能完成「${stepLabel(h.relay.step)}」：${reason}`, [st.mrRef], undefined, 'service_failed')
     if (h.relay.step === 'deploy' || h.relay.step === 'test') await promote(c, ctx, h.relay.env ?? st.cfg.env)
     return res
@@ -760,6 +770,26 @@ export async function relayAfterCancel(c: Collab, ctx: Ctx, h: Handoff): Promise
   }
 }
 
+/**
+ * 一个接力环节的交接被推进了（REST 服务通道、MCP、命令行共用，行为一致）：failed / blocked → 没有产物可路由，转人并通知；
+ * cancelled → 放掉环境锁、拉起排队的。不属于接力的交接什么都不做。
+ */
+export async function relayAfterTransition(c: Collab, ctx: Ctx, h: Handoff, to: string, reason: string): Promise<RelayResult | undefined> {
+  if (!h.relay) return undefined
+  if (to === 'failed' || to === 'blocked') return relayHandoffStopped(c, ctx, h, reason)
+  if (to === 'cancelled') await relayAfterCancel(c, ctx, h)
+  return undefined
+}
+
+/** 服务想推进一个已经被取消的接力交接（超时 / 被人取消之后才交上来）：拒绝，写审计，链路不动。 */
+export async function relayGuardLate(c: Collab, ctx: Ctx, h: Handoff): Promise<void> {
+  if (!h.relay || h.state !== 'cancelled' || h.assignee.kind !== 'service') return
+  await audit(c, ctx, 'relay.late.denied', { workItem: h.workItem, handoffId: h.id, step: h.relay.step, via: 'transition' })
+  throw new CollabError('HANDOFF_CANCELLED', lateMessage(h.relay.step, [h.id]))
+}
+
+const lateMessage = (step: string, ids: string[]): string => `「${stepLabel(step as RelayStep)}」的交接 ${ids.join('、')} 已经被取消（超时或被人取消），这份迟到的结果不再接收，链路不会因它推进；要重做请让负责人在后台点「重试」`
+
 // ---------- 超时 ----------
 
 /**
@@ -798,6 +828,13 @@ export async function relaySweep(c: Collab, ctx: Ctx = SYSTEM_CTX): Promise<numb
     } catch (error) {
       await audit(c, ctx, 'relay.failed', { workItem: h.workItem, handoffId: h.id, reason: (error as Error).message })
     }
+  }
+  // 兜底：别的进程（命令行）放掉了环境锁却没人放行排队的 → 每个有排队部署的环境试一次（promote 自己判断锁有没有放开）
+  try {
+    const queuedEnvs = new Set((await c.handoffs.list({ active: true })).filter(h => h.state === 'new' && h.relay?.queued && h.relay.step === 'deploy' && h.relay.env).map(h => h.relay!.env!))
+    for (const env of queuedEnvs) await promote(c, ctx, env)
+  } catch (error) {
+    await audit(c, ctx, 'relay.failed', { reason: (error as Error).message })
   }
   return n
 }
