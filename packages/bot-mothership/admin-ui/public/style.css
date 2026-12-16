@@ -5132,6 +5132,31 @@ a.stat-tile:hover {
 .chat-tools {
   margin: 6px 0 0;
 }
+.group-mode {
+  margin-bottom: 10px;
+}
+.chat-sep {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.chat-sep::before,
+.chat-sep::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--border);
+}
+.chat-segment-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
 
 /* ---------- 周知页：左右两栏、分段按钮、开关、发送历史 ---------- */
 .bc-layout {

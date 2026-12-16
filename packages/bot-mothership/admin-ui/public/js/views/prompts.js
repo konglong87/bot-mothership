@@ -33,7 +33,8 @@ export default {
     const tilesHost = h('div')
     const summaryHost = h('div', { class: 'results' })
     const listHost = h('div', { class: 'results' })
-    const sessionsHost = h('div', { class: 'results', 'data-mode': 'sessions', hidden: true })
+    const sessionsHost = h('div', { class: 'results' })
+    const sessionsPane = h('div', { 'data-mode': 'sessions', hidden: true }) // 里面：「按会话 / 按一次聊天」切换 + 列表
     const bodiesHost = h('div', { class: 'prompt-bodies-host' })
     // 页面上当前的筛选（点「查询」才更新）
     const state = { owner: '', bot: '', window: '', q: '' }
@@ -44,6 +45,7 @@ export default {
     let bar = null
     let sessionBar = null
     let mode = 'items' // items = 按条；sessions = 按会话
+    let grouping = 'sessions' // 「按会话」视图里：sessions = 一个 bot 的整条对话；chats = 按一次聊天（间隔超过设置里的切段间隔就算新的一次）
 
     /** 时间窗口 → since / until（本地时间）。 */
     const range = key => {
@@ -243,74 +245,141 @@ export default {
 
     // ---------- 按会话：一个 bot 的整条对话（sessionId = DS Bot 自己的会话编号；老记录用 conversation）----------
     const sessionTime = sess => `${fmtTime(sess.firstAt)} ～ ${fmtTime(sess.lastAt)}`
-    async function viewSession(sess, { offset = 0 } = {}) {
-      // POST：理由放在请求体里（不进 URL 和访问日志）
-      const view = extra => ctx.api.post(`prompts/sessions/${encodeURIComponent(sess.sessionId)}/view`, { bot: sess.botId, limit: 200, ...(offset ? { offset } : {}), ...extra })
-      let result
-      if (reasonFree(ctx)) {
-        result = await view({})
-      } else {
-        const who = personLabel(sess.owner, sess.ownerName)
-        const done = await ctx.openDialog({
-          title: '查看这个会话的对话',
-          intro: h('p', { class: 'intro' }, `${who} 的 ${sess.botId}，${sessionTime(sess)}，人 ${sess.userCount} 条、AI ${sess.assistantCount} 条。对话正文默认不显示；查看会写进审计（admin.prompts.session.viewed），记下是哪位管理员、什么理由；审计里不带正文。`),
-          fields: [reasonField({ required: true, hint: '例如：排查迁移脚本的问题' })],
-          confirmLabel: '查看对话',
-          submit: v => view({ reason: v.reason })
-        })
-        if (!done) return
-        result = done.result
-      }
-      showConversation(result, sess, offset)
+    // 看一个会话 / 一次聊天要先填理由（测试期免理由时直接看）；理由在请求体里（POST），不进 URL。
+    // 在已经看过的会话里点「某一次聊天」跳转时，沿用这次填的理由（审计照样每次写一条 admin.prompts.segment.viewed）。
+    async function openWithReason({ title, intro, confirmLabel, request, reason }) {
+      if (reason || reasonFree(ctx)) return { result: await request(reason ? { reason } : {}), reason }
+      let used = ''
+      const done = await ctx.openDialog({
+        title,
+        intro: h('p', { class: 'intro' }, intro),
+        fields: [reasonField({ required: true, hint: '例如：排查迁移脚本的问题' })],
+        confirmLabel,
+        submit: v => {
+          used = v.reason
+          return request({ reason: v.reason })
+        }
+      })
+      return done ? { result: done.result, reason: used } : undefined
     }
-    function showConversation(r, sess, offset) {
-      const who = personLabel(r.owner ?? sess.owner, r.ownerName ?? sess.ownerName)
-      const msgs = r.records.map(x =>
-        h(
-          'article',
-          { class: `chat-msg chat-${x.role}`, 'data-role': x.role },
-          h('div', { class: 'chat-head' }, h('strong', null, x.role === 'user' ? who : 'AI 的回复'), h('span', { class: 'muted small-text' }, timeAbs(x.at, ctx.now())), h('span', { class: 'muted small-text' }, `#${x.seq} · ${x.chars} 字`)),
-          h('pre', { class: 'body-text chat-text' }, x.text),
-          x.role === 'assistant' && x.tools ? h('p', { class: 'chat-tools muted small-text' }, `调用了哪些工具：${x.tools}`) : null
+    async function viewSession(sess, { offset = 0, reason: known } = {}) {
+      const who = personLabel(sess.owner, sess.ownerName)
+      const got = await openWithReason({
+        title: '查看这个会话的对话',
+        intro: `${who} 的 ${sess.botId}，${sessionTime(sess)}，人 ${sess.userCount} 条、AI ${sess.assistantCount} 条。对话正文默认不显示；查看会写进审计（admin.prompts.session.viewed），记下是哪位管理员、什么理由；审计里不带正文。`,
+        confirmLabel: '查看对话',
+        reason: known,
+        request: extra => ctx.api.post(`prompts/sessions/${encodeURIComponent(sess.sessionId)}/view`, { bot: sess.botId, limit: 200, ...(offset ? { offset } : {}), ...extra })
+      })
+      if (!got) return
+      showConversation(got.result, { who, botId: sess.botId, range: sessionTime(sess), audit: 'admin.prompts.session.viewed', label: '对话', next: n => viewSession(sess, { offset: n, reason: got.reason }), reason: got.reason })
+    }
+    async function viewSegment(seg, { offset = 0, reason: known } = {}) {
+      const who = personLabel(seg.owner, seg.ownerName)
+      const range = `${fmtTime(seg.firstAt)} ～ ${fmtTime(seg.lastAt)}`
+      const got = await openWithReason({
+        title: '查看这一次聊天',
+        intro: `${who} 的 ${seg.botId}，${range}（${seg.durationMinutes ?? 0} 分钟），人 ${seg.userCount} 条、AI ${seg.assistantCount} 条。聊天正文默认不显示；查看会写进审计（admin.prompts.segment.viewed），记下是哪位管理员、什么理由；审计里不带正文。`,
+        confirmLabel: '查看这次聊天',
+        reason: known,
+        request: extra => ctx.api.post(`prompts/segments/${encodeURIComponent(seg.segmentId)}/view`, { limit: 200, ...(offset ? { offset } : {}), ...extra })
+      })
+      if (!got) return
+      showConversation(got.result, { who, botId: seg.botId, range, audit: 'admin.prompts.segment.viewed', label: '一次聊天', next: n => viewSegment(seg, { offset: n, reason: got.reason }), reason: got.reason })
+    }
+    /** 把一串记录按对话顺序显示出来；不同的一次聊天之间画一条分隔线；整个会话的详情带一个「聊天列表」，点一下跳到那一次聊天。 */
+    function showConversation(r, head) {
+      const msgs = []
+      let prevSeg = null
+      for (const x of r.records) {
+        if (prevSeg !== null && x.segmentId !== prevSeg) msgs.push(h('div', { class: 'chat-sep', role: 'separator', 'data-segment': x.segmentId }, h('span', null, '新的一次聊天 · ', timeAbs(x.at, ctx.now()))))
+        prevSeg = x.segmentId ?? prevSeg
+        msgs.push(
+          h(
+            'article',
+            { class: `chat-msg chat-${x.role}`, 'data-role': x.role },
+            h('div', { class: 'chat-head' }, h('strong', null, x.role === 'user' ? head.who : 'AI 的回复'), h('span', { class: 'muted small-text' }, timeAbs(x.at, ctx.now())), h('span', { class: 'muted small-text' }, `#${x.seq} · ${x.chars} 字`)),
+            h('pre', { class: 'body-text chat-text' }, x.text),
+            x.role === 'assistant' && x.tools ? h('p', { class: 'chat-tools muted small-text' }, `调用了哪些工具：${x.tools}`) : null
+          )
         )
-      )
+      }
+      const jump =
+        r.segments && r.segments.length > 1
+          ? h(
+              'details',
+              { class: 'fold chat-segments' },
+              h('summary', null, `这个会话分成 ${r.segments.length} 次聊天（点一下看那一次）`),
+              h(
+                'ul',
+                { class: 'chat-segment-list' },
+                r.segments.map(sg =>
+                  h(
+                    'li',
+                    null,
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        class: 'btn small',
+                        'data-segment': sg.segmentId,
+                        onclick: () => viewSegment({ ...sg, owner: r.owner, ownerName: r.ownerName, botId: r.botId, userCount: 0, assistantCount: 0, durationMinutes: Math.round((Date.parse(sg.lastAt) - Date.parse(sg.firstAt)) / 60_000) }, { reason: head.reason }).catch(err => ctx.toast(err.message, 'bad'))
+                      },
+                      `${fmtTime(sg.firstAt)} ～ ${fmtTime(sg.lastAt)} · ${sg.count} 条`
+                    )
+                  )
+                )
+              )
+            )
+          : null
       bodiesHost.replaceChildren(
         h(
           'section',
           { class: 'prompt-bodies card-block session-detail' },
-          h('h3', null, `对话：${who} · ${sess.botId}`),
-          h('p', { class: 'muted small-text' }, `${sessionTime(sess)} · 本页 ${r.count} 条。这次查看已写入审计（admin.prompts.session.viewed）。AI 的回复是精简版：已脱敏、每条最多 3000 字，不含思考过程和工具的输入输出。`),
+          h('h3', null, `${head.label}：${head.who} · ${head.botId}`),
+          h('p', { class: 'muted small-text' }, `${head.range} · 本页 ${r.count} 条。这次查看已写入审计（${head.audit}）。AI 的回复是精简版：已脱敏、每条最多 3000 字，不含思考过程和工具的输入输出。`),
+          jump,
           msgs.length ? h('div', { class: 'chat' }, msgs) : emptyCard({ icon: 'prompts', text: '这一页没有记录' }),
-          h('div', { class: 'row-actions' }, r.next !== null ? button('看后面的…', { onclick: () => viewSession(sess, { offset: r.next }).catch(err => ctx.toast(err.message, 'bad')) }) : null, button('收起', { onclick: () => bodiesHost.replaceChildren() }))
+          h('div', { class: 'row-actions' }, r.next !== null ? button('看后面的…', { onclick: () => head.next(r.next).catch(err => ctx.toast(err.message, 'bad')) }) : null, button('收起', { onclick: () => bodiesHost.replaceChildren() }))
         )
       )
       bodiesHost.scrollIntoView?.({ block: 'nearest' })
-      void offset
     }
 
     const loadSessions = async () => {
       const v = sessionBar ? sessionBar.values() : { owner: '', window: '', q: '' }
       const free = reasonFree(ctx)
       const base = { ...filterOf(v), ...(free && v.q ? { q: v.q } : {}), limit: 50 }
-      const first = await ctx.api.get(`prompts/sessions${qs(base)}`)
-      const all = [...first.sessions]
+      const endpoint = grouping === 'chats' ? 'prompts/segments' : 'prompts/sessions'
+      const listKey = grouping === 'chats' ? 'segments' : 'sessions'
+      const first = await ctx.api.get(`${endpoint}${qs(base)}`)
+      const all = [...first[listKey]]
       let next = first.next
       const people = (await ctx.api.get(`prompts${qs({ ...filterOf({ window: v.window }), limit: 1 })}`)).people
       sessionBar = filterBar(
         [
           { name: 'owner', label: '成员', type: 'select', options: [['', `全部（${people.length} 人）`], ...people.map(p => [p.owner, personLabel(p.owner, p.ownerName)]), ...(v.owner && !people.some(p => p.owner === v.owner) ? [[v.owner, personLabel(v.owner)]] : [])], value: v.owner },
           { name: 'window', label: '时间', type: 'select', options: WINDOWS, value: v.window },
-          ...(free ? [{ name: 'q', label: '搜索（搜正文，命中任一条就列出整个会话）', placeholder: '例如：迁移、REQ-0008', value: v.q }] : [])
+          ...(free ? [{ name: 'q', label: grouping === 'chats' ? '搜索（搜正文，命中任一条就列出整次聊天）' : '搜索（搜正文，命中任一条就列出整个会话）', placeholder: '例如：迁移、REQ-0008', value: v.q }] : [])
         ],
         () => reloadSessions()
       )
       const wrap = h('div', { class: 'log-list session-list' })
       const paint = () => {
         if (!all.length) {
-          wrap.replaceChildren(emptyCard({ icon: 'prompts', text: '没有符合条件的会话', hint: '换个筛选条件试试；成员的插件上传会话日志以后，这里就会按会话聚合。' }))
+          wrap.replaceChildren(emptyCard({ icon: 'prompts', text: grouping === 'chats' ? '没有符合条件的聊天' : '没有符合条件的会话', hint: '换个筛选条件试试；成员的插件上传会话日志以后，这里就会按会话聚合。' }))
           return
         }
         const rows = all.map(sess => {
+          if (grouping === 'chats') {
+            const who = personLabel(sess.owner, sess.ownerName)
+            return h(
+              'article',
+              { class: 'log-item segment-item', 'data-segment': sess.segmentId },
+              h('div', { class: 'log-head' }, avatarEl(null, who), h('strong', { class: 'log-owner' }, who), botTag(ctx, sess.botId), h('span', { class: 'log-time muted small-text' }, `${sessionTime(sess)}（${sess.durationMinutes} 分钟）`), h('span', { class: 'muted small-text log-conv' }, `人 ${sess.userCount} 条 · AI ${sess.assistantCount} 条`)),
+              button('查看对话…', { onclick: () => viewSegment(sess).catch(err => ctx.toast(err.message, 'bad')) })
+            )
+          }
           const who = personLabel(sess.owner, sess.ownerName)
           return h(
             'article',
@@ -319,14 +388,14 @@ export default {
             button('查看对话…', { onclick: () => viewSession(sess).catch(err => ctx.toast(err.message, 'bad')) })
           )
         })
-        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : h('p', { class: 'muted foot' }, `共 ${all.length} 个会话，没有更多了。列表里只有元数据，看对话要${free ? '' : '填理由'}。`)
+        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : h('p', { class: 'muted foot' }, `共 ${all.length} ${grouping === 'chats' ? '次聊天' : '个会话'}，没有更多了。列表里只有元数据，看对话要${free ? '' : '填理由'}。`)
         wrap.replaceChildren(...rows, tail)
       }
       async function loadMore(e) {
         e.currentTarget.disabled = true
         try {
-          const more = await ctx.api.get(`prompts/sessions${qs({ ...base, offset: all.length })}`)
-          all.push(...more.sessions)
+          const more = await ctx.api.get(`${endpoint}${qs({ ...base, offset: all.length })}`)
+          all.push(...more[listKey])
           next = more.next
         } catch (err) {
           ctx.toast(err.message, 'bad')
@@ -336,6 +405,21 @@ export default {
       paint()
       return h('div', null, sessionBar.el, wrap)
     }
+    const setGrouping = next => {
+      grouping = next
+      for (const b of groupSwitch.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.value === grouping))
+      bodiesHost.replaceChildren()
+      reloadSessions()
+    }
+    const groupSwitch = h(
+      'div',
+      { class: 'segmented group-mode', role: 'radiogroup', 'aria-label': '分组方式' },
+      [
+        ['sessions', '按会话（一个 bot 的整条对话）'],
+        ['chats', '按一次聊天（间隔超过设置里的切段间隔就算新的一次）']
+      ].map(([value, text]) => h('button', { type: 'button', role: 'radio', class: 'seg-btn', 'data-value': value, 'aria-checked': String(value === grouping), onclick: () => setGrouping(value) }, text))
+    )
+    sessionsPane.append(groupSwitch, sessionsHost)
     // 第一次切到「按会话」才加载（asyncPanel 创建时就会加载一次）
     let sessionsPanel = null
     reloadSessions = opts => (sessionsPanel ? sessionsPanel(opts) : void (sessionsPanel = asyncPanel(sessionsHost, loadSessions)))
@@ -344,7 +428,7 @@ export default {
       mode = next
       for (const b of modeSwitch.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.value === mode))
       listHost.hidden = mode !== 'items'
-      sessionsHost.hidden = mode !== 'sessions'
+      sessionsPane.hidden = mode !== 'sessions'
       bodiesHost.replaceChildren()
       if (mode === 'sessions') reloadSessions()
     }
@@ -375,7 +459,7 @@ export default {
       ),
       tilesHost,
       h('section', { class: 'card-block' }, h('div', { class: 'card-title' }, h('h3', null, '每周总结'), h('span', { class: 'muted small-text' }, '每周一早上对上一个自然周自动出：每人一段，加一段全队概览，同时放进管理员收件箱。')), summaryHost),
-      h('section', { class: 'card-block' }, modeSwitch, listHost, sessionsHost),
+      h('section', { class: 'card-block' }, modeSwitch, listHost, sessionsPane),
       bodiesHost
     )
     return { refresh: refreshAll }
