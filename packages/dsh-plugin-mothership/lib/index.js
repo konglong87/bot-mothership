@@ -3,6 +3,7 @@ import { dirname } from 'node:path';
 import { startBinding } from "./binding.js";
 import { expandHome, parseConfig } from "./config.js";
 import { createApprovalWatcher } from "./approval.js";
+import { DiagSource, WARN } from "./diagnostics.js";
 import { startAutoJoin } from "./auto-join.js";
 import { applyPendingCapability, createConnector, reconcileAtStart } from "./connect.js";
 import { readPreset } from "./preset.js";
@@ -24,7 +25,7 @@ export function startRuntime(cfg, opts) {
     const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now()) : undefined);
     const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
     const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrlNow, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}), ...(opts.onView ? { onView: opts.onView } : {}) }));
+    const bindings = cfg.bindings.map(binding => startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}), ...(opts.onView ? { onView: opts.onView } : {}), ...(opts.diagnostics ? { diagnostics: opts.diagnostics } : {}) }));
     return {
         bindings,
         status: () => bindings.map(b => b.status()),
@@ -33,7 +34,6 @@ export function startRuntime(cfg, opts) {
         }
     };
 }
-const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/;
 const LOG_MAX_BYTES = 2 * 1024 * 1024;
 /** 日志同时写 DSH 的 logger（有的话）和插件自己的文件（JSON 行，带时间；超过 2 MB 轮转成 .1）。日志里不会有令牌：各处只记 id、状态码、计数。 */
 export function makeLog(ctx, logFile = null) {
@@ -78,7 +78,9 @@ export function effectiveConfig(cfg, store) {
 }
 export function apply(ctx, rawConfig) {
     const cfg = parseConfig(rawConfig ?? {}, process.env); // 配置有误直接抛错：插件激活失败，DSH 会显示原因
-    const log = makeLog(ctx, cfg.logFile);
+    // 诊断：日志经 DiagSource 旁听（原来的日志照写），warn / error 事件由各绑定上传给母舰（见 diagnostics.ts）
+    const diagnostics = new DiagSource({ logFile: cfg.logFile });
+    const log = diagnostics.tee(makeLog(ctx, cfg.logFile));
     const store = new PluginStore(cfg.stateDir);
     // 趁 DS Bot 还没读它的文件（它启动后才拿 state.lock）：断开的清理；已接入的自愈（Secret、能力、本机 API 令牌缺了就补，卸载重装后自动恢复）；再补上页面记下的待挂能力
     reconcileAtStart({ cfg, store, log });
@@ -104,8 +106,13 @@ export function apply(ctx, rawConfig) {
             return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api };
         },
         features: async () => (await publicInfo()).features,
-        brandName: async (fresh) => (await publicInfo(fresh)).name
+        brandName: async (fresh) => {
+            const info = await publicInfo(fresh);
+            return { ...(info.name ? { name: info.name } : {}), ...(info.failure ? { failure: info.failure } : {}) };
+        },
+        log
     });
+    diagnostics.brand = () => panelHost.brandStatus();
     let stopping = Promise.resolve();
     const launch = () => {
         const eff = effectiveConfig(cfg, store);
@@ -113,7 +120,7 @@ export function apply(ctx, rawConfig) {
             log({ ev: 'plugin.waiting', why: '还没接入：等成员在「接入母舰」页面里接入（或在配置里写 mothershipUrl 和 bindings）', stateDir: cfg.stateDir });
             return;
         }
-        runtime = startRuntime(eff, { log, onView: e => panelHost.onView(e) });
+        runtime = startRuntime(eff, { log, onView: e => panelHost.onView(e), diagnostics });
         log({ ev: 'plugin.start', mothership: eff.mothershipUrl, bindings: eff.bindings.map(b => `${b.localBotId}→${b.motherBotId}`), stateDir: eff.stateDir });
     };
     const shutdown = () => {

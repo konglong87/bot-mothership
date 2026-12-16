@@ -26,6 +26,7 @@ export class PanelHost {
     revs = new Map();
     features;
     brand;
+    brandState;
     constructor(deps) {
         this.deps = deps;
     }
@@ -42,22 +43,61 @@ export class PanelHost {
             this.features = { at: this.now(), value: await this.deps.features().catch(() => []) };
         return this.features.value.includes('panel');
     }
+    /** 记下这次取团队名的结果：原因变了才记一条 brand.fetch-failed，从失败恢复记一条 brand.recovered（日志里没有令牌和完整地址）。 */
+    noteBrand(next) {
+        const prev = this.brandState;
+        this.brandState = next;
+        if (!next.ok) {
+            if (prev?.ok === false && prev.reason === next.reason)
+                return;
+            this.deps.log?.({ ev: 'brand.fetch-failed', reason: next.reason, ...(next.code ? { code: next.code } : {}) });
+        }
+        else if (prev?.ok === false) {
+            this.deps.log?.({ ev: 'brand.recovered', from: prev.reason });
+        }
+    }
     /** 团队名：一行、最多 40 个字；取不到或是空的 = undefined。缓存 15 秒（fresh = 点了刷新，不用缓存）。 */
     async brandName(fresh = false) {
         if (!this.deps.brandName)
             return undefined;
         if (fresh || !this.brand || this.now() - this.brand.at > BRAND_TTL_MS) {
-            const raw = await this.deps.brandName(fresh).catch(() => undefined);
-            const value = typeof raw === 'string' ? [...oneLine(raw, 200)].slice(0, BRAND_MAX).join('').trim() : '';
+            let name;
+            let failure;
+            try {
+                const raw = await this.deps.brandName(fresh);
+                if (raw !== null && typeof raw === 'object')
+                    ({ name, failure } = raw);
+                else
+                    name = raw;
+            }
+            catch (error) {
+                failure = { reason: 'network', code: errorClass(error) };
+            }
+            const value = typeof name === 'string' ? [...oneLine(name, 200)].slice(0, BRAND_MAX).join('').trim() : '';
             this.brand = { at: this.now(), value: value || undefined };
+            this.noteBrand(value ? { ok: true } : { ok: false, ...(failure ?? { reason: 'no-name' }) });
         }
         return this.brand.value;
+    }
+    /**
+     * 团队名现在取得到吗（随诊断上报）：没接入 = no-binding；其余看最近一次取的结果（15 秒内用缓存，没取过就现在取一次）。
+     * 没有取名字的办法（没给 brandName）= 正常。
+     */
+    async brandStatus() {
+        if (!this.deps.source()) {
+            this.noteBrand({ ok: false, reason: 'no-binding' });
+            return this.brandState;
+        }
+        await this.brandName();
+        return this.brandState ?? { ok: true };
     }
     async state(fresh = false) {
         const revs = Object.fromEntries(this.revs);
         const src = this.deps.source();
-        if (!src)
+        if (!src) {
+            this.noteBrand({ ok: false, reason: 'no-binding' }); // 没接入就没有地址可问：不会取名字，原因也要留一条
             return { available: false, reason: 'not-connected', revs };
+        }
         const brand = await this.brandName(fresh);
         const withBrand = (s) => (brand ? { ...s, brand } : s);
         if (!(await this.supported()))
@@ -158,13 +198,35 @@ export function panelRouteHandler(name, host, hostGate) {
         })();
     };
 }
-/** 母舰公开信息里的 features 和团队名（GET /v1/public/info，不需要令牌）；5 秒没回或格式不对 = features 空、没有 name。 */
+const CLASS_RE = /^[A-Z][A-Z0-9_]{2,31}$/;
+/** 网络错误只留类别：先看错误码（Node 的 fetch 把它放在 cause 里，例如 ECONNREFUSED），再看错误名；不带 message（里面可能有地址）。 */
+function errorClass(error) {
+    const code = error?.cause?.code ?? error?.code;
+    if (typeof code === 'string' && CLASS_RE.test(code))
+        return code;
+    const name = error?.name;
+    return typeof name === 'string' && /^[A-Za-z]{2,32}$/.test(name) ? name : 'UNKNOWN';
+}
+/**
+ * 母舰公开信息里的 features 和团队名（GET /v1/public/info，不需要令牌）；5 秒没回超时。
+ * 从不抛：失败时 features 是空，failure 带出原因——timeout / network（附错误类别）/ http-<状态码> / bad-json / no-name（母舰没给团队名）。
+ */
 export async function fetchPublicInfo(mothershipUrl, doFetch = fetch) {
-    const res = await doFetch(`${mothershipUrl.replace(/\/+$/, '')}/v1/public/info`, { signal: AbortSignal.timeout(5000) });
+    let res;
+    try {
+        res = await doFetch(`${mothershipUrl.replace(/\/+$/, '')}/v1/public/info`, { signal: AbortSignal.timeout(5000) });
+    }
+    catch (error) {
+        const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+        return { features: [], failure: timedOut ? { reason: 'timeout' } : { reason: 'network', code: errorClass(error) } };
+    }
     if (!res.ok)
-        return { features: [] };
+        return { features: [], failure: { reason: `http-${Number.isInteger(res.status) ? res.status : 0}` } };
     const info = (await res.json().catch(() => undefined));
-    return { features: Array.isArray(info?.features) ? info.features.filter((f) => typeof f === 'string') : [], ...(typeof info?.name === 'string' && info.name ? { name: info.name } : {}) };
+    if (info === null || info === undefined || typeof info !== 'object' || Array.isArray(info))
+        return { features: [], failure: { reason: 'bad-json' } };
+    const features = Array.isArray(info.features) ? info.features.filter((f) => typeof f === 'string') : [];
+    return typeof info.name === 'string' && info.name ? { features, name: info.name } : { features, failure: { reason: 'no-name' } };
 }
 /** 只要 features（老的调用方式）。 */
 export async function fetchFeatures(mothershipUrl, doFetch = fetch) {

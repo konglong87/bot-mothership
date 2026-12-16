@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS = {
     dsApi: { retryInitialMs: 1_000, retryMaxMs: 15_000, waitMs: 180_000 },
     profile: { intervalMs: 600_000 },
     promptLog: { enabled: true, intervalMs: 30_000, sessionsDir: '' },
+    diagnostics: { minIntervalMs: 600_000 },
     credentialPollMs: 5_000,
     mirrorCheckMs: 600_000,
     mirrorRetryMs: 5_000
@@ -107,6 +108,7 @@ export function parseConfig(raw, env = process.env) {
         profile: section(raw, 'profile', DEFAULT_SETTINGS.profile),
         dsApi: section(raw, 'dsApi', DEFAULT_SETTINGS.dsApi),
         promptLog: section(raw, 'promptLog', DEFAULT_SETTINGS.promptLog),
+        diagnostics: section(raw, 'diagnostics', DEFAULT_SETTINGS.diagnostics),
         credentialPollMs: typeof raw.credentialPollMs === 'number' ? raw.credentialPollMs : DEFAULT_SETTINGS.credentialPollMs,
         mirrorCheckMs: typeof raw.mirrorCheckMs === 'number' ? raw.mirrorCheckMs : DEFAULT_SETTINGS.mirrorCheckMs,
         mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs

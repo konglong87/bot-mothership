@@ -167,6 +167,11 @@ export class MothershipClient {
     health(token, report) {
         return this.call('health', '/v1/health', { method: 'POST', token, body: JSON.stringify(report) });
     }
+    // ---- 诊断上报 ----
+    /** 插件诊断（1.4.0）：warn / error 事件 + 团队名状态；母舰按 bot 只存最近一份。{ enabled: false } = 后台全局开关关了；老母舰 404。10 秒没回就放弃。 */
+    diagnostics(token, body) {
+        return this.call('diagnostics', '/v1/diagnostics', { method: 'POST', token, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
+    }
     // ---- 名录 ----
     /** 母舰名录（显示名等）：用来把消息里的 bot id 换成成员认得的名字。 */
     directory(token) {
