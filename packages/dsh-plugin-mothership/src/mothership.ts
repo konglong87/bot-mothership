@@ -1,5 +1,6 @@
 import { HttpFailure, RevokedError } from './types.ts'
 import type { Brand } from './branding.ts'
+import type { DiagBody } from './diagnostics.ts'
 import type { InviteRedeemResult, PublicInfo, RedeemOutcome, ReviewTicket, HealthReport, MemberProfile, MemberSettings, RoleInfo, DeviceStartResult, DeviceTokenResult, JournalRow, ProposalStatusView, TeamPage, TeamProposal, TeamProposalResult } from './types.ts'
 
 /** 母舰的 HTTP 接口（方案 15.3）。每个方法对应一个端点；鉴权失败（401）一律抛 RevokedError。 */
@@ -184,6 +185,12 @@ export class MothershipClient {
   /** 每 5 分钟一次：版本、绑定状态、最近一小时唤醒和失败次数；母舰在管理后台的名录里显示。 */
   health(token: string, report: HealthReport): Promise<{ ok: boolean }> {
     return this.call('health', '/v1/health', { method: 'POST', token, body: JSON.stringify(report) })
+  }
+
+  // ---- 诊断上报 ----
+  /** 插件诊断（1.4.0）：warn / error 事件 + 团队名状态；母舰按 bot 只存最近一份。{ enabled: false } = 后台全局开关关了；老母舰 404。10 秒没回就放弃。 */
+  diagnostics(token: string, body: DiagBody): Promise<{ ok?: boolean; enabled?: boolean } | undefined> {
+    return this.call('diagnostics', '/v1/diagnostics', { method: 'POST', token, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
   }
 
   // ---- 名录 ----

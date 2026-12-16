@@ -6,6 +6,7 @@ import type { Binding, BindingStatus } from './binding.ts'
 import { expandHome, parseConfig } from './config.ts'
 import type { ResolvedConfig } from './config.ts'
 import { createApprovalWatcher } from './approval.ts'
+import { DiagSource, WARN } from './diagnostics.ts'
 import { startAutoJoin } from './auto-join.ts'
 import { applyPendingCapability, createConnector, reconcileAtStart } from './connect.ts'
 import { readPreset } from './preset.ts'
@@ -35,12 +36,12 @@ export interface Runtime {
   stop: () => Promise<void>
 }
 
-export function startRuntime(cfg: ResolvedConfig, opts: { log: Log; fetch?: typeof fetch; now?: () => number; onView?: (event: { id?: unknown; rev?: unknown }) => void }): Runtime {
+export function startRuntime(cfg: ResolvedConfig, opts: { log: Log; fetch?: typeof fetch; now?: () => number; onView?: (event: { id?: unknown; rev?: unknown }) => void; diagnostics?: DiagSource }): Runtime {
   const store = new PluginStore(cfg.stateDir, opts.now ? () => new Date(opts.now!()) : undefined)
   const mothership = new MothershipClient({ url: cfg.mothershipUrl, ...(opts.fetch ? { fetch: opts.fetch } : {}) })
   const dsBot = new DsBotClient({ apiUrl: cfg.dsBot.apiUrlNow, apiToken: cfg.dsBot.apiToken, ...(opts.fetch ? { fetch: opts.fetch } : {}) })
   const bindings = cfg.bindings.map(binding =>
-    startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}), ...(opts.onView ? { onView: opts.onView } : {}) })
+    startBinding({ binding, mothershipUrl: cfg.mothershipUrl, store, mothership, dsBot, dsHome: cfg.dsHome, ...(cfg.settings.promptLog.sessionsDir ? { sessionsDir: expandHome(cfg.settings.promptLog.sessionsDir) } : {}), settings: cfg.settings, teamCarrier: binding.localBotId === cfg.teamBinding, branding: cfg.branding, log: opts.log, ...(opts.now ? { now: opts.now } : {}), ...(opts.onView ? { onView: opts.onView } : {}), ...(opts.diagnostics ? { diagnostics: opts.diagnostics } : {}) })
   )
   return {
     bindings,
@@ -65,8 +66,6 @@ interface CordisContext {
   /** cordis 的事件监听（system-prompt/assemble 用它给会话的系统提示加一段团队协作说明）。 */
   on?: (event: string, listener: (...args: never[]) => unknown) => () => void
 }
-
-const WARN = /fail|error|revoked|gave-up|exhausted|denied|wrong|unreadable|rate-limited/
 
 const LOG_MAX_BYTES = 2 * 1024 * 1024
 
@@ -108,7 +107,9 @@ export function effectiveConfig(cfg: ResolvedConfig, store: PluginStore): Resolv
 
 export function apply(ctx: CordisContext, rawConfig: unknown): void {
   const cfg = parseConfig(rawConfig ?? {}, process.env) // 配置有误直接抛错：插件激活失败，DSH 会显示原因
-  const log = makeLog(ctx, cfg.logFile)
+  // 诊断：日志经 DiagSource 旁听（原来的日志照写），warn / error 事件由各绑定上传给母舰（见 diagnostics.ts）
+  const diagnostics = new DiagSource({ logFile: cfg.logFile })
+  const log = diagnostics.tee(makeLog(ctx, cfg.logFile))
   const store = new PluginStore(cfg.stateDir)
   // 趁 DS Bot 还没读它的文件（它启动后才拿 state.lock）：断开的清理；已接入的自愈（Secret、能力、本机 API 令牌缺了就补，卸载重装后自动恢复）；再补上页面记下的待挂能力
   reconcileAtStart({ cfg, store, log })
@@ -138,6 +139,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
     },
     log
   })
+  diagnostics.brand = () => panelHost.brandStatus()
   let stopping: Promise<void> = Promise.resolve()
   const launch = () => {
     const eff = effectiveConfig(cfg, store)
@@ -145,7 +147,7 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
       log({ ev: 'plugin.waiting', why: '还没接入：等成员在「接入母舰」页面里接入（或在配置里写 mothershipUrl 和 bindings）', stateDir: cfg.stateDir })
       return
     }
-    runtime = startRuntime(eff, { log, onView: e => panelHost.onView(e) })
+    runtime = startRuntime(eff, { log, onView: e => panelHost.onView(e), diagnostics })
     log({ ev: 'plugin.start', mothership: eff.mothershipUrl, bindings: eff.bindings.map(b => `${b.localBotId}→${b.motherBotId}`), stateDir: eff.stateDir })
   }
   const shutdown = (): Promise<void> => {

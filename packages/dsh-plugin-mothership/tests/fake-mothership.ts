@@ -70,6 +70,9 @@ export interface FakeMothership {
   directory: Array<{ id: string; displayName: string }>
   /** 收到的健康上报（POST /v1/health），最新的在最后。 */
   healthReports: (botId: string) => Array<Record<string, unknown>>
+  /** 收到的诊断上报（POST /v1/diagnostics），最新的在最后；setDiagnosticsEnabled(false) = 后台全局开关关了（回 { ok: true, enabled: false }，不存）。 */
+  diagnosticsReports: (botId: string) => Array<Record<string, unknown>>
+  setDiagnosticsEnabled: (on: boolean) => void
   dropPush: (botId: string) => void
   pushConnections: (botId: string) => number
   leaseHolder: (botId: string) => string | undefined
@@ -119,6 +122,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
   const pushes = new Map<string, Array<{ res: ServerResponse; instance: string }>>()
   const journals = new Map<string, Array<JournalRow & { seq: number }>>()
   const healths = new Map<string, Array<Record<string, unknown>>>()
+  const diagnostics = new Map<string, Array<Record<string, unknown>>>()
+  let diagnosticsEnabled = true
   const profilePatches = new Map<string, Array<Record<string, unknown>>>()
   const roleRequests = new Map<string, Array<Record<string, unknown>>>()
   const memberSettings = new Map<string, Record<string, unknown>>()
@@ -273,6 +278,14 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           list.push(body as Record<string, unknown>)
           healths.set(auth.botId, list)
           return json(res, 200, { ok: true })
+        }
+
+        if (path === '/v1/diagnostics' && req.method === 'POST') {
+          if (!diagnosticsEnabled) return json(res, 200, { ok: true, enabled: false })
+          const list = diagnostics.get(auth.botId) ?? []
+          list.push(body as Record<string, unknown>)
+          diagnostics.set(auth.botId, list)
+          return json(res, 200, { ok: true, enabled: true })
         }
 
         if (path === '/v1/me/profile' && req.method === 'PATCH') {
@@ -516,6 +529,8 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     brandingRequests: () => brandingRequests,
     directory: [],
     healthReports: botId => healths.get(botId) ?? [],
+    diagnosticsReports: botId => diagnostics.get(botId) ?? [],
+    setDiagnosticsEnabled: on => void (diagnosticsEnabled = on),
     dropPush: botId => {
       for (const c of pushes.get(botId) ?? []) c.res.destroy()
     },

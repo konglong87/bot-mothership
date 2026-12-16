@@ -6,6 +6,7 @@ import type { Binding } from '../src/binding.ts'
 import { DEFAULT_SETTINGS } from '../src/config.ts'
 import type { Settings } from '../src/config.ts'
 import { DsBotClient } from '../src/dsbot.ts'
+import type { DiagSource } from '../src/diagnostics.ts'
 import { MothershipClient } from '../src/mothership.ts'
 import { PluginStore } from '../src/store.ts'
 import type { Credentials } from '../src/types.ts'
@@ -45,6 +46,7 @@ export const fastSettings = (over: { [K in keyof Settings]?: Settings[K] extends
   profile: { intervalMs: 3_600_000, ...over.profile },
   promptLog: { ...DEFAULT_SETTINGS.promptLog, intervalMs: 3_600_000, ...over.promptLog },
   dsApi: { retryInitialMs: 20, retryMaxMs: 50, waitMs: 3000, ...over.dsApi },
+  diagnostics: { ...DEFAULT_SETTINGS.diagnostics, ...over.diagnostics },
   credentialPollMs: over.credentialPollMs ?? 40,
   mirrorCheckMs: over.mirrorCheckMs ?? 3_600_000,
   mirrorRetryMs: over.mirrorRetryMs ?? 40
@@ -64,7 +66,7 @@ export interface Env {
   creds: Credentials
   logs: Array<Record<string, unknown>>
   binding?: Binding
-  start: (o?: { settings?: Settings; teamCarrier?: boolean; dsBot?: DsBotClient }) => Binding
+  start: (o?: { settings?: Settings; teamCarrier?: boolean; dsBot?: DsBotClient; /** 诊断：日志经它旁听，绑定用它上传。 */ diagnostics?: DiagSource }) => Binding
   close: () => Promise<void>
 }
 
@@ -124,7 +126,8 @@ export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; l
         sessionsDir,
         settings: opts?.settings ?? o.settings ?? fastSettings(),
         teamCarrier: opts?.teamCarrier ?? true,
-        log: e => logs.push(e)
+        log: opts?.diagnostics ? opts.diagnostics.tee(e => logs.push(e)) : e => logs.push(e),
+        ...(opts?.diagnostics ? { diagnostics: opts.diagnostics } : {})
       })
       return env.binding
     },

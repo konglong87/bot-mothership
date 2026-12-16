@@ -3,6 +3,8 @@ import { dirname, join } from 'node:path'
 import { brandResolver } from './branding.ts'
 import type { Brand } from './branding.ts'
 import type { BindingConfig, Settings } from './config.ts'
+import { createDiagUploader } from './diagnostics.ts'
+import type { DiagSource } from './diagnostics.ts'
 import { capabilityHealth, writeSecret } from './dsfiles.ts'
 import type { DsBotClient } from './dsbot.ts'
 import { rememberRun, sweepRuns } from './janitor.ts'
@@ -63,6 +65,8 @@ export interface BindingDeps {
   now?: () => number
   /** 母舰推来 `event: view`（右侧栏的视图变了）：把载荷交给右侧栏的 Host 一半。 */
   onView?: (event: { id?: unknown; rev?: unknown }) => void
+  /** 诊断上报（日志旁听 + 团队名状态，见 diagnostics.ts）；不给 = 不上传。 */
+  diagnostics?: DiagSource
 }
 
 export interface Binding {
@@ -90,6 +94,18 @@ export function startBinding(deps: BindingDeps): Binding {
   let adminSaid: AdminAction | undefined
   let adminSeq = 0
   let session: { stop: () => Promise<void>; waker: Waker; tick: () => Promise<void>; abort: AbortController } | undefined
+  /** 诊断上传（见 diagnostics.ts）：只在在线、有令牌时传；失败只记日志，不影响别的。 */
+  const diag = deps.diagnostics
+    ? createDiagUploader({
+        send: body => mothership.diagnostics(cred!.token, body),
+        build: kind => deps.diagnostics!.build(kind, { binding: phase }),
+        canSend: () => phase === 'online' && cred !== undefined,
+        log,
+        now,
+        minIntervalMs: settings.diagnostics.minIntervalMs
+      })
+    : undefined
+  const stopDiagListener = deps.diagnostics?.onWarn(() => diag?.notify())
 
   const sleep = (ms: number, signal: AbortSignal = stopAll.signal) =>
     new Promise<void>(resolve => {
@@ -653,6 +669,7 @@ export function startBinding(deps: BindingDeps): Binding {
               void healthJob()
               void profileJob()
               void promptJob()
+              diag?.startup()
               // 插件常比 DS Bot 本机 API 先起来：第一次可能报 error，隔一会儿再报一次纠正
               const settle = setTimeout(() => void healthJob(), settings.health.settleMs)
               settle.unref()
@@ -662,8 +679,9 @@ export function startBinding(deps: BindingDeps): Binding {
             } else if (e.event === 'paused' || e.event === 'resumed') {
               onAdmin({ ...(safeJson(e.data) as object), action: e.event } as AdminEvent)
             } else if (e.event === 'admin') {
-              const a = safeJson(e.data) as AdminEvent | undefined
-              if (a && typeof a.action === 'string' && Object.hasOwn(ADMIN_ACTIONS, a.action)) onAdmin(a)
+              const a = safeJson(e.data) as (Omit<AdminEvent, 'action'> & { action: string }) | undefined
+              if (a?.action === 'diagnostics-pull') diag?.pull() // 管理员在后台点了「拉取日志」：传一份 tail（不是暂停 / 恢复，成员对话里不说话）
+              else if (a && typeof a.action === 'string' && Object.hasOwn(ADMIN_ACTIONS, a.action)) onAdmin(a as AdminEvent)
             } else if (e.event === 'memory') {
               const bell = safeJson(e.data) as MemoryBell | undefined
               if (bell) onMemoryBell(bell)
@@ -751,6 +769,8 @@ export function startBinding(deps: BindingDeps): Binding {
     status: () => ({ localBotId: binding.localBotId, motherBotId: binding.motherBotId, phase, ...(cred ? { instance: cred.instance, expiresAt: cred.expiresAt } : {}), ...(lastError ? { lastError } : {}), ...(paused ? { paused: true } : {}) }),
     stop: async () => {
       stopAll.abort()
+      stopDiagListener?.()
+      diag?.stop()
       await main.catch(() => {})
     },
     idle: async () => session?.waker.idle(),

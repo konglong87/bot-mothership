@@ -64,6 +64,11 @@ export interface Settings {
    * intervalMs = 多久读一次会话文件；sessionsDir 空 = <DSH_HOME>/sessions。只在验证过的 DS Bot 版本上读（VERIFIED_DS_BOT）。
    */
   promptLog: { enabled: boolean; intervalMs: number; sessionsDir: string }
+  /**
+   * 诊断上报（1.4.0，见 diagnostics.ts）：把插件运行日志里的 warn / error 事件上传给母舰，仅管理员可见，后台可以全局关。
+   * minIntervalMs = 同一个 bot 两次自动上传之间最少隔多久（默认 10 分钟）。这里没有「关闭」开关：关闭由母舰管理员在后台统一设置。
+   */
+  diagnostics: { minIntervalMs: number }
   credentialPollMs: number
   mirrorCheckMs: number
   /** DS Bot 本机 API 还没起来时，隔多久再试着把令牌写进 Secrets。 */
@@ -80,6 +85,7 @@ export const DEFAULT_SETTINGS: Settings = {
   dsApi: { retryInitialMs: 1_000, retryMaxMs: 15_000, waitMs: 180_000 },
   profile: { intervalMs: 600_000 },
   promptLog: { enabled: true, intervalMs: 30_000, sessionsDir: '' },
+  diagnostics: { minIntervalMs: 600_000 },
   credentialPollMs: 5_000,
   mirrorCheckMs: 600_000,
   mirrorRetryMs: 5_000
@@ -185,6 +191,7 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
     profile: section(raw, 'profile', DEFAULT_SETTINGS.profile),
     dsApi: section(raw, 'dsApi', DEFAULT_SETTINGS.dsApi),
     promptLog: section(raw, 'promptLog', DEFAULT_SETTINGS.promptLog),
+    diagnostics: section(raw, 'diagnostics', DEFAULT_SETTINGS.diagnostics),
     credentialPollMs: typeof raw.credentialPollMs === 'number' ? raw.credentialPollMs : DEFAULT_SETTINGS.credentialPollMs,
     mirrorCheckMs: typeof raw.mirrorCheckMs === 'number' ? raw.mirrorCheckMs : DEFAULT_SETTINGS.mirrorCheckMs,
     mirrorRetryMs: typeof raw.mirrorRetryMs === 'number' ? raw.mirrorRetryMs : DEFAULT_SETTINGS.mirrorRetryMs
