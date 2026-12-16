@@ -123,7 +123,9 @@ export function startBinding(deps: BindingDeps): Binding {
 
   /**
    * DS Bot 里的 bot id：缓存 60 秒（bot 改名或重建也能跟上）。先按记下的 id 找（成员改名后配置里的名字就找不到了，id 不变），
-   * 再按配置里的名字找；按名字找到的和记录不同就更新记录。两样都找不到：写进 status 的 lastError（带原因），不再静默重试。
+   * 再按配置里的名字找；按名字找到的和记录不同就更新记录。
+   * 「接入母舰」页接入的绑定，配置里存的是 bot id（形如 session-<uuid>），不是名字：bot 被重建（id 变了、名字没变）时前两样都找不到，
+   * 所以最后再按接入时记下的名字找一次（名字每次找到 bot 都会刷新，改过名也跟得上）。都找不到：写进 status 的 lastError（带原因和怎么办），不再静默重试。
    */
   const LOCAL_ERR = '本机 bot 找不到：'
   let local: { id: string; at: number } | undefined
@@ -143,11 +145,22 @@ export function startBinding(deps: BindingDeps): Binding {
       try {
         hit = await dsBot.resolveBot(binding.localBotId)
       } catch (error) {
-        lastError = `${LOCAL_ERR}${(error as Error).message}`
-        throw error
+        const storedName = store.loadConnection(binding.localBotId)?.localBotName
+        if (storedName && storedName !== binding.localBotId) hit = await dsBot.resolveBot(storedName).catch(() => undefined)
+        if (hit) {
+          log({ ev: 'local-bot.relinked', from: saved ?? binding.localBotId, to: hit.id, name: hit.name, via: 'stored-name' })
+        } else {
+          // 接入页接入的（有记录）：绑定里的 id 在 DS Bot 里已经不存在、名字也对不上，常见原因是 bot 被重建了；告诉成员怎么办
+          const how = storedName ? '。这个绑定里记的 bot 在 DS Bot 里已经不存在（常见原因：bot 被删掉重建了）：请在「接入母舰」页把它断开，再重新接入' : ''
+          lastError = `${LOCAL_ERR}${(error as Error).message}${how}`
+          throw new Error(`${(error as Error).message}${how}`)
+        }
       }
     }
     if (lastError?.startsWith(LOCAL_ERR)) lastError = undefined
+    // 记下最新的名字：以后 bot 重建（id 变了）时靠它找回来
+    const conn = store.loadConnection(binding.localBotId)
+    if (conn && conn.localBotName !== hit.name) store.saveConnection({ ...conn, localBotName: hit.name })
     if (hit.id !== saved) {
       store.saveLocalId(binding.localBotId, hit.id)
       if (saved) log({ ev: 'local-bot.relinked', from: saved, to: hit.id, name: hit.name })

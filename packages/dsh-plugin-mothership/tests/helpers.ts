@@ -66,7 +66,7 @@ export interface Env {
   creds: Credentials
   logs: Array<Record<string, unknown>>
   binding?: Binding
-  start: (o?: { settings?: Settings; teamCarrier?: boolean; dsBot?: DsBotClient; /** 诊断：日志经它旁听，绑定用它上传。 */ diagnostics?: DiagSource }) => Binding
+  start: (o?: { settings?: Settings; teamCarrier?: boolean; dsBot?: DsBotClient; /** 绑定里的本机 bot（缺省 = 名字 BOT.local）；「接入母舰」页接入的绑定存的是 bot id。 */ localBotId?: string; /** 诊断：日志经它旁听，绑定用它上传。 */ diagnostics?: DiagSource }) => Binding
   close: () => Promise<void>
 }
 
@@ -117,7 +117,7 @@ export async function makeEnv(o: { ttlMs?: number | null; settings?: Settings; l
     logs,
     start: opts => {
       env.binding = startBinding({
-        binding: { localBotId: BOT.local, motherBotId: BOT.mother, tokenSecret: BOT.secret, capability: BOT.capability },
+        binding: { localBotId: opts?.localBotId ?? BOT.local, motherBotId: BOT.mother, tokenSecret: BOT.secret, capability: BOT.capability },
         mothershipUrl: ms.url,
         store,
         mothership,
