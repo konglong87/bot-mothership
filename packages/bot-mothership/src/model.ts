@@ -469,6 +469,7 @@ export interface DiagnosticsRow {
   pluginVersion: string | null
   kind: DiagKind
   brand: DiagBrand
+  binding?: string
   events: DiagEvent[]
   counts: { warn: number; error: number; total: number }
 }

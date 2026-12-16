@@ -76,6 +76,12 @@ describe('diagnostics 脱敏和限量（服务端再做一遍）', () => {
     for (const reason of ['no-binding', 'timeout', 'network', 'http-503', 'bad-json', 'no-name']) expect(() => sanitizeReport(report({ brand: { ok: false, reason } }))).not.toThrow()
   })
 
+  it('binding（插件的绑定状态）可选：合格的原样留下，不合格 400', () => {
+    expect(sanitizeReport(report({ binding: 'lease-held' })).report.binding).toBe('lease-held')
+    expect(sanitizeReport(report()).report.binding).toBeUndefined()
+    for (const binding of ['Online', 'x'.repeat(40), 7, 'a b']) expect(() => sanitizeReport(report({ binding })), String(binding)).toThrow(DiagnosticsError)
+  })
+
   it('warn / error 计数：用 level 字段，没有就按事件名判断', () => {
     const r = sanitizeReport(report({ events: [ev({ level: 'warn' }), ev({ level: 'error' }), ev({ level: 'info', ev: 'connected' }), ev({ ev: 'connect.failed' }), ev({ ev: 'connected' })] }))
     expect(r.report.counts).toEqual({ warn: 1, error: 2, total: 5 })

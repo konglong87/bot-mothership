@@ -163,6 +163,7 @@ export function diagnosticsSection(ctx, bot, diag, reload) {
             h('dt', null, '最近上报'), h('dd', null, fmtTime(r.reportedAt), ` · ${r.kind === 'tail' ? '日志尾巴（管理员拉取）' : '启动 / 出错快照'}`),
             h('dt', null, '插件版本'), h('dd', null, r.pluginVersion ?? '未知'),
             h('dt', null, '团队名'), h('dd', null, r.brand.ok ? '取到了' : [badge('没取到', 'warn'), ' ', brandReason(r.brand.reason)]),
+            r.binding ? [h('dt', null, '绑定状态'), h('dd', null, r.binding)] : null,
             h('dt', null, '事件数'), h('dd', null, `警告 ${r.counts.warn} · 错误 ${r.counts.error} · 共 ${r.counts.total} 条`)
           ),
           dataTable(

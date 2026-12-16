@@ -100,6 +100,8 @@ export interface SanitizedReport {
   pluginVersion: string | null
   kind: DiagKind
   brand: DiagBrand
+  /** 插件的绑定状态（online / connecting / lease-held …），旧版插件不报。 */
+  binding?: string
   events: DiagEvent[]
   counts: { warn: number; error: number; total: number }
 }
@@ -121,6 +123,11 @@ export function sanitizeReport(raw: unknown): { report: SanitizedReport; dropped
     if (typeof br.reason !== 'string' || !BRAND_REASON_RE.test(br.reason)) throw bad('brand.reason 要是 no-binding / timeout / network / http-<状态码> / bad-json / no-name')
     brand.reason = br.reason
   }
+  let binding: string | undefined
+  if (b.binding !== undefined && b.binding !== null) {
+    if (typeof b.binding !== 'string' || !/^[a-z][a-z-]{0,23}$/.test(b.binding)) throw bad('binding 要是 24 个字符以内的状态名（小写字母和横线）')
+    binding = b.binding
+  }
   if (!Array.isArray(b.events)) throw bad('events 要是数组')
   const cleaned: DiagEvent[] = []
   let dropped = 0
@@ -139,7 +146,7 @@ export function sanitizeReport(raw: unknown): { report: SanitizedReport; dropped
     keep = i
   }
   const events = cleaned.slice(keep)
-  return { report: { pluginVersion, kind: b.kind, brand, events, counts: countEvents(events) }, dropped }
+  return { report: { pluginVersion, kind: b.kind, brand, ...(binding ? { binding } : {}), events, counts: countEvents(events) }, dropped }
 }
 
 const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined)

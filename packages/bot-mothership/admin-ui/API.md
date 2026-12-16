@@ -736,10 +736,11 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 `POST /v1/diagnostics`，请求：
 
 ```json
-{ "pluginVersion": "1.4.0", "kind": "snapshot", "brand": { "ok": false, "reason": "timeout" }, "events": [{ "at": "2026-12-01T00:00:00.000Z", "ev": "brand.fetch-failed", "level": "warn", "reason": "timeout" }] }
+{ "pluginVersion": "1.4.0", "kind": "snapshot", "binding": "online", "brand": { "ok": false, "reason": "timeout" }, "events": [{ "at": "2026-12-01T00:00:00.000Z", "ev": "brand.fetch-failed", "level": "warn", "reason": "timeout" }] }
 ```
 
 - `kind`：`snapshot`（启动时 / 出现 warn、error 时，最近 20 条 warn / error 事件）或 `tail`（管理员点了「拉取日志」后，最近最多 200 行）。`brand.ok` 是插件有没有取到团队名；没取到时 `brand.reason` 是 `no-binding / timeout / network / http-<状态码> / bad-json / no-name` 之一。
+- `binding`（可选）是插件的绑定状态：`online / connecting / lease-held / no-credentials / revoked / starting / stopped`。
 - 每行事件 `at`（UTC 时间）和 `ev`（事件名）必须有，其余字段只收文字 / 数字 / 布尔（文字最多 200 字，一行序列化后最多 1000 字符，最多 14 个附加字段）；`level` 可选 `info / warn / error`，没有就按事件名判断。
 - **母舰再做一遍脱敏和限量**（插件自己也做了一遍）：含令牌样式（`Bearer …`、`dsb_live_…`、`mst_ / msa_ / mss_ / msi_…`、`sk-…`、`ghp_…`、JWT、私钥头、网址里的 `用户:密码@`、`password= / token= / secret=` 这类）的**整行丢弃**；`/Users/<名>`、`/home/<名>`、`C:\Users\<名>` 换成 `~`；最多 200 行（留最新的）、加起来最多 64 KB（丢最旧的）。请求体超过 256 KB → 413。
 - 每个 bot 只存最近一份（覆盖，不累加），保留 30 天。
