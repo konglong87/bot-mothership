@@ -542,7 +542,7 @@ export function createConnector(deps) {
             return { ok: false, supported: false, message: '还没有接入凭据。' };
         try {
             const me = await new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).me(target.token);
-            return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog } : { ok: true, supported: false };
+            return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog, ...(typeof me.promptAiReplies === 'boolean' ? { aiReplies: me.promptAiReplies } : {}) } : { ok: true, supported: false };
         }
         catch (error) {
             if (error instanceof HttpFailure && (error.status === 404 || error.status === 405))

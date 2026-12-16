@@ -448,7 +448,7 @@ export function startBinding(deps: BindingDeps): Binding {
     reportHealth = () => void healthJob()
 
     /**
-     * 会话日志：成员亲手对 bot 打的字（不含 AI 回答）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
+     * 会话日志：成员亲手对 bot 打的字和 AI 的最终回复（回复只在母舰支持且管理员开着时传）→ 本机脱敏 → 上传母舰（只在持有租约、在线时）。规则和隐私边界见 prompt-log.ts。
      * 什么时候不读、不传：配置里关了；母舰太旧（没有接口）；
      * 成员在页面里关了 / 团队总开关关着（只把水位推到末尾，关着期间打的字，打开后也不补传）。
      */

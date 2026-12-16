@@ -217,6 +217,8 @@ export interface PromptLogView {
   supported: boolean
   /** 团队总开关；supported = false 时没有。 */
   teamEnabled?: boolean
+  /** 母舰支持保存 AI 的回复：true = 支持且管理员开着；false = 支持但管理员关了；没有这个字段 = 老母舰（AI 回复不会上传）。 */
+  aiReplies?: boolean
 }
 
 export interface ConnectResult {
@@ -671,7 +673,7 @@ export function createConnector(deps: ConnectorDeps): Connector {
     if (!target) return { ok: false, supported: false, message: '还没有接入凭据。' }
     try {
       const me = await new MothershipClient({ url: target.url, ...(deps.fetch ? { fetch: deps.fetch } : {}) }).me(target.token)
-      return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog } : { ok: true, supported: false }
+      return typeof me.promptLog === 'boolean' ? { ok: true, supported: true, teamEnabled: me.promptLog, ...(typeof me.promptAiReplies === 'boolean' ? { aiReplies: me.promptAiReplies } : {}) } : { ok: true, supported: false }
     } catch (error) {
       if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) return { ok: true, supported: false }
       log({ ev: 'prompt-log.page-failed', error: (error as Error).message })

@@ -9,7 +9,7 @@
 //   POST plugins-config/mothership-connect/cancel       {}                    give up waiting / apply again
 //   POST plugins-config/mothership-connect/disconnect   {}
 //   POST plugins-config/mothership-connect/finish       {}                    retry the last step
-//   GET  plugins-config/mothership-connect/prompts                            the mothership's team switch for the prompt log (no content is ever shown here)
+//   GET  plugins-config/mothership-connect/prompts                            the mothership's team switch for the prompt log and whether it keeps AI replies (no content is ever shown here)
 //   POST plugins-config/mothership-connect/prompt-log   { enabled }           member's switch for uploading what they say to the bot
 //   POST plugins-config/mothership-connect/session-mcp  { enabled }           switch for giving ordinary sessions the mothership tools
 //   POST plugins-config/mothership-connect/auto-join    { botId, enabled }    member's "don't connect this one" switch for new-bot auto-join
@@ -127,6 +127,8 @@ const TEXT = {
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
     plTeamOff: '母舰管理员关闭了团队的会话日志，现在不会上传。',
     plUnsupported: '这个母舰还不支持，现在不会上传。',
+    plHelpAi: '会话日志包括你对 bot 说的话，现在也包括 AI 对这些话的回复：都在你的电脑上脱敏，AI 的回复每条最多 3000 字，不含工具输出和思考过程；只有管理员能看。你可以随时关掉。',
+    plHelpNoAi: '会话日志包括你对 bot 说的话（在你的电脑上脱敏），只有管理员能看；AI 的回复不会上传。你可以随时关掉。',
     smLabel: '普通会话也能用母舰',
     smHelp: 'DS Bot 里「DSH Agent」名下的普通会话，直接带上母舰的工具（发消息、问、派任务、查名录），不用自己找令牌。',
     smOff: '已关闭：普通会话里没有母舰工具。',
@@ -241,6 +243,8 @@ const TEXT = {
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
     plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
     plUnsupported: 'This mothership does not support it yet; nothing is uploaded right now.',
+    plHelpAi: 'The conversation log contains what you say to your bot and now also the AI\'s replies to it. Both are redacted on your computer; each AI reply is capped at 3000 characters and contains no tool output and no reasoning. Only admins can read it. You can turn it off at any time.',
+    plHelpNoAi: 'The conversation log contains what you say to your bot (redacted on your computer); only admins can read it. The AI\'s replies are not uploaded. You can turn it off at any time.',
     smLabel: 'Ordinary sessions can use the mothership too',
     smHelp: 'Ordinary sessions under "DSH Agent" in DS Bot get the mothership tools (message, ask, hand off, look up the directory) directly; no need to look for a token.',
     smOff: 'Off: ordinary sessions have no mothership tools.',
@@ -727,7 +731,9 @@ export function createConnectPage(React) {
         h('dt', null, t.plLabel),
         h('dd', { 'data-testid': 'prompt-log-row' },
           h('button', { type: 'button', role: 'switch', className: 'msc-switch', 'aria-checked': active && enabled, 'aria-label': t.plLabel, disabled: !active || busy, onClick: () => choose(!enabled), 'data-testid': 'prompt-log-switch' }),
-          note ? h('p', { className: 'msc-sub', role: 'status', 'data-testid': 'prompt-log-note' }, note) : null));
+          note ? h('p', { className: 'msc-sub', role: 'status', 'data-testid': 'prompt-log-note' }, note) : null,
+          // 告知：会话日志里有什么（AI 回复只有母舰支持、管理员开着时才上传）
+          h('p', { className: 'msc-sub', 'data-testid': 'prompt-log-help' }, team && team.ok && team.supported && team.aiReplies === true ? t.plHelpAi : t.plHelpNoAi)));
     }
 
     /** 页面底部一行：「普通会话也能用母舰」+ 开关（默认开）+ 一句状态（已挂上 / 没接入任何 bot / 出错原因 / 已关闭）。 */

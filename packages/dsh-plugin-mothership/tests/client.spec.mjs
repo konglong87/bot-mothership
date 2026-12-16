@@ -836,6 +836,43 @@ describe('接入母舰页面（浏览器那一半）', () => {
       expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull()
     })
 
+    it('告知：母舰保存 AI 回复时写明（本机脱敏、每条最多 3000 字、不含工具输出和思考过程、仅管理员可见、可以关）', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ...TEAM, aiReplies: true }) })
+      await render(load().registered[1].component)
+      await openDetails()
+      const help = container.querySelector('[data-testid="prompt-log-help"]').textContent
+      expect(help).toContain('也包括 AI 对这些话的回复')
+      expect(help).toContain('脱敏')
+      expect(help).toContain('3000')
+      expect(help).toContain('不含工具输出和思考过程')
+      expect(help).toContain('只有管理员能看')
+      expect(help).toContain('随时关掉')
+      expect(container.querySelector('[data-testid="prompt-log-note"]')).toBeNull() // 正常时没有异常说明
+    })
+
+    it('告知：老母舰 / 管理员关了保存 AI 回复：写明 AI 的回复不会上传', async () => {
+      for (const team of [TEAM, { ...TEAM, aiReplies: false }]) {
+        fakeRoutes({ status: () => connected(), prompts: () => team })
+        await render(load().registered[1].component)
+        await openDetails()
+        const help = container.querySelector('[data-testid="prompt-log-help"]').textContent
+        expect(help).toContain('AI 的回复不会上传')
+        expect(help).not.toContain('也包括 AI 对这些话的回复')
+      }
+    })
+
+    it('告知（英文）：说明 AI 的回复也在会话日志里，已脱敏、每条最多 3000 字、没有工具输出和思考过程、仅管理员可见', async () => {
+      fakeRoutes({ status: () => connected(), prompts: () => ({ ...TEAM, aiReplies: true }) })
+      await render(load('en').registered[1].component)
+      await openDetails()
+      const help = container.querySelector('[data-testid="prompt-log-help"]').textContent
+      expect(help).toContain("AI's replies")
+      expect(help).toContain('redacted')
+      expect(help).toContain('3000')
+      expect(help).toContain('no tool output and no reasoning')
+      expect(help).toContain('Only admins')
+    })
+
     it('关掉开关：POST 对，立刻停止上传的说明换成已关闭；再打开恢复', async () => {
       let enabled = true
       const calls = fakeRoutes({ status: () => connected({ enabled }), prompts: () => TEAM, 'prompt-log': body => { enabled = body.enabled; return { ok: true, message: '', status: connected({ enabled }) } } })

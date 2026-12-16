@@ -156,6 +156,8 @@ var __plugin = (() => {
       plConfigOff: "\u8FD9\u53F0\u7535\u8111\u7684\u63D2\u4EF6\u914D\u7F6E\u91CC\u5173\u95ED\u4E86\uFF0C\u4E0D\u4F1A\u4E0A\u4F20\u3002",
       plTeamOff: "\u6BCD\u8230\u7BA1\u7406\u5458\u5173\u95ED\u4E86\u56E2\u961F\u7684\u4F1A\u8BDD\u65E5\u5FD7\uFF0C\u73B0\u5728\u4E0D\u4F1A\u4E0A\u4F20\u3002",
       plUnsupported: "\u8FD9\u4E2A\u6BCD\u8230\u8FD8\u4E0D\u652F\u6301\uFF0C\u73B0\u5728\u4E0D\u4F1A\u4E0A\u4F20\u3002",
+      plHelpAi: "\u4F1A\u8BDD\u65E5\u5FD7\u5305\u62EC\u4F60\u5BF9 bot \u8BF4\u7684\u8BDD\uFF0C\u73B0\u5728\u4E5F\u5305\u62EC AI \u5BF9\u8FD9\u4E9B\u8BDD\u7684\u56DE\u590D\uFF1A\u90FD\u5728\u4F60\u7684\u7535\u8111\u4E0A\u8131\u654F\uFF0CAI \u7684\u56DE\u590D\u6BCF\u6761\u6700\u591A 3000 \u5B57\uFF0C\u4E0D\u542B\u5DE5\u5177\u8F93\u51FA\u548C\u601D\u8003\u8FC7\u7A0B\uFF1B\u53EA\u6709\u7BA1\u7406\u5458\u80FD\u770B\u3002\u4F60\u53EF\u4EE5\u968F\u65F6\u5173\u6389\u3002",
+      plHelpNoAi: "\u4F1A\u8BDD\u65E5\u5FD7\u5305\u62EC\u4F60\u5BF9 bot \u8BF4\u7684\u8BDD\uFF08\u5728\u4F60\u7684\u7535\u8111\u4E0A\u8131\u654F\uFF09\uFF0C\u53EA\u6709\u7BA1\u7406\u5458\u80FD\u770B\uFF1BAI \u7684\u56DE\u590D\u4E0D\u4F1A\u4E0A\u4F20\u3002\u4F60\u53EF\u4EE5\u968F\u65F6\u5173\u6389\u3002",
       smLabel: "\u666E\u901A\u4F1A\u8BDD\u4E5F\u80FD\u7528\u6BCD\u8230",
       smHelp: "DS Bot \u91CC\u300CDSH Agent\u300D\u540D\u4E0B\u7684\u666E\u901A\u4F1A\u8BDD\uFF0C\u76F4\u63A5\u5E26\u4E0A\u6BCD\u8230\u7684\u5DE5\u5177\uFF08\u53D1\u6D88\u606F\u3001\u95EE\u3001\u6D3E\u4EFB\u52A1\u3001\u67E5\u540D\u5F55\uFF09\uFF0C\u4E0D\u7528\u81EA\u5DF1\u627E\u4EE4\u724C\u3002",
       smOff: "\u5DF2\u5173\u95ED\uFF1A\u666E\u901A\u4F1A\u8BDD\u91CC\u6CA1\u6709\u6BCD\u8230\u5DE5\u5177\u3002",
@@ -270,6 +272,8 @@ var __plugin = (() => {
       plConfigOff: "Turned off in the plugin configuration on this computer; nothing is uploaded.",
       plTeamOff: "The mothership admin turned the team's prompt log off; nothing is uploaded right now.",
       plUnsupported: "This mothership does not support it yet; nothing is uploaded right now.",
+      plHelpAi: "The conversation log contains what you say to your bot and now also the AI's replies to it. Both are redacted on your computer; each AI reply is capped at 3000 characters and contains no tool output and no reasoning. Only admins can read it. You can turn it off at any time.",
+      plHelpNoAi: "The conversation log contains what you say to your bot (redacted on your computer); only admins can read it. The AI's replies are not uploaded. You can turn it off at any time.",
       smLabel: "Ordinary sessions can use the mothership too",
       smHelp: 'Ordinary sessions under "DSH Agent" in DS Bot get the mothership tools (message, ask, hand off, look up the directory) directly; no need to look for a token.',
       smOff: "Off: ordinary sessions have no mothership tools.",
@@ -876,7 +880,9 @@ var __plugin = (() => {
           "dd",
           { "data-testid": "prompt-log-row" },
           h("button", { type: "button", role: "switch", className: "msc-switch", "aria-checked": active && enabled, "aria-label": t.plLabel, disabled: !active || busy, onClick: () => choose(!enabled), "data-testid": "prompt-log-switch" }),
-          note ? h("p", { className: "msc-sub", role: "status", "data-testid": "prompt-log-note" }, note) : null
+          note ? h("p", { className: "msc-sub", role: "status", "data-testid": "prompt-log-note" }, note) : null,
+          // 告知：会话日志里有什么（AI 回复只有母舰支持、管理员开着时才上传）
+          h("p", { className: "msc-sub", "data-testid": "prompt-log-help" }, team && team.ok && team.supported && team.aiReplies === true ? t.plHelpAi : t.plHelpNoAi)
         )
       );
     }

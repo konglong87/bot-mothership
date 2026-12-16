@@ -18,7 +18,7 @@ import { formatTools, tidyPrompt, tidyReply } from "./prompt-redact.js";
  *     user-question-reply 等一律不要；assistant/message、tool/*、step/* 也不要。
  *   · 还带 relay 字段（exchangeId / transferId / idempotencyKey）的也排除，双保险。
  *
- * AI 回复（精简版，1.5 起）：
+ * AI 回复（精简版）：
  *   · 只取 assistant/message 里的 text 块；reasoning（思考）、tool-call（工具参数）、tool/result（工具输出）、系统上下文一律不要。
  *   · 只收「人亲手打字那一轮」的回复。一轮 = 从一条人亲手打的 user/message 开始，到下一条「新输入」之前。
  *     人打字之后 DS Bot 会马上塞进来 runtime-context / time-context / skill-catalog / 记忆注入这几种 user/message，它们是同一轮的一部分

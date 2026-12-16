@@ -72,6 +72,14 @@ describe('promptLog()：只问团队总开关，不取上传过的内容', () =>
     expect(e.ms.requests.some(x => x.path === '/v1/me/prompts')).toBe(false)
   })
 
+  it('母舰支持保存 AI 回复：带上 aiReplies（开着 / 管理员关了）；老母舰没有这个字段', async () => {
+    const { c, e } = await connector()
+    e.ms.setPromptAiReplies(true)
+    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: true, aiReplies: true })
+    e.ms.setPromptAiReplies(false)
+    expect(await c.promptLog()).toEqual({ ok: true, supported: true, teamEnabled: true, aiReplies: false })
+  })
+
   it('老母舰（/v1/me 里没有 promptLog）：supported = false', async () => {
     const { c, e } = await connector()
     e.ms.setPromptLog(undefined)
