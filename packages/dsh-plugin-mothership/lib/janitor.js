@@ -4,7 +4,8 @@
  * 所以这里只做两件事：① 取消「自己起的、卡住太久」的任务（queued / running 超过 staleRunMs；等人回应的 waiting_human 不动）；
  * ② 记录有多少积压，写日志，让人知道该去 DS Bot 界面里整理。只碰插件自己起的（state.ownRuns），不碰别人通过同一个 API 令牌起的。
  */
-const TERMINAL = new Set(['completed', 'failed', 'stopped']);
+/** needs_verification：投递中途被打断后挂起的任务，不会再自己继续，也取消不了；不再当「没结束」留在自己起的任务记录里。 */
+const TERMINAL = new Set(['completed', 'failed', 'stopped', 'needs_verification']);
 const OWN_KEEP = 500;
 const FORGET_AFTER_MS = 24 * 3600_000;
 export async function sweepRuns(o) {

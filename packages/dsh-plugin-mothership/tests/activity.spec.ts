@@ -38,6 +38,31 @@ describe('活动上报：只在状态变化时报', () => {
     expect(reports.at(-1)).toEqual({ busy: false, kind: 'task' })
   })
 
+  it('只有排队（queued）和正在跑（running）算忙；needs_verification（被打断、等人确认）、stopped、waiting_human、idle 和认不出的状态都不算忙，大小写不敏感', async () => {
+    for (const status of ['queued', 'running', 'RUNNING']) {
+      const { t, reports, activity } = rig()
+      t.runs = [{ status, mode: 'task' }]
+      await activity.tick()
+      expect(reports, status).toEqual([{ busy: true, kind: 'task' }])
+    }
+    for (const status of ['needs_verification', 'stopped', 'waiting_human', 'idle', 'paused', 'something_new', '']) {
+      const { t, reports, activity } = rig()
+      t.runs = [{ status, mode: 'chat' }]
+      await activity.tick()
+      expect(reports, status).toEqual([])
+    }
+  })
+
+  it('一条停在 needs_verification 的旧任务 + 一条已完成的：不忙；旧任务旁边来了一条真的在跑的：忙', async () => {
+    const { t, reports, activity } = rig()
+    t.runs = [{ status: 'needs_verification', mode: 'chat' }, { status: 'completed', mode: 'task' }]
+    await activity.tick()
+    expect(reports).toEqual([])
+    t.runs = [{ status: 'needs_verification', mode: 'chat' }, { status: 'running', mode: 'task' }]
+    await activity.tick()
+    expect(reports).toEqual([{ busy: true, kind: 'task' }])
+  })
+
   it('已经结束的各种说法都不算忙', async () => {
     for (const status of ['done', 'completed', 'succeeded', 'failed', 'error', 'cancelled', 'canceled', 'timeout', 'expired']) {
       const { t, reports, activity } = rig()

@@ -19,7 +19,12 @@ export interface ActivityDeps {
   now?: () => number
 }
 
-const FINISHED = new Set(['done', 'completed', 'succeeded', 'success', 'finished', 'failed', 'error', 'cancelled', 'canceled', 'timeout', 'timed_out', 'expired', 'rejected'])
+/**
+ * 只有这两种算「忙」：排着队（queued）和正在跑（running）。白名单而不是「不在完成名单里就算忙」：DS Bot 的任务还有
+ * waiting_human（等人回答）、needs_verification（投递中途被打断、等人确认，没人处理就永远停在那）、stopped（已停止）、idle 等状态，
+ * 以前按「不在完成名单里」判断，一条停在 needs_verification 的旧任务会让 bot 在成员页一直显示「忙」。认不出的状态一律不算忙。
+ */
+const ACTIVE = new Set(['queued', 'running'])
 export const MIN_REPORT_GAP_MS = 10_000
 export const REFRESH_MS = 10 * 60_000
 export const SESSION_ACTIVE_MS = 20_000
@@ -33,7 +38,7 @@ export function createActivity(deps: ActivityDeps): { tick: () => Promise<void> 
     async tick() {
       let current: ActivityReport
       try {
-        const runBusy = (await deps.runs()).some(r => !FINISHED.has(String(r.status).toLowerCase()))
+        const runBusy = (await deps.runs()).some(r => ACTIVE.has(String(r.status).toLowerCase()))
         const at = deps.sessionAt()
         const chatting = !runBusy && at !== undefined && now() - at <= SESSION_ACTIVE_MS
         current = runBusy ? { busy: true, kind: 'task' } : chatting ? { busy: true, kind: 'private' } : { busy: false, kind: reported.kind }
