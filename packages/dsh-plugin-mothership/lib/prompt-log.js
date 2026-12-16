@@ -88,7 +88,8 @@ export function splitZstdFrames(buf) {
     return out;
 }
 /** 人打字之后 DS Bot 自己塞进会话的上下文消息：属于同一轮，不是新输入。 */
-const CONTEXT_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'ds-bot-own-memory', 'ds-bot-memory-update', 'ds-bot-memory-recall', 'model-selection']);
+// user-approval / user-question-reply：成员在 DS Bot 里点「同意」或回答 AI 的提问，AI 接着说的话还是原来那一轮的（不是新输入；它们自己的文字也不算成员打的字，isTypedByMember 照旧不认）
+const CONTEXT_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'ds-bot-own-memory', 'ds-bot-memory-update', 'ds-bot-memory-recall', 'model-selection', 'user-approval', 'user-question-reply']);
 /** 一轮说到一半、文件超过这么久没动静：当作说完了。 */
 const STALE_TURN_MS = 30 * 60_000;
 const dataOf = (event) => (event.data && typeof event.data === 'object' ? event.data : undefined);
@@ -156,6 +157,14 @@ export function promptOf(event) {
     const at = new Date(event.time);
     return text && !Number.isNaN(at.getTime()) ? { seq: event.seq, at: at.toISOString(), text } : undefined;
 }
+const KNOWN_BLOCKS = new Set(['text', 'tool-call', 'reasoning']);
+/** 一条助手消息的内容形状：content 不是数组 / 没有一个认识的块类型 / 正常。 */
+function shapeOf(event) {
+    const content = event.data?.message?.content;
+    if (!Array.isArray(content))
+        return 'bad-content';
+    return content.some(b => b && typeof b === 'object' && KNOWN_BLOCKS.has(b.type)) ? 'known' : 'unknown-blocks';
+}
 /**
  * 读会话文件里自 prev 之后新增的、成员打的字。文件不存在 = undefined；mtime 和大小都没变 = 'unchanged'（不读）。
  * prev 没有（第一次）时从头读，items 是全部历史——调用方决定要不要（插件第一次只记水位、不传历史）。
@@ -198,10 +207,14 @@ export function scanSession(file, prev, opts = {}) {
     let offset = from;
     let corrupt = false;
     let open;
+    const emptyReasons = new Set();
     const finish = (t) => {
         const joined = t.texts.join('\n\n');
-        if (!joined.trim())
+        if (!joined.trim()) {
+            if (t.shapes.length > 0)
+                emptyReasons.add(t.shapes.includes('bad-content') ? 'bad-content' : t.shapes.every(x => x === 'unknown-blocks') ? 'unknown-blocks' : 'no-text');
             return;
+        }
         const text = tidyReply(joined);
         if (!text)
             return;
@@ -248,7 +261,7 @@ export function scanSession(file, prev, opts = {}) {
                     sentMax = item.seq;
                 if (item.seq > sentBefore)
                     items.push(item);
-                open = { seq: item.seq, atMs: Date.parse(item.at), frameStart: f.start, texts: [], tools: [], lastTextMs: Date.parse(item.at), ended: false };
+                open = { seq: item.seq, atMs: Date.parse(item.at), frameStart: f.start, texts: [], tools: [], lastTextMs: Date.parse(item.at), ended: false, shapes: [] };
             }
             else if (!open) {
                 continue;
@@ -256,6 +269,7 @@ export function scanSession(file, prev, opts = {}) {
             else if (ev.type === 'assistant/message') {
                 if (ev.surfaceOp !== 'append')
                     continue;
+                open.shapes.push(shapeOf(ev));
                 const t = replyTextOf(ev);
                 if (!t)
                     continue;
@@ -290,7 +304,7 @@ export function scanSession(file, prev, opts = {}) {
         }
     }
     const reset = prev !== undefined && !same;
-    return { cursor: { conversation, seq: heldSeq ?? maxSeq, offset, mtimeMs: st.mtimeMs, size: st.size, ...(sentMax >= 0 ? { sentUserSeq: sentMax } : {}) }, items, replies, reset, corrupt };
+    return { cursor: { conversation, seq: heldSeq ?? maxSeq, offset, mtimeMs: st.mtimeMs, size: st.size, ...(sentMax >= 0 ? { sentUserSeq: sentMax } : {}) }, items, replies, reset, corrupt, emptyReasons: [...emptyReasons] };
 }
 /** 找 bot 的会话文件：<sessions>/<工作区>/<bot id>/session.v4.jsonl.zstd，多个工作区里都有就取最新的。bot id 只认 [A-Za-z0-9._-]（来自 DS Bot 的接口，防路径穿越）。 */
 export function findSessionFile(sessionsDir, botId) {
@@ -314,6 +328,8 @@ export function findSessionFile(sessionsDir, botId) {
     }
     return best?.file;
 }
+/** 已经记过 reply-empty 的（会话 | 原因）：每个进程里同一个会话同一种原因只记一次。 */
+const EMPTY_LOGGED = new Set();
 export async function pushPrompts(d) {
     const log = d.log ?? (() => { });
     const result = { read: 0, uploaded: 0, accepted: 0, duplicates: 0, skipped: 0 };
@@ -329,6 +345,16 @@ export async function pushPrompts(d) {
         return { ...result, unchanged: true };
     if (scan.reset)
         log({ ev: 'prompt-log.reset', why: '会话文件换了（对话编号变了或文件变短）：从头读，母舰按（bot、对话、seq）去重' });
+    if (replyOn && prev) {
+        // 看到了助手消息却一个字都没取到：DS Bot 将来改了事件形状的典型症状。同一个会话同一种原因只记一次，不带内容（带 ok:false，诊断里算 warn）
+        for (const reason of scan.emptyReasons) {
+            const key = `${scan.cursor.conversation}|${reason}`;
+            if (EMPTY_LOGGED.has(key))
+                continue;
+            EMPTY_LOGGED.add(key);
+            log({ ev: 'prompt-log.reply-empty', ok: false, reason, conversation: scan.cursor.conversation, hint: '看到了助手消息，但这一轮一个字都没取到：DS Bot 的事件形状可能变了（只认 assistant/message 里 type=text 的块）' });
+        }
+    }
     if (scan.corrupt)
         log({ ev: 'prompt-log.corrupt', hint: '会话文件里有一段解不开，先读到它前面；之后再试' });
     result.read = scan.items.length;

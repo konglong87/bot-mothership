@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { levelOf } from '../src/diagnostics.ts'
 import { pushPrompts, scanSession } from '../src/prompt-log.ts'
 import { HIDDEN, REPLY_MAX_CHARS, formatTools, tidyReply } from '../src/prompt-redact.ts'
 import { BOT, makeEnv } from './helpers.ts'
@@ -126,6 +127,33 @@ describe('轮次判定：只收人亲手打字那一轮的回复', () => {
       { seq: 1, text: '回答一\n\n回答一（续）' },
       { seq: 9, text: '回答二' }
     ])
+  })
+
+  it('成员点「同意」/ 回答 AI 的提问（user-approval / user-question-reply）不结束这一轮：批准之后 AI 接着说的话并进同一轮；这两类消息自己的文字不当作成员的话', () => {
+    const dir = tmp()
+    writeSession(dir, BOT_ID, [
+      [
+        header(BOT_ID),
+        typed(1, '帮我改一下配置'),
+        say(2, '需要你批准这次修改。'),
+        injected(3, { kind: 'user-approval', form: 'x' }, '批准：不应作为成员的话上传'),
+        say(4, '已经改好了。'),
+        injected(5, { kind: 'user-question-reply', form: 'x' }, '回答：不应作为成员的话上传'),
+        say(6, '按你的回答又调整了一处。'),
+        turnEnd(7)
+      ]
+    ])
+    const r = scan(dir)
+    expect(r.items.map(i => i.text)).toEqual(['帮我改一下配置']) // 批准 / 回答本身不是成员打的字
+    expect(r.replies).toHaveLength(1)
+    expect(r.replies[0]).toMatchObject({ seq: 1, text: '需要你批准这次修改。\n\n已经改好了。\n\n按你的回答又调整了一处。' })
+    expect(JSON.stringify(r)).not.toContain('不应作为成员的话上传')
+  })
+
+  it('批准出现在没有成员打字的轮次里（母舰唤醒的轮次）：回复照样不收', () => {
+    const dir = tmp()
+    writeSession(dir, BOT_ID, [[header(BOT_ID), relayMsg(1), say(2, '母舰那一轮：不应出现'), injected(3, { kind: 'user-approval', form: 'x' }, '批准'), say(4, '批准之后：不应出现'), turnEnd(5)]])
+    expect(scan(dir).replies).toEqual([])
   })
 
   it('未知的 user/message 种类一律当作新输入（宁可少收）', () => {
@@ -322,5 +350,62 @@ describe('pushPrompts：回复随人的话一起上传，带 role 和 sessionId�
     const body = env.ms.requests.filter(x => x.path === '/v1/prompts').at(-1)!.body as { items: Array<Record<string, unknown>> }
     expect(body.items).toHaveLength(1)
     expect(body.items[0]).toMatchObject({ seq: 2, text: '问' })
+  })
+})
+
+describe('解析为空要留痕：看到了助手消息却一个字都没取到', () => {
+  const deps = (e: Env, over: Partial<Parameters<typeof pushPrompts>[0]> = {}) => ({ store: e.store, stateKey: BOT.local, dsBotId: BOT_ID, sessionsDir: e.sessionsDir, mothership: e.mothership, getToken: () => e.creds.token, instance: 'inst-test', mode: 'upload' as const, aiReplies: true, log: (x: Record<string, unknown>) => e.logs.push(x), ...over })
+  const emptyLogs = (e: Env) => e.logs.filter(l => l.ev === 'prompt-log.reply-empty')
+  const start = async (e: Env, botId: string) => {
+    e.ms.setLeaseHolder(BOT.mother, 'inst-test')
+    e.ms.setPromptAiReplies(true)
+    const path = writeSession(e.sessionsDir, botId, [[header(botId), typed(1, '功能上线前')]])
+    await pushPrompts(deps(e, { dsBotId: botId }))
+    return path
+  }
+
+  it('三种原因：content 不是数组 / 没有认识的块类型 / 认识的块里没有文字', () => {
+    const dir = tmp()
+    writeSession(dir, 'session-a', [[header('session-a'), typed(1, '问'), assistantMsg(2, '字符串形状' as never), turnEnd(3)]])
+    writeSession(dir, 'session-b', [[header('session-b'), typed(1, '问'), assistantMsg(2, [{ type: 'output_text', value: '新形状里的文字：不应出现' }]), turnEnd(3)]])
+    writeSession(dir, 'session-c', [[header('session-c'), typed(1, '问'), assistantMsg(2, [{ type: 'tool-call', id: 'c', name: 'Bash', arguments: '{}' }]), toolCall(3, 'Bash'), turnEnd(4)]])
+    expect(scan(dir, 'session-a').emptyReasons).toEqual(['bad-content'])
+    expect(scan(dir, 'session-b').emptyReasons).toEqual(['unknown-blocks'])
+    expect(scan(dir, 'session-c').emptyReasons).toEqual(['no-text'])
+    expect(scan(dir, 'session-b').replies).toEqual([])
+  })
+
+  it('正常的轮次、没有助手消息的轮次、母舰唤醒的轮次都不算「为空」', () => {
+    const dir = tmp()
+    writeSession(dir, BOT_ID, [[header(BOT_ID), typed(1, '问一'), say(2, '答一'), turnEnd(3), typed(4, '问二（还没回）'), turnEnd(5), relayMsg(6), assistantMsg(7, [{ type: 'output_text', value: 'x' }]), turnEnd(8)]])
+    expect(scan(dir).emptyReasons).toEqual([])
+  })
+
+  it('pushPrompts 记一条 prompt-log.reply-empty：同一个会话同一种原因只记一次，不带内容；诊断里是 warn', async () => {
+    env = await makeEnv()
+    const id = `session-empty-${Math.random().toString(36).slice(2)}`
+    const path = await start(env, id)
+    appendBatch(path, [typed(2, '这句话不该出现在日志里'), assistantMsg(3, [{ type: 'output_text', value: '新形状里的文字：不应出现' }]), turnEnd(4)])
+    await pushPrompts(deps(env, { dsBotId: id }))
+    appendBatch(path, [typed(5, '又问一句'), assistantMsg(6, [{ type: 'output_text', value: '又是新形状' }]), turnEnd(7)])
+    await pushPrompts(deps(env, { dsBotId: id }))
+    const logs = emptyLogs(env).filter(l => l.conversation === id)
+    expect(logs).toHaveLength(1)
+    expect(logs[0]).toMatchObject({ ev: 'prompt-log.reply-empty', reason: 'unknown-blocks', conversation: id })
+    expect(levelOf(logs[0]!)).toBe('warn')
+    expect(JSON.stringify(logs)).not.toMatch(/不该出现|不应出现|又是新形状|又问一句/)
+    // 另一种原因（只调用了工具）是另一条
+    appendBatch(path, [typed(8, '第三句'), assistantMsg(9, [{ type: 'tool-call', id: 'c', name: 'Bash', arguments: '{}' }]), toolCall(10, 'Bash'), turnEnd(11)])
+    await pushPrompts(deps(env, { dsBotId: id }))
+    expect(emptyLogs(env).filter(l => l.conversation === id).map(l => l.reason)).toEqual(['unknown-blocks', 'no-text'])
+  })
+
+  it('没开 AI 回复（老母舰 / 成员关了）：不解析回复，也不留这条痕迹', async () => {
+    env = await makeEnv()
+    const id = `session-empty-${Math.random().toString(36).slice(2)}`
+    const path = await start(env, id)
+    appendBatch(path, [typed(2, '问'), assistantMsg(3, [{ type: 'output_text', value: 'x' }]), turnEnd(4)])
+    await pushPrompts(deps(env, { dsBotId: id, aiReplies: false }))
+    expect(emptyLogs(env).filter(l => l.conversation === id)).toEqual([])
   })
 })
