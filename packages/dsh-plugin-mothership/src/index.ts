@@ -116,8 +116,8 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
 
   let runtime: Runtime | undefined
   // 母舰公开信息（features、团队名）：两处要用，15 秒内只问一次（点面板刷新 = fresh，马上重问）
-  let infoCache: { at: number; url: string; value: Promise<{ features: string[]; name?: string }> } | undefined
-  const publicInfo = async (fresh = false): Promise<{ features: string[]; name?: string }> => {
+  let infoCache: { at: number; url: string; value: Promise<Awaited<ReturnType<typeof fetchPublicInfo>>> } | undefined
+  const publicInfo = async (fresh = false): ReturnType<typeof fetchPublicInfo> => {
     const url = effectiveConfig(cfg, store)?.mothershipUrl
     if (!url) return { features: [] }
     if (fresh || !infoCache || infoCache.url !== url || Date.now() - infoCache.at > 15_000) infoCache = { at: Date.now(), url, value: fetchPublicInfo(url) }
@@ -132,7 +132,11 @@ export function apply(ctx: CordisContext, rawConfig: unknown): void {
       return { localBotId: st.localBotId, motherBotId: st.motherBotId, online: b.panel.online(), api: b.panel.api }
     },
     features: async () => (await publicInfo()).features,
-    brandName: async fresh => (await publicInfo(fresh)).name
+    brandName: async fresh => {
+      const info = await publicInfo(fresh)
+      return { ...(info.name ? { name: info.name } : {}), ...(info.failure ? { failure: info.failure } : {}) }
+    },
+    log
   })
   let stopping: Promise<void> = Promise.resolve()
   const launch = () => {
