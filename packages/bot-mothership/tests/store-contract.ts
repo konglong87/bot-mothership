@@ -762,6 +762,21 @@ export function describeStoreContract(name: string, make: () => Promise<{ store:
     )
 
     it(
+      'diagnostics：按 bot 只存最近一份（覆盖）、列出、清掉早于某个时间的',
+      withStore(async s => {
+        const row = (botId: string, reportedAt: string, n: number) => ({ botId, reportedAt, pluginVersion: '1.4.0', kind: 'snapshot' as const, brand: { ok: true }, events: [{ at: reportedAt, ev: 'x', n }], counts: { warn: 0, error: 0, total: 1 } })
+        expect(await s.admin.getDiagnostics('a')).toBeUndefined()
+        await s.admin.putDiagnostics(row('a', at(1000), 1))
+        await s.admin.putDiagnostics(row('b', at(5000), 1))
+        await s.admin.putDiagnostics(row('a', at(2000), 2))
+        expect(await s.admin.getDiagnostics('a')).toEqual(row('a', at(2000), 2))
+        expect((await s.admin.listDiagnostics()).map(r => r.botId).sort()).toEqual(['a', 'b'])
+        expect(await s.admin.purgeDiagnostics(at(3000))).toBe(1)
+        expect((await s.admin.listDiagnostics()).map(r => r.botId)).toEqual(['b'])
+      })
+    )
+
+    it(
       'services：增、按令牌哈希查（吊销后查不到）、列出带类型清单、吊销；名字重复 → StoreConflictError',
       withStore(async s => {
         await s.admin.insertService('review-gate', ['review'], 'svc-hash-1', at(0))

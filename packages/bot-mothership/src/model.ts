@@ -451,6 +451,28 @@ export interface HealthRow extends HealthReport {
   reportedAt: string
 }
 
+/** 插件诊断（POST /v1/diagnostics，见 diagnostics.ts）：每个 bot 只存最近一份。 */
+export type DiagKind = 'snapshot' | 'tail'
+export interface DiagBrand {
+  ok: boolean
+  reason?: string
+}
+/** 一行事件：at、ev 一定有，其余是文字 / 数字 / 布尔字段。 */
+export interface DiagEvent {
+  at: string
+  ev: string
+  [field: string]: string | number | boolean
+}
+export interface DiagnosticsRow {
+  botId: string
+  reportedAt: string
+  pluginVersion: string | null
+  kind: DiagKind
+  brand: DiagBrand
+  events: DiagEvent[]
+  counts: { warn: number; error: number; total: number }
+}
+
 /** 管理后台查消息的筛选。 */
 export interface MessageSearch {
   bot?: string

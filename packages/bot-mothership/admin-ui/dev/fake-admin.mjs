@@ -938,6 +938,63 @@ export async function startFakeAdmin(options = {}) {
     return setViewing(next, reason)
   })
   route('POST', '/settings/viewing/reset', ({ body }) => setViewing(null, limitReason(body)))
+  // ---------- 插件诊断（1.4.0）：全局开关 + 每个 bot 最近一份上报 + 拉取日志门铃 ----------
+  const diag = { enabled: true, updatedAt: null, updatedBy: null, reports: {}, pulls: [] }
+  const diagCounts = events => ({ warn: events.filter(e => e.level === 'warn').length, error: events.filter(e => e.level === 'error').length, total: events.length })
+  const diagSeed = (botId, brand, events) => ({ botId, reportedAt: iso(), pluginVersion: '1.4.0', kind: 'snapshot', brand, events, counts: diagCounts(events) })
+  const diagBot = id => state.bots.find(b => b.id === id)
+  if (diagBot('li-dev')) diag.reports['li-dev'] = diagSeed('li-dev', { ok: false, reason: 'timeout' }, [{ at: iso(), ev: 'brand.fetch-failed', level: 'warn', reason: 'timeout' }, { at: iso(), ev: 'health.failed', level: 'error', http: 503 }])
+  const diagView = () => ({
+    settings: [{ key: 'enabled', label: '插件诊断：接收成员插件上传的运行日志', value: diag.enabled, default: true, overridden: diag.enabled !== true }],
+    note: '打开后：成员的插件会上传运行日志里的 warn / error 事件（不含对话内容和令牌，本机用户名已换成 ~），每个 bot 只留最近一份，保留 30 天，只有管理员能看。',
+    updatedAt: diag.updatedAt,
+    updatedBy: diag.updatedBy
+  })
+  function setDiag(next, reason) {
+    const before = diag.enabled
+    const after = next ?? true
+    const changed = before === after ? [] : ['enabled']
+    if (changed.length) {
+      diag.enabled = after
+      Object.assign(diag, after ? { updatedAt: null, updatedBy: null } : { updatedAt: iso(), updatedBy: adminName })
+      writeAudit('admin.settings.updated', { section: 'diagnostics', before: { enabled: before }, after: { enabled: after }, ...(reason ? { reason } : {}) })
+    }
+    return { ok: true, ...diagView(), changed }
+  }
+  route('GET', '/settings/diagnostics', () => diagView())
+  route('PATCH', '/settings/diagnostics', ({ body }) => {
+    const reason = limitReason(body)
+    const v = body?.values
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false }（null = 恢复默认）')
+    const entries = Object.entries(v)
+    if (entries.length === 0) throw bad('没有要改的项')
+    let next = null
+    for (const [key, raw] of entries) {
+      if (key !== 'enabled') throw bad(`不认识的设置项：${key}`)
+      if (raw !== null && typeof raw !== 'boolean') throw bad('enabled 应为 true | false（或 null 恢复默认）')
+      next = raw
+    }
+    return setDiag(next, reason)
+  })
+  route('POST', '/settings/diagnostics/reset', ({ body }) => setDiag(null, limitReason(body)))
+  route('GET', '/diagnostics', () => ({
+    enabled: diag.enabled,
+    retentionDays: 30,
+    bots: Object.values(diag.reports).map(({ events: _e, ...r }) => ({ ...r, displayName: diagBot(r.botId)?.displayName ?? r.botId, owner: diagBot(r.botId)?.owner ?? null, ownerName: diagBot(r.botId)?.ownerName ?? null }))
+  }))
+  route('GET', '/bots/:id/diagnostics', ({ params }) => {
+    const id = botOrThrow(params.id).id
+    return { enabled: diag.enabled, botId: id, report: diag.reports[id] ?? null }
+  })
+  route('POST', '/bots/:id/diagnostics/pull', ({ params }) => {
+    const id = botOrThrow(params.id).id
+    if (!diag.enabled) throw new ApiError(409, 'diagnostics_disabled', '插件诊断的全局开关关着：母舰不收插件日志，请先在「设置」里打开')
+    const delivered = Boolean(diagBot(id)?.lease)
+    diag.pulls.push({ botId: id, at: iso(), delivered })
+    if (delivered) diag.reports[id] = { ...diagSeed(id, diag.reports[id]?.brand ?? { ok: true }, diag.reports[id]?.events ?? []), kind: 'tail' }
+    writeAudit('admin.diagnostics.pull', { botId: id, delivered })
+    return { ok: true, delivered }
+  })
   // ---------- 新 bot 自动接入（同一个人的新 bot 自动批准吗、每人最多几个） ----------
   const JOIN_DEFAULT = { sameOwnerPolicy: 'auto', sameOwnerMax: 10 }
   const joinCfg = { ...JOIN_DEFAULT, updatedAt: null, updatedBy: null }

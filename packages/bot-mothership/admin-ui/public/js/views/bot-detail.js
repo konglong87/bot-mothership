@@ -131,6 +131,53 @@ function reposSection(ctx, bot, repos, reload) {
   )
 }
 
+const BRAND_REASONS = { 'no-binding': '这台电脑没有接入', timeout: '连母舰超时', network: '网络连不上', 'bad-json': '母舰回的格式不对', 'no-name': '母舰没有团队名（可能是老版本）' }
+const brandReason = r => BRAND_REASONS[r] ?? (/^http-\d{3}$/.test(r ?? '') ? `母舰回了 HTTP ${r.slice(5)}` : r || '原因没报')
+const fieldsText = e => Object.entries(e).filter(([k]) => k !== 'at' && k !== 'ev' && k !== 'level').map(([k, v]) => `${k}=${v}`).join(' ')
+
+/** 「插件日志」区块：成员插件上传的运行日志（warn / error 事件）；只有管理员能看。「拉取日志」= 给它的插件响一声门铃，让它马上再传一份完整的尾巴。 */
+export function diagnosticsSection(ctx, bot, diag, reload) {
+  const r = diag?.report
+  const off = diag && diag.enabled === false
+  const pull = async () => {
+    try {
+      const res = await ctx.api.post(`bots/${encodeURIComponent(bot.id)}/diagnostics/pull`, {})
+      ctx.toast(res.delivered ? '已通知插件上传日志，几秒后点「刷新」看' : `${bot.id} 现在没连着母舰，没送到；它下次上线会自己上传`, res.delivered ? 'ok' : 'bad')
+    } catch (e) {
+      ctx.toast(e.message, 'bad')
+    }
+  }
+  return section(
+    '插件日志',
+    {
+      actions: [button('刷新', { onclick: () => reload({ silent: true }) }), ' ', bot.status === 'revoked' ? null : button('拉取日志', { title: '给这个 bot 的插件响一声门铃，让它马上上传最近的日志', disabled: off, onclick: pull })],
+      intro: '成员电脑上的插件上传的运行日志（只有 warn / error 事件，不含对话内容和令牌，本机用户名已换成 ~）。每个 bot 只留最近一份，保留 30 天，只有管理员能看。'
+    },
+    off ? h('p', { class: 'warn-text' }, '插件诊断的全局开关关着：母舰不收插件日志。到「设置 → 插件诊断」打开。') : null,
+    !r
+      ? emptyState('还没有收到这个 bot 的插件日志', '老版本插件不上传；新版本启动后会上传一次')
+      : [
+          h(
+            'dl',
+            { class: 'facts', 'data-section': 'diagnostics' },
+            h('dt', null, '最近上报'), h('dd', null, fmtTime(r.reportedAt), ` · ${r.kind === 'tail' ? '日志尾巴（管理员拉取）' : '启动 / 出错快照'}`),
+            h('dt', null, '插件版本'), h('dd', null, r.pluginVersion ?? '未知'),
+            h('dt', null, '团队名'), h('dd', null, r.brand.ok ? '取到了' : [badge('没取到', 'warn'), ' ', brandReason(r.brand.reason)]),
+            h('dt', null, '事件数'), h('dd', null, `警告 ${r.counts.warn} · 错误 ${r.counts.error} · 共 ${r.counts.total} 条`)
+          ),
+          dataTable(
+            [
+              { label: '时间', render: e => timeAbs(e.at, ctx.now()), cls: 'nowrap' },
+              { label: '事件', render: e => [badge(e.level === 'error' ? '错误' : e.level === 'warn' ? '警告' : '信息', e.level === 'error' ? 'bad' : e.level === 'warn' ? 'warn' : 'muted'), ' ', h('code', null, e.ev)] },
+              { label: '细节', render: e => fieldsText(e) || '—' }
+            ],
+            [...r.events].reverse().slice(0, 100),
+            { empty: '这一份里没有事件' }
+          )
+        ]
+  )
+}
+
 const typeTone = t => (t.startsWith('presence') ? 'info' : t.startsWith('admin') ? 'warn' : t.startsWith('message.rejected') ? 'bad' : 'muted')
 
 export default {
@@ -166,7 +213,7 @@ export default {
 
     reloadAll = asyncPanel(host, async () => {
       await ctx.loadRoles()
-      const [d, settings, wake] = await Promise.all([ctx.api.get(`bots/${encodeURIComponent(arg)}`), ctx.api.get(`bots/${encodeURIComponent(arg)}/settings`), ctx.api.get('settings/wake')])
+      const [d, settings, wake, diag] = await Promise.all([ctx.api.get(`bots/${encodeURIComponent(arg)}`), ctx.api.get(`bots/${encodeURIComponent(arg)}/settings`), ctx.api.get('settings/wake'), ctx.api.get(`bots/${encodeURIComponent(arg)}/diagnostics`).catch(() => null)])
       const b = d.bot
       const dispatch = { pickup: b.dispatch?.pickup ?? 'auto', wakeBudget: b.dispatch?.wakeBudget ?? null, limit: b.dispatch?.limit ?? wake.settings[0].value, wakesToday: b.dispatch?.wakesToday ?? 0, globalDefault: wake.settings[0].value }
       const maxDay = Math.max(1, ...d.presence.daily.map(x => x.activeSeconds))
@@ -236,6 +283,7 @@ export default {
             { empty: '还没有连接记录' }
           )
         ),
+        diagnosticsSection(ctx, b, diag, reloadAll),
         activityPanel()
       )
     })

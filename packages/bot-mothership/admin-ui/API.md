@@ -727,6 +727,36 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 `POST /v1/health`（bot 令牌），请求 `{ plugin, dsh, dsBot, binding, wakeups1h, failures1h, usage?, capability?, capabilityNote? }`（`capability` 是 `ready / pending-restart / missing / error`；`capabilityNote` ≤ 120 字），母舰记下来，名录里的 `health` 就是它（加上 `reportedAt`）。
 
 
+## 插件诊断（1.4.0）
+
+成员电脑上的 DSH 插件（1.4.0 起）会**静默上传**插件运行日志里的 warn / error 事件和「团队名取得状态」，用来排查「某个成员那边为什么不对」。**不含对话内容和令牌**；只有管理员能看；管理员可以在「设置 → 插件诊断」全局关掉。English: DSH plugins from 1.4.0 silently upload their own run-log events (warn / error) plus whether the team name could be fetched; no conversation content, no tokens; admin-only; admins can switch it off globally.
+
+### 插件上传（bot 令牌，页面不调）
+
+`POST /v1/diagnostics`，请求：
+
+```json
+{ "pluginVersion": "1.4.0", "kind": "snapshot", "brand": { "ok": false, "reason": "timeout" }, "events": [{ "at": "2026-12-01T00:00:00.000Z", "ev": "brand.fetch-failed", "level": "warn", "reason": "timeout" }] }
+```
+
+- `kind`：`snapshot`（启动时 / 出现 warn、error 时，最近 20 条 warn / error 事件）或 `tail`（管理员点了「拉取日志」后，最近最多 200 行）。`brand.ok` 是插件有没有取到团队名；没取到时 `brand.reason` 是 `no-binding / timeout / network / http-<状态码> / bad-json / no-name` 之一。
+- 每行事件 `at`（UTC 时间）和 `ev`（事件名）必须有，其余字段只收文字 / 数字 / 布尔（文字最多 200 字，一行序列化后最多 1000 字符，最多 14 个附加字段）；`level` 可选 `info / warn / error`，没有就按事件名判断。
+- **母舰再做一遍脱敏和限量**（插件自己也做了一遍）：含令牌样式（`Bearer …`、`dsb_live_…`、`mst_ / msa_ / mss_ / msi_…`、`sk-…`、`ghp_…`、JWT、私钥头、网址里的 `用户:密码@`、`password= / token= / secret=` 这类）的**整行丢弃**；`/Users/<名>`、`/home/<名>`、`C:\Users\<名>` 换成 `~`；最多 200 行（留最新的）、加起来最多 64 KB（丢最旧的）。请求体超过 256 KB → 413。
+- 每个 bot 只存最近一份（覆盖，不累加），保留 30 天。
+- 响应：`{ "ok": true, "enabled": true, "stored": 1, "dropped": 0 }`；全局开关关着 → `{ "ok": true, "enabled": false }`（200，不存数据，插件据此停止上传，直到重启）。格式不对 400，没令牌 401，老母舰没有这个接口 404（插件只记一次，不再上传）。
+
+### 管理员读
+
+- `GET /admin/v1/diagnostics` → `{ "enabled": true, "retentionDays": 30, "bots": [{ "botId", "displayName", "owner", "ownerName", "reportedAt", "pluginVersion", "kind", "brand": { "ok", "reason"? }, "counts": { "warn", "error", "total" } }] }`，按上报时间从新到旧；不带事件。
+- `GET /admin/v1/bots/:id/diagnostics` → `{ "enabled", "botId", "report": null | { …同上, "events": [{ "at", "ev", … }] } }`。没有这个 bot 404；没上报过或过期了 `report` 是 `null`。
+- `POST /admin/v1/bots/:id/diagnostics/pull`（拉取日志）→ `{ "ok": true, "delivered": true }`：沿用 bot 的推送通道（SSE）的 admin 事件，推 `{ "action": "diagnostics-pull", "by": "<管理员>" }`，插件收到后上传一次 `kind: "tail"`；bot 没连着 `delivered` 是 `false`（它下次上线会自己上传）。全局开关关着 → 409 `diagnostics_disabled`。审计 `admin.diagnostics.pull`。老版本插件不认识这个 action，会忽略。
+
+### 设置：插件诊断开关
+
+- `GET /admin/v1/settings/diagnostics` → `{ "settings": [{ "key": "enabled", "label": "…", "value": true, "default": true, "overridden": false }], "note": "…", "updatedAt": null, "updatedBy": null }`。
+- `PATCH /admin/v1/settings/diagnostics`，请求 `{ "values": { "enabled": false }, "reason"? }`（`null` = 恢复默认 = 开）→ `{ "ok": true, …同上, "changed": ["enabled"] }`；`POST /admin/v1/settings/diagnostics/reset` 同理。审计 `admin.settings.updated`（`section: "diagnostics"`）。
+- 后台：设置页「隐私与记录」里的「插件诊断」卡片；bot 详情页的「插件日志」区块（最近上报、插件版本、团队名没取到的原因、warn / error 计数、事件列表、「拉取日志」按钮）。
+
 ## 品牌（页面的名字、logo、主色调）
 
 母舰配置文件里 `mothership.branding`（四项都可以不填）：`{ "name": "星河协作台", "botTerm": "数字员工", "logoUrl": "https://example.com/logo.png", "color": "#7a5cc9" }`。`name` ≤ 40 字；`botTerm`（插件对话里「bot」的叫法）≤ 20 字；`logoUrl` 是 https 链接或 ≤ 64 KB 的 `data:image`（png / jpeg / webp / svg）；`color` 是 `#rgb` / `#rrggbb`；不合法启动时就报错。

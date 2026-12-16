@@ -3,7 +3,7 @@ import type { MemoryScope } from '../memory-scope.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { MIGRATION_1_0_SQL_L4 } from '../collab/tasks.ts'
 import { StoreConflictError } from './types.ts'
@@ -605,6 +605,17 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
     // 1.0.0：任务树（总管、子任务、事件）和 lead 角色。21 号是交付卡（0.9.1）。
     version: 22,
     sql: MIGRATION_1_0_SQL_L4
+  },
+  {
+    // 1.4.0：插件诊断（每个 bot 只存最近一份）
+    version: 23,
+    sql: `
+      CREATE TABLE bot_diagnostics (
+        bot_id TEXT PRIMARY KEY,
+        reported_at TEXT NOT NULL,
+        report_json TEXT NOT NULL
+      );
+    `
   }
 ]
 
@@ -1412,6 +1423,23 @@ class SqliteAdmin implements AdminRepo {
   }
   listHealth(): Promise<HealthRow[]> {
     return this.wrap(() => (this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_health').all() as Array<{ bot_id: string; reported_at: string; report_json: string }>).map(r => ({ botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<HealthRow, 'botId' | 'reportedAt'>) })))
+  }
+
+  putDiagnostics(row: DiagnosticsRow): Promise<void> {
+    const { botId, reportedAt, ...report } = row
+    return this.wrap(() => void this.db.prepare('INSERT INTO bot_diagnostics (bot_id, reported_at, report_json) VALUES (?, ?, ?) ON CONFLICT(bot_id) DO UPDATE SET reported_at = excluded.reported_at, report_json = excluded.report_json').run(botId, reportedAt, JSON.stringify(report)))
+  }
+  getDiagnostics(botId: string): Promise<DiagnosticsRow | undefined> {
+    return this.wrap(() => {
+      const r = this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_diagnostics WHERE bot_id = ?').get(botId) as { bot_id: string; reported_at: string; report_json: string } | undefined
+      return r && { botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<DiagnosticsRow, 'botId' | 'reportedAt'>) }
+    })
+  }
+  listDiagnostics(): Promise<DiagnosticsRow[]> {
+    return this.wrap(() => (this.db.prepare('SELECT bot_id, reported_at, report_json FROM bot_diagnostics').all() as Array<{ bot_id: string; reported_at: string; report_json: string }>).map(r => ({ botId: r.bot_id, reportedAt: r.reported_at, ...(JSON.parse(r.report_json) as Omit<DiagnosticsRow, 'botId' | 'reportedAt'>) })))
+  }
+  purgeDiagnostics(beforeIso: string): Promise<number> {
+    return this.wrap(() => Number(this.db.prepare('DELETE FROM bot_diagnostics WHERE reported_at < ?').run(beforeIso).changes))
   }
 }
 

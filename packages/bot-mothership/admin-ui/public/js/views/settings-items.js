@@ -11,7 +11,8 @@ export const SECTIONS = {
   wake: { resetKind: 'whole' },
   limits: { resetKind: 'keys' },
   'prompt-log': { resetKind: 'keys' },
-  viewing: { resetKind: 'whole' }
+  viewing: { resetKind: 'whole' },
+  diagnostics: { resetKind: 'whole' }
 }
 
 export const GROUPS = [
@@ -53,7 +54,13 @@ export const CARDS = [
       return `${state} ${weekly}${how}`
     }
   },
-  { key: 'viewing', group: 'privacy', title: '查看正文（测试期）' }
+  { key: 'viewing', group: 'privacy', title: '查看正文（测试期）' },
+  {
+    key: 'diagnostics',
+    group: 'privacy',
+    title: '插件诊断',
+    summary: v => (v.enabled ? '已开启：成员的插件会静默上传运行日志里的 warn / error 事件（不含对话内容和令牌，本机用户名已换成 ~），每个 bot 只留最近一份，保留 30 天，只有管理员能在 bot 详情里看。' : '已关闭：母舰拒收插件日志（插件不会报错），已有的记录保留到期限为止。')
+  }
 ]
 
 export const ITEMS = [
@@ -72,6 +79,7 @@ export const ITEMS = [
   ITEM('quarantine', 'limits', 'quarantine.fanoutWindowSeconds', 'number', '统计群发的时间窗口。'),
   ITEM('promptlog', 'prompt-log', 'enabled', 'toggle', '团队总开关。关了以后成员的 bot 不再上传，母舰拒收；已有的记录保留到期限为止。成员也能在自己的「接入母舰」页关掉「同步会话日志」。'),
   ITEM('promptlog', 'prompt-log', 'retentionDays', 'number', '超过这个天数的会话日志自动删除。'),
+  ITEM('diagnostics', 'diagnostics', 'enabled', 'toggle', '团队总开关，默认开。关了以后母舰不再接收成员插件上传的运行日志，也不能在 bot 详情里「拉取日志」。成员的「接入母舰」页会写明运行日志会上传到团队母舰。'),
   ITEM('viewing', 'viewing', 'reasonOptional', 'toggle', '打开：管理员看消息正文、文件内容、会话日志正文不用填理由，审计照写。正式使用前关掉，改成必须写理由。')
 ]
 

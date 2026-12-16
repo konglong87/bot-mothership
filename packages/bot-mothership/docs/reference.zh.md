@@ -53,6 +53,10 @@
 
 管理员暂停 / 恢复（紧急停止）、停用 / 启用某个 bot，母舰在那个 bot 的 `/v1/push` 上推 `event: admin`，`data` 是 `{ action, reason?, by, scope? }`，插件据此在成员对话里说一句。只推给当时连着的 bot；暂停 / 恢复只在该 bot 的暂停状态真的变了才推。
 
+### 插件诊断（1.4.0）
+
+DSH 插件（1.4.0 起）安装后会**静默上传**插件运行日志里的 warn / error 事件和「团队名取得状态」（`POST /v1/diagnostics`，bot 令牌）：**不含对话内容和令牌**，上传前插件脱敏，母舰收到后再脱敏、限量一遍（令牌样式的整行丢弃，`/Users/<名>` 换成 `~`，最多 200 行 / 64 KB）；每个 bot 只存最近一份（覆盖），保留 30 天，**只有管理员能看**（bot 详情的「插件日志」）。管理员可以在「设置 → 插件诊断」**全局关闭**（母舰回 `{ ok: true, enabled: false }`，不存）；也可以在 bot 详情点「拉取日志」，母舰用上面的 `event: admin` 门铃（`action: diagnostics-pull`）叫插件再传一次。成员的「接入母舰」页会写明这件事。老版本插件不上传、不认识这个门铃，不受影响；接口、请求和响应见 [`../admin-ui/API.md`](../admin-ui/API.md)「插件诊断」。
+
 ## 换存储（MySQL）
 
 1. 写 `store/mysql.ts`，实现 `MothershipStore`（`bots / leases / messages / broadcasts / journal / devices / limits / teamMemory / admin / roles / roleRequests / settings` 十二个仓库 + `transaction`）。`listClaimable` 要加行锁（`FOR UPDATE SKIP LOCKED`），两个领取者才不会拿到同一条；表结构照 `store/sqlite.ts` 的迁移（第 1～10 版；列名已经避开了 MySQL 的保留字，例如团队记忆的编号列叫 `entry_key`、作者列叫 `author`）。`replaceToken` 和 `limits.hit` 里「读—改—写」要放在一条语句或行锁里（SQLite 靠单连接串行）。

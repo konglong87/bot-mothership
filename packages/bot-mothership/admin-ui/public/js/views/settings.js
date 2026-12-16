@@ -415,8 +415,8 @@ export default {
     }
 
     reload = asyncPanel(host, async () => {
-      const [limits, newBot, viewing, wake, promptLog, join, branding, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/viewing'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('settings/join'), ctx.api.get('settings/branding'), ctx.api.get('people')])
-      return build({ limits, 'new-bot': newBot, viewing, wake, 'prompt-log': promptLog, join, branding, people })
+      const [limits, newBot, viewing, diagnostics, wake, promptLog, join, branding, { people }] = await Promise.all([ctx.api.get('settings/limits'), ctx.api.get('settings/new-bot'), ctx.api.get('settings/viewing'), ctx.api.get('settings/diagnostics'), ctx.api.get('settings/wake'), ctx.api.get('settings/prompt-log'), ctx.api.get('settings/join'), ctx.api.get('settings/branding'), ctx.api.get('people')])
+      return build({ limits, 'new-bot': newBot, viewing, diagnostics, wake, 'prompt-log': promptLog, join, branding, people })
     })
     return { refresh: opts => reload(opts) }
   }

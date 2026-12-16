@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/diagnostics', 'diagnostics', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -331,6 +331,40 @@ export function describeAdminContract(vt, name, factory) {
         } finally {
           const back = await ok('PATCH', 'settings/viewing', { values: { reasonOptional: was.overridden ? was.value : null } })
           expect(back.settings[0]).toMatchObject({ value: was.value, overridden: was.overridden })
+        }
+      })
+    })
+
+    describe('插件诊断（1.4.0）：成员插件上传的运行日志，只有管理员看得到', () => {
+      it('列表（不带事件）、单个 bot 详情（report 是 null 或带事件）、全局开关（关了不能拉取）、拉取日志（给插件响门铃）；没令牌 401、未知 bot 404', async () => {
+        const list = await ok('GET', 'diagnostics')
+        expect(typeof list.enabled).toBe('boolean')
+        expect(Number.isInteger(list.retentionDays)).toBe(true)
+        expect(Array.isArray(list.bots)).toBe(true)
+        for (const r of list.bots) {
+          expect(r).toMatchObject({ botId: expect.any(String), kind: expect.stringMatching(/^(snapshot|tail)$/), brand: { ok: expect.any(Boolean) }, counts: { warn: expect.any(Number), error: expect.any(Number), total: expect.any(Number) } })
+          expect(isIso(r.reportedAt)).toBe(true)
+          expect(r.events).toBeUndefined()
+        }
+        const botId = (await ok('GET', 'bots')).bots[0].id
+        const detail = await ok('GET', `bots/${encodeURIComponent(botId)}/diagnostics`)
+        expect(detail).toMatchObject({ enabled: expect.any(Boolean), botId })
+        expect(isNullOr(detail.report, r => Array.isArray(r.events))).toBe(true)
+        expectError(await call('GET', 'bots/no-such-bot/diagnostics'), 404, 'not_found')
+        expectError(await call('POST', 'bots/no-such-bot/diagnostics/pull', { body: {} }), 404, 'not_found')
+        for (const [m, p] of [['GET', 'diagnostics'], ['GET', `bots/${botId}/diagnostics`], ['POST', `bots/${botId}/diagnostics/pull`], ['GET', 'settings/diagnostics']]) expectError(await call(m, p, { token: null, ...(m === 'POST' ? { body: {} } : {}) }), 401, 'unauthorized')
+        const was = (await ok('GET', 'settings/diagnostics')).settings[0]
+        expect(was).toMatchObject({ key: 'enabled', default: true })
+        for (const values of [{ enabled: 'no' }, { nope: true }, {}, null]) expectError(await call('PATCH', 'settings/diagnostics', { body: { values } }), 400, 'bad_request')
+        try {
+          expect((await ok('PATCH', 'settings/diagnostics', { values: { enabled: false } })).settings[0]).toMatchObject({ value: false, overridden: true })
+          expect((await ok('GET', 'diagnostics')).enabled).toBe(false)
+          expectError(await call('POST', `bots/${encodeURIComponent(botId)}/diagnostics/pull`, { body: {} }), 409, 'diagnostics_disabled')
+          expect((await ok('POST', 'settings/diagnostics/reset', {})).settings[0]).toMatchObject({ value: true, overridden: false })
+          const pulled = await ok('POST', `bots/${encodeURIComponent(botId)}/diagnostics/pull`, {})
+          expect(pulled).toMatchObject({ ok: true, delivered: expect.any(Boolean) })
+        } finally {
+          await ok('PATCH', 'settings/diagnostics', { values: { enabled: was.overridden ? was.value : null } })
         }
       })
     })

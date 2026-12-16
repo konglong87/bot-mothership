@@ -1,5 +1,5 @@
 import type { MemoryScope } from '../memory-scope.ts'
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -255,6 +255,13 @@ export interface AdminRepo {
   putHealth(row: HealthRow): Promise<void>
   getHealth(botId: string): Promise<HealthRow | undefined>
   listHealth(): Promise<HealthRow[]>
+
+  /** 插件诊断：每个 bot 只存最近一份（覆盖）。 */
+  putDiagnostics(row: DiagnosticsRow): Promise<void>
+  getDiagnostics(botId: string): Promise<DiagnosticsRow | undefined>
+  listDiagnostics(): Promise<DiagnosticsRow[]>
+  /** 删掉 reportedAt 早于 beforeIso 的，返回删了几份。 */
+  purgeDiagnostics(beforeIso: string): Promise<number>
 }
 
 /** 角色清单：管理员维护；key 创建后不能改。 */

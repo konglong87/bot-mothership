@@ -33,6 +33,8 @@ import type { LimitSettings } from './limit-settings.ts'
 import type { NewBotDefaults } from './new-bot-defaults.ts'
 import { FREE_REASON } from './view-settings.ts'
 import type { ViewSettings } from './view-settings.ts'
+import { DIAG_PULL_ACTION, DIAG_RETENTION_DAYS } from './diagnostics.ts'
+import type { Diagnostics } from './diagnostics.ts'
 import type { BrandingSettings } from './branding-settings.ts'
 import { parsePersonName } from './people.ts'
 import type { People } from './people.ts'
@@ -85,6 +87,8 @@ export interface AdminDeps {
   promptSummaries: PromptSummaries
   newBotDefaults: NewBotDefaults
   viewSettings: ViewSettings
+  /** 插件诊断（1.4.0）：成员插件上传的运行日志，每个 bot 最近一份；全局开关。 */
+  diagnostics: Diagnostics
   /** 品牌名（后台「设置」页可改，存数据库，优先于配置文件）。 */
   brandingSettings: BrandingSettings
   joinSettings: JoinSettings
@@ -1088,6 +1092,48 @@ export function createAdminHandler(d: AdminDeps) {
       const reason = str(b.reason)
       if ([...reason].length > 300) throw bad('理由最多 300 个字')
       return { ok: true, ...(await d.viewSettings.reset(admin, reason || undefined, ctx)) }
+    }
+
+    // ---------- 插件诊断（1.4.0）：成员插件上传的运行日志（warn / error 事件），只有管理员能看；全局开关在设置里 ----------
+    if (is('GET', 'settings', 'diagnostics')) return d.diagnostics.view()
+    if (is('PATCH', 'settings', 'diagnostics')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.diagnostics.update(admin, b.values, reason || undefined, ctx)) }
+    }
+    if (is('POST', 'settings', 'diagnostics', 'reset')) {
+      const b = await body()
+      const reason = str(b.reason)
+      if ([...reason].length > 300) throw bad('理由最多 300 个字')
+      return { ok: true, ...(await d.diagnostics.reset(admin, reason || undefined, ctx)) }
+    }
+    if (is('GET', 'diagnostics')) {
+      const [enabled, rows, all, people] = await Promise.all([d.diagnostics.enabled(), d.diagnostics.list(), bots(), d.people.names()])
+      const byId = new Map(all.map(b => [b.id, b]))
+      return {
+        enabled,
+        retentionDays: DIAG_RETENTION_DAYS,
+        bots: rows.map(({ events: _events, ...r }) => {
+          const b = byId.get(r.botId)
+          return { ...r, displayName: b?.displayName ?? r.botId, owner: b?.owner ?? null, ownerName: b ? (people.get(b.owner) ?? b.owner) : null }
+        })
+      }
+    }
+    if (is('GET', 'bots', '*', 'diagnostics')) {
+      const id = seg[1]!
+      if (!(await d.registry.get(id))) throw notFound(`没有这个 bot：${id}`)
+      return { enabled: await d.diagnostics.enabled(), botId: id, report: await d.diagnostics.get(id) }
+    }
+    // 拉取日志：给这个 bot 的推送通道响一声门铃（admin 事件），插件收到后上传一次 kind = tail。bot 没连着就送不到（delivered: false）
+    if (is('POST', 'bots', '*', 'diagnostics', 'pull')) {
+      const id = seg[1]!
+      if (!(await d.registry.get(id))) throw notFound(`没有这个 bot：${id}`)
+      if (!(await d.diagnostics.enabled())) throw new ApiFail(409, 'diagnostics_disabled', '插件诊断的全局开关关着：母舰不收插件日志，请先在「设置」里打开')
+      const delivered = d.mailbox.events.listenerCount(`admin:${id}`) > 0
+      d.mailbox.events.emit(`admin:${id}`, { action: DIAG_PULL_ACTION, by: admin })
+      audit(admin, 'diagnostics.pull', { botId: id, delivered })
+      return { ok: true, delivered }
     }
 
     // ---------- 设置：品牌名（团队名） ----------

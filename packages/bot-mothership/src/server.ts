@@ -32,6 +32,7 @@ import type { KillChange } from './kill.ts'
 import { LimitSettings } from './limit-settings.ts'
 import { NewBotDefaults } from './new-bot-defaults.ts'
 import { ViewSettings } from './view-settings.ts'
+import { DIAG_MAX_BODY, Diagnostics, DiagnosticsError, sanitizeReport } from './diagnostics.ts'
 import { BrandingSettings, DEFAULT_BRAND_NAME } from './branding-settings.ts'
 import { Invites } from './invites.ts'
 import type { InviteLimits } from './invites.ts'
@@ -333,6 +334,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   const limitSettings = new LimitSettings(store, mailbox, audit, now)
   const newBotDefaults = new NewBotDefaults(store, registry, audit, now)
   const viewSettings = new ViewSettings(store, audit, now)
+  const diagnostics = new Diagnostics(store, audit, now)
   if (opts.viewReasonOptional !== undefined) viewSettings.base = opts.viewReasonOptional
   const brandingSettings = new BrandingSettings(store, audit, now)
   brandingSettings.base = opts.branding ?? {}
@@ -364,7 +366,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     templates: () => templateSettings.effective(),
     exclusive: fn => store.runExclusive(fn) // 任务服务的数据库写入和母舰的事务排同一条队
   })
-  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, templateSettings, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
+  const adminHandler = createAdminHandler({ clientIp, joinSettings, tasks, templateSettings, promptLog, promptSummaries, store, registry, mailbox, broadcasts, profiles, social, deviceLogin, teamMemory, botRepos, kill, adminTokens, collab, refreshRoles: () => refreshRoles(), audit, limitSettings, relaySettings, relayHub, deliveryCards, attachments, heartbeats, newBotDefaults, viewSettings, diagnostics, brandingSettings, people, invites, ...(opts.publicUrl ? { publicUrl: opts.publicUrl } : {}), memoryApprovers: opts.memoryApprovers ?? [], now, webDir: opts.adminWebDir ?? defaultAdminWebDir(), frameAncestors: opts.adminFrameAncestors ?? [] })
   // 右侧栏：成员 / 任务视图和按钮动作（动作登记写在各自的文件里，import 即登记；这里接上协作层和任务服务）
   const panel = createPanel({
     registry,
@@ -894,6 +896,21 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     json(res, 200, await teamMemory.propose(bot, await readJson(req), header, { actor: { kind: 'bot', id: bot.id } }))
   }
 
+  /** 插件诊断上报（1.4.0）：母舰再脱敏、限量一遍，按 bot 只存最近一份；全局开关关着就不存（照常 200）。 */
+  async function handleDiagnostics(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
+    const body = await readJson(req, DIAG_MAX_BODY)
+    let clean: ReturnType<typeof sanitizeReport>
+    try {
+      clean = sanitizeReport(body)
+    } catch (error) {
+      if (error instanceof DiagnosticsError) throw new HttpError(400, error.message)
+      throw error
+    }
+    const row = await diagnostics.put(bot.id, clean.report)
+    json(res, 200, row ? { ok: true, enabled: true, stored: clean.report.events.length, dropped: clean.dropped } : { ok: true, enabled: false })
+  }
+
   /** 插件健康上报：版本、绑定状态、最近一小时唤醒和失败次数；只记最新一份，名录里显示。 */
   async function handleHealth(req: IncomingMessage, res: ServerResponse, bot: BotRow): Promise<void> {
     if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' })
@@ -1222,6 +1239,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/me/prompts') return await handleMyPrompts(req, res, bot, url)
         if (url.pathname === '/v1/token/refresh') return await handleRefresh(req, res, bot, auth.viaGrace)
         if (url.pathname === '/v1/health') return await handleHealth(req, res, bot)
+        if (url.pathname === '/v1/diagnostics') return await handleDiagnostics(req, res, bot)
         if (url.pathname === '/v1/directory') return await handleDirectory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team') return await handleTeamMemory(req, res, bot, url)
         if (url.pathname === '/v1/memory/team/proposals') return await handleProposals(req, res, bot, url)
