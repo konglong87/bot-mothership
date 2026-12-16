@@ -250,6 +250,17 @@ export interface PromptFilter {
   offset?: number
   limit: number
 }
+/** 一段「一次聊天」：同一个会话里相邻两条记录间隔不超过 N 分钟的连续记录（N = 后台设置，默认 30 分钟）。按时间算，不存库。segmentId = `<sessionId>#<这一段第一条记录的 id>`。 */
+export interface PromptSegmentRow {
+  segmentId: string
+  sessionId: string
+  botId: string
+  owner: string
+  firstAt: string
+  lastAt: string
+  userCount: number
+  assistantCount: number
+}
 /** 会话列表的一行：按（bot、会话编号）聚合；不含正文。 */
 export interface PromptSessionRow {
   sessionId: string

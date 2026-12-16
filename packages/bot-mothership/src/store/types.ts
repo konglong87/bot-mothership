@@ -1,5 +1,5 @@
 import type { MemoryScope } from '../memory-scope.ts'
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSessionRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSegmentRow, PromptSessionRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -148,8 +148,20 @@ export interface PromptRepo {
    * 筛选条件（owner / bot / since / until / q）只用来「找到有哪些会话」：会话里任何一条命中就整个会话返回，条数和起止时间按整个会话算。不含正文。
    */
   sessions(filter: Omit<PromptFilter, 'id' | 'role' | 'session'>): Promise<PromptSessionRow[]>
-  /** 一个会话的全部记录，按时间从旧到新（同一时间人的话在前）。bot 不给 = 所有 bot 里这个编号的。 */
-  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number }): Promise<PromptRecord[]>
+  /**
+   * 一个会话的全部记录，按时间从旧到新（同一时间：人的话在前，再按 seq、id）。bot 不给 = 所有 bot 里这个编号的。
+   * 每条带 segmentId（「一次聊天」的标识；相邻两条间隔超过 gapMs 毫秒就是新的一段，缺省 30 分钟）。
+   */
+  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number; gapMs?: number }): Promise<Array<PromptRecord & { segmentId: string }>>
+  /** 一个会话切成的几段（按时间从旧到新）：segmentId、起止时间、条数。 */
+  sessionSegments(sessionId: string, opts: { bot?: string; gapMs?: number }): Promise<Array<{ segmentId: string; botId: string; firstAt: string; lastAt: string; count: number }>>
+  /**
+   * 「一次聊天」列表：筛选条件（owner / bot / since / until / q）只用来找段（段里有一条命中就返回）；条数和起止时间按整段算；最近的在前；不含正文。
+   * 用窗口函数在 SQL 里算（LAG 找间隔、SUM 累计段号），不把记录拉进内存。
+   */
+  segments(filter: Omit<PromptFilter, 'id' | 'role' | 'session'> & { gapMs?: number }): Promise<PromptSegmentRow[]>
+  /** 一段里的记录（含正文），按时间从旧到新。segmentId 对不上（不存在，或者间隔改过以后这一段变了）= undefined。 */
+  bySegment(sessionId: string, firstId: number, opts: { limit: number; offset?: number; gapMs?: number }): Promise<{ botId: string; rows: PromptRecord[] } | undefined>
 }
 
 /** 每周总结：week（周一的日期）唯一。 */

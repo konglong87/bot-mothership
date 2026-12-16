@@ -1082,7 +1082,41 @@ export function createAdminHandler(d: AdminDeps) {
       const names = await d.registry.ownerNames()
       audit(admin, 'prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId, ...(bot ? { bot } : {}), ...(offset ? { offset } : {}), count: r.rows.length })
       const first = r.rows[0]
-      return { sessionId, botId: first?.botId ?? bot ?? null, owner: first?.owner ?? null, ownerName: first ? (names.get(first.owner) ?? first.owner) : null, records: r.rows.map(({ receivedAt: _r, sessionId: _s, tools, ...p }) => ({ ...p, ...(tools ? { tools } : {}) })), count: r.rows.length, next: r.next }
+      return { sessionId, botId: first?.botId ?? bot ?? null, owner: first?.owner ?? null, ownerName: first ? (names.get(first.owner) ?? first.owner) : null, records: r.rows.map(({ receivedAt: _r, sessionId: _s, tools, ...p }) => ({ ...p, ...(tools ? { tools } : {}) })), segments: r.segments, count: r.rows.length, next: r.next }
+    }
+
+    // ---------- 「一次聊天」：同一个会话里相邻两条记录间隔不超过 N 分钟（设置里的「聊天切段间隔」，默认 30）的连续记录。按时间算，不存库；segmentId = <会话编号>#<这一段第一条记录的 id>（改了间隔后会变） ----------
+    // 列表免理由、不含正文；带 q 要理由并写审计（规矩同会话列表）
+    if (is('GET', 'prompts', 'segments')) {
+      const filter = parseAdminFilter(q)
+      if (filter.id || filter.role || filter.session) throw bad('列表不支持 id / role / session 筛选')
+      const searched = filter.q ? await viewReason(q.get('reason'), '按关键词搜聊天') : undefined
+      const names = await d.registry.ownerNames()
+      const { id: _i, role: _r, session: _s, ...segFilter } = filter
+      const r = await d.promptLog.adminSegments(segFilter)
+      if (searched) audit(admin, 'prompts.segments.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...filter.q!].length, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), count: r.segments.length })
+      return { segments: r.segments.map(seg => ({ ...seg, durationMinutes: Math.round((Date.parse(seg.lastAt) - Date.parse(seg.firstAt)) / 60_000), ownerName: names.get(seg.owner) ?? seg.owner })), next: r.next }
+    }
+    // 一次聊天里的记录（含正文）：要写理由、写审计 admin.prompts.segment.viewed（没有正文）。理由在请求体里
+    if (is('POST', 'prompts', 'segments', '*', 'view')) {
+      const segmentId = seg[2]!
+      if (!isSessionId(segmentId)) throw bad('聊天编号不对')
+      const b = await body()
+      const { reason, free } = await viewReason(b.reason, '看聊天详情')
+      const int = (key: 'limit' | 'offset', min: number, max: number): number | undefined => {
+        const v = b[key]
+        if (v === undefined || v === null || v === '') return undefined
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw bad(`${key} 要是 ${min}～${max} 的整数`)
+        return v
+      }
+      const limit = int('limit', 1, 500) ?? 200
+      const offset = int('offset', 0, 1_000_000) ?? 0
+      const r = await d.promptLog.adminSegment(segmentId, { limit, ...(offset ? { offset } : {}) })
+      if (!r) throw notFound(`没有这次聊天：${segmentId}（改过切段间隔的话，聊天编号会变，请重新从列表进入）`)
+      const names = await d.registry.ownerNames()
+      audit(admin, 'prompts.segment.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId: r.sessionId, segmentId, ...(offset ? { offset } : {}), count: r.rows.length })
+      const first = r.rows[0]
+      return { segmentId, sessionId: r.sessionId, botId: r.botId, owner: first?.owner ?? null, ownerName: first ? (names.get(first.owner) ?? first.owner) : null, records: r.rows.map(({ receivedAt: _r, sessionId: _s, tools, ...p }) => ({ ...p, segmentId, ...(tools ? { tools } : {}) })), count: r.rows.length, next: r.next }
     }
 
     if (is('GET', 'prompts')) {

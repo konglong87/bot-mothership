@@ -99,12 +99,12 @@ describe('POST /v1/prompts：AI 回复', () => {
 })
 
 describe('「保存 AI 回复」总开关、AI 回复保留天数（设置页的新增两项）', () => {
-  it('默认开 / 30 天；/v1/me 和 /v1/public/info 告诉插件；设置接口列出四项，改动写审计', async () => {
+  it('默认开 / 30 天；/v1/me 和 /v1/public/info 告诉插件；设置接口列出五项，改动写审计', async () => {
     const { rig, a, adm } = await setup()
     expect((await api(rig, 'GET', '/v1/me', { token: a })).body).toMatchObject({ promptLog: true, promptAiReplies: true })
     expect((await api(rig, 'GET', '/v1/public/info')).body).toMatchObject({ promptAiReplies: true })
     const view = (await adm('GET', 'settings/prompt-log')).body
-    expect(view.settings.map((s: { key: string }) => s.key)).toEqual(['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays'])
+    expect(view.settings.map((s: { key: string }) => s.key)).toEqual(['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays', 'segmentGapMinutes'])
     expect(view.settings.find((s: { key: string }) => s.key === 'aiReplies')).toMatchObject({ type: 'boolean', value: true, default: true, overridden: false })
     expect(view.settings.find((s: { key: string }) => s.key === 'aiRetentionDays')).toMatchObject({ type: 'number', unit: '天', min: 1, max: 3650, value: 30, default: 30, overridden: false })
 

@@ -3,7 +3,7 @@ import type { MemoryScope } from '../memory-scope.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSessionRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSegmentRow, PromptSessionRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { MIGRATION_1_0_SQL_L4 } from '../collab/tasks.ts'
 import { StoreConflictError } from './types.ts'
@@ -643,7 +643,7 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
       CREATE INDEX idx_prompt_log_owner ON prompt_log (owner, at);
       CREATE INDEX idx_prompt_log_role_at ON prompt_log (role, at);
       CREATE INDEX idx_prompt_log_session ON prompt_log (session_id, at);
-      CREATE INDEX idx_prompt_log_session_key ON prompt_log (bot_id, COALESCE(session_id, conversation), at);
+      CREATE INDEX idx_prompt_log_session_key ON prompt_log (COALESCE(session_id, conversation), bot_id, at);
     `
   }
 ]
@@ -1160,6 +1160,26 @@ class SqliteJournal implements JournalRepo {
 
 /** 一个会话的编号：新记录用 session_id，老记录（没有）用 conversation。 */
 const SESSION_KEY = 'COALESCE(session_id, conversation)'
+/** 「一次聊天」切段的默认间隔：30 分钟。 */
+const DEFAULT_GAP_MS = 30 * 60_000
+/**
+ * 把记录按（bot、会话编号）分区、按时间排好（同一时间：人的话在前，再按 seq、id），相邻两条间隔超过 ? 毫秒就开新的一段：
+ * LAG 取上一条的时间，SUM 累计段号，FIRST_VALUE 取这一段第一条记录的 id（segmentId = 会话编号#这个 id）。时间用整数毫秒算（at 一律是 24 位 ISO，毫秒在第 21～23 位），边界不会有浮点误差。
+ * where：筛哪些记录（含 WHERE）；mark：每条记录的 m 标记（segments 用来判断「这一段有没有命中筛选」，别处写 1）。参数顺序：where 的参数、（mark 里的参数在 where 之前）、间隔毫秒。
+ */
+const SEGMENT_CTE = (where: string, mark: string): string => `WITH r AS (
+    SELECT id, bot_id, owner, conversation, seq, at, received_at, text, role, session_id, tools, ${SESSION_KEY} AS sid,
+           CAST(strftime('%s', at) AS INTEGER) * 1000 + CAST(substr(at, 21, 3) AS INTEGER) AS ms,
+           CASE role WHEN 'user' THEN 0 ELSE 1 END AS rr, ${mark} AS m
+    FROM prompt_log${where}
+  ), g AS (
+    SELECT r.*, CASE WHEN LAG(ms) OVER w IS NULL OR ms - LAG(ms) OVER w > ? THEN 1 ELSE 0 END AS brk FROM r
+    WINDOW w AS (PARTITION BY bot_id, sid ORDER BY at, rr, seq, id)
+  ), s AS (
+    SELECT g.*, SUM(brk) OVER (PARTITION BY bot_id, sid ORDER BY at, rr, seq, id) AS seg FROM g
+  ), t AS (
+    SELECT s.*, FIRST_VALUE(id) OVER (PARTITION BY bot_id, sid, seg ORDER BY at, rr, seq, id) AS first_id FROM s
+  )`
 
 class SqlitePrompts implements PromptRepo {
   private readonly db: DatabaseSync
@@ -1227,10 +1247,45 @@ class SqlitePrompts implements PromptRepo {
       return (this.db.prepare(sql).all(...w.args, filter.limit, filter.offset ?? 0) as unknown as Array<{ bot_id: string; sid: string; owner: string; first_at: string; last_at: string; users: number; assistants: number }>).map(r => ({ sessionId: r.sid, botId: r.bot_id, owner: r.owner, firstAt: r.first_at, lastAt: r.last_at, userCount: Number(r.users), assistantCount: Number(r.assistants) }))
     })
   }
-  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number }): Promise<PromptRecord[]> {
+  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number; gapMs?: number }): Promise<Array<PromptRecord & { segmentId: string }>> {
     return this.wrap(() => {
       const w = SqlitePrompts.where({ session: sessionId, ...(opts.bot !== undefined ? { bot: opts.bot } : {}) })
-      return (this.db.prepare(`SELECT * FROM prompt_log${w.sql} ORDER BY at ASC, CASE role WHEN 'user' THEN 0 ELSE 1 END, id LIMIT ? OFFSET ?`).all(...w.args, opts.limit, opts.offset ?? 0) as Array<Record<string, string | number>>).map(SqlitePrompts.of)
+      const sql = `${SEGMENT_CTE(w.sql, '1')} SELECT t.*, t.sid || '#' || t.first_id AS segment_id FROM t ORDER BY bot_id, at, rr, seq, id LIMIT ? OFFSET ?`
+      return (this.db.prepare(sql).all(...w.args, opts.gapMs ?? DEFAULT_GAP_MS, opts.limit, opts.offset ?? 0) as Array<Record<string, string | number>>).map(r => ({ ...SqlitePrompts.of(r), segmentId: String(r.segment_id) }))
+    })
+  }
+  sessionSegments(sessionId: string, opts: { bot?: string; gapMs?: number }): Promise<Array<{ segmentId: string; botId: string; firstAt: string; lastAt: string; count: number }>> {
+    return this.wrap(() => {
+      const w = SqlitePrompts.where({ session: sessionId, ...(opts.bot !== undefined ? { bot: opts.bot } : {}) })
+      const sql = `${SEGMENT_CTE(w.sql, '1')} SELECT bot_id, sid, first_id, MIN(at) AS first_at, MAX(at) AS last_at, COUNT(*) AS n FROM t GROUP BY bot_id, sid, first_id ORDER BY first_at, bot_id, first_id`
+      return (this.db.prepare(sql).all(...w.args, opts.gapMs ?? DEFAULT_GAP_MS) as unknown as Array<{ bot_id: string; sid: string; first_id: number; first_at: string; last_at: string; n: number }>).map(r => ({ segmentId: `${r.sid}#${r.first_id}`, botId: r.bot_id, firstAt: r.first_at, lastAt: r.last_at, count: Number(r.n) }))
+    })
+  }
+  segments(filter: Omit<PromptFilter, 'id' | 'role' | 'session'> & { gapMs?: number }): Promise<PromptSegmentRow[]> {
+    return this.wrap(() => {
+      // 先找出「有记录命中筛选条件」的会话（只在这些会话里切段），再给每条记录打上「自己是否命中」的标记；一段里有一条命中就返回这一段
+      const w = SqlitePrompts.where(filter)
+      const cond = w.sql ? w.sql.replace(/^ WHERE /, '') : '1'
+      const restrict = w.sql ? ` WHERE (bot_id, ${SESSION_KEY}) IN (SELECT bot_id, ${SESSION_KEY} FROM prompt_log${w.sql})` : ''
+      const args = w.sql ? [...w.args, ...w.args] : []
+      const sql = `${SEGMENT_CTE(restrict, `CASE WHEN (${cond}) THEN 1 ELSE 0 END`)}
+        SELECT bot_id, sid, first_id, MAX(owner) AS owner, MIN(at) AS first_at, MAX(at) AS last_at,
+               SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS users, SUM(CASE WHEN role = 'assistant' THEN 1 ELSE 0 END) AS assistants
+        FROM t GROUP BY bot_id, sid, first_id HAVING SUM(m) > 0 ORDER BY last_at DESC, bot_id, sid, first_id LIMIT ? OFFSET ?`
+      return (this.db.prepare(sql).all(...args, filter.gapMs ?? DEFAULT_GAP_MS, filter.limit, filter.offset ?? 0) as unknown as Array<{ bot_id: string; sid: string; first_id: number; owner: string; first_at: string; last_at: string; users: number; assistants: number }>).map(r => ({ segmentId: `${r.sid}#${r.first_id}`, sessionId: r.sid, botId: r.bot_id, owner: r.owner, firstAt: r.first_at, lastAt: r.last_at, userCount: Number(r.users), assistantCount: Number(r.assistants) }))
+    })
+  }
+  bySegment(sessionId: string, firstId: number, opts: { limit: number; offset?: number; gapMs?: number }): Promise<{ botId: string; rows: PromptRecord[] } | undefined> {
+    return this.wrap(() => {
+      const head = this.db.prepare(`SELECT bot_id FROM prompt_log WHERE id = ? AND ${SESSION_KEY} = ?`).get(firstId, sessionId) as { bot_id: string } | undefined
+      if (!head) return undefined
+      const w = SqlitePrompts.where({ session: sessionId, bot: head.bot_id })
+      const gap = opts.gapMs ?? DEFAULT_GAP_MS
+      // 这条记录必须正好是它那一段的第一条，否则这个 segmentId 已经过期（间隔改过）
+      const sql = `${SEGMENT_CTE(w.sql, '1')} SELECT t.* FROM t WHERE first_id = ? ORDER BY at, rr, seq, id LIMIT ? OFFSET ?`
+      const rows = this.db.prepare(sql).all(...w.args, gap, firstId, opts.limit, opts.offset ?? 0) as Array<Record<string, string | number>>
+      if (rows.length === 0 && (opts.offset ?? 0) === 0) return undefined
+      return { botId: head.bot_id, rows: rows.map(SqlitePrompts.of) }
     })
   }
 }

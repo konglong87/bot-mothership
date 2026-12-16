@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/diagnostics', 'diagnostics', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/sessions', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/diagnostics', 'diagnostics', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/sessions', 'prompts/segments', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -416,7 +416,9 @@ export function describeAdminContract(vt, name, factory) {
       it('GET：团队总开关 enabled、保留天数 retentionDays、保存 AI 回复 aiReplies（布尔）、AI 回复保留天数 aiRetentionDays（整数）+ summary 说明；不合法的拒绝；改了马上读得到并写审计，再改回去', async () => {
         const read = async () => Object.fromEntries((await ok('GET', 'settings/prompt-log')).settings.map(s => [s.key, s]))
         const was = await read()
-        expect(Object.keys(was).sort()).toEqual(['aiReplies', 'aiRetentionDays', 'enabled', 'retentionDays'])
+        expect(Object.keys(was).sort()).toEqual(['aiReplies', 'aiRetentionDays', 'enabled', 'retentionDays', 'segmentGapMinutes'])
+        expect(was.segmentGapMinutes).toMatchObject({ type: 'number', unit: '分钟', min: 5, max: 720, default: 30 })
+        expect(Number.isInteger(was.segmentGapMinutes.value)).toBe(true)
         expect(was.aiReplies).toMatchObject({ type: 'boolean', default: true })
         expect(typeof was.aiReplies.value).toBe('boolean')
         expect(was.aiRetentionDays).toMatchObject({ type: 'number', unit: '天', min: 1, max: 3650, default: 30 })
@@ -429,7 +431,7 @@ export function describeAdminContract(vt, name, factory) {
         expect(typeof meta.summary.configured).toBe('boolean')
         expect(Number.isInteger(meta.summary.hour)).toBe(true)
         expect(isNullOr(meta.updatedAt, isIso)).toBe(true)
-        for (const values of [{ retentionDays: 0 }, { retentionDays: 4000 }, { retentionDays: 1.5 }, { retentionDays: '30' }, { aiRetentionDays: 0 }, { aiRetentionDays: 4000 }, { aiRetentionDays: 1.5 }, { aiReplies: 'yes' }, { enabled: 'yes' }, { nope: 1 }, {}, null]) expectError(await call('PATCH', 'settings/prompt-log', { body: { values } }), 400, 'bad_request')
+        for (const values of [{ retentionDays: 0 }, { retentionDays: 4000 }, { retentionDays: 1.5 }, { retentionDays: '30' }, { aiRetentionDays: 0 }, { aiRetentionDays: 4000 }, { segmentGapMinutes: 4 }, { segmentGapMinutes: 721 }, { segmentGapMinutes: 1.5 }, { segmentGapMinutes: '30' }, { aiRetentionDays: 1.5 }, { aiReplies: 'yes' }, { enabled: 'yes' }, { nope: 1 }, {}, null]) expectError(await call('PATCH', 'settings/prompt-log', { body: { values } }), 400, 'bad_request')
         expectError(await call('PATCH', 'settings/prompt-log', { body: { values: { enabled: false }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
         expectError(await call('POST', 'settings/prompt-log/reset', { body: { keys: ['nope'] } }), 400, 'bad_request')
         expectError(await call('PATCH', 'settings/prompt-log', { token: null, body: { values: { enabled: false } } }), 401, 'unauthorized')
@@ -459,6 +461,17 @@ export function describeAdminContract(vt, name, factory) {
         expect(audit2).toMatchObject({ section: 'prompt-log', before: { aiReplies: was.aiReplies.value, aiRetentionDays: was.aiRetentionDays.value }, after: { aiReplies: !was.aiReplies.value, aiRetentionDays: aiTarget } })
         await ok('PATCH', 'settings/prompt-log', { values: { aiReplies: was.aiReplies.overridden ? was.aiReplies.value : null, aiRetentionDays: was.aiRetentionDays.overridden ? was.aiRetentionDays.value : null } })
         expect(await read()).toMatchObject({ aiReplies: { value: was.aiReplies.value, overridden: was.aiReplies.overridden }, aiRetentionDays: { value: was.aiRetentionDays.value, overridden: was.aiRetentionDays.overridden } })
+
+        // 聊天切段间隔：改完读得到、写审计，再改回去
+        const gapTarget = was.segmentGapMinutes.value === 41 ? 42 : 41
+        const gapReason = `契约检查切段 ${Date.now()}`
+        const r3 = await ok('PATCH', 'settings/prompt-log', { values: { segmentGapMinutes: gapTarget }, reason: gapReason })
+        expect(r3.changed).toEqual(['segmentGapMinutes'])
+        expect((await read()).segmentGapMinutes.value).toBe(gapTarget)
+        const audit3 = (await ok('GET', 'audit?kind=admin.settings.updated&limit=20')).entries.find(x => x.reason === gapReason)
+        expect(audit3).toMatchObject({ section: 'prompt-log', before: { segmentGapMinutes: was.segmentGapMinutes.value }, after: { segmentGapMinutes: gapTarget } })
+        await ok('PATCH', 'settings/prompt-log', { values: { segmentGapMinutes: was.segmentGapMinutes.overridden ? was.segmentGapMinutes.value : null } })
+        expect((await read()).segmentGapMinutes).toMatchObject({ value: was.segmentGapMinutes.value, overridden: was.segmentGapMinutes.overridden })
       })
     })
 
@@ -525,6 +538,13 @@ export function describeAdminContract(vt, name, factory) {
         expect(d).toMatchObject({ sessionId: first.sessionId, botId: first.botId, owner: first.owner })
         expect(typeof d.ownerName).toBe('string')
         expect(d.count).toBe(d.records.length)
+        expect(Array.isArray(d.segments)).toBe(true)
+        for (const sg of d.segments) {
+          expect(Object.keys(sg).sort()).toEqual(['count', 'firstAt', 'lastAt', 'segmentId'])
+          expect(isIso(sg.firstAt) && isIso(sg.lastAt) && Number.isInteger(sg.count)).toBe(true)
+        }
+        const segIds = new Set(d.segments.map(sg => sg.segmentId))
+        for (const x of d.records) expect(segIds.has(x.segmentId)).toBe(true)
         expect(isNullOr(d.next, Number.isInteger)).toBe(true)
         let prev = ''
         for (const x of d.records) {
@@ -539,6 +559,57 @@ export function describeAdminContract(vt, name, factory) {
         const { entries } = await ok('GET', 'audit?kind=admin.prompts.session.viewed&limit=20')
         const entry = entries.find(x => x.reason === reason)
         expect(entry).toMatchObject({ admin: h.adminName, sessionId: first.sessionId, count: d.records.length })
+        for (const x of d.records) if (x.text.length >= 4) expect(JSON.stringify(entries)).not.toContain(x.text)
+      })
+
+      it('按一次聊天：列表免理由、不含正文，带 q 要理由并写审计 admin.prompts.segments.searched（不带关键词）；筛选不合法 → 400', async () => {
+        const r = await ok('GET', 'prompts/segments?limit=5')
+        expect(Array.isArray(r.segments)).toBe(true)
+        expect(isNullOr(r.next, Number.isInteger)).toBe(true)
+        for (const sg of r.segments) {
+          expect(Object.keys(sg).sort()).toEqual(['assistantCount', 'botId', 'durationMinutes', 'firstAt', 'lastAt', 'owner', 'ownerName', 'segmentId', 'sessionId', 'userCount'])
+          expect(sg.segmentId.startsWith(`${sg.sessionId}#`)).toBe(true)
+          expect(isIso(sg.firstAt) && isIso(sg.lastAt)).toBe(true)
+          expect(Number.isInteger(sg.durationMinutes) && Number.isInteger(sg.userCount) && Number.isInteger(sg.assistantCount)).toBe(true)
+        }
+        expectError(await call('GET', 'prompts/segments?q=abc'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/segments?q=abc&reason=%E7%9C%8B'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/segments?limit=0'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/segments?since=garbage'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/segments?role=user'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/segments', { token: null }), 401, 'unauthorized')
+        const reason = `契约检查聊天搜索 ${Date.now()}`
+        const found = await ok('GET', `prompts/segments?q=${encodeURIComponent('契约检查关键词')}&reason=${encodeURIComponent(reason)}`)
+        expect(Array.isArray(found.segments)).toBe(true)
+        const { entries } = await ok('GET', 'audit?kind=admin.prompts.segments.searched&limit=20')
+        expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, hasKeyword: true, keywordChars: 7, count: found.segments.length })
+        expect(JSON.stringify(entries)).not.toContain('契约检查关键词')
+      })
+
+      it('按一次聊天：详情是 POST（理由在请求体里）要理由（没有 / 太短 → 400，不写审计）；有理由才给这一段按时间顺序的记录，写审计 admin.prompts.segment.viewed（sessionId、segmentId、条数，不带正文）；不存在 → 404', async () => {
+        expectError(await call('POST', 'prompts/segments/no-such-session%231/view', { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/segments/no-such-session%231/view', { body: { reason: '看' } }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/segments/no-such-session%231/view', { body: { reason: '检查一下' }, token: null }), 401, 'unauthorized')
+        expectError(await call('POST', 'prompts/segments/no-such-session%231/view', { body: { reason: '检查一下', limit: 0 } }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/segments/no-such-session%231/view', { body: { reason: '检查一下' } }), 404, 'not_found')
+        const first = (await ok('GET', 'prompts/segments?limit=1')).segments[0]
+        if (!first) return
+        const reason = `契约检查聊天详情 ${Date.now()}`
+        const d = await ok('POST', `prompts/segments/${encodeURIComponent(first.segmentId)}/view`, { reason, limit: 20 })
+        expect(d).toMatchObject({ segmentId: first.segmentId, sessionId: first.sessionId, botId: first.botId, owner: first.owner })
+        expect(typeof d.ownerName).toBe('string')
+        expect(d.count).toBe(d.records.length)
+        expect(isNullOr(d.next, Number.isInteger)).toBe(true)
+        let prev = ''
+        for (const x of d.records) {
+          expect(['user', 'assistant']).toContain(x.role)
+          expect(typeof x.text).toBe('string')
+          expect(x.segmentId).toBe(first.segmentId)
+          expect(isIso(x.at) && x.at >= prev).toBe(true)
+          prev = x.at
+        }
+        const { entries } = await ok('GET', 'audit?kind=admin.prompts.segment.viewed&limit=20')
+        expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, sessionId: first.sessionId, segmentId: first.segmentId, count: d.records.length })
         for (const x of d.records) if (x.text.length >= 4) expect(JSON.stringify(entries)).not.toContain(x.text)
       })
 

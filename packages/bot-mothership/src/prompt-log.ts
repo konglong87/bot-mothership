@@ -1,7 +1,7 @@
 import { CollabError } from './collab/types.ts'
 import type { Ctx } from './collab/types.ts'
 import type { MothershipAudit } from './audit.ts'
-import type { BotRow, PromptFilter, PromptRecord, PromptRole, PromptSessionRow } from './model.ts'
+import type { BotRow, PromptFilter, PromptRecord, PromptRole, PromptSegmentRow, PromptSessionRow } from './model.ts'
 import type { MothershipStore } from './store/types.ts'
 
 /**
@@ -21,6 +21,10 @@ export const MIN_RETENTION_DAYS = 1
 export const MAX_RETENTION_DAYS = 3650
 /** AI 回复默认保留 30 天（范围同上）。 */
 export const DEFAULT_AI_RETENTION_DAYS = 30
+/** 「一次聊天」切段间隔（分钟）：同一个会话里相邻两条记录间隔超过它，就算新的一次聊天。默认 30，范围 5～720。只影响后台怎么分组，不改已存的记录。 */
+export const DEFAULT_SEGMENT_GAP_MINUTES = 30
+export const MIN_SEGMENT_GAP_MINUTES = 5
+export const MAX_SEGMENT_GAP_MINUTES = 720
 /** 每条正文最多这么多字（插件已经截断一次，这里再截一次）。 */
 export const MAX_PROMPT_CHARS = 2000
 /** AI 回复每条最多这么多字。 */
@@ -61,17 +65,22 @@ const isoOrNull = (v: unknown): string | null => {
 export interface PromptSettingsView {
   settings: Array<
     | { key: 'enabled' | 'aiReplies'; label: string; type: 'boolean'; value: boolean; default: boolean; overridden: boolean }
-    | { key: 'retentionDays' | 'aiRetentionDays'; label: string; type: 'number'; unit: string; min: number; max: number; value: number; default: number; overridden: boolean }
+    | { key: 'retentionDays' | 'aiRetentionDays' | 'segmentGapMinutes'; label: string; type: 'number'; unit: string; min: number; max: number; value: number; default: number; overridden: boolean }
   >
   updatedAt: string | null
   updatedBy: string | null
 }
 
-type Overrides = { enabled?: boolean; retentionDays?: number; aiReplies?: boolean; aiRetentionDays?: number }
-const KEYS = ['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays'] as const
-const DEFAULTS = { enabled: true, retentionDays: DEFAULT_RETENTION_DAYS, aiReplies: true, aiRetentionDays: DEFAULT_AI_RETENTION_DAYS }
-const INT_KEYS = ['retentionDays', 'aiRetentionDays'] as const
-const INT_LABEL: Record<(typeof INT_KEYS)[number], string> = { retentionDays: '保留天数', aiRetentionDays: 'AI 回复保留天数' }
+type Overrides = { enabled?: boolean; retentionDays?: number; aiReplies?: boolean; aiRetentionDays?: number; segmentGapMinutes?: number }
+const KEYS = ['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays', 'segmentGapMinutes'] as const
+const DEFAULTS = { enabled: true, retentionDays: DEFAULT_RETENTION_DAYS, aiReplies: true, aiRetentionDays: DEFAULT_AI_RETENTION_DAYS, segmentGapMinutes: DEFAULT_SEGMENT_GAP_MINUTES }
+const INT_KEYS = ['retentionDays', 'aiRetentionDays', 'segmentGapMinutes'] as const
+const INT_LABEL: Record<(typeof INT_KEYS)[number], string> = { retentionDays: '保留天数', aiRetentionDays: 'AI 回复保留天数', segmentGapMinutes: '聊天切段间隔' }
+const INT_RANGE: Record<(typeof INT_KEYS)[number], { min: number; max: number; unit: string }> = {
+  retentionDays: { min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, unit: '天' },
+  aiRetentionDays: { min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, unit: '天' },
+  segmentGapMinutes: { min: MIN_SEGMENT_GAP_MINUTES, max: MAX_SEGMENT_GAP_MINUTES, unit: '分钟' }
+}
 
 /** 会话编号 / bot 编号这类标识：和上传时的 conversation 同一套字符。 */
 export const isSessionId = (v: unknown): v is string => typeof v === 'string' && CONVERSATION_RE.test(v)
@@ -152,7 +161,7 @@ export class PromptLog {
     const v = (row?.value ?? {}) as Record<string, unknown>
     if (typeof v.enabled === 'boolean') this.overrides.enabled = v.enabled
     if (typeof v.aiReplies === 'boolean') this.overrides.aiReplies = v.aiReplies
-    for (const k of INT_KEYS) if (Number.isInteger(v[k]) && (v[k] as number) >= MIN_RETENTION_DAYS && (v[k] as number) <= MAX_RETENTION_DAYS) this.overrides[k] = v[k] as number
+    for (const k of INT_KEYS) if (Number.isInteger(v[k]) && (v[k] as number) >= INT_RANGE[k].min && (v[k] as number) <= INT_RANGE[k].max) this.overrides[k] = v[k] as number
     this.updatedAt = row?.updatedAt ?? null
     this.updatedBy = row?.updatedBy ?? null
   }
@@ -174,13 +183,23 @@ export class PromptLog {
     return this.overrides.aiRetentionDays ?? DEFAULT_AI_RETENTION_DAYS
   }
 
+  /** 「一次聊天」切段间隔（分钟），马上生效。 */
+  segmentGapMinutes(): number {
+    return this.overrides.segmentGapMinutes ?? DEFAULT_SEGMENT_GAP_MINUTES
+  }
+
+  private gapMs(): number {
+    return this.segmentGapMinutes() * 60_000
+  }
+
   view(): PromptSettingsView {
     return {
       settings: [
         { key: 'enabled', label: '收集成员的会话日志（团队总开关）', type: 'boolean', value: this.enabled(), default: true, overridden: this.overrides.enabled !== undefined },
         { key: 'retentionDays', label: '会话日志保留天数（成员打的字）', type: 'number', unit: '天', min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, value: this.retentionDays(), default: DEFAULT_RETENTION_DAYS, overridden: this.overrides.retentionDays !== undefined },
         { key: 'aiReplies', label: '保存 AI 的回复（精简版：已脱敏，不含思考过程和工具输出）', type: 'boolean', value: this.aiRepliesEnabled(), default: true, overridden: this.overrides.aiReplies !== undefined },
-        { key: 'aiRetentionDays', label: 'AI 回复保留天数', type: 'number', unit: '天', min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, value: this.aiRetentionDays(), default: DEFAULT_AI_RETENTION_DAYS, overridden: this.overrides.aiRetentionDays !== undefined }
+        { key: 'aiRetentionDays', label: 'AI 回复保留天数', type: 'number', unit: '天', min: MIN_RETENTION_DAYS, max: MAX_RETENTION_DAYS, value: this.aiRetentionDays(), default: DEFAULT_AI_RETENTION_DAYS, overridden: this.overrides.aiRetentionDays !== undefined },
+        { key: 'segmentGapMinutes', label: '聊天切段间隔（分钟）：间隔超过这个时间，就算新的一次聊天；只影响后台怎么分组，不改已存的记录', type: 'number', unit: '分钟', min: MIN_SEGMENT_GAP_MINUTES, max: MAX_SEGMENT_GAP_MINUTES, value: this.segmentGapMinutes(), default: DEFAULT_SEGMENT_GAP_MINUTES, overridden: this.overrides.segmentGapMinutes !== undefined }
       ],
       updatedAt: this.updatedAt,
       updatedBy: this.updatedBy
@@ -189,7 +208,7 @@ export class PromptLog {
 
   /** 改一批：布尔 / 整数 = 设成这个值（和默认值一样就等于恢复默认）；null = 恢复默认。一次要么全改要么全不改。 */
   async update(admin: string, patch: unknown, reason: string | undefined, ctx: Ctx): Promise<PromptSettingsView & { changed: string[] }> {
-    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7 }（null = 恢复默认）')
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7, "segmentGapMinutes": 45 }（null = 恢复默认）')
     const entries = Object.entries(patch as Record<string, unknown>)
     if (entries.length === 0) throw bad('没有要改的项')
     const next: Overrides = { ...this.overrides }
@@ -203,8 +222,9 @@ export class PromptLog {
         else next[key] = false
       } else {
         const k = key as (typeof INT_KEYS)[number]
-        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${INT_LABEL[k]}要是整数（${MIN_RETENTION_DAYS}～${MAX_RETENTION_DAYS} 天），收到：${JSON.stringify(raw)}`)
-        if (raw < MIN_RETENTION_DAYS || raw > MAX_RETENTION_DAYS) throw bad(`${INT_LABEL[k]}要在 ${MIN_RETENTION_DAYS}～${MAX_RETENTION_DAYS} 天之间，收到：${raw}`)
+        const range = INT_RANGE[k]
+        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${INT_LABEL[k]}要是整数（${range.min}～${range.max} ${range.unit}），收到：${JSON.stringify(raw)}`)
+        if (raw < range.min || raw > range.max) throw bad(`${INT_LABEL[k]}要在 ${range.min}～${range.max} ${range.unit}之间，收到：${raw}`)
         if (raw === DEFAULTS[k]) delete next[k]
         else next[k] = raw
       }
@@ -222,7 +242,7 @@ export class PromptLog {
   }
 
   private async commit(admin: string, next: Overrides, reason: string | undefined, ctx: Ctx, touched: string[]) {
-    const effective = (o: Overrides) => ({ enabled: o.enabled ?? DEFAULTS.enabled, retentionDays: o.retentionDays ?? DEFAULTS.retentionDays, aiReplies: o.aiReplies ?? DEFAULTS.aiReplies, aiRetentionDays: o.aiRetentionDays ?? DEFAULTS.aiRetentionDays })
+    const effective = (o: Overrides) => ({ enabled: o.enabled ?? DEFAULTS.enabled, retentionDays: o.retentionDays ?? DEFAULTS.retentionDays, aiReplies: o.aiReplies ?? DEFAULTS.aiReplies, aiRetentionDays: o.aiRetentionDays ?? DEFAULTS.aiRetentionDays, segmentGapMinutes: o.segmentGapMinutes ?? DEFAULTS.segmentGapMinutes })
     const before = effective(this.overrides)
     const after = effective(next)
     const changed = [...new Set(touched)].filter(k => before[k as keyof typeof before] !== after[k as keyof typeof after])
@@ -332,11 +352,33 @@ export class PromptLog {
     return { sessions: found.slice(0, filter.limit), next: found.length > filter.limit ? (filter.offset ?? 0) + filter.limit : null }
   }
 
-  /** 一个会话的全部记录（含正文），按时间从旧到新。调用方先要求理由、查完写审计。 */
-  async adminSession(sessionId: string, opts: { bot?: string; limit?: number; offset?: number }): Promise<{ rows: Array<PromptRecord & { chars: number }>; next: number | null }> {
+  /**
+   * 一个会话的全部记录（含正文），按时间从旧到新，每条带 segmentId（属于哪一次聊天）；segments = 整个会话每一次聊天的摘要（segmentId、起止时间、条数），给后台「按日期跳转」用。
+   * 调用方先要求理由、查完写审计。
+   */
+  async adminSession(sessionId: string, opts: { bot?: string; limit?: number; offset?: number }): Promise<{ rows: Array<PromptRecord & { chars: number; segmentId: string }>; segments: Array<{ segmentId: string; firstAt: string; lastAt: string; count: number }>; next: number | null }> {
     const limit = opts.limit ?? DEFAULT_SESSION_PAGE
-    const found = await this.store.prompts.bySession(sessionId, { ...(opts.bot ? { bot: opts.bot } : {}), limit: limit + 1, ...(opts.offset ? { offset: opts.offset } : {}) })
-    return { rows: found.slice(0, limit).map(r => ({ ...r, chars: [...r.text].length })), next: found.length > limit ? (opts.offset ?? 0) + limit : null }
+    const gapMs = this.gapMs()
+    const bot = opts.bot ? { bot: opts.bot } : {}
+    const found = await this.store.prompts.bySession(sessionId, { ...bot, limit: limit + 1, gapMs, ...(opts.offset ? { offset: opts.offset } : {}) })
+    const segments = found.length > 0 ? (await this.store.prompts.sessionSegments(sessionId, { ...bot, gapMs })).map(({ botId: _b, ...seg }) => seg) : []
+    return { rows: found.slice(0, limit).map(r => ({ ...r, chars: [...r.text].length })), segments, next: found.length > limit ? (opts.offset ?? 0) + limit : null }
+  }
+
+  /** 「一次聊天」列表（不含正文）：有 q（正文关键词）时调用方要先要理由、写审计。 */
+  async adminSegments(filter: Omit<PromptFilter, 'id' | 'role' | 'session'>): Promise<{ segments: PromptSegmentRow[]; next: number | null }> {
+    const found = await this.store.prompts.segments({ ...filter, limit: filter.limit + 1, gapMs: this.gapMs() })
+    return { segments: found.slice(0, filter.limit), next: found.length > filter.limit ? (filter.offset ?? 0) + filter.limit : null }
+  }
+
+  /** 一次聊天里的记录（含正文）。segmentId 不合规 / 不存在 / 间隔改过以后这一段变了 = undefined（调用方回 404）。调用方先要求理由、查完写审计。 */
+  async adminSegment(segmentId: string, opts: { limit?: number; offset?: number }): Promise<{ sessionId: string; botId: string; rows: Array<PromptRecord & { chars: number }>; next: number | null } | undefined> {
+    const m = /^(.+)#(\d{1,15})$/.exec(segmentId)
+    if (!m || !isSessionId(m[1])) return undefined
+    const limit = opts.limit ?? DEFAULT_SESSION_PAGE
+    const found = await this.store.prompts.bySegment(m[1], Number(m[2]), { limit: limit + 1, gapMs: this.gapMs(), ...(opts.offset ? { offset: opts.offset } : {}) })
+    if (!found) return undefined
+    return { sessionId: m[1], botId: found.botId, rows: found.rows.slice(0, limit).map(r => ({ ...r, chars: [...r.text].length })), next: found.rows.length > limit ? (opts.offset ?? 0) + limit : null }
   }
 
   // ---------- 定时清理 ----------

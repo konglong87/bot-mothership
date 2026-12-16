@@ -1168,14 +1168,15 @@ export async function startFakeAdmin(options = {}) {
   const promptDemo = buildPromptDemo(now().getTime())
   const prompts = promptDemo.prompts
   const summaries = promptDemo.summaries
-  const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90, aiReplies: true, aiRetentionDays: 30 }
+  const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90, aiReplies: true, aiRetentionDays: 30, segmentGapMinutes: 30 }
   const promptSettings = { ...PROMPT_DEFAULTS, updatedAt: null, updatedBy: null }
   const promptSettingsView = () => ({
     settings: [
       { key: 'enabled', label: '收集成员的会话日志（团队总开关）', type: 'boolean', value: promptSettings.enabled, default: true, overridden: promptSettings.enabled !== true },
       { key: 'retentionDays', label: '会话日志保留天数（成员打的字）', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 },
       { key: 'aiReplies', label: '保存 AI 的回复（精简版：已脱敏，不含思考过程和工具输出）', type: 'boolean', value: promptSettings.aiReplies, default: true, overridden: promptSettings.aiReplies !== true },
-      { key: 'aiRetentionDays', label: 'AI 回复保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.aiRetentionDays, default: 30, overridden: promptSettings.aiRetentionDays !== 30 }
+      { key: 'aiRetentionDays', label: 'AI 回复保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.aiRetentionDays, default: 30, overridden: promptSettings.aiRetentionDays !== 30 },
+      { key: 'segmentGapMinutes', label: '聊天切段间隔（分钟）：间隔超过这个时间，就算新的一次聊天；只影响后台怎么分组，不改已存的记录', type: 'number', unit: '分钟', min: 5, max: 720, value: promptSettings.segmentGapMinutes, default: 30, overridden: promptSettings.segmentGapMinutes !== 30 }
     ],
     summary: { configured: options.summaryConfigured === true, hour: 8 },
     updatedAt: promptSettings.updatedAt,
@@ -1197,7 +1198,7 @@ export async function startFakeAdmin(options = {}) {
   route('PATCH', '/settings/prompt-log', ({ body }) => {
     const reason = limitReason(body)
     const v = body?.values
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7 }（null = 恢复默认）')
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7, "segmentGapMinutes": 45 }（null = 恢复默认）')
     const entries = Object.entries(v)
     if (entries.length === 0) throw bad('没有要改的项')
     const next = Object.fromEntries(Object.keys(PROMPT_DEFAULTS).map(k => [k, promptSettings[k]]))
@@ -1208,9 +1209,10 @@ export async function startFakeAdmin(options = {}) {
         if (typeof raw !== 'boolean') throw bad(`${key} 要是 true 或 false`)
         next[key] = raw
       } else {
-        const label = key === 'aiRetentionDays' ? 'AI 回复保留天数' : '保留天数'
-        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${label}要是整数（1～3650 天），收到：${JSON.stringify(raw)}`)
-        if (raw < 1 || raw > 3650) throw bad(`${label}要在 1～3650 天之间，收到：${raw}`)
+        const label = key === 'aiRetentionDays' ? 'AI 回复保留天数' : key === 'segmentGapMinutes' ? '聊天切段间隔' : '保留天数'
+        const [min, max, unit] = key === 'segmentGapMinutes' ? [5, 720, '分钟'] : [1, 3650, '天']
+        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${label}要是整数（${min}～${max} ${unit}），收到：${JSON.stringify(raw)}`)
+        if (raw < min || raw > max) throw bad(`${label}要在 ${min}～${max} ${unit}之间，收到：${raw}`)
         next[key] = raw
       }
     }
@@ -1319,12 +1321,74 @@ export async function startFakeAdmin(options = {}) {
     }
     const limit = intOf('limit', 1, 500, 200)
     const f = { offset: intOf('offset', 0, 1_000_000, 0) }
-    const all = prompts.filter(r => sessionOf(r) === params.sessionId && (!botFilter || r.botId === botFilter)).sort((a, b) => a.at.localeCompare(b.at) || (a.role === b.role ? a.id - b.id : a.role === 'user' ? -1 : 1))
+    const all = segmentize(prompts.filter(r => sessionOf(r) === params.sessionId && (!botFilter || r.botId === botFilter)))
     const page = all.slice(f.offset, f.offset + limit)
     if (page.length === 0 && !f.offset) throw notFound(`没有这个会话：${params.sessionId}`)
     writeAudit('admin.prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId: params.sessionId, ...(botFilter ? { bot: botFilter } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
     const first = page[0]
-    return { sessionId: params.sessionId, botId: first?.botId ?? botFilter ?? null, owner: first?.owner ?? null, ownerName: first ? nameOf(first.owner) : null, records: page.map(({ sessionId, tools, ...r }) => ({ ...r, ...(tools ? { tools } : {}), chars: [...r.text].length })), count: page.length, next: all.length > f.offset + limit ? f.offset + limit : null }
+    const segs = []
+    for (const r of all) {
+      const last = segs.at(-1)
+      if (last && last.segmentId === r.segmentId) (last.lastAt = r.at, last.count += 1)
+      else segs.push({ segmentId: r.segmentId, firstAt: r.at, lastAt: r.at, count: 1 })
+    }
+    return { sessionId: params.sessionId, botId: first?.botId ?? botFilter ?? null, owner: first?.owner ?? null, ownerName: first ? nameOf(first.owner) : null, records: page.map(({ sessionId, tools, ...r }) => ({ ...r, ...(tools ? { tools } : {}), chars: [...r.text].length })), segments: segs, count: page.length, next: all.length > f.offset + limit ? f.offset + limit : null }
+  })
+  // 「一次聊天」：同一个会话里相邻两条记录间隔不超过「聊天切段间隔」的连续记录；segmentId = <会话编号>#<这一段第一条记录的 id>
+  function segmentize(rows) {
+    const rank = r => (r.role === 'user' ? 0 : 1)
+    const sorted = [...rows].sort((a, b) => a.botId.localeCompare(b.botId) || a.at.localeCompare(b.at) || rank(a) - rank(b) || a.seq - b.seq || a.id - b.id)
+    const gap = promptSettings.segmentGapMinutes * 60_000
+    let segFirst = null
+    let prev = null
+    return sorted.map(r => {
+      if (!prev || prev.botId !== r.botId || sessionOf(prev) !== sessionOf(r) || Date.parse(r.at) - Date.parse(prev.at) > gap) segFirst = r.id
+      prev = r
+      return { ...r, segmentId: `${sessionOf(r)}#${segFirst}` }
+    })
+  }
+  route('GET', '/prompts/segments', ({ query }) => {
+    const f = promptFilter(query)
+    if (f.id || f.role || f.session) throw bad('列表不支持 id / role / session 筛选')
+    const searched = f.q ? viewReason(query.get('reason'), '按关键词搜聊天') : undefined
+    const match = r => (!f.owner || r.owner === f.owner) && (!f.bot || r.botId === f.bot) && (!f.since || r.at >= f.since) && (!f.until || r.at < f.until) && (!f.q || r.text.toLowerCase().includes(f.q.toLowerCase()))
+    const keys = new Set(prompts.filter(match).map(r => `${r.botId}\u0000${sessionOf(r)}`))
+    const rows = segmentize(prompts.filter(r => keys.has(`${r.botId}\u0000${sessionOf(r)}`)))
+    const bySeg = new Map()
+    for (const r of rows) {
+      const k = `${r.botId}\u0000${r.segmentId}`
+      if (!bySeg.has(k)) bySeg.set(k, { rows: [], hit: false })
+      const e = bySeg.get(k)
+      e.rows.push(r)
+      if (match(r)) e.hit = true
+    }
+    const all = [...bySeg.values()].filter(e => e.hit).map(({ rows: rs }) => {
+      const times = rs.map(r => r.at).sort()
+      return { segmentId: rs[0].segmentId, sessionId: sessionOf(rs[0]), botId: rs[0].botId, owner: rs[0].owner, ownerName: nameOf(rs[0].owner), firstAt: times[0], lastAt: times.at(-1), durationMinutes: Math.round((Date.parse(times.at(-1)) - Date.parse(times[0])) / 60_000), userCount: rs.filter(r => r.role === 'user').length, assistantCount: rs.filter(r => r.role === 'assistant').length }
+    }).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || a.segmentId.localeCompare(b.segmentId))
+    const segments = all.slice(f.offset, f.offset + f.limit)
+    if (searched) writeAudit('admin.prompts.segments.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...f.q].length, ...(f.owner ? { owner: f.owner } : {}), ...(f.bot ? { bot: f.bot } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), count: segments.length })
+    return { segments, next: all.length > f.offset + f.limit ? f.offset + f.limit : null }
+  })
+  route('POST', '/prompts/segments/:segmentId/view', ({ params: raw, body }) => {
+    const params = { segmentId: decodeURIComponent(raw.segmentId) } // 编号里有 #，客户端会编码成 %23
+    if (!SESSION_ID.test(params.segmentId)) throw bad('聊天编号不对')
+    const { reason, free } = viewReason(body?.reason, '看聊天详情')
+    const intOf = (key, min, max, dflt) => {
+      const v = body?.[key]
+      if (v === undefined || v === null || v === '') return dflt
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw bad(`${key} 要是 ${min}～${max} 的整数`)
+      return v
+    }
+    const limit = intOf('limit', 1, 500, 200)
+    const offset = intOf('offset', 0, 1_000_000, 0)
+    const m = /^(.+)#(\d+)$/.exec(params.segmentId)
+    const all = m ? segmentize(prompts.filter(r => sessionOf(r) === m[1])).filter(r => r.segmentId === params.segmentId) : []
+    const page = all.slice(offset, offset + limit)
+    if (page.length === 0 && !offset) throw notFound(`没有这次聊天：${params.segmentId}（改过切段间隔的话，聊天编号会变，请重新从列表进入）`)
+    writeAudit('admin.prompts.segment.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId: m[1], segmentId: params.segmentId, ...(offset ? { offset } : {}), count: page.length })
+    const first = page[0]
+    return { segmentId: params.segmentId, sessionId: m[1], botId: first?.botId ?? null, owner: first?.owner ?? null, ownerName: first ? nameOf(first.owner) : null, records: page.map(({ sessionId, tools, ...r }) => ({ ...r, ...(tools ? { tools } : {}), chars: [...r.text].length })), count: page.length, next: all.length > offset + limit ? offset + limit : null }
   })
   route('GET', '/prompts/summaries', () => ({ summaries: [...summaries].sort((a, b) => b.week.localeCompare(a.week)).map(({ overview, people, ...meta }) => ({ ...meta, people: people.length })) }))
   route('GET', '/prompts/summaries/:week', ({ params }) => ({ summary: summaries.find(s => s.week === params.week) ?? (() => { throw notFound(`没有这一周的总结：${params.week}`) })() }))
