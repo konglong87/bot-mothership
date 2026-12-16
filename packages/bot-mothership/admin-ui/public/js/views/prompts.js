@@ -244,10 +244,11 @@ export default {
     // ---------- 按会话：一个 bot 的整条对话（sessionId = DS Bot 自己的会话编号；老记录用 conversation）----------
     const sessionTime = sess => `${fmtTime(sess.firstAt)} ～ ${fmtTime(sess.lastAt)}`
     async function viewSession(sess, { offset = 0 } = {}) {
-      const path = extra => `prompts/sessions/${encodeURIComponent(sess.sessionId)}${qs({ bot: sess.botId, limit: 200, ...(offset ? { offset } : {}), ...extra })}`
+      // POST：理由放在请求体里（不进 URL 和访问日志）
+      const view = extra => ctx.api.post(`prompts/sessions/${encodeURIComponent(sess.sessionId)}/view`, { bot: sess.botId, limit: 200, ...(offset ? { offset } : {}), ...extra })
       let result
       if (reasonFree(ctx)) {
-        result = await ctx.api.get(path({}))
+        result = await view({})
       } else {
         const who = personLabel(sess.owner, sess.ownerName)
         const done = await ctx.openDialog({
@@ -255,7 +256,7 @@ export default {
           intro: h('p', { class: 'intro' }, `${who} 的 ${sess.botId}，${sessionTime(sess)}，人 ${sess.userCount} 条、AI ${sess.assistantCount} 条。对话正文默认不显示；查看会写进审计（admin.prompts.session.viewed），记下是哪位管理员、什么理由；审计里不带正文。`),
           fields: [reasonField({ required: true, hint: '例如：排查迁移脚本的问题' })],
           confirmLabel: '查看对话',
-          submit: v => ctx.api.get(path({ reason: v.reason }))
+          submit: v => view({ reason: v.reason })
         })
         if (!done) return
         result = done.result

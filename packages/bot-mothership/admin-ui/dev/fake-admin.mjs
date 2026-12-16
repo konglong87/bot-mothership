@@ -1307,12 +1307,18 @@ export async function startFakeAdmin(options = {}) {
     if (searched) writeAudit('admin.prompts.sessions.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...f.q].length, ...(f.owner ? { owner: f.owner } : {}), ...(f.bot ? { bot: f.bot } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), count: sessions.length })
     return { sessions, next: all.length > f.offset + f.limit ? f.offset + f.limit : null }
   })
-  route('GET', '/prompts/sessions/:sessionId', ({ params, query }) => {
+  route('POST', '/prompts/sessions/:sessionId/view', ({ params, body }) => {
     if (!SESSION_ID.test(params.sessionId)) throw bad('会话编号不对')
-    const { reason, free } = viewReason(query.get('reason'), '看会话详情')
-    const botFilter = query.get('bot') || undefined
-    const f = promptFilter(query)
-    const limit = !query.get('limit') ? 200 : Math.min(f.limit, 500)
+    const { reason, free } = viewReason(body?.reason, '看会话详情')
+    const botFilter = body?.bot ? String(body.bot) : undefined
+    const intOf = (key, min, max, dflt) => {
+      const v = body?.[key]
+      if (v === undefined || v === null || v === '') return dflt
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw bad(`${key} 要是 ${min}～${max} 的整数`)
+      return v
+    }
+    const limit = intOf('limit', 1, 500, 200)
+    const f = { offset: intOf('offset', 0, 1_000_000, 0) }
     const all = prompts.filter(r => sessionOf(r) === params.sessionId && (!botFilter || r.botId === botFilter)).sort((a, b) => a.at.localeCompare(b.at) || (a.role === b.role ? a.id - b.id : a.role === 'user' ? -1 : 1))
     const page = all.slice(f.offset, f.offset + limit)
     if (page.length === 0 && !f.offset) throw notFound(`没有这个会话：${params.sessionId}`)

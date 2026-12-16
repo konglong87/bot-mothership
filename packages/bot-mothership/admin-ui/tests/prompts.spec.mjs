@@ -303,6 +303,8 @@ describe('会话日志页：按会话（人和 AI 的来回）', () => {
   const sessionRows = () => $$('.session-item', body())
   const modeButton = value => $(`.view-mode .seg-btn[data-value="${value}"]`, body())
   const sessionGets = () => env.fake.requests.filter(r => r.method === 'GET' && /\/prompts\/sessions(\?|$)/.test(r.path))
+  // 详情是 POST，理由在请求体里
+  const detailPosts = () => env.fake.requests.filter(r => r.method === 'POST' && /\/prompts\/sessions\/[^/?]+\/view/.test(r.path))
   const detailGets = () => env.fake.requests.filter(r => r.method === 'GET' && /\/prompts\/sessions\/[^?]+/.test(r.path))
   const openSessions = async () => {
     modeButton('sessions').click()
@@ -345,7 +347,7 @@ describe('会话日志页：按会话（人和 AI 的来回）', () => {
     expect(dialogOk().disabled).toBe(true)
     dialogCancel().click()
     await closed()
-    expect(detailGets()).toHaveLength(0)
+    expect(detailPosts()).toHaveLength(0)
     for (const secret of ['迁移脚本', '回滚检查']) expect(pageText()).not.toContain(secret)
 
     viewOf('c-li-1').click()
@@ -363,9 +365,10 @@ describe('会话日志页：按会话（人和 AI 的来回）', () => {
     expect(msgs[0].textContent).not.toContain('调用了哪些工具')
     expect(msgs[5].textContent).toContain('<script>alert(1)</script>') // 当文字显示
     expect($('script', body())).toBeNull()
-    expect(detailGets()).toHaveLength(1)
-    expect(detailGets()[0].path).toContain('bot=li-dev')
-    expect(decodeURIComponent(detailGets()[0].path)).toContain('reason=排查迁移脚本的问题')
+    expect(detailPosts()).toHaveLength(1)
+    expect(detailGets()).toHaveLength(0) // 不再有 GET 详情
+    expect(JSON.parse(detailPosts()[0].body)).toMatchObject({ reason: '排查迁移脚本的问题', bot: 'li-dev', limit: 200 })
+    expect(decodeURIComponent(detailPosts()[0].path)).not.toContain('排查迁移脚本') // 理由不进 URL
     const audit = lastAudit(env.fake, 'admin.prompts.session.viewed')
     expect(audit).toMatchObject({ admin: 'demo-admin', reason: '排查迁移脚本的问题', sessionId: 'c-li-1', count: 6 })
     expect(JSON.stringify(env.fake.state.audit)).not.toContain('迁移脚本"') // 审计里没有正文

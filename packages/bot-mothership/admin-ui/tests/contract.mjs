@@ -510,16 +510,18 @@ export function describeAdminContract(vt, name, factory) {
         expect(JSON.stringify(entries)).not.toContain('契约检查关键词')
       })
 
-      it('按会话：详情要理由（没有 / 太短 → 400，不写审计）；有理由才给整个会话按时间顺序的记录，写审计 admin.prompts.session.viewed（不带正文）；不存在 → 404', async () => {
-        expectError(await call('GET', 'prompts/sessions/no-such-session'), 400, 'bad_request')
-        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E7%9C%8B'), 400, 'bad_request')
-        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E6%A3%80%E6%9F%A5%E4%B8%80%E4%B8%8B', { token: null }), 401, 'unauthorized')
-        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E6%A3%80%E6%9F%A5%E4%B8%80%E4%B8%8B'), 404, 'not_found')
+      it('按会话：详情是 POST（理由在请求体里），要理由（没有 / 太短 → 400，不写审计）；有理由才给整个会话按时间顺序的记录，写审计 admin.prompts.session.viewed（不带正文）；不存在 → 404；旧的 GET 详情已删', async () => {
+        expectError(await call('POST', 'prompts/sessions/no-such-session/view', { body: {} }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/sessions/no-such-session/view', { body: { reason: '看' } }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/sessions/no-such-session/view', { body: { reason: '检查一下' }, token: null }), 401, 'unauthorized')
+        expectError(await call('POST', 'prompts/sessions/no-such-session/view', { body: { reason: '检查一下', limit: 0 } }), 400, 'bad_request')
+        expectError(await call('POST', 'prompts/sessions/no-such-session/view', { body: { reason: '检查一下' } }), 404, 'not_found')
+        expect((await call('GET', 'prompts/sessions/no-such-session?reason=%E6%A3%80%E6%9F%A5%E4%B8%80%E4%B8%8B')).status).toBeGreaterThanOrEqual(400) // 旧的 GET 详情接口没有了
         const list = await ok('GET', 'prompts/sessions?limit=1')
         const first = list.sessions[0]
         if (!first) return
         const reason = `契约检查会话详情 ${Date.now()}`
-        const d = await ok('GET', `prompts/sessions/${encodeURIComponent(first.sessionId)}?limit=20&reason=${encodeURIComponent(reason)}`)
+        const d = await ok('POST', `prompts/sessions/${encodeURIComponent(first.sessionId)}/view`, { reason, bot: first.botId, limit: 20 })
         expect(d).toMatchObject({ sessionId: first.sessionId, botId: first.botId, owner: first.owner })
         expect(typeof d.ownerName).toBe('string')
         expect(d.count).toBe(d.records.length)

@@ -257,8 +257,8 @@ describe('按会话聚合：列表（免理由、不含正文）', () => {
     const { rig, a, adm } = await seeded()
     expect((await adm('GET', 'prompts/sessions', undefined, null)).status).toBe(401)
     expect((await adm('GET', 'prompts/sessions', undefined, a)).status).toBe(401)
-    expect((await adm('GET', `prompts/sessions/${SESSION}?reason=看看看`, undefined, null)).status).toBe(401)
-    expect((await adm('GET', `prompts/sessions/${SESSION}?reason=看看看`, undefined, a)).status).toBe(401)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '看看看' }, null)).status).toBe(401)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '看看看' }, a)).status).toBe(401)
     expect((await api(rig, 'GET', '/admin/v1/prompts/sessions')).status).toBe(401)
   })
 })
@@ -273,14 +273,14 @@ describe('按会话聚合：详情（含正文，要理由、写审计）', () =
 
   it('没写理由（少于 2 个字）400，不返回正文也不写审计', async () => {
     const { rig, adm } = await seeded()
-    for (const reason of ['', '看', 'x'.repeat(301)]) expect((await adm('GET', `prompts/sessions/${SESSION}?reason=${encodeURIComponent(reason)}`)).status).toBe(400)
-    expect((await adm('GET', `prompts/sessions/${SESSION}`)).status).toBe(400)
+    for (const reason of ['', '看', 'x'.repeat(301)]) expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason })).status).toBe(400)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, {})).status).toBe(400)
     expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.prompts.session.viewed')).toHaveLength(0)
   })
 
   it('填理由后按时间顺序返回整个会话：人的话、AI 回复、工具名行；写审计（理由、会话编号、条数），审计里没有正文', async () => {
     const { rig, adm, at } = await seeded()
-    const r = await adm('GET', `prompts/sessions/${SESSION}?reason=${encodeURIComponent('排查迁移脚本问题')}`)
+    const r = await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '排查迁移脚本问题' })
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ sessionId: SESSION, botId: 'li-dev', owner: 'lilei', count: 4, next: null })
     expect(r.body.records.map((x: { role: string; seq: number; text: string }) => [x.role, x.seq, x.text])).toEqual([
@@ -300,16 +300,30 @@ describe('按会话聚合：详情（含正文，要理由、写审计）', () =
 
   it('老记录（没有 sessionId）用 conversation 也能查；不存在的会话 404（不写审计）；编号不合规 400；翻页', async () => {
     const { rig, adm } = await seeded()
-    const old = await adm('GET', `prompts/sessions/session-li-dev-old?reason=${encodeURIComponent('看老记录')}`)
+    const old = await adm('POST', 'prompts/sessions/session-li-dev-old/view', { reason: '看老记录' })
     expect(old.body.records.map((x: { text: string }) => x.text)).toEqual(['老插件时代的话'])
-    const miss = await adm('GET', `prompts/sessions/nope?reason=${encodeURIComponent('看看')}`)
+    const miss = await adm('POST', 'prompts/sessions/nope/view', { reason: '看看' })
     expect(miss.status).toBe(404)
-    expect((await adm('GET', `prompts/sessions/${encodeURIComponent('bad id')}?reason=${encodeURIComponent('看看')}`)).status).toBe(400)
-    const page = (await adm('GET', `prompts/sessions/${SESSION}?limit=3&reason=${encodeURIComponent('翻页看')}`)).body
+    expect((await adm('POST', `prompts/sessions/${encodeURIComponent('bad id')}/view`, { reason: '看看' })).status).toBe(400)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '看看', limit: 0 })).status).toBe(400)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '看看', limit: 501 })).status).toBe(400)
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '看看', offset: -1 })).status).toBe(400)
+    const page = (await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '翻页看', limit: 3 })).body
     expect(page).toMatchObject({ count: 3, next: 3 })
-    expect((await adm('GET', `prompts/sessions/${SESSION}?limit=3&offset=3&reason=${encodeURIComponent('翻页看')}`)).body).toMatchObject({ count: 1, next: null })
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view`, { reason: '翻页看', limit: 3, offset: 3 })).body).toMatchObject({ count: 1, next: null })
     const audit = (await rig.m.audit.read()).filter(e => e.kind === 'admin.prompts.session.viewed')
-    expect(audit).toHaveLength(3) // 404 的那次不写
+    expect(audit).toHaveLength(3) // 404 和参数不对的不写
+  })
+
+  it('旧的 GET 详情接口已经删掉：不管带不带 reason 都进不去，也不写审计；理由放在请求体里，查询串里的 reason 不算', async () => {
+    const { rig, adm } = await seeded()
+    for (const path of [`prompts/sessions/${SESSION}`, `prompts/sessions/${SESSION}?reason=${encodeURIComponent('排查迁移脚本问题')}`]) {
+      const r = await adm('GET', path)
+      expect(r.status).toBeGreaterThanOrEqual(400)
+      expect(JSON.stringify(r.body)).not.toContain('帮我看看这个迁移脚本') // 没有正文
+    }
+    expect((await adm('POST', `prompts/sessions/${SESSION}/view?reason=${encodeURIComponent('排查迁移脚本问题')}`, {})).status).toBe(400) // 查询串里的理由不认
+    expect((await rig.m.audit.read()).filter(e => e.kind === 'admin.prompts.session.viewed')).toHaveLength(0)
   })
 
   it('现有列表加 session= 过滤（两种角色都看），role= 过滤；平铺列表默认仍只有人的话', async () => {

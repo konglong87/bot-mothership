@@ -1058,18 +1058,29 @@ export function createAdminHandler(d: AdminDeps) {
       if (searched) audit(admin, 'prompts.sessions.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...filter.q!].length, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), count: r.sessions.length })
       return { sessions: r.sessions.map(sess => ({ ...sess, ownerName: names.get(sess.owner) ?? sess.owner })), next: r.next }
     }
-    // 整个会话按时间顺序的一串记录（含正文）：要写理由、写审计（审计里没有正文）。reason 走查询串，规则和「查看正文」完全一样。
-    if (is('GET', 'prompts', 'sessions', '*')) {
+    // 整个会话按时间顺序的一串记录（含正文）：要写理由、写审计（审计里没有正文）。POST，理由放在请求体里（不进 URL / 访问日志），规则和「看消息正文」完全一样。
+    if (is('POST', 'prompts', 'sessions', '*', 'view')) {
       const sessionId = seg[2]!
       if (!isSessionId(sessionId)) throw bad('会话编号不对')
-      const { reason, free } = await viewReason(q.get('reason'), '看会话详情')
-      const bot = q.get('bot') || undefined
-      const f = parseAdminFilter(q)
-      const limit = f.limit === 50 && !q.get('limit') ? 200 : Math.min(f.limit, 500)
-      const r = await d.promptLog.adminSession(sessionId, { ...(bot ? { bot } : {}), limit, ...(f.offset ? { offset: f.offset } : {}) })
-      if (r.rows.length === 0 && !f.offset) throw notFound(`没有这个会话：${sessionId}`)
+      const b = await body()
+      const { reason, free } = await viewReason(b.reason, '看会话详情')
+      let bot: string | undefined
+      if (b.bot !== undefined && b.bot !== null && b.bot !== '') {
+        if (typeof b.bot !== 'string' || b.bot.length > 100) throw bad('bot 要是 bot 的编号')
+        bot = b.bot
+      }
+      const int = (key: 'limit' | 'offset', min: number, max: number): number | undefined => {
+        const v = b[key]
+        if (v === undefined || v === null || v === '') return undefined
+        if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max) throw bad(`${key} 要是 ${min}～${max} 的整数`)
+        return v
+      }
+      const limit = int('limit', 1, 500) ?? 200
+      const offset = int('offset', 0, 1_000_000) ?? 0
+      const r = await d.promptLog.adminSession(sessionId, { ...(bot ? { bot } : {}), limit, ...(offset ? { offset } : {}) })
+      if (r.rows.length === 0 && !offset) throw notFound(`没有这个会话：${sessionId}`)
       const names = await d.registry.ownerNames()
-      audit(admin, 'prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId, ...(bot ? { bot } : {}), ...(f.offset ? { offset: f.offset } : {}), count: r.rows.length })
+      audit(admin, 'prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId, ...(bot ? { bot } : {}), ...(offset ? { offset } : {}), count: r.rows.length })
       const first = r.rows[0]
       return { sessionId, botId: first?.botId ?? bot ?? null, owner: first?.owner ?? null, ownerName: first ? (names.get(first.owner) ?? first.owner) : null, records: r.rows.map(({ receivedAt: _r, sessionId: _s, tools, ...p }) => ({ ...p, ...(tools ? { tools } : {}) })), count: r.rows.length, next: r.next }
     }

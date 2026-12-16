@@ -171,7 +171,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `GET /admin/v1/prompts` | 管理员 | 元数据列表（按 `owner`、`bot`、`role`、`session`、`since`、`until` 筛，`limit` / `offset` 翻页）+ 按人统计；不给 `role` = 只有人的话 |
 | `POST /admin/v1/prompts/view` | 管理员 | 看正文：`{ reason, owner?, bot?, role?, session?, since?, until?, q?, id?, limit?, offset? }`，`q` 是正文关键词；理由必填，每次写审计 |
 | `GET /admin/v1/prompts/sessions` | 管理员 | 会话列表（每个会话一行：成员、bot、第一条 / 最后一条时间、人 / AI 各几条；**不含正文**，免理由）；`q` 按正文关键词找会话（命中任一条就返回整个会话），带 `q` 要理由并写审计 `admin.prompts.sessions.searched` |
-| `GET /admin/v1/prompts/sessions/:sessionId?reason=…` | 管理员 | 一个会话按时间顺序的全部记录（含正文和工具名行）；理由必填，每次写审计 `admin.prompts.session.viewed`（没有正文） |
+| `POST /admin/v1/prompts/sessions/:sessionId/view` | 管理员 | 请求 `{ reason, bot?, limit?, offset? }`（理由在请求体里，和「看消息正文」一致）：一个会话按时间顺序的全部记录（含正文和工具名行）；理由必填，每次写审计 `admin.prompts.session.viewed`（没有正文） |
 | `GET /admin/v1/prompts/summaries[/:week]`、`POST …/summaries/generate` | 管理员 | 周报列表 / 详情 / 手动补生成（只统计成员打的字） |
 | `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关、成员的话保留天数、保存 AI 回复开关、AI 回复保留天数，改动写审计 `admin.settings.updated` |
 
