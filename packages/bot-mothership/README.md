@@ -25,7 +25,7 @@
 - **主人显示名**：bot 的主人原来只有一个编号；现在每个编号可以有个好认的显示名（批准设备码时填 `--owner-name` 或表单里的「主人显示名」，之后在后台「设置」页或 bot 详情里改），后台各处显示「显示名（编号）」，两者相同只显示一个；编号不变。升级自动把现有主人补齐。
 - **后台「设置」页**：新增「新 bot 默认名录可见范围」（只影响之后新注册的 bot）；bot 详情页管理员可以直接「改角色…」；bot 也能对主人说一句话就申请改角色（MCP 工具 `my_role_request`，要管理员批准）。限流与熔断部分：管理员在页面里改熔断窗口和条数、每个 bot 每分钟 / 每天发送上限、自动隔离的两条规则（重复正文、群发）；存进数据库、马上生效、不用重启，能「恢复默认」，每次修改写审计 `admin.settings.updated`；配置文件（`mothership.limits`）里的值只是默认值。
 - **管理后台**（`/admin/`，纯 HTML + JS，中文界面）：总览、bot 名录（**座位 / 列表**两种视图：座位默认「平铺」（顶上一条银幕，所有 bot 按加入先后连成一片）或「按职能」（按角色分排），颜色 + 图标表示在线 / 离线 / 紧急停止 / 自动隔离 / 已停用，黄点 = 有待批准的事）、待批准、**收件箱**（发给「人」的消息）、**周知**（管理员对全部 / 角色 / 主人 / 指定 bot 广播，能看每个 bot 送达和已读、能重发）、消息元数据、交接、死信和熔断、团队记忆、审计、共享空间（**卡片式**：每个文件一张卡片，标题、类型和状态徽标、作者、摘要、内容副本和原文链接；新类型 `doc` 资料无需确认，需求 / 设计 / 方案可由管理员在后台确认）、对话、**角色清单**、**改角色申请**、紧急停止（含系统自动隔离）、bot 详情里的**收发设置覆盖**和**强制下线**；有待处理的事时顶部状态条一点直达，总览 / 名录 / 待批准自动刷新。
-- **会话日志和每周总结**：成员的插件可以上传成员亲手对自己 bot 打的字（不含 AI 的回答，上传前在本机脱敏），管理员在后台看（看正文要理由、写审计），每周一自动出一份总结放进收件箱；成员能自己关，管理员有团队总开关，默认保留 90 天。见下面「会话日志」一节。
+- **会话日志和每周总结**：成员的插件可以上传成员亲手对自己 bot 打的字，以及 AI 对这些话的最终回复（精简版：不含思考过程和工具输出；上传前都在本机脱敏），管理员在后台看（可以按会话看一整串来回；看正文要理由、写审计），每周一自动出一份总结（只统计成员打的字）放进收件箱；成员能自己关，管理员有团队总开关和「保存 AI 回复」开关，成员的话默认保留 90 天、AI 回复默认保留 30 天。见下面「会话日志」一节。
 - **唯一总看板、「需要人」的事件流和回写**（0.7）：来源系统（自动修复、需求机器人、新团队）用 `report` 令牌把工作项和节点报到看板（只存元数据，母舰停了它们照常工作）；看板 9 列（接单 → … → 已上线）、来源标签、按来源 / 仓库 / 类型 / 「等我处理」筛选；所有「需要人」的事（关卡待确认、转人、测试失败、可以安排上线……）变成一个事件流，钉钉桥用 `bridge` 令牌拉取并回写确认 / 驳回 / 重试 / 申诉 / 已上线（记录「代表谁」）；提醒和升级（主人 → 备份人 → 仓库负责人）、夜间汇总、「无人值守」规则（满足 6 个条件时测试分支合并关卡自动放行）、打回必须带证据、同一失败两次转人；服务心跳和后台「服务」页；测试截图附件。见 [`docs/delivery.zh.md`](docs/delivery.zh.md)（English: [`docs/delivery.en.md`](docs/delivery.en.md)）。
 - **bot 接力**（0.6，默认关，按仓库启用）：开发 → 审核 →【关卡】→ 合并 →【关卡】→ 部署测试环境 → 端到端测试 → 通过后通知负责人；失败按轮数退回开发，超了交给人；新提交使旧结论作废，同一测试环境一次只服务一个工作项；合并 / 部署 / 测试 bot 用服务令牌（`--roles`）走 REST。后台有「待处理关卡」「接力设置」两页，看板 7 列；0.6.1 起多一页「接力实况」（一行一条的链路图：灰 / 蓝 / 绿 / 红 / 黄 / 紫的点和线、打回弧线「第 N / M 轮」、环境锁），工作项详情顶部也有同一张图，每 3 秒刷新（接口 `GET /admin/v1/relay/live`，现算的只读视图）。见 [`docs/relay.zh.md`](docs/relay.zh.md)（English: [`docs/relay.en.md`](docs/relay.en.md)）。
 - **需求门禁**（默认关，`reqGate.enabled`）：bot 写需求是在人的指导下写的，所以 `requirement` 提交时母舰强制派一个只看终稿的检查员（`req_review` 角色，只能 hosted bot），再用 `req-gate` 逐字核对它的引用、检查来源标注 / 模板 / 验收对应 / 范围，出检查报告；有问题回到人和产品 bot 的对话里由人拍板（不改要写理由），没问题开 `requirement` 关卡由**指示人**确认，永远不能自动放行；需求改一个字旧的检查和确认全部作废。见 [`docs/req-gate.zh.md`](docs/req-gate.zh.md)，纯逻辑在 [`packages/req-gate`](../req-gate)。
@@ -135,18 +135,19 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 ## 会话日志（每周总结）
 
-成员电脑上的插件（[`dsh-plugin-mothership`](../dsh-plugin-mothership/README.md)）可以把成员**亲手对自己 bot 打的字**上传到母舰；母舰每周一早上据此给管理员出一份总结（每人一段「这周主要在做什么 / 问了哪些问题」，再加一段全队概览）。
+成员电脑上的插件（[`dsh-plugin-mothership`](../dsh-plugin-mothership/README.md)）可以把成员**亲手对自己 bot 打的字**，和 **AI 对这些话的最终回复（精简版）**上传到母舰：只有人的话，日志前后不连贯，不利于分析和排查。母舰每周一早上据成员打的字给管理员出一份总结（每人一段「这周主要在做什么 / 问了哪些问题」，再加一段全队概览；**总结只统计成员打的字，不含 AI 的回复**）。
 
 **上传什么，不上传什么**
 
 | 上传 | 不上传 |
 | --- | --- |
-| 成员亲手打的字（带本机对话编号、序号、时间）；附件和图片只记文件名或「[图片]」 | AI 的回答、工具调用和输出、系统消息（时间、运行环境、技能目录、记忆更新等）、别的同事或 bot 通过母舰唤醒 bot 时放进对话的内容 |
+| ① 成员亲手打的字（带本机对话编号、序号、时间）；附件和图片只记文件名或「[图片]」。② **AI 对这些话的最终回复文字（精简版）**：只有助手消息里的文字；每一轮（从成员打的一句话到下一条新输入之前）合成一条，最多 3000 字；再附一行「调用了哪些工具」，只有工具名和次数（如 `Read×3, Bash×2`，最多 20 个名字） | AI 的**思考过程**、工具调用的**参数**和**输出**、系统消息（时间、运行环境、技能目录、记忆更新等）、别的同事或 bot 通过母舰唤醒 bot 的那些轮次**及其回复**、定时任务和 IM 渠道的轮次及其回复 |
 
-- **脱敏在成员电脑上做，上传之前**：像密钥或令牌的串、身份证号、手机号、银行卡号换成「[已隐藏]」，每条截断到 2000 字（母舰收到后再截一次）。具体规则和测试见插件的 README。
-- **只有管理员能看**：后台「会话日志」页，列表只有谁、哪个 bot、什么时候、多少字；**看正文要填理由（至少 2 个字），每次查看写审计 `admin.prompts.viewed`**（管理员、理由、筛选条件、条数；审计里没有正文，也没有搜索的关键词）。成员不能看别人的；成员自己也看不到上传过的内容（插件页只有一个「同步会话日志」开关；`GET /v1/me/prompts` 接口还在，插件不用）。
-- **开关**：成员可以在「接入母舰」页自己关（插件配置 `promptLog.enabled`，默认开）；管理员在后台「设置 → 会话日志」有**团队总开关**（默认开）——关了，母舰拒收上传（`403 prompt_log_disabled`），`GET /v1/me` 和 `GET /v1/public/info` 的 `promptLog` 也变成 `false`，插件据此停止；已有的记录照旧保留到期限为止。
-- **保留期**：默认 **90 天**（后台设置页可改，1～3650 天），按成员打字的时间算；母舰每小时清理一次过期的，有删除才写一条审计 `prompts.purged`（只记条数）。
+- **脱敏在成员电脑上做，上传之前**：像密钥或令牌的串、身份证号、手机号、银行卡号换成「[已隐藏]」；人的话每条截断到 2000 字，AI 回复先脱敏再截断到 3000 字（超出处写「…（已截断 N 字）」；母舰收到后再封一次顶，**不再脱敏**）。具体规则和测试见插件的 README。**规则抓不到所有敏感内容**：AI 的回复里可能带着姓名、诊断结论这类没有固定格式的文字，所以 AI 回复和成员的话一样只有管理员能看、保留期更短，成员可以随时关。
+- **只有管理员能看**：后台「会话日志」页，列表只有谁、哪个 bot、什么时候、多少字（和人 / AI 各几条）；**看正文要填理由（至少 2 个字），每次查看写审计 `admin.prompts.viewed`（按条）或 `admin.prompts.session.viewed`（看一个会话）**（管理员、理由、筛选条件、条数；审计里没有正文，也没有搜索的关键词）。成员不能看别人的；成员自己也看不到上传过的内容（插件页只有一个「同步会话日志」开关；`GET /v1/me/prompts` 接口还在，插件不用）。
+- **按会话看（sessionId）**：`sessionId` 是 DS Bot 自己的会话编号（会话文件头里的 `id`，形如 `session-<bot id>`）。DS Bot 每个 bot 只有一个会话文件，所以聚合的粒度是「一个 bot 的整条对话」，不是「一次聊天」。后台「会话日志」页的「按会话」把一个会话的人的话、AI 的回复、工具名行按时间排成一串；老插件上传的记录没有 `sessionId`，用 `conversation`（同一个值）回退聚合。
+- **开关**：成员可以在「接入母舰」页自己关（插件配置 `promptLog.enabled`，默认开；接入页写明会话日志里有什么，包括 AI 的回复）；管理员在后台「设置 → 会话日志」有**团队总开关**（默认开）——关了，母舰拒收上传（`403 prompt_log_disabled`），`GET /v1/me` 和 `GET /v1/public/info` 的 `promptLog` 也变成 `false`，插件据此停止；已有的记录照旧保留到期限为止。另有「**保存 AI 回复**」开关（默认开）：关了，上传里的 AI 回复一律丢弃（响应里 `dropped` 数出来），成员的话不受影响；`promptAiReplies` 字段告诉插件传不传回复（老母舰没有这个字段，插件就只传人的话）。
+- **保留期分角色**：成员的话默认 **90 天**，AI 的回复默认 **30 天**（后台设置页分别可改，1～3650 天），按打字 / 回复的时间算；母舰每小时按角色分别清理过期的，有删除才写一条审计 `prompts.purged`（只记条数：总数、人的话、AI 回复各多少）。
 - **每周总结**：每周一 08:00（服务器本地时间；容器里用环境变量 `TZ` 指定时区，配置 `mothership.promptSummaryHour` 改时刻，0～23）对**上一个自然周**（周一 00:00 ～ 周日 24:00，本地时间）自动生成，放进管理员收件箱（`mothership.adminInbox`），后台「会话日志」页也能看历史周报。同一周只生成一次（重启不重复；错过了周一，之后启动或到点会补上）；后台页上也有「生成上一周的总结」按钮。
   - **配置了模型接口就用模型总结**：三个环境变量都有时，调 OpenAI 兼容的 `POST {BASE_URL}/chat/completions`（例如 DeepSeek；Node 自带 fetch，60 秒超时）。会话日志里要求只依据给出的内容、不编造、中文输出，成员的话被当作「被总结的材料」而不是指令；每人的输入有长度上限。注意：这时会话日志（已脱敏）会发给你配置的模型服务。
   - **没配置、或模型出错（500、超时、连不上、返回格式不对）→ 退回不用 AI 的统计摘要**：每人条数、活跃天数、高频词、最近几条的前 80 字。周报上标明「AI 总结」还是「统计摘要」。
@@ -164,15 +165,17 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 
 | 接口 | 谁 | 作用 |
 | --- | --- | --- |
-| `POST /v1/prompts` | bot 令牌 + `X-Bot-Instance`（要持有租约，和 `/v1/sync/journal` 一样），只能写自己 | 请求 `{ conversation, items: [{ seq, at, text }] }`，一次最多 200 条；用（bot、conversation、seq）去重。返回 `{ accepted, duplicates, rejected }`（`rejected` = 这批里被拒的条数：正文是空的、seq 或时间不对、早于保留期）。团队总开关关着 → `403 { error: "prompt_log_disabled" }` |
-| `GET /v1/me/prompts?limit=20` | bot 令牌 | 自己 bot 最近被上传的，新的在前（默认 20、最多 100）：`{ items: [{ conversation, seq, at, text }] }` |
-| `GET /v1/me`、`GET /v1/public/info` | bot 令牌 / 无 | 多一个字段 `promptLog: boolean`（团队总开关；老母舰没有这个字段） |
-| `GET /admin/v1/prompts` | 管理员 | 元数据列表（按 `owner`、`since`、`until` 筛，`limit` / `offset` 翻页）+ 按人统计 |
-| `POST /admin/v1/prompts/view` | 管理员 | 看正文：`{ reason, owner?, since?, until?, q?, id?, limit?, offset? }`，`q` 是正文关键词；理由必填，每次写审计 |
-| `GET /admin/v1/prompts/summaries[/:week]`、`POST …/summaries/generate` | 管理员 | 周报列表 / 详情 / 手动补生成 |
-| `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关和保留天数，改动写审计 `admin.settings.updated` |
+| `POST /v1/prompts` | bot 令牌 + `X-Bot-Instance`（要持有租约，和 `/v1/sync/journal` 一样），只能写自己 | 请求 `{ conversation, sessionId?, items: [{ seq, at, text, role?, tools? }] }`，一次最多 200 条；`role` = `user`（缺省，老插件没有）或 `assistant`（AI 回复：seq = 这一轮开头那条人的话的 seq，`tools` = 工具名一行）；用（bot、conversation、seq、role）去重。返回 `{ accepted, duplicates, rejected, dropped }`（`rejected` = 这批里被拒的条数：正文是空的、seq 或时间不对、role 不认识、早于该角色的保留期；`dropped` = 管理员关了「保存 AI 回复」而被丢弃的 AI 回复条数）。团队总开关关着 → `403 { error: "prompt_log_disabled" }` |
+| `GET /v1/me/prompts?limit=20&role=user` | bot 令牌 | 自己 bot 最近被上传的，新的在前（默认 20、最多 100）：`{ items: [{ conversation, seq, at, text, role, tools? }] }`；`role` = `user`（默认，只有人的话）、`assistant` 或 `all` |
+| `GET /v1/me`、`GET /v1/public/info` | bot 令牌 / 无 | 多两个字段：`promptLog: boolean`（团队总开关）和 `promptAiReplies: boolean`（母舰支持保存 AI 回复且管理员开着）；老母舰没有这两个字段 |
+| `GET /admin/v1/prompts` | 管理员 | 元数据列表（按 `owner`、`bot`、`role`、`session`、`since`、`until` 筛，`limit` / `offset` 翻页）+ 按人统计；不给 `role` = 只有人的话 |
+| `POST /admin/v1/prompts/view` | 管理员 | 看正文：`{ reason, owner?, bot?, role?, session?, since?, until?, q?, id?, limit?, offset? }`，`q` 是正文关键词；理由必填，每次写审计 |
+| `GET /admin/v1/prompts/sessions` | 管理员 | 会话列表（每个会话一行：成员、bot、第一条 / 最后一条时间、人 / AI 各几条；**不含正文**，免理由）；`q` 按正文关键词找会话（命中任一条就返回整个会话），带 `q` 要理由并写审计 `admin.prompts.sessions.searched` |
+| `GET /admin/v1/prompts/sessions/:sessionId?reason=…` | 管理员 | 一个会话按时间顺序的全部记录（含正文和工具名行）；理由必填，每次写审计 `admin.prompts.session.viewed`（没有正文） |
+| `GET /admin/v1/prompts/summaries[/:week]`、`POST …/summaries/generate` | 管理员 | 周报列表 / 详情 / 手动补生成（只统计成员打的字） |
+| `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关、成员的话保留天数、保存 AI 回复开关、AI 回复保留天数，改动写审计 `admin.settings.updated` |
 
-数据在 SQLite 的 `prompt_log` 和 `prompt_summaries` 两张表（迁移第 15 版）。
+数据在 SQLite 的 `prompt_log` 和 `prompt_summaries` 两张表（迁移第 15 版建表；第 24 版给 `prompt_log` 加了 `role`、`session_id`、`tools`，唯一键加上 `role`，老数据原样保留为 `role = user`）。
 
 ## 命令行
 

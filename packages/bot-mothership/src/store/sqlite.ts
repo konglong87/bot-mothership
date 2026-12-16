@@ -618,7 +618,7 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
     `
   },
   {
-    // 1.5.0：会话日志加 AI 回复（精简版）：role（user | assistant，老记录都是 user）、session_id（DS Bot 的会话编号，老记录空，按 conversation 聚合）、
+    // 会话日志加 AI 回复（精简版）：role（user | assistant，老记录都是 user）、session_id（DS Bot 的会话编号，老记录空，按 conversation 聚合）、
     // tools（assistant 记录的工具名行）。唯一键要多一个 role（assistant 记录的 seq = 这一轮开头那条人的话的 seq），SQLite 改不了约束，所以重建表并原样搬数据（id 不变）。
     version: 24,
     sql: `
