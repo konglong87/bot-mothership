@@ -24,7 +24,7 @@ describe('迁移 22（任务树）', () => {
       const store = new SqliteStore(file) // 打开时自动迁移
       void store.close()
       const check = new DatabaseSync(file)
-      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(23)
       const cols = (t: string) => (check.prepare(`PRAGMA table_info(${t})`).all() as Array<{ name: string }>).map(c => c.name)
       expect(cols('tasks')).toContain('lead_bot')
       expect(cols('task_events')).toContain('seen_by_lead')
@@ -51,7 +51,7 @@ describe('迁移 22：21（交付卡）升上来、全新安装', () => {
       old.close()
       void new SqliteStore(file).close()
       const check = new DatabaseSync(file)
-      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(23)
       expect((check.prepare('SELECT COUNT(*) AS n FROM delivery_cards').get() as { n: number }).n).toBe(1)
       expect((check.prepare('SELECT COUNT(*) AS n FROM tasks').get() as { n: number }).n).toBe(0)
       check.close()
@@ -60,14 +60,14 @@ describe('迁移 22：21（交付卡）升上来、全新安装', () => {
     }
   })
 
-  it('全新安装：直接到 22，迁移编号连续（20、21、22）', () => {
+  it('全新安装：直接到最新版本 23，迁移编号连续（20～23）', () => {
     const dir = mkdtempSync(join(tmpdir(), 'mig22c-'))
     try {
       const file = join(dir, 'm.db')
       void new SqliteStore(file).close()
       const check = new DatabaseSync(file)
-      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
-      expect(MIGRATIONS.map(m => m.version).slice(-3)).toEqual([20, 21, 22])
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(23)
+      expect(MIGRATIONS.map(m => m.version).slice(-4)).toEqual([20, 21, 22, 23])
       for (const t of ['tasks', 'task_events', 'delivery_cards']) expect(check.prepare("SELECT name FROM sqlite_master WHERE name = ?").get(t)).toBeTruthy()
       check.close()
     } finally {

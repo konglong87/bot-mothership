@@ -611,7 +611,7 @@ describe('迁移 v14', () => {
       await store.close()
       const check = new DatabaseSync(path)
       expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(MIGRATIONS.at(-1)!.version)
-      expect(MIGRATIONS.at(-1)!.version).toBe(22)
+      expect(MIGRATIONS.at(-1)!.version).toBe(23)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -675,7 +675,7 @@ describe('迁移 v20（团队记忆适用范围）', () => {
       expect(await store.botRepos.list('li-dev')).toHaveLength(1)
       await store.close()
       const check = new DatabaseSync(path)
-      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(23)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -704,7 +704,7 @@ describe('迁移 v21（仓库交付卡）', () => {
       await expect(store.deliveryCards.insert({ ...row, status: 'ready' })).rejects.toBeInstanceOf(StoreConflictError)
       await store.close()
       const check = new DatabaseSync(path)
-      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(22)
+      expect((check.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(23)
       check.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
