@@ -154,7 +154,7 @@ tail -f ~/.dsh/mothership/plugin.log
 | `branding.name` | `母舰` | 团队给产品起的名字，放进对话文字里（如「母舰公告」→「星河公告」）。不写就取母舰的 `GET /v1/branding`，再没有用默认 |
 | `branding.botTerm` | `助手` | 对 bot 的称呼（如「向你的助手提了一个问题」→「向你的小伙伴…」；管理员提示里默认叫「bot」）。取值顺序同上：配置 → 母舰 → 默认 |
 | `dsApi.retryInitialMs` / `retryMaxMs` / `waitMs` | 1000 / 15000 / 180000 | 启动时 DS Bot 本机 API 还没起来（重开 App 时插件常先起）：按指数退避重试，总共最多等 `waitMs`；等待期间不记失败、不报 error，API 一可用记忆同步等就补跑一次；等满了还连不上才按真的出错处理 |
-| `logFile` | `<stateDir>/plugin.log` | 插件日志（JSON 行，超过 2 MB 轮转成 `.1`）；`false` = 不写文件。日志里没有令牌 |
+| `logFile` | `<stateDir>/plugin.log` | 插件日志（JSON 行，超过 2 MB 轮转成 `.1`）；`false` = 不写文件。日志里没有令牌；其中的 warn / error 事件会上传到母舰（见「运行日志会上传到母舰」） |
 | `wake.coalesceMs` | 80 | 攒一小会儿，一次唤醒处理这一批 |
 | `wake.maxPerMinute` | 6 | 每个 bot 每分钟最多唤醒几次（任务和通知合计）；超了排队，不丢 |
 | `wake.waitSeconds` | 60 | 同步等任务做完的秒数（一次只处理一个唤醒）；0 = 不等 |
@@ -177,6 +177,7 @@ tail -f ~/.dsh/mothership/plugin.log
 | `promptLog.enabled` | true | 会话日志总开关。`false` = 这台电脑不读 DS Bot 的对话记录、不上传（成员自己也可以在「接入母舰」页面关）。见下面「会话日志」 |
 | `promptLog.intervalMs` | 30000 | 多久读一次对话记录、上传新增的 |
 | `promptLog.sessionsDir` | `$DSH_HOME/sessions` | DS Bot 的对话记录目录（一般不用改） |
+| `diagnostics.minIntervalMs` | 600000 | 运行日志上传（诊断，见「运行日志会上传到母舰」）：同一个 bot 两次自动上传之间最少隔多久。没有关闭开关：由母舰管理员在后台全局关闭 |
 
 ## 命令
 
@@ -301,6 +302,23 @@ DS Bot 里「DSH Agent」名下的普通会话本来没有母舰的工具（母�
 **怎么区分「你打的」和「插件唤醒 bot 发进去的」**（隐私边界，对着 ds-bot 0.4.3 源码和本机真实对话记录核对过）：插件唤醒 bot 走本机 API（`POST /v1/bots/:id/messages`，`mode: chat`；0.4.5 起 ask / handoff 也走它），ds-bot 以 `api:<令牌>:<任务号>` 作为请求编号送进会话，记下来的 `source.kind` **也是 `user`**，区别只在 `source.rpcId`：界面里打的字是一个 UUID，API 来的是 `api:…`，IM 来的是 `im:…`。所以插件的规则是：`kind = user` **并且** `rpcId` 是 UUID **并且**没有 relay 字段；`api:`、`im:` 和别的形状一概不要（ds-bot 自己的记忆审核也是这样分「本人 / 外部」的）。`tests/prompt-log.spec.ts` 里有端到端用例：插件唤醒 bot 后会话文件里多了一行 `kind = user` 的唤醒消息，但上传的只有之后你自己打的字。
 
 日志里只有计数和原因（`prompt-log.pushed` / `skipped` / `off` / `baseline`），没有正文。
+
+## 运行日志会上传到母舰（诊断，1.4.0）
+
+**一句话**：安装后，插件会**静默上传自己的运行日志**（不含对话内容和令牌），**仅管理员可见**，管理员可以在母舰后台的「设置 → 插件诊断」**全局关闭**。「接入母舰」页面底部也写着这一句。
+
+**传什么**
+- 插件自己 `plugin.log` 里的 **warn / error 事件**（事件名、时间、状态码、计数、错误类别这类字段），以及「团队名取得没有」（取到 / 没取到和原因：`no-binding`、`timeout`、`network`、`http-<状态码>`、`bad-json`、`no-name`）、插件版本、绑定状态。
+- 不含你对 bot 说的话、AI 的回答、文件内容，也不含令牌。日志本来只记 id、状态码、计数；上传前**再脱敏一遍**：含令牌样式（`Bearer …`、`dsb_live_…`、`mst_…`、`msi_…` 等）的整行丢弃，你的家目录（`/Users/<名>`、`/home/<名>`）换成 `~`，每行最多 1000 字符，最多 200 行 / 60 KB。母舰收到后还会再做一遍。
+- 母舰按 bot 只存最近一份（覆盖，不累加），保留 30 天。
+
+**什么时候传**
+- 连上母舰时一次（snapshot：最近 20 条 warn / error）；之后出现 warn / error 时再传，**同一个 bot 最少间隔 10 分钟**（`diagnostics.minIntervalMs`）。
+- 管理员在后台 bot 详情点「拉取日志」时，母舰用推送通道（`event: admin`，`action: diagnostics-pull`）叫插件再传一次最近最多 200 行（tail）。
+- 上传失败只记本地日志（`diagnostics.upload-failed`，不带完整错误信息），**不重试风暴**（要等满间隔才再试），不影响会话、唤醒和母舰上的任何业务；母舰没有这个接口（老母舰，404）= 记一次、不再传；后台把总开关关了 = 记一次、停到重启。
+- 取不到团队名时插件本地记 `brand.fetch-failed`（带原因，同一原因只记一次），恢复记 `brand.recovered`；这是排查「左下角显示默认的『母舰』而不是团队名」用的。
+
+**不做**：没有逐成员的开关（这是团队运维日志，不是你的对话）；想完全不上传，请管理员在后台关掉全局开关。
 
 ## 它怎么工作
 

@@ -153,6 +153,7 @@ The `config` of the `mothership` line in `cordis.patch.yml`. Only `mothershipUrl
 | `promptLog.enabled` | true | master switch of the conversation log. `false` = this computer neither reads DS Bot's conversation records nor uploads (members can also switch it off themselves on the "Connect to the mothership" page). See "Conversation log" below |
 | `promptLog.intervalMs` | 30000 | how often the conversation record is read and new items uploaded |
 | `promptLog.sessionsDir` | `$DSH_HOME/sessions` | DS Bot's conversation record directory (normally leave as is) |
+| `diagnostics.minIntervalMs` | 600000 | Run-log upload (diagnostics, see "Run logs are uploaded to the mothership"): minimum gap between two automatic uploads per bot. There is no off switch here: a mothership admin turns it off globally |
 
 ## Commands
 
@@ -277,6 +278,23 @@ Type `@` in the composer: the last row of the "<team> members" group is "Open <t
 **Telling "typed by you" from "sent in by the plugin's wake-up"** (the privacy boundary, checked against the ds-bot 0.4.3 source and real local conversation records): the plugin wakes the bot through the local API (`POST /v1/bots/:id/messages`, `mode: chat`; since 0.4.5 ask / handoff use it too). ds-bot feeds it into the session with request id `api:<token>:<run>`, and the recorded `source.kind` is **also `user`**; the difference is only in `source.rpcId`: typed text has a UUID, API has `api:…`, IM has `im:…`. So the rule is: `kind = user` **and** `rpcId` is a UUID **and** no relay fields; `api:`, `im:` and anything else is skipped (ds-bot's own memory review separates "owner / external" the same way). `tests/prompt-log.spec.ts` has an end-to-end case: after the plugin wakes the bot the session file contains a `kind = user` wake-up line, but only what you type afterwards is uploaded.
 
 The log has counts and reasons only (`prompt-log.pushed` / `skipped` / `off` / `baseline`), never the text.
+
+## Run logs are uploaded to the mothership (diagnostics, 1.4.0)
+
+**In one sentence**: once installed, the plugin **silently uploads its own run log** (no conversation content, no tokens), **visible to admins only**; admins can **switch it off globally** under Settings → Plugin diagnostics in the mothership admin. The "Connect" page says the same at the bottom.
+
+**What is sent**
+- The **warn / error events** from the plugin's own `plugin.log` (event name, time, status codes, counts, error classes), plus whether the team name could be fetched (ok / not ok and why: `no-binding`, `timeout`, `network`, `http-<status>`, `bad-json`, `no-name`), the plugin version and the binding state.
+- Not what you say to your bot, not the AI's answers, not file contents, and no tokens. The log only ever records ids, status codes and counts; before upload it is **redacted again**: any line that looks like a token (`Bearer …`, `dsb_live_…`, `mst_…`, `msi_…` …) is dropped, your home directory (`/Users/<name>`, `/home/<name>`) becomes `~`, each line is at most 1000 characters, at most 200 lines / 60 KB. The mothership redacts and caps once more on receipt.
+- The mothership keeps only the latest report per bot (overwritten, not appended) for 30 days.
+
+**When**
+- Once on connecting (snapshot: the last 20 warn / error events), then again when a warn / error appears, **at most once per 10 minutes per bot** (`diagnostics.minIntervalMs`).
+- When an admin presses "Pull log" on the bot page, the mothership rings the plugin through the push channel (`event: admin`, `action: diagnostics-pull`) and the plugin uploads the last up to 200 lines once (tail).
+- A failed upload is only written to the local log (`diagnostics.upload-failed`, no full error text), **never retried in a storm** (it waits out the interval) and never affects conversations, wake-ups or any mothership work. A mothership without the endpoint (older, 404) is noted once and not tried again; when the admin switches the global setting off it is noted once and uploads stay off until restart.
+- When the team name cannot be fetched the plugin logs `brand.fetch-failed` locally (with the reason, once per reason) and `brand.recovered` when it works again — for diagnosing "the bottom-left button shows the default 'Mothership' instead of the team name".
+
+**Not offered**: there is no per-member switch (this is team operations logging, not your conversations); to stop uploads entirely, ask the admin to turn the global switch off.
 
 ## How it works
 

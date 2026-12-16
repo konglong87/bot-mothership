@@ -122,6 +122,7 @@ const TEXT = {
     runtimeVersions: 'DSH / DS Bot',
     unknown: '未知',
     footerVersion: (v) => `插件版本 ${v}`,
+    diagNotice: '运行日志（不含对话内容和令牌）会上传到团队母舰，仅管理员可见。',
     plLabel: '同步会话日志',
     plConfigOff: '这台电脑的插件配置里关闭了，不会上传。',
     plTeamOff: '母舰管理员关闭了团队的会话日志，现在不会上传。',
@@ -235,6 +236,7 @@ const TEXT = {
     runtimeVersions: 'DSH / DS Bot',
     unknown: 'unknown',
     footerVersion: (v) => `Plugin version ${v}`,
+    diagNotice: 'Run logs (no conversation content, no tokens) are uploaded to your team\'s mothership and are visible to admins only.',
     plLabel: 'Sync conversation log',
     plConfigOff: 'Turned off in the plugin configuration on this computer; nothing is uploaded.',
     plTeamOff: 'The mothership admin turned the team\'s prompt log off; nothing is uploaded right now.',
@@ -822,6 +824,8 @@ export function createConnectPage(React) {
         note && status && status.mode === 'pending' ? h('p', { className: 'msc-note', role: 'status' }, note) : null,
         status && status.mode === 'pending' && status.disconnecting && !note ? h('p', { className: 'msc-note', role: 'status' }, t.disconnected) : null,
         body,
+        // 告知：插件的运行日志（warn / error 事件，不含对话内容和令牌）会静默上传，仅管理员可见（诊断上报，见 src/diagnostics.ts）
+        status ? h('p', { className: 'msc-note', 'data-testid': 'diag-notice', style: { fontSize: 12, opacity: .7 } }, t.diagNotice) : null,
         // 没有信息表的状态（待接入、等审核、重新接入表单）：底部小字写插件版本，方便排查
         status && status.versions && (status.mode === 'pending' || status.mode === 'awaiting' || reconnecting) ? h('p', { className: 'msc-note msc-footer', style: { fontSize: 12, opacity: .55 } }, t.footerVersion(status.versions.plugin)) : null);
     }

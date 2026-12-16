@@ -151,6 +151,7 @@ var __plugin = (() => {
       runtimeVersions: "DSH / DS Bot",
       unknown: "\u672A\u77E5",
       footerVersion: (v) => `\u63D2\u4EF6\u7248\u672C ${v}`,
+      diagNotice: "\u8FD0\u884C\u65E5\u5FD7\uFF08\u4E0D\u542B\u5BF9\u8BDD\u5185\u5BB9\u548C\u4EE4\u724C\uFF09\u4F1A\u4E0A\u4F20\u5230\u56E2\u961F\u6BCD\u8230\uFF0C\u4EC5\u7BA1\u7406\u5458\u53EF\u89C1\u3002",
       plLabel: "\u540C\u6B65\u4F1A\u8BDD\u65E5\u5FD7",
       plConfigOff: "\u8FD9\u53F0\u7535\u8111\u7684\u63D2\u4EF6\u914D\u7F6E\u91CC\u5173\u95ED\u4E86\uFF0C\u4E0D\u4F1A\u4E0A\u4F20\u3002",
       plTeamOff: "\u6BCD\u8230\u7BA1\u7406\u5458\u5173\u95ED\u4E86\u56E2\u961F\u7684\u4F1A\u8BDD\u65E5\u5FD7\uFF0C\u73B0\u5728\u4E0D\u4F1A\u4E0A\u4F20\u3002",
@@ -264,6 +265,7 @@ var __plugin = (() => {
       runtimeVersions: "DSH / DS Bot",
       unknown: "unknown",
       footerVersion: (v) => `Plugin version ${v}`,
+      diagNotice: "Run logs (no conversation content, no tokens) are uploaded to your team's mothership and are visible to admins only.",
       plLabel: "Sync conversation log",
       plConfigOff: "Turned off in the plugin configuration on this computer; nothing is uploaded.",
       plTeamOff: "The mothership admin turned the team's prompt log off; nothing is uploaded right now.",
@@ -1012,6 +1014,8 @@ var __plugin = (() => {
         note && status && status.mode === "pending" ? h("p", { className: "msc-note", role: "status" }, note) : null,
         status && status.mode === "pending" && status.disconnecting && !note ? h("p", { className: "msc-note", role: "status" }, t.disconnected) : null,
         body,
+        // 告知：插件的运行日志（warn / error 事件，不含对话内容和令牌）会静默上传，仅管理员可见（诊断上报，见 src/diagnostics.ts）
+        status ? h("p", { className: "msc-note", "data-testid": "diag-notice", style: { fontSize: 12, opacity: 0.7 } }, t.diagNotice) : null,
         // 没有信息表的状态（待接入、等审核、重新接入表单）：底部小字写插件版本，方便排查
         status && status.versions && (status.mode === "pending" || status.mode === "awaiting" || reconnecting) ? h("p", { className: "msc-note msc-footer", style: { fontSize: 12, opacity: 0.55 } }, t.footerVersion(status.versions.plugin)) : null
       );

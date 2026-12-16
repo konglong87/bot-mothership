@@ -139,7 +139,7 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => PENDING })
       const { registered } = load()
       await render(registered[1].component)
-      const t = visible()
+      const t = visible().replace(container.querySelector('[data-testid="diag-notice"]').textContent, '') // 运行日志的告知里要写「不含……令牌」，单独去掉再查技术词
       expect(byText('我有邀请链接', '.msc-bigbtn') ?? $btn('我有邀请链接')).toBeTruthy()
       expect($btn('申请加入')).toBeTruthy()
       expect(container.querySelector('input')).toBeNull()
@@ -1010,6 +1010,25 @@ describe('接入母舰页面（浏览器那一半）', () => {
       fakeRoutes({ status: () => ({ ...CONNECTED(), bots: [{ id: 'bot-main', name: '主助手', isMain: true, bound: true }] }) })
       await render(load().registered[1].component)
       expect(container.querySelector('[data-testid="unbound-bots"]')).toBeNull()
+    })
+  })
+  describe('运行日志上传的告知（1.4.0）', () => {
+    it('待接入、已接入两种状态都写明：运行日志（不含对话内容和令牌）会上传到团队母舰，仅管理员可见；中英文都有', async () => {
+      for (const [lang, text] of [['zh-CN', '运行日志（不含对话内容和令牌）会上传到团队母舰，仅管理员可见。'], ['en', 'Run logs (no conversation content, no tokens) are uploaded to your team\'s mothership and are visible to admins only.']]) {
+        for (const status of [PENDING, CONNECTED()]) {
+          fakeRoutes({ status: () => status })
+          await render(load(lang).registered[1].component)
+          expect(container.querySelector('[data-testid="diag-notice"]').textContent, `${lang} ${status.mode}`).toBe(text)
+          await act(async () => root.unmount())
+          root = undefined
+        }
+      }
+    })
+
+    it('状态还没读到（加载中）时不显示', async () => {
+      globalThis.fetch = vi.fn(() => new Promise(() => {}))
+      await render(load().registered[1].component)
+      expect(container.querySelector('[data-testid="diag-notice"]')).toBeNull()
     })
   })
 })
