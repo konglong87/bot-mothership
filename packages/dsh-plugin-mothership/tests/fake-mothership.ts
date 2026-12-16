@@ -79,7 +79,9 @@ export interface FakeMothership {
   setLeaseHolder: (botId: string, instance: string | undefined) => void
   /** 会话日志：团队总开关（默认开；undefined = 老母舰，/v1/me 里没有 promptLog、/v1/prompts 返回 404）和母舰存的行。 */
   setPromptLog: (on: boolean | undefined) => void
-  prompts: (botId: string) => Array<{ conversation: string; seq: number; at: string; text: string }>
+  /** 母舰是否支持「保存 AI 回复」：undefined = 老母舰（/v1/me 里没有 promptAiReplies）；false = 支持但管理员关了。 */
+  setPromptAiReplies: (on: boolean | undefined) => void
+  prompts: (botId: string) => Array<{ conversation: string; seq: number; at: string; text: string; role?: string; tools?: string; sessionId?: string }>
   /** 每日记忆快照：收到的 PUT /v1/me/memory-snapshots/:date（按收到顺序）；设置（GET /v1/me/settings 的 snapshot）；setSnapshotSupport(false) = 老母舰，设置里没有 snapshot、PUT 返回 404。 */
   /** 新 bot 自动接入：开了以后，带有效 sponsorToken 的申请当场批准（和 1.0 母舰一样，新 bot 的编号是 <主人>-bot[-n]），设备下一次轮询就能领到令牌。 */
   setAutoApprove: (on: boolean) => void
@@ -109,7 +111,8 @@ export interface FakeMothership {
 
 export async function startFakeMothership(): Promise<FakeMothership> {
   let promptLogOn: boolean | undefined = true
-  const promptRows = new Map<string, Array<{ conversation: string; seq: number; at: string; text: string }>>()
+  let promptAiRepliesOn: boolean | undefined
+  const promptRows = new Map<string, Array<{ conversation: string; seq: number; at: string; text: string; role?: string; tools?: string; sessionId?: string }>>()
   const tokens = new Map<string, TokenInfo>()
   const botToken = new Map<string, string>()
   const devices = new Map<string, { userCode: string; localBotId: string; displayName: string; wantBotId?: string; description?: string; profile?: Record<string, unknown>; claimed?: boolean; result?: { status: 'approved' | 'denied'; info?: TokenInfo; token?: string; reason?: string } }>()
@@ -350,19 +353,20 @@ export async function startFakeMothership(): Promise<FakeMothership> {
           botToken.set(info.botId, token)
           return json(res, 200, { token, expiresAt: tokens.get(token)!.expiresAt })
         }
-        if (path === '/v1/me') return json(res, 200, { id: auth.botId, owner: auth.owner, role: auth.role, trust: auth.trust, expiresAt: auth.expiresAt, ...(promptLogOn === undefined ? {} : { promptLog: promptLogOn }) })
+        if (path === '/v1/me') return json(res, 200, { id: auth.botId, owner: auth.owner, role: auth.role, trust: auth.trust, expiresAt: auth.expiresAt, ...(promptLogOn === undefined ? {} : { promptLog: promptLogOn }), ...(promptAiRepliesOn === undefined ? {} : { promptAiReplies: promptAiRepliesOn }) })
 
         if (path === '/v1/prompts' && req.method === 'POST') {
           if (promptLogOn === undefined) return json(res, 404, { error: 'not_found' })
           if (!promptLogOn) return json(res, 403, { error: 'prompt_log_disabled' })
           if (leases.get(auth.botId) !== instance) return json(res, 409, { code: 'LEASE_REQUIRED' })
-          const b = body as { conversation?: string; items?: Array<{ seq: number; at: string; text: string }> }
+          const b = body as { conversation?: string; sessionId?: string; items?: Array<{ seq: number; at: string; text: string; role?: string; tools?: string }> }
           const list = promptRows.get(auth.botId) ?? []
           const out = { accepted: 0, duplicates: 0 }
           for (const it of b.items ?? []) {
-            if (list.some(r => r.conversation === b.conversation && r.seq === it.seq)) out.duplicates += 1
+            const role = it.role ?? 'user'
+            if (list.some(r => r.conversation === b.conversation && r.seq === it.seq && (r.role ?? 'user') === role)) out.duplicates += 1
             else {
-              list.push({ conversation: String(b.conversation), seq: it.seq, at: it.at, text: it.text })
+              list.push({ conversation: String(b.conversation), seq: it.seq, at: it.at, text: it.text, ...(it.role ? { role: it.role } : {}), ...(it.tools ? { tools: it.tools } : {}), ...(b.sessionId ? { sessionId: b.sessionId } : {}) })
               out.accepted += 1
             }
           }
@@ -538,6 +542,7 @@ export async function startFakeMothership(): Promise<FakeMothership> {
     leaseHolder: botId => leases.get(botId),
     setLeaseHolder: (botId, instance) => (instance ? leases.set(botId, instance) : leases.delete(botId)),
     setPromptLog: on => void (promptLogOn = on),
+    setPromptAiReplies: on => void (promptAiRepliesOn = on),
     prompts: botId => promptRows.get(botId) ?? [],
     journal: botId => journals.get(botId) ?? [],
     seedJournal: (botId, rows) => journals.set(botId, [...(journals.get(botId) ?? []), ...rows.map(r => ({ ...r, seq: ++seq }))]),

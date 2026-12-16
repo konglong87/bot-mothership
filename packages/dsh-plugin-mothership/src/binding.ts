@@ -459,12 +459,12 @@ export function startBinding(deps: BindingDeps): Binding {
       promptWhy = why
       log({ ev: 'prompt-log.off', why, ...extra })
     }
-    let teamSwitch: { at: number; value: boolean | undefined } | undefined
-    /** 团队总开关：问 GET /v1/me 的 promptLog（老母舰没有这个字段 = undefined = 不支持）；缓存 5 分钟。 */
+    let teamSwitch: { at: number; value: boolean | undefined; aiReplies: boolean } | undefined
+    /** 团队总开关：问 GET /v1/me 的 promptLog（老母舰没有这个字段 = undefined = 不支持）；缓存 5 分钟。aiReplies = 母舰支持保存 AI 回复（promptAiReplies 字段）且管理员开着。 */
     const promptTeamSwitch = async (): Promise<boolean | undefined> => {
       if (!teamSwitch || now() - teamSwitch.at > 300_000) {
         const me = await mothership.me(getToken())
-        teamSwitch = { at: now(), value: typeof me.promptLog === 'boolean' ? me.promptLog : undefined }
+        teamSwitch = { at: now(), value: typeof me.promptLog === 'boolean' ? me.promptLog : undefined, aiReplies: me.promptAiReplies === true }
       }
       return teamSwitch.value
     }
@@ -481,10 +481,10 @@ export function startBinding(deps: BindingDeps): Binding {
         else if (!team) promptOff('team-off', { hint: '母舰管理员关了团队的会话日志：不上传' })
         else promptWhy = ''
         try {
-          await pushPrompts({ store, stateKey: binding.localBotId, dsBotId: await resolveLocal(), sessionsDir, mothership, getToken, instance, mode: memberOn && team ? 'upload' : 'skip', ...(pref?.enabled ? { since: pref.at } : {}), log })
+          await pushPrompts({ store, stateKey: binding.localBotId, dsBotId: await resolveLocal(), sessionsDir, mothership, getToken, instance, mode: memberOn && team ? 'upload' : 'skip', aiReplies: teamSwitch?.aiReplies === true, ...(pref?.enabled ? { since: pref.at } : {}), log })
         } catch (error) {
           if (error instanceof HttpFailure && error.status === 403 && (error.body as { error?: unknown } | undefined)?.error === 'prompt_log_disabled') {
-            teamSwitch = { at: now(), value: false }
+            teamSwitch = { at: now(), value: false, aiReplies: false }
             return promptOff('team-off', { hint: '母舰拒收（管理员刚关了团队的会话日志）' })
           }
           if (error instanceof HttpFailure && (error.status === 404 || error.status === 405)) {

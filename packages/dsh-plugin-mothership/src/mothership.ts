@@ -147,8 +147,8 @@ export class MothershipClient {
     return this.call('token/refresh', '/v1/token/refresh', { method: 'POST', token, body: '{}' })
   }
 
-  /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持会话日志）。 */
-  me(token: string): Promise<{ id: string; owner: string; role: string; trust: string; expiresAt: string | null; promptLog?: boolean }> {
+  /** promptLog = 团队总开关（老母舰没有这个字段 = undefined = 不支持会话日志）；promptAiReplies = 母舰支持保存 AI 回复且管理员开着（没有 / false = 不要传回复）。 */
+  me(token: string): Promise<{ id: string; owner: string; role: string; trust: string; expiresAt: string | null; promptLog?: boolean; promptAiReplies?: boolean }> {
     return this.call('me', '/v1/me', { token })
   }
 
@@ -176,9 +176,12 @@ export class MothershipClient {
   }
 
   // ---- 会话日志 ----
-  /** 上传成员亲手打的字（已在本机脱敏、截断）：按（bot、对话、seq）去重。团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。 */
-  promptsPush(token: string, instance: string, conversation: string, items: Array<{ seq: number; at: string; text: string }>): Promise<{ accepted: number; duplicates: number }> {
-    return this.call('prompts', '/v1/prompts', { method: 'POST', token, instance, body: JSON.stringify({ conversation, items }) })
+  /**
+   * 上传成员亲手打的字和 AI 的回复（都已在本机脱敏、截断）：按（bot、对话、seq、role）去重。sessionId = DS Bot 自己的会话编号（和 conversation 同一个值，母舰按它把一个会话的来回聚在一起）。
+   * 团队总开关关着 = 403 prompt_log_disabled；母舰太旧 = 404。要持有租约（带实例头）。role 缺省 = user（老母舰不认识 role，所以只有 /v1/me 说支持 promptAiReplies 才会带 assistant 条目）。
+   */
+  promptsPush(token: string, instance: string, conversation: string, items: Array<{ seq: number; at: string; text: string; role?: 'user' | 'assistant'; tools?: string }>): Promise<{ accepted: number; duplicates: number; dropped?: number }> {
+    return this.call('prompts', '/v1/prompts', { method: 'POST', token, instance, body: JSON.stringify({ conversation, sessionId: conversation, items }) })
   }
 
   // ---- 健康上报 ----

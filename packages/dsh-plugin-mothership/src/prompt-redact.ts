@@ -6,6 +6,12 @@
 
 export const HIDDEN = '[已隐藏]'
 export const PROMPT_MAX_CHARS = 2000
+/** AI 回复：每条最多这么多字（含末尾的「已截断」标记）。 */
+export const REPLY_MAX_CHARS = 3000
+/** 脱敏之前先把一轮的原文压到这个长度，免得一个超大的回复拖慢正则（被压掉的字数照样算进「已截断 N 字」）。 */
+const REPLY_PRE_CAP = 100_000
+const TOOLS_MAX_NAMES = 20
+const TOOL_NAME_MAX = 60
 
 /** 一条规则：命中的部分换成 HIDDEN；keep = 只换捕获组 2、保留捕获组 1（说明文字、协议头等）。 */
 interface Rule {
@@ -60,4 +66,41 @@ export function tidyPrompt(text: string): string {
   const clean = redact(text).trim()
   const chars = Array.from(clean)
   return chars.length > PROMPT_MAX_CHARS ? `${chars.slice(0, PROMPT_MAX_CHARS - 1).join('')}…` : clean
+}
+
+/**
+ * AI 回复的脱敏和截断：规则和人的话完全一样（同一份 redact），只是上限是 3000 字；先脱敏再截断。
+ * 超出的部分去掉，结尾加「…（已截断 N 字）」（N = 被去掉的字数），整条（含标记）不超过 3000 字。
+ */
+export function tidyReply(text: string): string {
+  const all = Array.from(text)
+  const dropped = Math.max(0, all.length - REPLY_PRE_CAP)
+  const clean = Array.from(redact(dropped ? all.slice(0, REPLY_PRE_CAP).join('') : text).trim())
+  const total = clean.length + dropped
+  if (total <= REPLY_MAX_CHARS) return clean.join('')
+  let kept = REPLY_MAX_CHARS
+  let marker = ''
+  for (let i = 0; i < 6; i += 1) {
+    marker = `\n…（已截断 ${total - kept} 字）`
+    const next = REPLY_MAX_CHARS - Array.from(marker).length
+    if (next === kept) break
+    kept = next
+  }
+  return `${clean.slice(0, kept).join('')}${marker}`
+}
+
+/** 「调用了哪些工具」一行：只有工具名和次数，次数多的在前（同样多按先后），最多 20 个名字，名字只留字母数字和 _ . : -；没有就 undefined。 */
+export function formatTools(names: readonly string[]): string | undefined {
+  const counts = new Map<string, number>()
+  for (const raw of names) {
+    const name = raw.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, TOOL_NAME_MAX)
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  if (counts.size === 0) return undefined
+  return [...counts.entries()]
+    .map(([name, n], i) => ({ name, n, i }))
+    .sort((a, b) => b.n - a.n || a.i - b.i)
+    .slice(0, TOOLS_MAX_NAMES)
+    .map(t => `${t.name}×${t.n}`)
+    .join(', ')
 }

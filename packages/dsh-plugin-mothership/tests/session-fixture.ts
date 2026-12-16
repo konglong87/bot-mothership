@@ -52,6 +52,25 @@ export const apiSent = (seq: number, text: string, runId = 'run_1', time = 1_796
 
 export const other = (type: string, seq: number, data: unknown = {}): Ev => ({ type, seq, time: 1_796_035_459_500, data })
 
+/** DS Bot 在人打字之后塞进会话的上下文消息（kind = runtime-context / time-context / skill-catalog 等）：不是新的一轮，回复照样算那一轮的。 */
+export const ctxMsg = (seq: number, kind = 'runtime-context'): Ev => ({ type: 'user/message', seq, time: 1_796_035_459_900, data: { content: [{ type: 'text', text: '系统上下文：不应出现在任何上传里' }], source: { kind, form: 'x', sections: [] }, role: 'user', id: `m-${seq}` }, surfaceOp: 'append' })
+
+/** 别的 bot 转来的 / 母舰唤醒的（kind = bot，带 relay 字段）。 */
+export const relayMsg = (seq: number, text = '母舰唤醒的内容', time = 1_796_035_459_950): Ev => injected(seq, { kind: 'bot', form: 'relay', role: 'kickoff', exchangeId: 'x', transferId: 'y', senderName: '别的 bot' }, text, time)
+
+/** 助手一条消息：blocks 是内容块（text / reasoning / tool-call）。surfaceOp 默认 append。 */
+export const assistantMsg = (seq: number, blocks: unknown[], time = 1_796_035_461_000, surfaceOp: unknown = 'append'): Ev => ({
+  type: 'assistant/message',
+  seq,
+  time,
+  data: { turn: 1, step: 1, message: { role: 'assistant', content: blocks, source: { kind: 'model', provider: 'p', model: 'm' }, id: `a-${seq}` }, usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } },
+  surfaceOp
+})
+export const say = (seq: number, text: string, time = 1_796_035_461_000): Ev => assistantMsg(seq, [{ type: 'text', text }], time)
+export const toolCall = (seq: number, name: string, args = '{"secret":"工具参数里的内容"}'): Ev => ({ type: 'tool/call', seq, time: 1_796_035_461_100, data: { turn: 1, step: 1, callId: `c-${seq}`, name, arguments: args } })
+export const toolResult = (seq: number, text = '工具输出里的内容'): Ev => ({ type: 'tool/result', seq, time: 1_796_035_461_200, data: { turn: 1, step: 1, message: { role: 'tool', source: { kind: 'tool', callId: `c-${seq}` }, toolCallId: `c-${seq}`, content: [{ type: 'text', text }], isError: false, id: `r-${seq}` } }, surfaceOp: 'append' })
+export const turnEnd = (seq: number, time = 1_796_035_462_000): Ev => ({ type: 'turn/end', seq, time, data: { turn: 1, reason: { kind: 'done' } } })
+
 export const header = (id: string, createdAt = 1_796_035_377_796): Ev => ({ type: 'session', version: 4, id, createdAt, cwd: '/home/example/.dsh/bot/workspace', isSeeded: false, delegationDepth: 0, agentPreset: 'standard' })
 
 /** 把一批事件压成一段 zstd（以换行结尾，和真文件每段都以换行结尾一致）。 */

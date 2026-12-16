@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { zstdDecompressSync } from 'node:zlib';
-import { tidyPrompt } from "./prompt-redact.js";
+import { formatTools, tidyPrompt, tidyReply } from "./prompt-redact.js";
 /**
- * 会话日志：把成员亲手对自己 bot 打的字（不含 AI 的回答）增量上传到母舰，管理员做周总结用。
+ * 会话日志：把成员亲手对自己 bot 打的字、以及 AI 对这些话的最终回复文字（精简版）增量上传到母舰，管理员做周总结、查问题用。
  *
  * 数据来源：DS Bot 的对话记录 <sessions>/<工作区目录>/<bot id>/session.v4.jsonl.zstd（只读这个文件，不碰 session.lock）。
  *   · 文件是很多段 zstd 拼起来的（DS Bot 每次追加一段）；Node 的 zstdDecompressSync 只解第一段，所以先自己切段、逐段解。
@@ -17,6 +17,15 @@ import { tidyPrompt } from "./prompt-redact.js";
  *   · kind = bot（别的 bot 转来的 / 母舰唤醒的 relay）、time-context、runtime-context、skill-catalog、ds-bot-memory-*、schedule、user-approval、
  *     user-question-reply 等一律不要；assistant/message、tool/*、step/* 也不要。
  *   · 还带 relay 字段（exchangeId / transferId / idempotencyKey）的也排除，双保险。
+ *
+ * AI 回复（精简版，1.5 起）：
+ *   · 只取 assistant/message 里的 text 块；reasoning（思考）、tool-call（工具参数）、tool/result（工具输出）、系统上下文一律不要。
+ *   · 只收「人亲手打字那一轮」的回复。一轮 = 从一条人亲手打的 user/message 开始，到下一条「新输入」之前。
+ *     人打字之后 DS Bot 会马上塞进来 runtime-context / time-context / skill-catalog / 记忆注入这几种 user/message，它们是同一轮的一部分
+ *     （按字面「下一条任何 user/message」切会把回复整个丢掉，对着本机真文件核对过）；除此之外的 user/message（kind = bot / schedule / user / 没见过的种类……）都是新输入。
+ *   · 一轮最多一条记录：这一轮的助手文字按顺序拼起来，本机脱敏后截到 3000 字；再附一行「调用了哪些工具」（只有名字和次数）。
+ *     记录的 seq = 开头那条人打的字的 seq（和它配成一对），at = 最后一段助手文字的时间。
+ *   · 一轮说完才传：下一条新输入出现，或者 turn/end 之后没有新的文字，或者文件 30 分钟没动静。没说完的时候水位停在这一轮前面（人的话不会重复上传）。
  */
 export const SESSION_FILE = 'session.v4.jsonl.zstd';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -78,6 +87,10 @@ export function splitZstdFrames(buf) {
     }
     return out;
 }
+/** 人打字之后 DS Bot 自己塞进会话的上下文消息：属于同一轮，不是新输入。 */
+const CONTEXT_KINDS = new Set(['runtime-context', 'time-context', 'skill-catalog', 'ds-bot-own-memory', 'ds-bot-memory-update', 'ds-bot-memory-recall', 'model-selection']);
+/** 一轮说到一半、文件超过这么久没动静：当作说完了。 */
+const STALE_TURN_MS = 30 * 60_000;
 const dataOf = (event) => (event.data && typeof event.data === 'object' ? event.data : undefined);
 /** 这条 user/message 是不是成员亲手打的（规则见文件头注释）。 */
 export function isTypedByMember(source) {
@@ -95,6 +108,19 @@ const nameOf = (item) => {
             return v.trim().slice(0, 80);
     return undefined;
 };
+/** 助手消息的文字：只取 text 块（思考、工具调用不要）。 */
+export function replyTextOf(event) {
+    const content = event.data?.message?.content;
+    if (!Array.isArray(content))
+        return '';
+    const parts = [];
+    for (const block of content) {
+        const b = block;
+        if (b && b.type === 'text' && typeof b.text === 'string' && b.text.trim())
+            parts.push(b.text.trim());
+    }
+    return parts.join('\n\n');
+}
 /** 一条消息的 content（块列表）→ 文字：文字照取；图片只写「[图片]」；别的附件写「[附件：文件名]」（没有文件名就「[附件]」）。 */
 export function textOfContent(content) {
     if (typeof content === 'string')
@@ -134,7 +160,7 @@ export function promptOf(event) {
  * 读会话文件里自 prev 之后新增的、成员打的字。文件不存在 = undefined；mtime 和大小都没变 = 'unchanged'（不读）。
  * prev 没有（第一次）时从头读，items 是全部历史——调用方决定要不要（插件第一次只记水位、不传历史）。
  */
-export function scanSession(file, prev) {
+export function scanSession(file, prev, opts = {}) {
     let st;
     try {
         st = statSync(file);
@@ -165,9 +191,23 @@ export function scanSession(file, prev) {
     const from = same ? prev.offset : 0;
     const after = same ? prev.seq : -1;
     const items = [];
+    const replies = [];
+    const sentBefore = same ? (prev.sentUserSeq ?? -1) : -1;
+    let sentMax = sentBefore;
     let maxSeq = after;
     let offset = from;
     let corrupt = false;
+    let open;
+    const finish = (t) => {
+        const joined = t.texts.join('\n\n');
+        if (!joined.trim())
+            return;
+        const text = tidyReply(joined);
+        if (!text)
+            return;
+        const tools = formatTools(t.tools);
+        replies.push({ role: 'assistant', seq: t.seq, at: new Date(t.lastTextMs).toISOString(), text, ...(tools ? { tools } : {}), turnAt: new Date(t.atMs).toISOString() });
+    };
     for (const f of frames) {
         if (f.start < from)
             continue;
@@ -193,14 +233,64 @@ export function scanSession(file, prev) {
                 continue;
             if (ev.seq > maxSeq)
                 maxSeq = ev.seq;
-            const item = promptOf(ev);
-            if (item)
-                items.push(item);
+            if (ev.type === 'user/message') {
+                const kind = dataOf(ev)?.source?.kind;
+                if (open && typeof kind === 'string' && CONTEXT_KINDS.has(kind))
+                    continue; // 同一轮里的上下文注入
+                if (open) {
+                    finish(open);
+                    open = undefined;
+                }
+                const item = promptOf(ev);
+                if (!item)
+                    continue;
+                if (item.seq > sentMax)
+                    sentMax = item.seq;
+                if (item.seq > sentBefore)
+                    items.push(item);
+                open = { seq: item.seq, atMs: Date.parse(item.at), frameStart: f.start, texts: [], tools: [], lastTextMs: Date.parse(item.at), ended: false };
+            }
+            else if (!open) {
+                continue;
+            }
+            else if (ev.type === 'assistant/message') {
+                if (ev.surfaceOp !== 'append')
+                    continue;
+                const t = replyTextOf(ev);
+                if (!t)
+                    continue;
+                open.texts.push(t);
+                if (typeof ev.time === 'number')
+                    open.lastTextMs = ev.time;
+                open.ended = false;
+            }
+            else if (ev.type === 'tool/call') {
+                const name = ev.data?.name;
+                if (typeof name === 'string')
+                    open.tools.push(name);
+            }
+            else if (ev.type === 'turn/start') {
+                open.ended = false;
+            }
+            else if (ev.type === 'turn/end') {
+                open.ended = true;
+            }
         }
         offset = f.end;
     }
+    let heldSeq;
+    if (open) {
+        const stale = (opts.nowMs ?? Date.now()) - st.mtimeMs > STALE_TURN_MS;
+        if (open.ended || stale)
+            finish(open);
+        else if (opts.holdOpen) {
+            // 还没说完：水位停在这一轮开头那一段前面，下次连回复一起读
+            offset = open.frameStart;
+            heldSeq = open.seq - 1;
+        }
+    }
     const reset = prev !== undefined && !same;
-    return { cursor: { conversation, seq: maxSeq, offset, mtimeMs: st.mtimeMs, size: st.size }, items, reset, corrupt };
+    return { cursor: { conversation, seq: heldSeq ?? maxSeq, offset, mtimeMs: st.mtimeMs, size: st.size, ...(sentMax >= 0 ? { sentUserSeq: sentMax } : {}) }, items, replies, reset, corrupt };
 }
 /** 找 bot 的会话文件：<sessions>/<工作区>/<bot id>/session.v4.jsonl.zstd，多个工作区里都有就取最新的。bot id 只认 [A-Za-z0-9._-]（来自 DS Bot 的接口，防路径穿越）。 */
 export function findSessionFile(sessionsDir, botId) {
@@ -231,7 +321,8 @@ export async function pushPrompts(d) {
     if (!file)
         return { ...result, noFile: true };
     const prev = d.store.loadPromptCursor(d.stateKey);
-    const scan = scanSession(file, prev);
+    const replyOn = d.mode === 'upload' && d.aiReplies === true;
+    const scan = scanSession(file, prev, { holdOpen: replyOn && prev !== undefined, ...(d.nowMs !== undefined ? { nowMs: d.nowMs } : {}) });
     if (scan === undefined)
         return { ...result, noFile: true };
     if (scan === 'unchanged')
@@ -247,8 +338,12 @@ export async function pushPrompts(d) {
         log({ ev: 'prompt-log.baseline', conversation: scan.cursor.conversation, seq: scan.cursor.seq, history: scan.items.length });
         return { ...result, baseline: true, skipped: scan.items.length };
     }
-    const wanted = d.mode === 'upload' ? scan.items.filter(i => Date.parse(i.at) >= (d.since ?? 0)) : [];
-    result.skipped = scan.items.length - wanted.length;
+    const since = d.since ?? 0;
+    const people = d.mode === 'upload' ? scan.items.filter(i => Date.parse(i.at) >= since) : [];
+    const answers = replyOn ? scan.replies.filter(r => Date.parse(r.turnAt) >= since) : [];
+    result.skipped = scan.items.length - people.length;
+    // 人的话在前、回复在后（同一轮的 seq 相同，母舰按角色区分）；按时间排好，一批里的顺序就是对话的顺序
+    const wanted = [...people.map(i => ({ seq: i.seq, at: i.at, text: i.text, role: 'user' })), ...answers.map(r => ({ seq: r.seq, at: r.at, text: r.text, role: 'assistant', ...(r.tools ? { tools: r.tools } : {}) }))].sort((a, b) => a.at.localeCompare(b.at) || (a.role === b.role ? 0 : a.role === 'user' ? -1 : 1));
     const size = d.batch ?? 100;
     for (let i = 0; i < wanted.length; i += size) {
         const chunk = wanted.slice(i, i + size);
