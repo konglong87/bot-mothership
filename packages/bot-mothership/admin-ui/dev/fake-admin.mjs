@@ -1168,12 +1168,14 @@ export async function startFakeAdmin(options = {}) {
   const promptDemo = buildPromptDemo(now().getTime())
   const prompts = promptDemo.prompts
   const summaries = promptDemo.summaries
-  const promptSettings = { enabled: true, retentionDays: 90, updatedAt: null, updatedBy: null }
-  const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90 }
+  const PROMPT_DEFAULTS = { enabled: true, retentionDays: 90, aiReplies: true, aiRetentionDays: 30 }
+  const promptSettings = { ...PROMPT_DEFAULTS, updatedAt: null, updatedBy: null }
   const promptSettingsView = () => ({
     settings: [
       { key: 'enabled', label: '收集成员的会话日志（团队总开关）', type: 'boolean', value: promptSettings.enabled, default: true, overridden: promptSettings.enabled !== true },
-      { key: 'retentionDays', label: '会话日志保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 }
+      { key: 'retentionDays', label: '会话日志保留天数（成员打的字）', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.retentionDays, default: 90, overridden: promptSettings.retentionDays !== 90 },
+      { key: 'aiReplies', label: '保存 AI 的回复（精简版：已脱敏，不含思考过程和工具输出）', type: 'boolean', value: promptSettings.aiReplies, default: true, overridden: promptSettings.aiReplies !== true },
+      { key: 'aiRetentionDays', label: 'AI 回复保留天数', type: 'number', unit: '天', min: 1, max: 3650, value: promptSettings.aiRetentionDays, default: 30, overridden: promptSettings.aiRetentionDays !== 30 }
     ],
     summary: { configured: options.summaryConfigured === true, hour: 8 },
     updatedAt: promptSettings.updatedAt,
@@ -1185,7 +1187,7 @@ export async function startFakeAdmin(options = {}) {
       const pick = o => Object.fromEntries(changed.map(k => [k, o[k]]))
       const before = pick(promptSettings)
       Object.assign(promptSettings, next)
-      const overridden = promptSettings.enabled !== true || promptSettings.retentionDays !== 90
+      const overridden = Object.keys(PROMPT_DEFAULTS).some(k => promptSettings[k] !== PROMPT_DEFAULTS[k])
       Object.assign(promptSettings, overridden ? { updatedAt: iso(), updatedBy: adminName } : { updatedAt: null, updatedBy: null })
       writeAudit('admin.settings.updated', { section: 'prompt-log', before, after: pick(promptSettings), ...(reason ? { reason } : {}) })
     }
@@ -1195,20 +1197,21 @@ export async function startFakeAdmin(options = {}) {
   route('PATCH', '/settings/prompt-log', ({ body }) => {
     const reason = limitReason(body)
     const v = body?.values
-    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30 }（null = 恢复默认）')
+    if (v === null || typeof v !== 'object' || Array.isArray(v)) throw bad('values 要是对象：{ "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7 }（null = 恢复默认）')
     const entries = Object.entries(v)
     if (entries.length === 0) throw bad('没有要改的项')
-    const next = { enabled: promptSettings.enabled, retentionDays: promptSettings.retentionDays }
+    const next = Object.fromEntries(Object.keys(PROMPT_DEFAULTS).map(k => [k, promptSettings[k]]))
     for (const [key, raw] of entries) {
       if (!(key in PROMPT_DEFAULTS)) throw bad(`不认识的设置项：${key}`)
       if (raw === null) next[key] = PROMPT_DEFAULTS[key]
-      else if (key === 'enabled') {
-        if (typeof raw !== 'boolean') throw bad('enabled 要是 true 或 false')
-        next.enabled = raw
+      else if (key === 'enabled' || key === 'aiReplies') {
+        if (typeof raw !== 'boolean') throw bad(`${key} 要是 true 或 false`)
+        next[key] = raw
       } else {
-        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`保留天数要是整数（1～3650 天），收到：${JSON.stringify(raw)}`)
-        if (raw < 1 || raw > 3650) throw bad(`保留天数要在 1～3650 天之间，收到：${raw}`)
-        next.retentionDays = raw
+        const label = key === 'aiRetentionDays' ? 'AI 回复保留天数' : '保留天数'
+        if (typeof raw !== 'number' || !Number.isInteger(raw)) throw bad(`${label}要是整数（1～3650 天），收到：${JSON.stringify(raw)}`)
+        if (raw < 1 || raw > 3650) throw bad(`${label}要在 1～3650 天之间，收到：${raw}`)
+        next[key] = raw
       }
     }
     return commitPromptSettings(next, entries.map(([k]) => k), reason)
@@ -1226,6 +1229,18 @@ export async function startFakeAdmin(options = {}) {
     const f = { limit: 50, offset: 0 }
     const owner = read('owner')
     if (owner) f.owner = String(owner)
+    const botFilter = read('bot')
+    if (botFilter) f.bot = String(botFilter)
+    const role = read('role')
+    if (role) {
+      if (role !== 'user' && role !== 'assistant') throw bad('role 要是 user（人的话）或 assistant（AI 的回复）')
+      f.role = role
+    }
+    const session = read('session')
+    if (session) {
+      if (!SESSION_ID.test(String(session))) throw bad('session 要是会话编号')
+      f.session = String(session)
+    }
     for (const key of ['since', 'until']) {
       const v = read(key)
       if (!v) continue
@@ -1243,10 +1258,17 @@ export async function startFakeAdmin(options = {}) {
     if (q) f.q = String(q)
     return f
   }
+  const SESSION_ID = /^[A-Za-z0-9._:@#-]{1,200}$/
+  const sessionOf = r => r.sessionId ?? r.conversation
   const promptRows = f => {
+    // 平铺列表默认只有人的话；指定了某个会话就两种都看
+    const role = f.role ?? (f.session ? undefined : 'user')
     let list = [...prompts].sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id)
     if (f.id !== undefined) list = list.filter(r => r.id === f.id)
     if (f.owner) list = list.filter(r => r.owner === f.owner)
+    if (f.bot) list = list.filter(r => r.botId === f.bot)
+    if (role) list = list.filter(r => r.role === role)
+    if (f.session) list = list.filter(r => sessionOf(r) === f.session)
     if (f.since) list = list.filter(r => r.at >= f.since)
     if (f.until) list = list.filter(r => r.at < f.until)
     if (f.q) list = list.filter(r => r.text.toLowerCase().includes(f.q.toLowerCase()))
@@ -1257,16 +1279,46 @@ export async function startFakeAdmin(options = {}) {
     const f = promptFilter(query)
     if (f.q || f.id) throw bad('列表只给元数据，不能按关键词或编号查；要搜正文请用「查看正文」（要写理由）')
     const { page, next } = promptRows(f)
-    const range = prompts.filter(r => (!f.since || r.at >= f.since) && (!f.until || r.at < f.until))
+    const range = prompts.filter(r => r.role === 'user' && (!f.since || r.at >= f.since) && (!f.until || r.at < f.until))
     const people = [...new Set(range.map(r => r.owner))].map(owner => ({ owner, ownerName: nameOf(owner), count: range.filter(r => r.owner === owner).length, lastAt: range.filter(r => r.owner === owner).map(r => r.at).sort().at(-1) })).sort((a, b) => b.count - a.count || a.owner.localeCompare(b.owner))
-    return { prompts: page.map(({ text, ...meta }) => ({ ...meta, ownerName: nameOf(meta.owner), chars: [...text].length })), people, next }
+    return { prompts: page.map(({ text, tools, sessionId, ...meta }) => ({ ...meta, sessionId: sessionId ?? meta.conversation, ownerName: nameOf(meta.owner), chars: [...text].length })), people, next }
   })
   route('POST', '/prompts/view', ({ body }) => {
     const { reason, free } = viewReason(body?.reason, '看会话日志正文')
     const f = promptFilter(body ?? {})
     const { page, next } = promptRows(f)
-    writeAudit('admin.prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
-    return { prompts: page.map(r => ({ ...r, ownerName: nameOf(r.owner), chars: [...r.text].length })), count: page.length, next }
+    writeAudit('admin.prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(f.owner ? { owner: f.owner } : {}), ...(f.bot ? { bot: f.bot } : {}), ...(f.role ? { role: f.role } : {}), ...(f.session ? { sessionId: f.session } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), ...(f.q ? { hasKeyword: true, keywordChars: [...f.q].length } : {}), ...(f.id ? { promptId: f.id } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
+    return { prompts: page.map(({ tools, sessionId, ...r }) => ({ ...r, sessionId: sessionId ?? r.conversation, ...(tools ? { tools } : {}), ownerName: nameOf(r.owner), chars: [...r.text].length })), count: page.length, next }
+  })
+  // 按会话聚合：列表免理由、不含正文（带 q 要理由、写审计）；详情要理由、写审计
+  route('GET', '/prompts/sessions', ({ query }) => {
+    const f = promptFilter(query)
+    if (f.id || f.role || f.session) throw bad('会话列表不支持 id / role / session 筛选')
+    const searched = f.q ? viewReason(query.get('reason'), '按关键词搜会话') : undefined
+    const hit = prompts.filter(r => (!f.owner || r.owner === f.owner) && (!f.bot || r.botId === f.bot) && (!f.since || r.at >= f.since) && (!f.until || r.at < f.until) && (!f.q || r.text.toLowerCase().includes(f.q.toLowerCase())))
+    const keys = [...new Set(hit.map(r => `${r.botId}\u0000${sessionOf(r)}`))]
+    const all = keys.map(k => {
+      const [botId, sessionId] = k.split('\u0000')
+      const rs = prompts.filter(r => r.botId === botId && sessionOf(r) === sessionId)
+      const times = rs.map(r => r.at).sort()
+      return { sessionId, botId, owner: rs[0].owner, ownerName: nameOf(rs[0].owner), firstAt: times[0], lastAt: times.at(-1), userCount: rs.filter(r => r.role === 'user').length, assistantCount: rs.filter(r => r.role === 'assistant').length }
+    }).sort((a, b) => b.lastAt.localeCompare(a.lastAt) || a.sessionId.localeCompare(b.sessionId))
+    const sessions = all.slice(f.offset, f.offset + f.limit)
+    if (searched) writeAudit('admin.prompts.sessions.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...f.q].length, ...(f.owner ? { owner: f.owner } : {}), ...(f.bot ? { bot: f.bot } : {}), ...(f.since ? { since: f.since } : {}), ...(f.until ? { until: f.until } : {}), count: sessions.length })
+    return { sessions, next: all.length > f.offset + f.limit ? f.offset + f.limit : null }
+  })
+  route('GET', '/prompts/sessions/:sessionId', ({ params, query }) => {
+    if (!SESSION_ID.test(params.sessionId)) throw bad('会话编号不对')
+    const { reason, free } = viewReason(query.get('reason'), '看会话详情')
+    const botFilter = query.get('bot') || undefined
+    const f = promptFilter(query)
+    const limit = !query.get('limit') ? 200 : Math.min(f.limit, 500)
+    const all = prompts.filter(r => sessionOf(r) === params.sessionId && (!botFilter || r.botId === botFilter)).sort((a, b) => a.at.localeCompare(b.at) || (a.role === b.role ? a.id - b.id : a.role === 'user' ? -1 : 1))
+    const page = all.slice(f.offset, f.offset + limit)
+    if (page.length === 0 && !f.offset) throw notFound(`没有这个会话：${params.sessionId}`)
+    writeAudit('admin.prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId: params.sessionId, ...(botFilter ? { bot: botFilter } : {}), ...(f.offset ? { offset: f.offset } : {}), count: page.length })
+    const first = page[0]
+    return { sessionId: params.sessionId, botId: first?.botId ?? botFilter ?? null, owner: first?.owner ?? null, ownerName: first ? nameOf(first.owner) : null, records: page.map(({ sessionId, tools, ...r }) => ({ ...r, ...(tools ? { tools } : {}), chars: [...r.text].length })), count: page.length, next: all.length > f.offset + limit ? f.offset + limit : null }
   })
   route('GET', '/prompts/summaries', () => ({ summaries: [...summaries].sort((a, b) => b.week.localeCompare(a.week)).map(({ overview, people, ...meta }) => ({ ...meta, people: people.length })) }))
   route('GET', '/prompts/summaries/:week', ({ params }) => ({ summary: summaries.find(s => s.week === params.week) ?? (() => { throw notFound(`没有这一周的总结：${params.week}`) })() }))

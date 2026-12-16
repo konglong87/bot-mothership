@@ -719,7 +719,9 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
     const raw = url.searchParams.get('limit')
     const limit = raw === null ? DEFAULT_MINE_LIMIT : /^\d+$/.test(raw) ? Number(raw) : Number.NaN
     if (!Number.isInteger(limit) || limit < 1) return json(res, 400, { error: 'bad_request', message: 'limit 要是 ≥ 1 的整数' })
-    json(res, 200, { items: await promptLog.mine(bot.id, Math.min(limit, MAX_MINE_LIMIT)) })
+    const role = url.searchParams.get('role') ?? 'user'
+    if (role !== 'user' && role !== 'assistant' && role !== 'all') return json(res, 400, { error: 'bad_request', message: 'role 要是 user（默认）、assistant 或 all' })
+    json(res, 200, { items: await promptLog.mine(bot.id, Math.min(limit, MAX_MINE_LIMIT), role) })
   }
 
   /** 没登录就能调的两个接口：设备码登录（start 发起，token 轮询领令牌）。 */
@@ -790,7 +792,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
   /** 公开信息（不用令牌）：插件在接入页先问这个，知道这个母舰叫什么、有哪些角色、开不开放申请。只有这四项，没有 bot、没有人。 */
   async function handlePublicInfo(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method !== 'GET') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' })
-    json(res, 200, { name: (await brandingSettings.effective()).name ?? DEFAULT_BRAND_NAME, roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), version: PACKAGE_VERSION, features: ['panel', 'memory-snapshot', 'auto-join', 'tasks'] }, { 'cache-control': 'no-store' })
+    json(res, 200, { name: (await brandingSettings.effective()).name ?? DEFAULT_BRAND_NAME, roles: (await registry.roles.list()).map(({ key, label }) => ({ key, label })), applyEnabled: deviceLogin.limits.applyEnabled, promptLog: promptLog.enabled(), promptAiReplies: promptLog.aiRepliesEnabled(), version: PACKAGE_VERSION, features: ['panel', 'memory-snapshot', 'auto-join', 'tasks'] }, { 'cache-control': 'no-store' })
   }
 
   /** 令牌续期：换一个新令牌，旧令牌再认 5 分钟。只有当前令牌能续（宽限期里的旧令牌不行：它是被换下来的）。 */
@@ -1258,7 +1260,7 @@ export async function startMothership(opts: MothershipOptions): Promise<Mothersh
         if (url.pathname === '/v1/me/role-request') return await handleRoleRequest(req, res, bot)
         if (url.pathname === '/v1/me' && req.method === 'GET') {
           const lease = await registry.leaseOf(bot.id)
-          return json(res, 200, { id: bot.id, owner: bot.owner, ownerName: (await registry.ownerNames()).get(bot.owner) ?? bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust), promptLog: promptLog.enabled() })
+          return json(res, 200, { id: bot.id, owner: bot.owner, ownerName: (await registry.ownerNames()).get(bot.owner) ?? bot.owner, role: bot.role, trust: bot.trust, displayName: bot.displayName ?? bot.id, avatar: bot.avatar, description: bot.description ?? '', expiresAt: bot.expiresAt, online: await registry.isOnline(bot), lease: lease ? { instance: lease.instance } : null, tools: toolsFor(bot.trust), promptLog: promptLog.enabled(), promptAiReplies: promptLog.aiRepliesEnabled() })
         }
         json(res, 404, { error: 'not found' })
       } catch (error) {

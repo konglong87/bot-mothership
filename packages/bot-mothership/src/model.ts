@@ -205,32 +205,60 @@ export interface JournalRow {
   [key: string]: unknown
 }
 
-/** 会话日志：成员亲手对自己 bot 打的字（不含 AI 的回答）。（bot, conversation, seq）唯一。 */
+/** 会话日志的角色：user = 成员亲手打的字；assistant = AI 对这一轮的最终回复文字（精简版：不含思考过程、工具输入输出）。 */
+export type PromptRole = 'user' | 'assistant'
+
+/**
+ * 会话日志：成员亲手对自己 bot 打的字，和 AI 对这些话的最终回复（精简版）。（bot, conversation, seq, role）唯一：
+ * assistant 记录的 seq = 这一轮开头那条人打的字的 seq，所以和它配成一对。
+ */
 export interface PromptRow {
   botId: string
   /** 写入那一刻 bot 的主人（人的编号）。 */
   owner: string
-  /** 成员电脑上 DS Bot 的对话编号。 */
+  /** 成员电脑上 DS Bot 的对话编号（= DS Bot 会话文件头里的 id，形如 session-<bot id>）。 */
   conversation: string
   /** 这条在对话里的序号（插件按它做水位）。 */
   seq: number
-  /** 成员打字的时间（ISO，UTC）。 */
+  /** 成员打字的时间（assistant：这一轮最后一段助手文字的时间；ISO，UTC）。 */
   at: string
   receivedAt: string
   text: string
+  /** 缺省 = user。 */
+  role?: PromptRole
+  /** DS Bot 自己的会话编号（新插件带；老记录没有，按 conversation 聚合）。 */
+  sessionId?: string | null
+  /** assistant 记录的「调用了哪些工具」一行（只有工具名和次数，如 `Read×3, Bash×2`）。 */
+  tools?: string | null
 }
-export interface PromptRecord extends PromptRow {
+export interface PromptRecord extends Omit<PromptRow, 'role' | 'sessionId' | 'tools'> {
   id: number
+  role: PromptRole
+  sessionId: string | null
+  tools: string | null
 }
-/** 查询条件：since 含、until 不含；q 是正文里的关键词（不分大小写）；id 只看这一条。 */
+/** 查询条件：since 含、until 不含；q 是正文里的关键词（不分大小写）；id 只看这一条；role 不给 = 两种都要；session = 会话编号（sessionId，老记录用 conversation）。 */
 export interface PromptFilter {
   owner?: string
+  bot?: string
   since?: string
   until?: string
   q?: string
   id?: number
+  role?: PromptRole
+  session?: string
   offset?: number
   limit: number
+}
+/** 会话列表的一行：按（bot、会话编号）聚合；不含正文。 */
+export interface PromptSessionRow {
+  sessionId: string
+  botId: string
+  owner: string
+  firstAt: string
+  lastAt: string
+  userCount: number
+  assistantCount: number
 }
 export interface PromptOwnerCount {
   owner: string

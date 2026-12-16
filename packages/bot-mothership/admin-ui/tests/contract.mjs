@@ -8,7 +8,7 @@
  * 要求被测的母舰里至少有：一个 bot、一条消息（给「看正文」用）。检查会做紧急停止的「停止 → 恢复」，结束时会恢复；
  * 不会批准 / 拒绝 / 吊销 / 停用任何东西；会给第一个可用的 bot 发一条周知（检查「周知」接口用）。
  */
-const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/diagnostics', 'diagnostics', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
+const GETS = ['overview', 'bots', 'devices', 'memory/proposals', 'memory/team', 'messages', 'handoffs', 'dead-letters', 'breakers', 'audit', 'broadcasts', 'inbox', 'roles', 'role-requests', 'settings/limits', 'settings/branding', 'settings/new-bot', 'settings/viewing', 'settings/diagnostics', 'diagnostics', 'settings/wake', 'settings/prompt-log', 'prompts', 'prompts/sessions', 'prompts/summaries', 'people', 'invites', 'delivery-cards']
 const RECIPIENT_STATUSES = ['queued', 'delivered', 'read', 'expired', 'dead', 'skipped']
 const isIso = v => typeof v === 'string' && !Number.isNaN(Date.parse(v))
 const isNullOr = (v, check) => v === null || check(v)
@@ -413,10 +413,14 @@ export function describeAdminContract(vt, name, factory) {
     })
 
     describe('设置：会话日志', () => {
-      it('GET：团队总开关 enabled（布尔）+ 保留天数 retentionDays（整数）+ summary 说明；不合法的拒绝；改了马上读得到并写审计，再改回去', async () => {
+      it('GET：团队总开关 enabled、保留天数 retentionDays、保存 AI 回复 aiReplies（布尔）、AI 回复保留天数 aiRetentionDays（整数）+ summary 说明；不合法的拒绝；改了马上读得到并写审计，再改回去', async () => {
         const read = async () => Object.fromEntries((await ok('GET', 'settings/prompt-log')).settings.map(s => [s.key, s]))
         const was = await read()
-        expect(Object.keys(was).sort()).toEqual(['enabled', 'retentionDays'])
+        expect(Object.keys(was).sort()).toEqual(['aiReplies', 'aiRetentionDays', 'enabled', 'retentionDays'])
+        expect(was.aiReplies).toMatchObject({ type: 'boolean', default: true })
+        expect(typeof was.aiReplies.value).toBe('boolean')
+        expect(was.aiRetentionDays).toMatchObject({ type: 'number', unit: '天', min: 1, max: 3650, default: 30 })
+        expect(Number.isInteger(was.aiRetentionDays.value)).toBe(true)
         expect(was.enabled).toMatchObject({ type: 'boolean', default: true })
         expect(typeof was.enabled.value).toBe('boolean')
         expect(was.retentionDays).toMatchObject({ type: 'number', unit: '天', min: 1, max: 3650, default: 90 })
@@ -425,7 +429,7 @@ export function describeAdminContract(vt, name, factory) {
         expect(typeof meta.summary.configured).toBe('boolean')
         expect(Number.isInteger(meta.summary.hour)).toBe(true)
         expect(isNullOr(meta.updatedAt, isIso)).toBe(true)
-        for (const values of [{ retentionDays: 0 }, { retentionDays: 4000 }, { retentionDays: 1.5 }, { retentionDays: '30' }, { enabled: 'yes' }, { nope: 1 }, {}, null]) expectError(await call('PATCH', 'settings/prompt-log', { body: { values } }), 400, 'bad_request')
+        for (const values of [{ retentionDays: 0 }, { retentionDays: 4000 }, { retentionDays: 1.5 }, { retentionDays: '30' }, { aiRetentionDays: 0 }, { aiRetentionDays: 4000 }, { aiRetentionDays: 1.5 }, { aiReplies: 'yes' }, { enabled: 'yes' }, { nope: 1 }, {}, null]) expectError(await call('PATCH', 'settings/prompt-log', { body: { values } }), 400, 'bad_request')
         expectError(await call('PATCH', 'settings/prompt-log', { body: { values: { enabled: false }, reason: 'x'.repeat(301) } }), 400, 'bad_request')
         expectError(await call('POST', 'settings/prompt-log/reset', { body: { keys: ['nope'] } }), 400, 'bad_request')
         expectError(await call('PATCH', 'settings/prompt-log', { token: null, body: { values: { enabled: false } } }), 401, 'unauthorized')
@@ -442,6 +446,19 @@ export function describeAdminContract(vt, name, factory) {
         expect(entries.find(x => x.reason === reason)).toMatchObject({ admin: h.adminName, section: 'prompt-log', before: { retentionDays: was.retentionDays.value }, after: { retentionDays: target } })
         await ok('PATCH', 'settings/prompt-log', { values: { retentionDays: was.retentionDays.overridden ? was.retentionDays.value : null } })
         expect((await read()).retentionDays).toMatchObject({ value: was.retentionDays.value, overridden: was.retentionDays.overridden })
+
+        // 新增的两项：改完读得到、写审计，再改回去
+        const aiTarget = was.aiRetentionDays.value === 12 ? 13 : 12
+        const aiReason = `契约检查 AI ${Date.now()}`
+        const r2 = await ok('PATCH', 'settings/prompt-log', { values: { aiReplies: !was.aiReplies.value, aiRetentionDays: aiTarget }, reason: aiReason })
+        expect(r2.changed.sort()).toEqual(['aiReplies', 'aiRetentionDays'])
+        const now2 = await read()
+        expect(now2.aiReplies.value).toBe(!was.aiReplies.value)
+        expect(now2.aiRetentionDays.value).toBe(aiTarget)
+        const audit2 = (await ok('GET', 'audit?kind=admin.settings.updated&limit=20')).entries.find(x => x.reason === aiReason)
+        expect(audit2).toMatchObject({ section: 'prompt-log', before: { aiReplies: was.aiReplies.value, aiRetentionDays: was.aiRetentionDays.value }, after: { aiReplies: !was.aiReplies.value, aiRetentionDays: aiTarget } })
+        await ok('PATCH', 'settings/prompt-log', { values: { aiReplies: was.aiReplies.overridden ? was.aiReplies.value : null, aiRetentionDays: was.aiRetentionDays.overridden ? was.aiRetentionDays.value : null } })
+        expect(await read()).toMatchObject({ aiReplies: { value: was.aiReplies.value, overridden: was.aiReplies.overridden }, aiRetentionDays: { value: was.aiRetentionDays.value, overridden: was.aiRetentionDays.overridden } })
       })
     })
 
@@ -452,7 +469,9 @@ export function describeAdminContract(vt, name, factory) {
         expect(Array.isArray(r.people)).toBe(true)
         expect(isNullOr(r.next, Number.isInteger)).toBe(true)
         for (const p of r.prompts) {
-          expect(Object.keys(p).sort()).toEqual(['at', 'botId', 'chars', 'conversation', 'id', 'owner', 'ownerName', 'seq'])
+          expect(Object.keys(p).sort()).toEqual(['at', 'botId', 'chars', 'conversation', 'id', 'owner', 'ownerName', 'role', 'seq', 'sessionId'])
+          expect(['user', 'assistant']).toContain(p.role)
+          expect(typeof p.sessionId).toBe('string')
           expect(isIso(p.at)).toBe(true)
           expect(Number.isInteger(p.chars)).toBe(true)
         }
@@ -461,9 +480,64 @@ export function describeAdminContract(vt, name, factory) {
           expect(Number.isInteger(p.count)).toBe(true)
         }
         expectError(await call('GET', 'prompts?q=abc'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts?role=system'), 400, 'bad_request')
         expectError(await call('GET', 'prompts?limit=0'), 400, 'bad_request')
         expectError(await call('GET', 'prompts?since=garbage'), 400, 'bad_request')
         expectError(await call('GET', 'prompts', { token: null }), 401, 'unauthorized')
+      })
+
+      it('按会话：列表只有元数据（没有正文），免理由；带 q 要理由并写审计 admin.prompts.sessions.searched（不带关键词）；筛选不合法 → 400', async () => {
+        const r = await ok('GET', 'prompts/sessions?limit=5')
+        expect(Array.isArray(r.sessions)).toBe(true)
+        expect(isNullOr(r.next, Number.isInteger)).toBe(true)
+        for (const s of r.sessions) {
+          expect(Object.keys(s).sort()).toEqual(['assistantCount', 'botId', 'firstAt', 'lastAt', 'owner', 'ownerName', 'sessionId', 'userCount'])
+          expect(isIso(s.firstAt) && isIso(s.lastAt)).toBe(true)
+          expect(Number.isInteger(s.userCount) && Number.isInteger(s.assistantCount)).toBe(true)
+        }
+        expectError(await call('GET', 'prompts/sessions?q=abc'), 400, 'bad_request') // 搜正文要理由
+        expectError(await call('GET', 'prompts/sessions?q=abc&reason=%E7%9C%8B'), 400, 'bad_request') // 理由太短
+        expectError(await call('GET', 'prompts/sessions?limit=0'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/sessions?since=garbage'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/sessions?role=user'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/sessions', { token: null }), 401, 'unauthorized')
+        const reason = `契约检查会话搜索 ${Date.now()}`
+        const found = await ok('GET', `prompts/sessions?q=${encodeURIComponent('契约检查关键词')}&reason=${encodeURIComponent(reason)}`)
+        expect(Array.isArray(found.sessions)).toBe(true)
+        const { entries } = await ok('GET', 'audit?kind=admin.prompts.sessions.searched&limit=20')
+        const entry = entries.find(x => x.reason === reason)
+        expect(entry).toMatchObject({ admin: h.adminName, hasKeyword: true, keywordChars: 7, count: found.sessions.length })
+        expect(JSON.stringify(entries)).not.toContain('契约检查关键词')
+      })
+
+      it('按会话：详情要理由（没有 / 太短 → 400，不写审计）；有理由才给整个会话按时间顺序的记录，写审计 admin.prompts.session.viewed（不带正文）；不存在 → 404', async () => {
+        expectError(await call('GET', 'prompts/sessions/no-such-session'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E7%9C%8B'), 400, 'bad_request')
+        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E6%A3%80%E6%9F%A5%E4%B8%80%E4%B8%8B', { token: null }), 401, 'unauthorized')
+        expectError(await call('GET', 'prompts/sessions/no-such-session?reason=%E6%A3%80%E6%9F%A5%E4%B8%80%E4%B8%8B'), 404, 'not_found')
+        const list = await ok('GET', 'prompts/sessions?limit=1')
+        const first = list.sessions[0]
+        if (!first) return
+        const reason = `契约检查会话详情 ${Date.now()}`
+        const d = await ok('GET', `prompts/sessions/${encodeURIComponent(first.sessionId)}?limit=20&reason=${encodeURIComponent(reason)}`)
+        expect(d).toMatchObject({ sessionId: first.sessionId, botId: first.botId, owner: first.owner })
+        expect(typeof d.ownerName).toBe('string')
+        expect(d.count).toBe(d.records.length)
+        expect(isNullOr(d.next, Number.isInteger)).toBe(true)
+        let prev = ''
+        for (const x of d.records) {
+          expect(['user', 'assistant']).toContain(x.role)
+          expect(typeof x.text).toBe('string')
+          expect(Number.isInteger(x.seq) && Number.isInteger(x.chars) && Number.isInteger(x.id)).toBe(true)
+          expect(isIso(x.at)).toBe(true)
+          expect(x.at >= prev).toBe(true) // 按时间从旧到新
+          prev = x.at
+          if (x.tools !== undefined) expect(typeof x.tools).toBe('string')
+        }
+        const { entries } = await ok('GET', 'audit?kind=admin.prompts.session.viewed&limit=20')
+        const entry = entries.find(x => x.reason === reason)
+        expect(entry).toMatchObject({ admin: h.adminName, sessionId: first.sessionId, count: d.records.length })
+        for (const x of d.records) if (x.text.length >= 4) expect(JSON.stringify(entries)).not.toContain(x.text)
       })
 
       it('看正文：没有理由 / 理由太短 → 400；有理由才给，每次写审计 admin.prompts.viewed（管理员、理由、条数；不带正文和关键词）', async () => {

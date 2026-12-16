@@ -432,7 +432,16 @@ export function buildPromptDemo(nowMs) {
     ['zhangsan', 'zhang-design', 'c-zh-1', 2, 2 * DAY, '登录页的按钮颜色对比度够吗'],
     ['wangwu', 'wang-req', 'c-wa-1', 1, 3 * DAY, '把这个需求拆成可以验收的小条目'],
     ['wangwu', 'wang-req', 'c-wa-1', 2, 2 * HOUR, '周五之前要给客户的需求说明，帮我列提纲']
-  ].map(([owner, botId, conversation, seq, ago, text], i) => ({ id: i + 1, owner, botId, conversation, seq, at: at(ago), text }))
+  ].map(([owner, botId, conversation, seq, ago, text], i) => ({ id: i + 1, owner, botId, conversation, seq, at: at(ago), text, role: 'user', sessionId: conversation === 'c-wa-1' ? null : conversation, tools: null })) // c-wa-1 是老插件上传的：没有 sessionId，按 conversation 聚合
+  // AI 的回复（精简版）：seq 和这一轮开头那条人的话相同，时间在它之后；其中一条带 HTML 标签，用来确认页面只把它当文字显示
+  const replies = [
+    ['lilei', 'li-dev', 'c-li-1', 1, 6 * DAY + 3 * HOUR - 40_000, '脚本整体没问题。建议在第 3 步前加一个回滚检查。', null],
+    ['lilei', 'li-dev', 'c-li-1', 2, 6 * DAY + 2 * HOUR - 30_000, '回滚步骤可以这样写：先备份旧表，再重命名，最后校验行数。', 'Read×2, Edit×1'],
+    ['lilei', 'li-dev', 'c-li-1', 3, 4 * DAY - 90_000, '索引方案如下：<script>alert(1)</script> 先建联合索引，再看慢查询。', 'Bash×3, Read×1'],
+    ['lilei', 'li-dev', 'c-li-2', 1, 1 * DAY + 2 * HOUR - 20_000, '评审意见整理为三条：接口兼容、回滚方案、监控指标。', null],
+    ['zhangsan', 'zhang-design', 'c-zh-1', 1, 5 * DAY - 60_000, '模板包含背景、方案、风险、验收四部分。', 'Write×1']
+  ].map(([owner, botId, conversation, seq, ago, text, tools], i) => ({ id: rows.length + i + 1, owner, botId, conversation, seq, at: at(ago), text, role: 'assistant', sessionId: conversation, tools }))
+  rows.push(...replies)
   const monday = weeksAgo => {
     const d = new Date(nowMs)
     const back = (d.getDay() + 6) % 7

@@ -796,23 +796,48 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 
 ## 会话日志和每周总结
 
-成员亲手对自己 bot 打的字（不含 AI 的回答）由插件脱敏后上传；**只有管理员能看，列表只有元数据，看正文要写理由、每次写审计，审计里没有正文和关键词**。上传和成员自查的接口（bot 令牌，不是管理接口）见 README「会话日志」一节。
+成员亲手对自己 bot 打的字（`role: "user"`），以及 AI 对这些话的最终回复文字（`role: "assistant"`，精简版：不含思考过程、不含工具的输入输出，只有一行工具名）由插件在本机脱敏、截断后上传；母舰不再脱敏。**只有管理员能看，列表只有元数据，看正文要写理由、每次写审计，审计里没有正文和关键词**。上传和成员自查的接口（bot 令牌，不是管理接口）见 README「会话日志」一节。每周总结只统计人的话。
+
+**sessionId 的含义**：DS Bot 自己的会话编号（会话文件头里的 `id`，形如 `session-<bot id>`）。DS Bot 每个 bot 只有一个会话文件，所以聚合的粒度是「一个 bot 的整条对话」，不是「一次聊天」。老记录（旧插件上传、没有 sessionId）用 `conversation`（同一个值）回退聚合，所以新老记录会并进同一个会话。
 
 ### 列表（只有元数据）
 
-`GET /admin/v1/prompts?owner=&since=&until=&limit=50&offset=0` → 200
+`GET /admin/v1/prompts?owner=&bot=&role=&session=&since=&until=&limit=50&offset=0` → 200
 
 ```json
-{ "prompts": [{ "id": 12, "owner": "jia", "ownerName": "示例成员甲", "botId": "jia-bot", "conversation": "session-jia-bot", "seq": 7, "at": "2026-12-01T02:00:00.000Z", "chars": 18 }],
+{ "prompts": [{ "id": 12, "owner": "jia", "ownerName": "示例成员甲", "botId": "jia-bot", "conversation": "session-jia-bot", "sessionId": "session-jia-bot", "role": "user", "seq": 7, "at": "2026-12-01T02:00:00.000Z", "chars": 18 }],
   "people": [{ "owner": "jia", "ownerName": "示例成员甲", "count": 6, "lastAt": "2026-12-01T02:00:00.000Z" }],
   "next": null }
 ```
 
-按时间（`at` = 成员打字的时间）从新到旧；`since` 含、`until` 不含（ISO 时间）；`limit` 1～200，默认 50；`next` 是下一页的 `offset`（没有更多是 `null`）。`people` 是这段时间里每个人的条数（不受 `owner` 影响，给页面的「按人」用）。**没有正文**；带 `q`（关键词）或 `id` → 400（要搜正文请用下面的「看正文」）。筛选条件不合法 → 400。
+按时间（`at` = 成员打字的时间）从新到旧；`since` 含、`until` 不含（ISO 时间）；`limit` 1～200，默认 50；`next` 是下一页的 `offset`（没有更多是 `null`）。`people` 是这段时间里每个人的条数（不受 `owner` 影响，给页面的「按人」用）。**没有正文**；带 `q`（关键词）或 `id` → 400（要搜正文请用下面的「看正文」）。筛选条件不合法 → 400。`role` = `user` | `assistant`：不给 = 只有人的话（和以前一样；`people` 也只算人的话）；给了 `session`（会话编号）而没给 `role` = 两种都有。`sessionId` 老记录回退成 `conversation`。
 
 ### 看正文（要理由，写审计）
 
-`POST /admin/v1/prompts/view`，请求 `{ "reason": "做每周总结前核对", "owner"?, "since"?, "until"?, "q"?, "id"?, "limit"?, "offset"? }` → 200 `{ "prompts": [{ …同上, "text": "…" }], "count": 3, "next": null }`。`reason` 至少 2 个字（≤300），不给 / 太短 → 400，不返回正文、不写 viewed 审计（**测试期开关打开时不给 / 太短也行**，当「免理由」处理，见「设置：查看正文」）。`q` 是正文关键词（不分大小写，≤100 字）；`id` 只看一条。**每次查看（包括没查到东西的）写一条审计 `admin.prompts.viewed`**：`{ admin, reason, owner?, since?, until?, hasKeyword?, keywordChars?, promptId?, offset?, count }`——没有正文，也没有关键词本身。
+`POST /admin/v1/prompts/view`，请求 `{ "reason": "做每周总结前核对", "owner"?, "bot"?, "role"?, "session"?, "since"?, "until"?, "q"?, "id"?, "limit"?, "offset"? }` → 200 `{ "prompts": [{ …同上, "text": "…", "tools"?: "Read×3, Bash×2" }], "count": 3, "next": null }`（`tools` 只有 assistant 记录才有）。`reason` 至少 2 个字（≤300），不给 / 太短 → 400，不返回正文、不写 viewed 审计（**测试期开关打开时不给 / 太短也行**，当「免理由」处理，见「设置：查看正文」）。`q` 是正文关键词（不分大小写，≤100 字）；`id` 只看一条。**每次查看（包括没查到东西的）写一条审计 `admin.prompts.viewed`**：`{ admin, reason, owner?, bot?, role?, sessionId?, since?, until?, hasKeyword?, keywordChars?, promptId?, offset?, count }`——没有正文，也没有关键词本身。
+
+### 按会话聚合
+
+**列表**（免理由，不含正文）`GET /admin/v1/prompts/sessions?owner=&bot=&since=&until=&q=&reason=&limit=50&offset=0` → 200
+
+```json
+{ "sessions": [{ "sessionId": "session-jia-bot", "botId": "jia-bot", "owner": "jia", "ownerName": "示例成员甲", "firstAt": "2026-12-01T01:00:00.000Z", "lastAt": "2026-12-01T02:00:00.000Z", "userCount": 6, "assistantCount": 5 }],
+  "next": null }
+```
+
+每个（bot、会话编号）一行，最近有动静的在前；筛选条件（`owner` / `bot` / `since` / `until` / `q`）只用来找会话：会话里任何一条记录命中就整个会话返回，条数和起止时间按整个会话算。**没有正文，也没有工具名**。`q`（正文关键词，不分大小写，≤100 字，人的话和 AI 回复都搜）能探测正文，所以**带 `q` 时要 `reason`**（同「看正文」：≥2 个字、≤300，测试期开关打开时可不填），并写审计 `admin.prompts.sessions.searched`：`{ admin, reason, hasKeyword: true, keywordChars, owner?, bot?, since?, until?, count }`（没有关键词本身）。不带 `q` 免理由、不写审计。不支持 `id` / `role` / `session` → 400。
+
+**详情**（含正文，要理由、写审计）`GET /admin/v1/prompts/sessions/:sessionId?reason=…&bot=&limit=200&offset=0` → 200
+
+```json
+{ "sessionId": "session-jia-bot", "botId": "jia-bot", "owner": "jia", "ownerName": "示例成员甲",
+  "records": [
+    { "id": 12, "role": "user", "seq": 7, "at": "2026-12-01T01:00:00.000Z", "botId": "jia-bot", "owner": "jia", "conversation": "session-jia-bot", "text": "（示例）帮我看看这个脚本", "chars": 12 },
+    { "id": 13, "role": "assistant", "seq": 7, "at": "2026-12-01T01:00:30.000Z", "botId": "jia-bot", "owner": "jia", "conversation": "session-jia-bot", "text": "（示例）脚本没问题。", "tools": "Read×2, Bash×1", "chars": 10 }
+  ], "count": 2, "next": null }
+```
+
+按时间从旧到新（同一时间人的话在前）；assistant 记录的 `seq` = 这一轮开头那条人的话的 `seq`，两条配成一对；`tools` 只有 assistant 记录才有，是「调用了哪些工具」一行（只有工具名和次数）。`reason` 走查询串，规则和「看正文」完全一样：≥2 个字、≤300；不给 / 太短 → 400（不返回正文、不写审计；测试期开关打开时当免理由）。`limit` 1～500（默认 200），`next` 是下一页的 `offset`。会话不存在 → 404（不写审计）；`sessionId` 不合规 → 400。**每次成功查看写审计 `admin.prompts.session.viewed`**：`{ admin, reason, sessionId, bot?, offset?, count }`（没有正文）。
 
 ### 每周总结
 
@@ -828,17 +853,19 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
 ```json
 { "settings": [
   { "key": "enabled", "label": "收集成员的会话日志（团队总开关）", "type": "boolean", "value": true, "default": true, "overridden": false },
-  { "key": "retentionDays", "label": "会话日志保留天数", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 90, "default": 90, "overridden": false }
+  { "key": "retentionDays", "label": "会话日志保留天数（成员打的字）", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 90, "default": 90, "overridden": false },
+  { "key": "aiReplies", "label": "保存 AI 的回复（精简版：已脱敏，不含思考过程和工具输出）", "type": "boolean", "value": true, "default": true, "overridden": false },
+  { "key": "aiRetentionDays", "label": "AI 回复保留天数", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 30, "default": 30, "overridden": false }
 ], "summary": { "configured": false, "hour": 8 }, "updatedAt": null, "updatedBy": null }
 ```
 
 `summary.configured` = 三个模型环境变量是否都配了，`hour` = 周一几点出总结。
 
-- `PATCH /admin/v1/settings/prompt-log`，请求 `{ "values": { "enabled": false, "retentionDays": 30 }, "reason"?: "…" }`（`null` = 这一项恢复默认；一批里有不合法的整批 400）→ `{ "ok": true, …同上, "changed": ["enabled"] }`。
+- `PATCH /admin/v1/settings/prompt-log`，请求 `{ "values": { "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7 }, "reason"?: "…" }`（`null` = 这一项恢复默认；一批里有不合法的整批 400）→ `{ "ok": true, …同上, "changed": ["enabled"] }`。
 - `POST /admin/v1/settings/prompt-log/reset`，请求 `{ "keys"?: ["retentionDays"], "reason"? }`（不给 `keys` = 全部）→ 同上。
-- 真的有变化就写 `admin.settings.updated`（`section: "prompt-log"`，`before` / `after` 只含变了的项，`reason?`）。团队总开关关着时，成员的上传 → `403 prompt_log_disabled`，已有记录保留到期限。保留天数过了的行每小时清一次，有删除才写审计 `prompts.purged`（只记条数）。
+- 真的有变化就写 `admin.settings.updated`（`section: "prompt-log"`，`before` / `after` 只含变了的项，`reason?`）。团队总开关关着时，成员的上传 → `403 prompt_log_disabled`，已有记录保留到期限。**「保存 AI 回复」关了**：上传里 `role: "assistant"` 的记录一律丢弃（响应的 `dropped` 数出来），人的话照收。**保留期分角色**：人的话按 `retentionDays`（默认 90 天），AI 回复按 `aiRetentionDays`（默认 30 天）；过了的行每小时清一次，有删除才写审计 `prompts.purged`（只记条数：`deleted`、`deletedUser`、`deletedAssistant`）。
 
-(English) Conversation log: members' own typed prompts (never the AI's answers), uploaded by the plugin after local redaction. Only admins can read them; the list is metadata only (`GET /admin/v1/prompts`), reading the text needs a reason (`POST /admin/v1/prompts/view`, ≥ 2 characters) and writes `admin.prompts.viewed` on every call (no text, no keyword in the audit). Weekly summaries (`GET /admin/v1/prompts/summaries[/:week]`, `POST …/generate`) are produced every Monday for the previous calendar week — by an OpenAI-compatible model when `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` are all set, otherwise (or on failure) as a statistical summary — and posted to the admin inbox. Settings: `GET/PATCH /admin/v1/settings/prompt-log` (team-wide switch, retention days; default on / 90 days).
+(English) Conversation log: members' own typed prompts (`role: "user"`) plus the assistant's final reply text for those turns (`role: "assistant"`, slim version: no reasoning, no tool arguments or output, just a tool-name line), uploaded by the plugin after local redaction. Only admins can read them; the list is metadata only (`GET /admin/v1/prompts`), reading the text needs a reason (`POST /admin/v1/prompts/view`, ≥ 2 characters) and writes `admin.prompts.viewed` on every call (no text, no keyword in the audit). Per-session view: `GET /admin/v1/prompts/sessions` (metadata only; `q` needs a reason and is audited) and `GET /admin/v1/prompts/sessions/:sessionId?reason=…` (text, reason required, audited as `admin.prompts.session.viewed`); `sessionId` is DS Bot's own session id (one session file per bot), old rows fall back to `conversation`. Weekly summaries count prompts only. Retention is per role (prompts 90 days, replies 30 days by default) and replies can be switched off (`aiReplies`). Weekly summaries (`GET /admin/v1/prompts/summaries[/:week]`, `POST …/generate`) are produced every Monday for the previous calendar week — by an OpenAI-compatible model when `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` are all set, otherwise (or on failure) as a statistical summary — and posted to the admin inbox. Settings: `GET/PATCH /admin/v1/settings/prompt-log` (team-wide switch, retention days, save-AI-replies switch, AI-reply retention days; defaults on / 90 days / on / 30 days).
 
 
 ## 设置：新 bot 默认值（名录可见范围）
@@ -984,10 +1011,10 @@ MCP 工具 `my_role_request { role?, reason? }`（local / hosted / external 都�
 `GET /v1/public/info` → 200
 
 ```json
-{ "name": "母舰", "roles": [{ "key": "frontend", "label": "前端" }], "applyEnabled": true, "promptLog": true, "version": "0.4.0" }
+{ "name": "母舰", "roles": [{ "key": "frontend", "label": "前端" }], "applyEnabled": true, "promptLog": true, "promptAiReplies": true, "version": "0.4.0" }
 ```
 
-插件在「接入母舰」页先问这个：这个母舰叫什么（`mothership.branding.name`，没配就是「母舰」）、有哪些角色（`key` 和 `label`，申请时 `profile.role` 填 `key`）、开不开放申请（`mothership.applyEnabled`，默认 `true`）、母舰的版本。**只有这五项**（`promptLog` = 会话日志的团队总开关）：没有 bot、没有人、没有主人、没有邀请。`Cache-Control: no-store`；非 GET → 405。
+插件在「接入母舰」页先问这个：这个母舰叫什么（`mothership.branding.name`，没配就是「母舰」）、有哪些角色（`key` 和 `label`，申请时 `profile.role` 填 `key`）、开不开放申请（`mothership.applyEnabled`，默认 `true`）、母舰的版本。**只有这六项**（`promptLog` = 会话日志的团队总开关；`promptAiReplies` = 母舰支持保存 AI 回复且管理员开着，老母舰没有这个字段，插件据此决定传不传回复）：没有 bot、没有人、没有主人、没有邀请。`Cache-Control: no-store`；非 GET → 405。
 
 ### 申请加入（不用邀请）
 

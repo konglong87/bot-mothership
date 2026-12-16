@@ -1,5 +1,5 @@
 import type { MemoryScope } from '../memory-scope.ts'
-import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { ClientKind, Trust, BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSessionRow, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 
 /**
  * 存储接口：母舰的所有持久化都走这里，服务层（registry / mailbox / journal-store）不碰任何数据库 API。
@@ -131,18 +131,25 @@ export interface JournalRepo {
 
 /** 会话日志：成员亲手对自己 bot 打的字。时间都是 ISO 字符串；since 含、until 不含。 */
 export interface PromptRepo {
-  /** 返回 false 表示（bot, 对话, seq）已经有了（幂等，不覆盖）。 */
+  /** 返回 false 表示（bot, 对话, seq, role）已经有了（幂等，不覆盖）。 */
   insert(row: PromptRow): Promise<boolean>
   /** 某个 bot 最近的，新的在前（成员看自己上传了什么）。 */
-  recentByBot(botId: string, limit: number): Promise<PromptRecord[]>
+  recentByBot(botId: string, limit: number, role?: PromptRole): Promise<PromptRecord[]>
   /** 管理后台查：按时间（at）从新到旧，同一时间按 id 从新到旧；q 是正文里的关键词（不分大小写，% 和 _ 当普通字符）。 */
   search(filter: PromptFilter): Promise<PromptRecord[]>
-  /** 周报用：这段时间内的，从旧到新，有上限。 */
+  /** 周报用：这段时间内人打的字（role = user），从旧到新，有上限。AI 回复不进周报。 */
   listRange(sinceIso: string, untilIso: string, limit: number): Promise<PromptRecord[]>
-  /** 按人（主人）统计条数和最近一条的时间，条数多的在前。 */
+  /** 按人（主人）统计人打的字（role = user）的条数和最近一条的时间，条数多的在前。 */
   countByOwner(filter: { since?: string; until?: string }): Promise<PromptOwnerCount[]>
-  /** 删掉 at 早于 beforeIso 的，返回删了几条。 */
-  purgeBefore(beforeIso: string): Promise<number>
+  /** 删掉 at 早于 beforeIso 的，返回删了几条；role 不给 = 两种角色都删（保留期分角色时分别调）。 */
+  purgeBefore(beforeIso: string, role?: PromptRole): Promise<number>
+  /**
+   * 会话列表：按（bot、会话编号）聚合，会话编号 = sessionId，老记录（没有 sessionId）用 conversation；最近有动静的在前。
+   * 筛选条件（owner / bot / since / until / q）只用来「找到有哪些会话」：会话里任何一条命中就整个会话返回，条数和起止时间按整个会话算。不含正文。
+   */
+  sessions(filter: Omit<PromptFilter, 'id' | 'role' | 'session'>): Promise<PromptSessionRow[]>
+  /** 一个会话的全部记录，按时间从旧到新（同一时间人的话在前）。bot 不给 = 所有 bot 里这个编号的。 */
+  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number }): Promise<PromptRecord[]>
 }
 
 /** 每周总结：week（周一的日期）唯一。 */

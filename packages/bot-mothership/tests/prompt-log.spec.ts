@@ -103,8 +103,8 @@ describe('GET /v1/me/prompts：成员看自己被上传了什么', () => {
     const r = await mine(a)
     expect(r.status).toBe(200)
     expect(r.body.items).toHaveLength(20)
-    expect(r.body.items[0]).toEqual({ conversation: 'c1', seq: 30, at: at(-100_000 + 29_000), text: '甲的第 30 条' })
-    expect(Object.keys(r.body.items[0]).sort()).toEqual(['at', 'conversation', 'seq', 'text']) // 不带别的字段
+    expect(r.body.items[0]).toEqual({ conversation: 'c1', seq: 30, at: at(-100_000 + 29_000), text: '甲的第 30 条', role: 'user' })
+    expect(Object.keys(r.body.items[0]).sort()).toEqual(['at', 'conversation', 'role', 'seq', 'text']) // 不带别的字段（role 是新加的；有工具名行的 AI 回复才多一个 tools）
     expect(JSON.stringify(r.body)).not.toContain('乙的提问')
     expect((await mine(a, '?limit=3')).body.items.map((i: { seq: number }) => i.seq)).toEqual([30, 29, 28])
     expect((await mine(a, '?limit=1000')).body.items).toHaveLength(30)

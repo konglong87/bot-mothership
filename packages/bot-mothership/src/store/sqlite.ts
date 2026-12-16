@@ -3,7 +3,7 @@ import type { MemoryScope } from '../memory-scope.ts'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
+import type { BotSettings, RoleRequestRow, RoleRequestStatus, RoleRow, BroadcastRecipientRow, BroadcastRow, BroadcastTarget, PresenceRow, AdminRow, ServiceRow, ReportItemRow, ReportNodeRow, RelayEventRow, BotRow, BreakerRow, HealthRow, DiagnosticsRow, KillRow, MessageSearch, DeviceMode, DeviceRequestRow, DeviceStatus, JournalRow, LeaseRow, MessageRecord, MessageStatus, NewMessage, PromptFilter, PromptOwnerCount, PromptRecord, PromptRole, PromptRow, PromptSessionRow, PromptSummaryPerson, PromptSummaryRow, ProposalStatus, TeamEntry, TeamProposalRow, BotRepoOverride } from '../model.ts'
 import { MESSAGE_STATUSES } from '../model.ts'
 import { MIGRATION_1_0_SQL_L4 } from '../collab/tasks.ts'
 import { StoreConflictError } from './types.ts'
@@ -616,6 +616,35 @@ export const MIGRATIONS: ReadonlyArray<{ version: number; sql: string }> = [
         report_json TEXT NOT NULL
       );
     `
+  },
+  {
+    // 1.5.0：会话日志加 AI 回复（精简版）：role（user | assistant，老记录都是 user）、session_id（DS Bot 的会话编号，老记录空，按 conversation 聚合）、
+    // tools（assistant 记录的工具名行）。唯一键要多一个 role（assistant 记录的 seq = 这一轮开头那条人的话的 seq），SQLite 改不了约束，所以重建表并原样搬数据（id 不变）。
+    version: 24,
+    sql: `
+      CREATE TABLE prompt_log_v24 (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        bot_id TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        at TEXT NOT NULL,
+        received_at TEXT NOT NULL,
+        text TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user','assistant')),
+        session_id TEXT,
+        tools TEXT,
+        UNIQUE (bot_id, conversation, seq, role)
+      );
+      INSERT INTO prompt_log_v24 (id, bot_id, owner, conversation, seq, at, received_at, text) SELECT id, bot_id, owner, conversation, seq, at, received_at, text FROM prompt_log;
+      DROP TABLE prompt_log;
+      ALTER TABLE prompt_log_v24 RENAME TO prompt_log;
+      CREATE INDEX idx_prompt_log_at ON prompt_log (at);
+      CREATE INDEX idx_prompt_log_owner ON prompt_log (owner, at);
+      CREATE INDEX idx_prompt_log_role_at ON prompt_log (role, at);
+      CREATE INDEX idx_prompt_log_session ON prompt_log (session_id, at);
+      CREATE INDEX idx_prompt_log_session_key ON prompt_log (bot_id, COALESCE(session_id, conversation), at);
+    `
   }
 ]
 
@@ -1129,6 +1158,9 @@ class SqliteJournal implements JournalRepo {
 }
 
 
+/** 一个会话的编号：新记录用 session_id，老记录（没有）用 conversation。 */
+const SESSION_KEY = 'COALESCE(session_id, conversation)'
+
 class SqlitePrompts implements PromptRepo {
   private readonly db: DatabaseSync
   private readonly wrap: Wrap
@@ -1136,13 +1168,13 @@ class SqlitePrompts implements PromptRepo {
     this.db = db
     this.wrap = wrap
   }
-  private static of(r: Record<string, string | number>): PromptRecord {
-    return { id: Number(r.id), botId: String(r.bot_id), owner: String(r.owner), conversation: String(r.conversation), seq: Number(r.seq), at: String(r.at), receivedAt: String(r.received_at), text: String(r.text) }
+  private static of(r: Record<string, string | number | null>): PromptRecord {
+    return { id: Number(r.id), botId: String(r.bot_id), owner: String(r.owner), conversation: String(r.conversation), seq: Number(r.seq), at: String(r.at), receivedAt: String(r.received_at), text: String(r.text), role: r.role === 'assistant' ? 'assistant' : 'user', sessionId: r.session_id === null || r.session_id === undefined ? null : String(r.session_id), tools: r.tools === null || r.tools === undefined ? null : String(r.tools) }
   }
   insert(row: PromptRow): Promise<boolean> {
     return this.wrap(() => {
       try {
-        this.db.prepare('INSERT INTO prompt_log (bot_id, owner, conversation, seq, at, received_at, text) VALUES (?, ?, ?, ?, ?, ?, ?)').run(row.botId, row.owner, row.conversation, row.seq, row.at, row.receivedAt, row.text)
+        this.db.prepare('INSERT INTO prompt_log (bot_id, owner, conversation, seq, at, received_at, text, role, session_id, tools) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(row.botId, row.owner, row.conversation, row.seq, row.at, row.receivedAt, row.text, row.role ?? 'user', row.sessionId ?? null, row.tools ?? null)
         return true
       } catch (error) {
         if (isUnique(error)) return false
@@ -1150,14 +1182,17 @@ class SqlitePrompts implements PromptRepo {
       }
     })
   }
-  recentByBot(botId: string, limit: number): Promise<PromptRecord[]> {
-    return this.wrap(() => (this.db.prepare('SELECT * FROM prompt_log WHERE bot_id = ? ORDER BY at DESC, id DESC LIMIT ?').all(botId, limit) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
+  recentByBot(botId: string, limit: number, role?: PromptRole): Promise<PromptRecord[]> {
+    return this.wrap(() => (this.db.prepare(`SELECT * FROM prompt_log WHERE bot_id = ?${role ? ' AND role = ?' : ''} ORDER BY at DESC, id DESC LIMIT ?`).all(...(role ? [botId, role, limit] : [botId, limit])) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
   }
-  private static where(f: { owner?: string; since?: string; until?: string; q?: string; id?: number }): { sql: string; args: Array<string | number> } {
+  private static where(f: { owner?: string; bot?: string; since?: string; until?: string; q?: string; id?: number; role?: PromptRole; session?: string }): { sql: string; args: Array<string | number> } {
     const parts: string[] = []
     const args: Array<string | number> = []
     if (f.id !== undefined) (parts.push('id = ?'), args.push(f.id))
     if (f.owner !== undefined) (parts.push('owner = ?'), args.push(f.owner))
+    if (f.bot !== undefined) (parts.push('bot_id = ?'), args.push(f.bot))
+    if (f.role !== undefined) (parts.push('role = ?'), args.push(f.role))
+    if (f.session !== undefined) (parts.push(`${SESSION_KEY} = ?`), args.push(f.session))
     if (f.since !== undefined) (parts.push('at >= ?'), args.push(f.since))
     if (f.until !== undefined) (parts.push('at < ?'), args.push(f.until))
     if (f.q) (parts.push("text LIKE ? ESCAPE '\\'"), args.push(`%${f.q.replace(/[\\%_]/g, c => `\\${c}`)}%`))
@@ -1170,16 +1205,33 @@ class SqlitePrompts implements PromptRepo {
     })
   }
   listRange(sinceIso: string, untilIso: string, limit: number): Promise<PromptRecord[]> {
-    return this.wrap(() => (this.db.prepare('SELECT * FROM prompt_log WHERE at >= ? AND at < ? ORDER BY at, id LIMIT ?').all(sinceIso, untilIso, limit) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
+    return this.wrap(() => (this.db.prepare("SELECT * FROM prompt_log WHERE role = 'user' AND at >= ? AND at < ? ORDER BY at, id LIMIT ?").all(sinceIso, untilIso, limit) as Array<Record<string, string | number>>).map(SqlitePrompts.of))
   }
   countByOwner(filter: { since?: string; until?: string }): Promise<PromptOwnerCount[]> {
     return this.wrap(() => {
-      const w = SqlitePrompts.where(filter)
+      const w = SqlitePrompts.where({ ...filter, role: 'user' })
       return (this.db.prepare(`SELECT owner, COUNT(*) AS n, MAX(at) AS last_at FROM prompt_log${w.sql} GROUP BY owner ORDER BY n DESC, owner`).all(...w.args) as unknown as Array<{ owner: string; n: number; last_at: string }>).map(r => ({ owner: r.owner, count: Number(r.n), lastAt: r.last_at }))
     })
   }
-  purgeBefore(beforeIso: string): Promise<number> {
-    return this.wrap(() => Number(this.db.prepare('DELETE FROM prompt_log WHERE at < ?').run(beforeIso).changes))
+  purgeBefore(beforeIso: string, role?: PromptRole): Promise<number> {
+    return this.wrap(() => Number((role ? this.db.prepare('DELETE FROM prompt_log WHERE role = ? AND at < ?').run(role, beforeIso) : this.db.prepare('DELETE FROM prompt_log WHERE at < ?').run(beforeIso)).changes))
+  }
+  sessions(filter: Omit<PromptFilter, 'id' | 'role' | 'session'>): Promise<PromptSessionRow[]> {
+    return this.wrap(() => {
+      const w = SqlitePrompts.where(filter)
+      const sql = `WITH hit AS (SELECT DISTINCT bot_id, ${SESSION_KEY} AS sid FROM prompt_log${w.sql})
+        SELECT p.bot_id AS bot_id, hit.sid AS sid, MAX(p.owner) AS owner, MIN(p.at) AS first_at, MAX(p.at) AS last_at,
+               SUM(CASE WHEN p.role = 'user' THEN 1 ELSE 0 END) AS users, SUM(CASE WHEN p.role = 'assistant' THEN 1 ELSE 0 END) AS assistants
+        FROM prompt_log p JOIN hit ON hit.bot_id = p.bot_id AND hit.sid = COALESCE(p.session_id, p.conversation)
+        GROUP BY p.bot_id, hit.sid ORDER BY last_at DESC, p.bot_id, hit.sid LIMIT ? OFFSET ?`
+      return (this.db.prepare(sql).all(...w.args, filter.limit, filter.offset ?? 0) as unknown as Array<{ bot_id: string; sid: string; owner: string; first_at: string; last_at: string; users: number; assistants: number }>).map(r => ({ sessionId: r.sid, botId: r.bot_id, owner: r.owner, firstAt: r.first_at, lastAt: r.last_at, userCount: Number(r.users), assistantCount: Number(r.assistants) }))
+    })
+  }
+  bySession(sessionId: string, opts: { bot?: string; limit: number; offset?: number }): Promise<PromptRecord[]> {
+    return this.wrap(() => {
+      const w = SqlitePrompts.where({ session: sessionId, ...(opts.bot !== undefined ? { bot: opts.bot } : {}) })
+      return (this.db.prepare(`SELECT * FROM prompt_log${w.sql} ORDER BY at ASC, CASE role WHEN 'user' THEN 0 ELSE 1 END, id LIMIT ? OFFSET ?`).all(...w.args, opts.limit, opts.offset ?? 0) as Array<Record<string, string | number>>).map(SqlitePrompts.of)
+    })
   }
 }
 

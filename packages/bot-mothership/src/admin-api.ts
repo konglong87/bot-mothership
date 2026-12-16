@@ -46,7 +46,7 @@ import type { Mailbox } from './mailbox.ts'
 import { WORK_STAGES, WORK_STATUS_KINDS, buildTimeline, deriveWorkItem, readContentFacts } from './collab/work-items.ts'
 import type { WorkItemBot, WorkItemCard, WorkItemMessage, WorkStep } from './collab/work-items.ts'
 import type { Profiles } from './profile.ts'
-import { parseAdminFilter } from './prompt-log.ts'
+import { isSessionId, parseAdminFilter } from './prompt-log.ts'
 import type { PromptLog } from './prompt-log.ts'
 import type { PromptSummaries } from './prompt-summary.ts'
 import type { Social } from './social.ts'
@@ -1046,13 +1046,41 @@ export function createAdminHandler(d: AdminDeps) {
       return { created: r?.created ?? false, summary: r?.summary ?? null }
     }
 
+    // ---------- 会话日志：按会话聚合（sessionId = DS Bot 自己的会话编号；老记录没有，用 conversation） ----------
+    // 列表只有元数据（成员、bot、起止时间、人 / AI 各几条），免理由；带 q（按正文关键词搜）就要理由并写审计（不然就成了不留痕的正文探测）。
+    if (is('GET', 'prompts', 'sessions')) {
+      const filter = parseAdminFilter(q)
+      if (filter.id || filter.role || filter.session) throw bad('会话列表不支持 id / role / session 筛选')
+      const searched = filter.q ? await viewReason(q.get('reason'), '按关键词搜会话') : undefined
+      const names = await d.registry.ownerNames()
+      const { id: _i, role: _r, session: _s, ...sessionFilter } = filter
+      const r = await d.promptLog.adminSessions(sessionFilter)
+      if (searched) audit(admin, 'prompts.sessions.searched', { reason: searched.reason, ...(searched.free ? { reasonFree: true } : {}), hasKeyword: true, keywordChars: [...filter.q!].length, ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), count: r.sessions.length })
+      return { sessions: r.sessions.map(sess => ({ ...sess, ownerName: names.get(sess.owner) ?? sess.owner })), next: r.next }
+    }
+    // 整个会话按时间顺序的一串记录（含正文）：要写理由、写审计（审计里没有正文）。reason 走查询串，规则和「查看正文」完全一样。
+    if (is('GET', 'prompts', 'sessions', '*')) {
+      const sessionId = seg[2]!
+      if (!isSessionId(sessionId)) throw bad('会话编号不对')
+      const { reason, free } = await viewReason(q.get('reason'), '看会话详情')
+      const bot = q.get('bot') || undefined
+      const f = parseAdminFilter(q)
+      const limit = f.limit === 50 && !q.get('limit') ? 200 : Math.min(f.limit, 500)
+      const r = await d.promptLog.adminSession(sessionId, { ...(bot ? { bot } : {}), limit, ...(f.offset ? { offset: f.offset } : {}) })
+      if (r.rows.length === 0 && !f.offset) throw notFound(`没有这个会话：${sessionId}`)
+      const names = await d.registry.ownerNames()
+      audit(admin, 'prompts.session.viewed', { reason, ...(free ? { reasonFree: true } : {}), sessionId, ...(bot ? { bot } : {}), ...(f.offset ? { offset: f.offset } : {}), count: r.rows.length })
+      const first = r.rows[0]
+      return { sessionId, botId: first?.botId ?? bot ?? null, owner: first?.owner ?? null, ownerName: first ? (names.get(first.owner) ?? first.owner) : null, records: r.rows.map(({ receivedAt: _r, sessionId: _s, tools, ...p }) => ({ ...p, ...(tools ? { tools } : {}) })), count: r.rows.length, next: r.next }
+    }
+
     if (is('GET', 'prompts')) {
       const filter = parseAdminFilter(q)
       if (filter.q || filter.id) throw bad('列表只给元数据，不能按关键词或编号查；要搜正文请用「查看正文」（要写理由）')
       const names = await d.registry.ownerNames()
       const r = await d.promptLog.adminList(filter)
       const nameOf = (owner: string) => names.get(owner) ?? owner
-      return { prompts: r.rows.map(p => ({ ...p, ownerName: nameOf(p.owner) })), people: r.people.map(p => ({ ...p, ownerName: nameOf(p.owner) })), next: r.next }
+      return { prompts: r.rows.map(({ sessionId, ...p }) => ({ ...p, sessionId: sessionId ?? p.conversation, ownerName: nameOf(p.owner) })), people: r.people.map(p => ({ ...p, ownerName: nameOf(p.owner) })), next: r.next }
     }
     if (is('POST', 'prompts', 'view')) {
       const b = await body()
@@ -1060,8 +1088,8 @@ export function createAdminHandler(d: AdminDeps) {
       const filter = parseAdminFilter(b)
       const names = await d.registry.ownerNames()
       const r = await d.promptLog.adminView(filter)
-      audit(admin, 'prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
-      return { prompts: r.rows.map(({ receivedAt: _r, ...p }) => ({ ...p, ownerName: names.get(p.owner) ?? p.owner })), count: r.rows.length, next: r.next }
+      audit(admin, 'prompts.viewed', { reason, ...(free ? { reasonFree: true } : {}), ...(filter.owner ? { owner: filter.owner } : {}), ...(filter.bot ? { bot: filter.bot } : {}), ...(filter.role ? { role: filter.role } : {}), ...(filter.session ? { sessionId: filter.session } : {}), ...(filter.since ? { since: filter.since } : {}), ...(filter.until ? { until: filter.until } : {}), ...(filter.q ? { hasKeyword: true, keywordChars: [...filter.q].length } : {}), ...(filter.id ? { promptId: filter.id } : {}), ...(filter.offset ? { offset: filter.offset } : {}), count: r.rows.length })
+      return { prompts: r.rows.map(({ receivedAt: _r, sessionId, tools, ...p }) => ({ ...p, sessionId: sessionId ?? p.conversation, ...(tools ? { tools } : {}), ownerName: names.get(p.owner) ?? p.owner })), count: r.rows.length, next: r.next }
     }
 
     // ---------- 设置：每个 bot 每天最多被唤醒几次（全局默认；单个 bot 的上限在 PATCH bots/:id/settings 里改 wakeBudget） ----------
