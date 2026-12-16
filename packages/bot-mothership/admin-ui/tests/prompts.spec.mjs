@@ -23,11 +23,13 @@ const select = (name, value) => {
 const apply = () => $('.filter-bar button[type="submit"]', body()).click()
 
 describe('会话日志页：只有元数据，看正文要写理由', () => {
-  it('导航里有「会话日志」；说明写清楚：只有成员打的字、不含 AI 回答、看正文要理由并写审计', async () => {
+  it('导航里有「会话日志」；说明写清楚：成员打的字和 AI 的回复（精简版）、周报不含 AI 回复、看正文要理由并写审计', async () => {
     expect($('a[data-view="prompts"]').textContent).toContain('会话日志')
     expect(document.title).toContain('会话日志')
     const intro = body().textContent
-    expect(intro).toContain('不含 AI 的回答')
+    expect(intro).toContain('AI 的回复')
+    expect(intro).toContain('已脱敏')
+    expect(intro).toContain('不含思考过程和工具输出')
     expect(intro).toContain('理由')
     expect(intro).toContain('admin.prompts.viewed')
     expect($('.page-head .page-title', body()).textContent).toBe('会话日志')
@@ -198,7 +200,8 @@ describe('设置页：会话日志', () => {
     expect($('input[name="enabled"]', card()).checked).toBe(true)
     expect($('input[name="retentionDays"]', card()).value).toBe('90')
     expect(card().textContent).toContain('默认 90 天 · 范围 1～3650')
-    expect(card().textContent).toContain('不含 AI 的回答')
+    expect(card().textContent).toContain('不含思考过程和工具输出')
+    expect(card().textContent).toContain('不含 AI 的回复') // 周报只统计成员打的字
     expect(card().textContent).toContain('统计摘要') // 没配置模型接口
     expect(card().textContent).toContain('周一 08:00')
     expect($('.badge.warn', card())).toBeNull()
@@ -252,7 +255,7 @@ describe('会话日志页：1.1 新版式（页头、小数字、按天分组、
     expect($('.page-head .page-title', body()).textContent).toBe('会话日志')
     expect($('.page-head-text p', body()).textContent).toContain('每周总结')
     expect(byText('button', '刷新', $('.page-head-actions', body()))).toBeTruthy()
-    expect($('.notice', body()).textContent).toBe('只记成员亲手打的字，不含 AI 的回答；成员可以在插件里关掉；保留 90 天。')
+    expect($('.notice', body()).textContent).toBe('记成员亲手打的字，也记 AI 对这些话的回复（已脱敏、每条最多 3000 字，不含思考过程和工具输出）；成员可以在插件里关掉；成员的话保留 90 天，AI 的回复保留 30 天（可在设置里改）。')
   })
 
   it('顶部一排小数字：本周条数、在用的成员、本周没有记录', async () => {
@@ -293,5 +296,112 @@ describe('会话日志页：1.1 新版式（页头、小数字、按天分组、
     expect(byText('button', '生成上一周的总结', card)).toBeTruthy()
     expect($('details.summary-table summary', body()).textContent).toBe('往期周报（1）')
     expect(body().textContent).not.toContain('提示词')
+  })
+})
+
+describe('会话日志页：按会话（人和 AI 的来回）', () => {
+  const sessionRows = () => $$('.session-item', body())
+  const modeButton = value => $(`.view-mode .seg-btn[data-value="${value}"]`, body())
+  const sessionGets = () => env.fake.requests.filter(r => r.method === 'GET' && /\/prompts\/sessions(\?|$)/.test(r.path))
+  const detailGets = () => env.fake.requests.filter(r => r.method === 'GET' && /\/prompts\/sessions\/[^?]+/.test(r.path))
+  const openSessions = async () => {
+    modeButton('sessions').click()
+    await waitFor(() => sessionRows().length === 4)
+  }
+  const viewOf = id => byText('button', '查看对话…', sessionRows().find(el => el.dataset.session === id))
+  const sessionsPane = () => $('[data-mode="sessions"]', body())
+  const sessionSelect = (name, value) => {
+    const el = $(`select[name="${name}"]`, sessionsPane())
+    el.value = value
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const sessionApply = () => $('.filter-bar button[type="submit"]', sessionsPane()).click()
+
+  it('默认是「按条」：不加载会话；点「按会话」才加载，列出每个会话：成员、bot、时间范围、人 / AI 条数；没有正文', async () => {
+    expect(sessionGets()).toHaveLength(0)
+    expect(modeButton('items').getAttribute('aria-checked')).toBe('true')
+    await openSessions()
+    expect(modeButton('sessions').getAttribute('aria-checked')).toBe('true')
+    expect($('[data-mode="sessions"]', body()).hidden).toBe(false)
+    const li = sessionRows().find(el => el.dataset.session === 'c-li-1')
+    expect(li.textContent).toContain('lilei')
+    expect(li.textContent).toContain('li-dev')
+    expect(li.textContent).toContain('人 3 条')
+    expect(li.textContent).toContain('AI 3 条')
+    const old = sessionRows().find(el => el.dataset.session === 'c-wa-1') // 老插件上传的：没有 sessionId，用 conversation 聚合
+    expect(old.textContent).toContain('人 2 条')
+    expect(old.textContent).toContain('AI 0 条')
+    for (const secret of ['迁移脚本', '回滚检查', '订单表', '设计评审模板', 'Read×2']) expect(pageText()).not.toContain(secret)
+    expect($('input[name="q"]', $('[data-mode="sessions"]', body()))).toBeNull() // 要填理由时不提供按正文搜
+  })
+
+  it('「查看对话…」要填理由（少于 2 个字确认键灰着；取消不发请求）；填了才显示：按对话顺序、区分角色、工具名行、HTML 只当文字；写审计，没有正文', async () => {
+    await openSessions()
+    viewOf('c-li-1').click()
+    await waitFor(() => dialog())
+    expect(dialog().textContent).toContain('admin.prompts.session.viewed')
+    expect(dialogOk().disabled).toBe(true)
+    type($('textarea[name="reason"]', dialog()), '看')
+    expect(dialogOk().disabled).toBe(true)
+    dialogCancel().click()
+    await closed()
+    expect(detailGets()).toHaveLength(0)
+    for (const secret of ['迁移脚本', '回滚检查']) expect(pageText()).not.toContain(secret)
+
+    viewOf('c-li-1').click()
+    await waitFor(() => dialog())
+    type($('textarea[name="reason"]', dialog()), '排查迁移脚本的问题')
+    expect(dialogOk().disabled).toBe(false)
+    dialogOk().click()
+    await closed()
+    await waitFor(() => $$('.chat-msg', body()).length === 6)
+    const msgs = $$('.chat-msg', body())
+    expect(msgs.map(m => m.dataset.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user', 'assistant'])
+    expect(msgs[0].textContent).toContain('帮我看看这个迁移脚本')
+    expect(msgs[1].textContent).toContain('脚本整体没问题')
+    expect(msgs[3].textContent).toContain('调用了哪些工具：Read×2, Edit×1')
+    expect(msgs[0].textContent).not.toContain('调用了哪些工具')
+    expect(msgs[5].textContent).toContain('<script>alert(1)</script>') // 当文字显示
+    expect($('script', body())).toBeNull()
+    expect(detailGets()).toHaveLength(1)
+    expect(detailGets()[0].path).toContain('bot=li-dev')
+    expect(decodeURIComponent(detailGets()[0].path)).toContain('reason=排查迁移脚本的问题')
+    const audit = lastAudit(env.fake, 'admin.prompts.session.viewed')
+    expect(audit).toMatchObject({ admin: 'demo-admin', reason: '排查迁移脚本的问题', sessionId: 'c-li-1', count: 6 })
+    expect(JSON.stringify(env.fake.state.audit)).not.toContain('迁移脚本"') // 审计里没有正文
+    expect(JSON.stringify(audit)).not.toContain('脚本整体没问题')
+    expect($('.session-detail', body()).textContent).toContain('已写入审计')
+    byText('button', '收起', $('.session-detail', body())).click()
+    expect($('.session-detail', body())).toBeNull()
+  })
+
+  it('按成员筛；切回「按条」：会话列表收起，按条的列表还在', async () => {
+    await openSessions()
+    sessionSelect('owner', 'zhangsan')
+    sessionApply()
+    await waitFor(() => sessionRows().length === 1)
+    expect(sessionGets().at(-1).path).toContain('owner=zhangsan')
+    modeButton('items').click()
+    expect($('[data-mode="sessions"]', body()).hidden).toBe(true)
+    expect(promptRows().filter(el => !el.classList.contains('session-item'))).toHaveLength(8)
+  })
+
+  it('测试期免理由：点「查看对话…」直接显示（审计照写）；列表里可以按正文搜，只出现在 AI 回复里的词也能找到', async () => {
+    await env.close()
+    env = await startEnv({ fake: { viewReasonOptional: true } })
+    await env.login()
+    await env.view('prompts')
+    await openSessions()
+    viewOf('c-zh-1').click()
+    await waitFor(() => $$('.chat-msg', body()).length === 3)
+    expect(dialog()).toBeFalsy()
+    expect(lastAudit(env.fake, 'admin.prompts.session.viewed')).toMatchObject({ sessionId: 'c-zh-1', reasonFree: true, count: 3 })
+    type($('input[name="q"]', sessionsPane()), '回滚检查')
+    sessionApply()
+    await waitFor(() => sessionRows().length === 1)
+    expect(sessionRows()[0].dataset.session).toBe('c-li-1')
+    expect(sessionGets().at(-1).path).toContain('q=')
+    expect(lastAudit(env.fake, 'admin.prompts.sessions.searched')).toMatchObject({ hasKeyword: true, keywordChars: 4, reasonFree: true })
+    expect(JSON.stringify(env.fake.state.audit)).not.toContain('回滚检查')
   })
 })

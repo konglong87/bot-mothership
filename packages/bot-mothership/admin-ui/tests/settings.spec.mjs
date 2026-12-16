@@ -57,12 +57,12 @@ describe('设置页 1.1.2：分组', () => {
     expect(navItem('team').getAttribute('aria-selected')).toBe('false')
   })
 
-  it('每一组里有哪些项：团队 4 项 + 主人显示名；唤醒与发送 9 项；隐私与记录 4 项；其他入口只有两个链接', () => {
+  it('每一组里有哪些项：团队 4 项 + 主人显示名；唤醒与发送 9 项；隐私与记录 6 项；其他入口只有两个链接', () => {
     const keys = g => $$('.setting-row', pane(g)).map(r => r.dataset.key)
     expect(keys('team')).toEqual(['name', 'sameOwnerPolicy', 'sameOwnerMax', 'directory'])
     expect($$('tbody tr', pane('team')).length).toBeGreaterThan(0) // 主人的显示名
     expect(keys('send')).toEqual(['dailyDefault', 'rate.perMinute', 'rate.perDay', 'breaker.windowMinutes', 'breaker.maxMessages', 'quarantine.repeatCount', 'quarantine.repeatWindowMinutes', 'quarantine.fanoutCount', 'quarantine.fanoutWindowSeconds'])
-    expect(keys('privacy')).toEqual(['enabled', 'retentionDays', 'reasonOptional', 'enabled'])
+    expect(keys('privacy')).toEqual(['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays', 'reasonOptional', 'enabled'])
     expect($$('.setting-row', pane('links'))).toHaveLength(0)
     const links = $$('a', pane('links'))
     expect(links.map(a => [$('strong', a).textContent, a.getAttribute('href')])).toEqual([['接力设置', '#/relay'], ['仓库交付设置', '#/delivery-cards']])
@@ -70,7 +70,7 @@ describe('设置页 1.1.2：分组', () => {
 
   it('旧的「每张卡片一个标题」不见了；卡片自己的保存按钮和理由框都去掉了，只有页面底部一条保存栏', () => {
     expect($$('.panel-head h2')).toHaveLength(0)
-    expect($$('.setting-row')).toHaveLength(17)
+    expect($$('.setting-row')).toHaveLength(19)
     expect(byText('button', '保存', $('.settings-main'))).toBeUndefined()
     expect($$('input[name="reason"]')).toHaveLength(1)
     expect(bar().hidden).toBe(true) // 没改动时不显示
@@ -157,7 +157,7 @@ describe('设置页 1.1.2：搜索', () => {
     expect($('.settings-empty').hidden).toBe(true)
     expect(pane('privacy').hidden).toBe(false)
     expect(pane('team').hidden).toBe(true)
-    expect(visibleRows().map(r => r.dataset.key)).toEqual(['enabled', 'retentionDays', 'reasonOptional', 'enabled'])
+    expect(visibleRows().map(r => r.dataset.key)).toEqual(['enabled', 'retentionDays', 'aiReplies', 'aiRetentionDays', 'reasonOptional', 'enabled'])
     expect($$('mark')).toHaveLength(0)
   })
 

@@ -21,7 +21,10 @@ const mondayOf = nowMs => {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7))
 }
 
-/** 会话日志：成员亲手对自己 bot 打的字（不含 AI 的回答）。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词）。 */
+/**
+ * 会话日志：成员亲手对自己 bot 打的字，加上 AI 对这些话的最终回复（精简版：已脱敏、不含思考过程和工具输出，只有一行工具名）。
+ * 「按条」是平铺的人的话；「按会话」把一个会话的来回聚在一起。列表只有元数据；看正文要写理由，每次查看写审计（审计里没有正文和关键词）。
+ */
 export default {
   id: 'prompts',
   title: '会话日志',
@@ -30,13 +33,17 @@ export default {
     const tilesHost = h('div')
     const summaryHost = h('div', { class: 'results' })
     const listHost = h('div', { class: 'results' })
+    const sessionsHost = h('div', { class: 'results', 'data-mode': 'sessions', hidden: true })
     const bodiesHost = h('div', { class: 'prompt-bodies-host' })
     // 页面上当前的筛选（点「查询」才更新）
     const state = { owner: '', bot: '', window: '', q: '' }
     let reloadSummaries = () => {}
     let reloadPrompts = () => {}
+    let reloadSessions = () => {}
     let reloadTiles = () => {}
     let bar = null
+    let sessionBar = null
+    let mode = 'items' // items = 按条；sessions = 按会话
 
     /** 时间窗口 → since / until（本地时间）。 */
     const range = key => {
@@ -86,7 +93,7 @@ export default {
           'section',
           { class: 'prompt-bodies card-block' },
           h('h3', null, `正文（${r.count} 条）`),
-          h('p', { class: 'muted small-text' }, '这次查看已写入审计。只有成员亲手打的字，不含 AI 的回答。'),
+          h('p', { class: 'muted small-text' }, '这次查看已写入审计。这里是成员亲手打的字；AI 的回复在「按会话」里按对话顺序看。'),
           items.length ? h('div', { class: 'items' }, items) : emptyCard({ icon: 'prompts', text: '没有符合条件的会话日志' }),
           h('div', { class: 'row-actions' }, r.next !== null ? button('看后面的…', { onclick: () => viewBodies({ ...(id ? { id } : {}), filter, offset: r.next }) }) : null, button('收起', { onclick: () => bodiesHost.replaceChildren() }))
         )
@@ -113,7 +120,7 @@ export default {
       const { summary: s } = await ctx.api.get(`prompts/summaries/${encodeURIComponent(week)}`)
       await ctx.infoDialog({
         title: `会话日志周报 ${s.week}`,
-        intro: `${rangeText(s)} · ${methodLabel(s.method)} · 共 ${s.promptCount} 条。只有成员亲手打的字，不含 AI 的回答。`,
+        intro: `${rangeText(s)} · ${methodLabel(s.method)} · 共 ${s.promptCount} 条。周报只统计成员亲手打的字，不含 AI 的回复。`,
         content: h(
           'div',
           { class: 'summary-detail' },
@@ -234,24 +241,140 @@ export default {
       return h('div', null, bar.el, wrap)
     })
 
+    // ---------- 按会话：一个 bot 的整条对话（sessionId = DS Bot 自己的会话编号；老记录用 conversation）----------
+    const sessionTime = sess => `${fmtTime(sess.firstAt)} ～ ${fmtTime(sess.lastAt)}`
+    async function viewSession(sess, { offset = 0 } = {}) {
+      const path = extra => `prompts/sessions/${encodeURIComponent(sess.sessionId)}${qs({ bot: sess.botId, limit: 200, ...(offset ? { offset } : {}), ...extra })}`
+      let result
+      if (reasonFree(ctx)) {
+        result = await ctx.api.get(path({}))
+      } else {
+        const who = personLabel(sess.owner, sess.ownerName)
+        const done = await ctx.openDialog({
+          title: '查看这个会话的对话',
+          intro: h('p', { class: 'intro' }, `${who} 的 ${sess.botId}，${sessionTime(sess)}，人 ${sess.userCount} 条、AI ${sess.assistantCount} 条。对话正文默认不显示；查看会写进审计（admin.prompts.session.viewed），记下是哪位管理员、什么理由；审计里不带正文。`),
+          fields: [reasonField({ required: true, hint: '例如：排查迁移脚本的问题' })],
+          confirmLabel: '查看对话',
+          submit: v => ctx.api.get(path({ reason: v.reason }))
+        })
+        if (!done) return
+        result = done.result
+      }
+      showConversation(result, sess, offset)
+    }
+    function showConversation(r, sess, offset) {
+      const who = personLabel(r.owner ?? sess.owner, r.ownerName ?? sess.ownerName)
+      const msgs = r.records.map(x =>
+        h(
+          'article',
+          { class: `chat-msg chat-${x.role}`, 'data-role': x.role },
+          h('div', { class: 'chat-head' }, h('strong', null, x.role === 'user' ? who : 'AI 的回复'), h('span', { class: 'muted small-text' }, timeAbs(x.at, ctx.now())), h('span', { class: 'muted small-text' }, `#${x.seq} · ${x.chars} 字`)),
+          h('pre', { class: 'body-text chat-text' }, x.text),
+          x.role === 'assistant' && x.tools ? h('p', { class: 'chat-tools muted small-text' }, `调用了哪些工具：${x.tools}`) : null
+        )
+      )
+      bodiesHost.replaceChildren(
+        h(
+          'section',
+          { class: 'prompt-bodies card-block session-detail' },
+          h('h3', null, `对话：${who} · ${sess.botId}`),
+          h('p', { class: 'muted small-text' }, `${sessionTime(sess)} · 本页 ${r.count} 条。这次查看已写入审计（admin.prompts.session.viewed）。AI 的回复是精简版：已脱敏、每条最多 3000 字，不含思考过程和工具的输入输出。`),
+          msgs.length ? h('div', { class: 'chat' }, msgs) : emptyCard({ icon: 'prompts', text: '这一页没有记录' }),
+          h('div', { class: 'row-actions' }, r.next !== null ? button('看后面的…', { onclick: () => viewSession(sess, { offset: r.next }).catch(err => ctx.toast(err.message, 'bad')) }) : null, button('收起', { onclick: () => bodiesHost.replaceChildren() }))
+        )
+      )
+      bodiesHost.scrollIntoView?.({ block: 'nearest' })
+      void offset
+    }
+
+    const loadSessions = async () => {
+      const v = sessionBar ? sessionBar.values() : { owner: '', window: '', q: '' }
+      const free = reasonFree(ctx)
+      const base = { ...filterOf(v), ...(free && v.q ? { q: v.q } : {}), limit: 50 }
+      const first = await ctx.api.get(`prompts/sessions${qs(base)}`)
+      const all = [...first.sessions]
+      let next = first.next
+      const people = (await ctx.api.get(`prompts${qs({ ...filterOf({ window: v.window }), limit: 1 })}`)).people
+      sessionBar = filterBar(
+        [
+          { name: 'owner', label: '成员', type: 'select', options: [['', `全部（${people.length} 人）`], ...people.map(p => [p.owner, personLabel(p.owner, p.ownerName)]), ...(v.owner && !people.some(p => p.owner === v.owner) ? [[v.owner, personLabel(v.owner)]] : [])], value: v.owner },
+          { name: 'window', label: '时间', type: 'select', options: WINDOWS, value: v.window },
+          ...(free ? [{ name: 'q', label: '搜索（搜正文，命中任一条就列出整个会话）', placeholder: '例如：迁移、REQ-0008', value: v.q }] : [])
+        ],
+        () => reloadSessions()
+      )
+      const wrap = h('div', { class: 'log-list session-list' })
+      const paint = () => {
+        if (!all.length) {
+          wrap.replaceChildren(emptyCard({ icon: 'prompts', text: '没有符合条件的会话', hint: '换个筛选条件试试；成员的插件上传会话日志以后，这里就会按会话聚合。' }))
+          return
+        }
+        const rows = all.map(sess => {
+          const who = personLabel(sess.owner, sess.ownerName)
+          return h(
+            'article',
+            { class: 'log-item session-item', 'data-session': sess.sessionId },
+            h('div', { class: 'log-head' }, avatarEl(null, who), h('strong', { class: 'log-owner' }, who), botTag(ctx, sess.botId), h('span', { class: 'log-time muted small-text' }, sessionTime(sess)), h('span', { class: 'muted small-text log-conv' }, `${sess.sessionId} · 人 ${sess.userCount} 条 · AI ${sess.assistantCount} 条`)),
+            button('查看对话…', { onclick: () => viewSession(sess).catch(err => ctx.toast(err.message, 'bad')) })
+          )
+        })
+        const tail = next !== null ? h('div', { class: 'more' }, button('加载更多', { onclick: loadMore })) : h('p', { class: 'muted foot' }, `共 ${all.length} 个会话，没有更多了。列表里只有元数据，看对话要${free ? '' : '填理由'}。`)
+        wrap.replaceChildren(...rows, tail)
+      }
+      async function loadMore(e) {
+        e.currentTarget.disabled = true
+        try {
+          const more = await ctx.api.get(`prompts/sessions${qs({ ...base, offset: all.length })}`)
+          all.push(...more.sessions)
+          next = more.next
+        } catch (err) {
+          ctx.toast(err.message, 'bad')
+        }
+        paint()
+      }
+      paint()
+      return h('div', null, sessionBar.el, wrap)
+    }
+    // 第一次切到「按会话」才加载（asyncPanel 创建时就会加载一次）
+    let sessionsPanel = null
+    reloadSessions = opts => (sessionsPanel ? sessionsPanel(opts) : void (sessionsPanel = asyncPanel(sessionsHost, loadSessions)))
+
+    const setMode = next => {
+      mode = next
+      for (const b of modeSwitch.querySelectorAll('.seg-btn')) b.setAttribute('aria-checked', String(b.dataset.value === mode))
+      listHost.hidden = mode !== 'items'
+      sessionsHost.hidden = mode !== 'sessions'
+      bodiesHost.replaceChildren()
+      if (mode === 'sessions') reloadSessions()
+    }
+    const modeSwitch = h(
+      'div',
+      { class: 'segmented view-mode', role: 'radiogroup', 'aria-label': '查看方式' },
+      [
+        ['items', '按条（成员打的字）'],
+        ['sessions', '按会话（人和 AI 的来回）']
+      ].map(([value, text]) => h('button', { type: 'button', role: 'radio', class: 'seg-btn', 'data-value': value, 'aria-checked': String(value === mode), onclick: () => setMode(value) }, text))
+    )
+
     const refreshAll = opts => {
       reloadTiles(opts)
       reloadSummaries(opts)
-      reloadPrompts(opts)
+      if (mode === 'sessions') reloadSessions(opts)
+      else reloadPrompts(opts)
     }
     const actions = [button('刷新', { onclick: () => refreshAll() }), reasonFree(ctx) ? null : button('查看当前筛选的正文…', { tone: 'primary', onclick: () => viewBodies({}) })].filter(Boolean)
     host.append(
-      pageHead({ title: '会话日志', intro: '成员亲手对自己 bot 打的字，用来做每周总结。', actions }),
-      h('p', { class: 'notice', role: 'note' }, '只记成员亲手打的字，不含 AI 的回答；成员可以在插件里关掉；保留 90 天。'),
+      pageHead({ title: '会话日志', intro: '成员亲手对自己 bot 打的字，加上 AI 的回复（精简版），用来做每周总结和按会话查问题。', actions }),
+      h('p', { class: 'notice', role: 'note' }, '记成员亲手打的字，也记 AI 对这些话的回复（已脱敏、每条最多 3000 字，不含思考过程和工具输出）；成员可以在插件里关掉；成员的话保留 90 天，AI 的回复保留 30 天（可在设置里改）。'),
       h(
         'details',
         { class: 'fold notice-more' },
         h('summary', null, '详细说明'),
-        h('p', { class: 'muted small-text' }, '由成员电脑上的插件脱敏、截断后上传（不含 AI 的回答、不含工具输出）。要不要填理由看「设置 → 查看正文」：测试期默认不用填，列表里直接带正文、能按关键词搜；关掉以后列表只显示谁、什么时候、多少字，看正文要写理由。每次查看都会写进审计（admin.prompts.viewed），审计里不带正文。成员能在插件的「接入母舰」页随时关掉「同步会话日志」；团队总开关和保留天数在「设置」页。')
+        h('p', { class: 'muted small-text' }, '由成员电脑上的插件脱敏、截断后上传：成员亲手打的字，加上 AI 对这些话的最终回复文字（不含思考过程、不含工具的输入输出，只有一行用了哪些工具）。脱敏规则抓不到所有敏感内容（比如姓名、诊断），所以 AI 回复同样只有管理员能看。每周总结只统计成员打的字。要不要填理由看「设置 → 查看正文」：测试期默认不用填，列表里直接带正文、能按关键词搜；关掉以后列表只显示谁、什么时候、多少字，看正文要写理由。每次查看都会写进审计（admin.prompts.viewed），审计里不带正文。成员能在插件的「接入母舰」页随时关掉「同步会话日志」；团队总开关、「保存 AI 回复」开关和各自的保留天数在「设置」页。')
       ),
       tilesHost,
       h('section', { class: 'card-block' }, h('div', { class: 'card-title' }, h('h3', null, '每周总结'), h('span', { class: 'muted small-text' }, '每周一早上对上一个自然周自动出：每人一段，加一段全队概览，同时放进管理员收件箱。')), summaryHost),
-      h('section', { class: 'card-block' }, listHost),
+      h('section', { class: 'card-block' }, modeSwitch, listHost, sessionsHost),
       bodiesHost
     )
     return { refresh: refreshAll }

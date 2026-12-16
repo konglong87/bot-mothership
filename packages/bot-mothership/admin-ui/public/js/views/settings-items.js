@@ -48,8 +48,9 @@ export const CARDS = [
     title: '会话日志',
     summary: (v, d) => {
       const hh = String(d['prompt-log'].summary?.hour ?? 8).padStart(2, '0')
-      const state = v.enabled ? `已开启：成员的插件会上传会话日志；超过 ${v.retentionDays} 天的自动删除。成员亲手打的字（不含 AI 的回答、工具输出和系统消息）脱敏、截断后上传，只有管理员能看。` : '已关闭：成员的 bot 不会再上传（母舰拒收），已有的记录保留到期限为止。'
-      const weekly = `每周总结：每周一 ${hh}:00（服务器本地时间）自动出上一周的，放进管理员收件箱，也能在「会话日志」页看。`
+      const ai = v.aiReplies ? `AI 的回复（精简版：只有最终回复文字，不含思考过程和工具输出，每条最多 3000 字）也会一起保存，保留 ${v.aiRetentionDays} 天。` : 'AI 的回复不保存（插件传来的会被丢弃）。'
+      const state = v.enabled ? `已开启：成员的插件会上传会话日志；成员亲手打的字超过 ${v.retentionDays} 天的自动删除。上传前在成员电脑上脱敏、截断，只有管理员能看。${ai}` : '已关闭：成员的 bot 不会再上传（母舰拒收），已有的记录保留到期限为止。'
+      const weekly = `每周总结：每周一 ${hh}:00（服务器本地时间）自动出上一周的（只统计成员打的字，不含 AI 的回复），放进管理员收件箱，也能在「会话日志」页看。`
       const how = d['prompt-log'].summary?.configured ? '已配置模型接口：用 AI 总结（模型出错时退回统计摘要）。' : '没有配置模型接口（环境变量 MOTHERSHIP_SUMMARY_BASE_URL / _API_KEY / _MODEL）：出统计摘要（每人条数、活跃天数、高频词、最近几条）。'
       return `${state} ${weekly}${how}`
     }
@@ -78,7 +79,9 @@ export const ITEMS = [
   ITEM('quarantine', 'limits', 'quarantine.fanoutCount', 'number', '短时间内发给这么多个不同的对象，就当作群发，自动隔离。'),
   ITEM('quarantine', 'limits', 'quarantine.fanoutWindowSeconds', 'number', '统计群发的时间窗口。'),
   ITEM('promptlog', 'prompt-log', 'enabled', 'toggle', '团队总开关。关了以后成员的 bot 不再上传，母舰拒收；已有的记录保留到期限为止。成员也能在自己的「接入母舰」页关掉「同步会话日志」。'),
-  ITEM('promptlog', 'prompt-log', 'retentionDays', 'number', '超过这个天数的会话日志自动删除。'),
+  ITEM('promptlog', 'prompt-log', 'retentionDays', 'number', '成员打的字，超过这个天数自动删除。'),
+  ITEM('promptlog', 'prompt-log', 'aiReplies', 'toggle', '保存 AI 的回复（精简版：已在成员电脑上脱敏，不含思考过程和工具输出，每条最多 3000 字）。关了以后插件传来的 AI 回复一律丢弃，成员打的字不受影响。AI 回复里仍可能有规则抓不到的敏感文字，只有管理员能看。'),
+  ITEM('promptlog', 'prompt-log', 'aiRetentionDays', 'number', 'AI 的回复超过这个天数自动删除（成员打的字按上面的保留天数）。'),
   ITEM('diagnostics', 'diagnostics', 'enabled', 'toggle', '团队总开关，默认开。关了以后母舰不再接收成员插件上传的运行日志，也不能在 bot 详情里「拉取日志」。成员的「接入母舰」页会写明运行日志会上传到团队母舰。'),
   ITEM('viewing', 'viewing', 'reasonOptional', 'toggle', '打开：管理员看消息正文、文件内容、会话日志正文不用填理由，审计照写。正式使用前关掉，改成必须写理由。')
 ]

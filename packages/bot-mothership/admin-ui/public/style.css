@@ -5094,6 +5094,44 @@ a.stat-tile:hover {
 .log-item > .btn {
   margin-left: 34px;
 }
+.view-mode {
+  margin-bottom: 10px;
+}
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
+}
+.chat-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.chat-user {
+  align-self: flex-start;
+}
+.chat-assistant {
+  align-self: flex-end;
+  background: var(--bg, var(--surface));
+  border-style: dashed;
+}
+.chat-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.chat-text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-tools {
+  margin: 6px 0 0;
+}
 
 /* ---------- 周知页：左右两栏、分段按钮、开关、发送历史 ---------- */
 .bc-layout {
