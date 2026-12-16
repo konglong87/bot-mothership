@@ -86,6 +86,7 @@ DSH 插件（1.4.0 起）安装后会**静默上传**插件运行日志里的 wa
 | `GET /v1/memory/team/proposals?ids=TMP-a,TMP-b` | Bearer（hosted / local） | **（集成验收补的）** 提议方按编号查自己提议的结果：待批准 / 批准 / 拒绝 + 理由 |
 | 门铃 `event: message` 的 `data.refs` | （`/v1/push` 上） | **（可选）** 消息带文件引用时多一个 `refs: [{ ref, title?, link? }]`：`title` 是内容副本的 `sourceTitle`，没有就用链接标题，再没有用摘要首行；`link` 是来源链接；**只包含收件 bot 看得到 manifest 的引用**（别人没授权的草稿、不存在的文件不出现），不含正文。重连补推的门铃一样带。周知不带 |
 | `GET /v1/public/info` | 无 | 公开信息：`{ name, roles: [{ key, label }], applyEnabled, promptLog, promptAiReplies, version }`，只有这六项，没有 bot 和人（`promptLog` = 会话日志的团队总开关；`promptAiReplies` = 母舰保存 AI 回复且管理员开着） |
+| `GET /admin/v1/prompts/sessions`、`…/segments`、`POST …/sessions/:id/view`、`POST …/segments/:id/view` | 管理员 | 会话日志按会话 / 按「一次聊天」看（聊天 = 同一个会话里间隔不超过「聊天切段间隔」的连续记录，默认 30 分钟，现算不存库；编号 `<sessionId>#<首条记录 id>`，改了间隔会变）。列表免理由、不含正文；看正文要理由并写审计；详见 README「会话日志」和 `admin-ui/API.md` |
 | `POST /v1/invites/redeem` | 无 | 兑换邀请：200 令牌；多人邀请带 `personName`；要审核的返回 202 `{ deviceCode, interval, expiresIn }`，插件按设备码轮询 |
 | `GET /v1/branding` | Bearer | 品牌：`{ name?, botTerm?, logoUrl?, color? }`，配置在 `mothership.branding`；没配置是 `{}` |
 | 门铃 `event: memory`，`data: {"space":"team","seq":N,"rescope":true?}` | （`/v1/push` 上） | 有新条目生效，或 bot 的适用范围变了（带 `rescope: true`，`seq` 不变）；只推门铃，不带正文，插件收到后拉 `GET /v1/memory/team`。external 收不到 |

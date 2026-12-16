@@ -146,6 +146,7 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 - **脱敏在成员电脑上做，上传之前**：像密钥或令牌的串、身份证号、手机号、银行卡号换成「[已隐藏]」；人的话每条截断到 2000 字，AI 回复先脱敏再截断到 3000 字（超出处写「…（已截断 N 字）」；母舰收到后再封一次顶，**不再脱敏**）。具体规则和测试见插件的 README。**规则抓不到所有敏感内容**：AI 的回复里可能带着姓名、诊断结论这类没有固定格式的文字，所以 AI 回复和成员的话一样只有管理员能看、保留期更短，成员可以随时关。
 - **只有管理员能看**：后台「会话日志」页，列表只有谁、哪个 bot、什么时候、多少字（和人 / AI 各几条）；**看正文要填理由（至少 2 个字），每次查看写审计 `admin.prompts.viewed`（按条）或 `admin.prompts.session.viewed`（看一个会话）**（管理员、理由、筛选条件、条数；审计里没有正文，也没有搜索的关键词）。成员不能看别人的；成员自己也看不到上传过的内容（插件页只有一个「同步会话日志」开关；`GET /v1/me/prompts` 接口还在，插件不用）。
 - **按会话看（sessionId）**：`sessionId` 是 DS Bot 自己的会话编号（会话文件头里的 `id`，形如 `session-<bot id>`）。DS Bot 每个 bot 只有一个会话文件，所以聚合的粒度是「一个 bot 的整条对话」，不是「一次聊天」。后台「会话日志」页的「按会话」把一个会话的人的话、AI 的回复、工具名行按时间排成一串；老插件上传的记录没有 `sessionId`，用 `conversation`（同一个值）回退聚合。
+- **按一次聊天（切段）**：一个 bot 的整条对话很长，所以后台还能把它按时间切成「一次一次的聊天」——同一个会话里相邻两条记录间隔超过 N 分钟就算新的一次（设置里的「聊天切段间隔」，默认 **30** 分钟，5～720，马上生效；间隔刚好等于 N 不切）。**只影响后台怎么分组：现算（SQL 窗口函数），不存库，不改已存的记录，也不需要插件做任何事。**聊天的编号是 `<sessionId>#<这一段第一条记录的 id>`，改了间隔以后会变（旧编号 404，重新从列表进入）。看一次聊天的规矩和看会话完全一样（要理由、写审计 `admin.prompts.segment.viewed`；列表免理由、带关键词搜索要理由）。
 - **开关**：成员可以在「接入母舰」页自己关（插件配置 `promptLog.enabled`，默认开；接入页写明会话日志里有什么，包括 AI 的回复）；管理员在后台「设置 → 会话日志」有**团队总开关**（默认开）——关了，母舰拒收上传（`403 prompt_log_disabled`），`GET /v1/me` 和 `GET /v1/public/info` 的 `promptLog` 也变成 `false`，插件据此停止；已有的记录照旧保留到期限为止。另有「**保存 AI 回复**」开关（默认开）：关了，上传里的 AI 回复一律丢弃（响应里 `dropped` 数出来），成员的话不受影响；`promptAiReplies` 字段告诉插件传不传回复（老母舰没有这个字段，插件就只传人的话）。
 - **保留期分角色**：成员的话默认 **90 天**，AI 的回复默认 **30 天**（后台设置页分别可改，1～3650 天），按打字 / 回复的时间算；母舰每小时按角色分别清理过期的，有删除才写一条审计 `prompts.purged`（只记条数：总数、人的话、AI 回复各多少）。
 - **每周总结**：每周一 08:00（服务器本地时间；容器里用环境变量 `TZ` 指定时区，配置 `mothership.promptSummaryHour` 改时刻，0～23）对**上一个自然周**（周一 00:00 ～ 周日 24:00，本地时间）自动生成，放进管理员收件箱（`mothership.adminInbox`），后台「会话日志」页也能看历史周报。同一周只生成一次（重启不重复；错过了周一，之后启动或到点会补上）；后台页上也有「生成上一周的总结」按钮。
@@ -170,10 +171,12 @@ docker compose exec mothership node bin/bot-mothership.js admin token create --n
 | `GET /v1/me`、`GET /v1/public/info` | bot 令牌 / 无 | 多两个字段：`promptLog: boolean`（团队总开关）和 `promptAiReplies: boolean`（母舰支持保存 AI 回复且管理员开着）；老母舰没有这两个字段 |
 | `GET /admin/v1/prompts` | 管理员 | 元数据列表（按 `owner`、`bot`、`role`、`session`、`since`、`until` 筛，`limit` / `offset` 翻页）+ 按人统计；不给 `role` = 只有人的话 |
 | `POST /admin/v1/prompts/view` | 管理员 | 看正文：`{ reason, owner?, bot?, role?, session?, since?, until?, q?, id?, limit?, offset? }`，`q` 是正文关键词；理由必填，每次写审计 |
+| `GET /admin/v1/prompts/segments` | 管理员 | 「一次聊天」列表（segmentId、sessionId、bot、成员、起止时间、持续分钟数、人 / AI 条数；**不含正文**，免理由）；筛选同会话列表，带 `q` 要理由并写审计 `admin.prompts.segments.searched` |
+| `POST /admin/v1/prompts/segments/:segmentId/view` | 管理员 | 请求 `{ reason, limit?, offset? }`：这一次聊天按顺序的记录（含正文）；理由必填，每次写审计 `admin.prompts.segment.viewed`（没有正文）；不存在（或改过间隔后编号失效）→ 404 |
 | `GET /admin/v1/prompts/sessions` | 管理员 | 会话列表（每个会话一行：成员、bot、第一条 / 最后一条时间、人 / AI 各几条；**不含正文**，免理由）；`q` 按正文关键词找会话（命中任一条就返回整个会话），带 `q` 要理由并写审计 `admin.prompts.sessions.searched` |
 | `POST /admin/v1/prompts/sessions/:sessionId/view` | 管理员 | 请求 `{ reason, bot?, limit?, offset? }`（理由在请求体里，和「看消息正文」一致）：一个会话按时间顺序的全部记录（含正文和工具名行）；理由必填，每次写审计 `admin.prompts.session.viewed`（没有正文） |
 | `GET /admin/v1/prompts/summaries[/:week]`、`POST …/summaries/generate` | 管理员 | 周报列表 / 详情 / 手动补生成（只统计成员打的字） |
-| `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关、成员的话保留天数、保存 AI 回复开关、AI 回复保留天数，改动写审计 `admin.settings.updated` |
+| `GET/PATCH /admin/v1/settings/prompt-log`、`POST …/reset` | 管理员 | 团队总开关、成员的话保留天数、保存 AI 回复开关、AI 回复保留天数、聊天切段间隔，改动写审计 `admin.settings.updated` |
 
 数据在 SQLite 的 `prompt_log` 和 `prompt_summaries` 两张表（迁移第 15 版建表；第 24 版给 `prompt_log` 加了 `role`、`session_id`、`tools`，唯一键加上 `role`，老数据原样保留为 `role = user`）。
 

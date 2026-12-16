@@ -834,10 +834,36 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   "records": [
     { "id": 12, "role": "user", "seq": 7, "at": "2026-12-01T01:00:00.000Z", "botId": "jia-bot", "owner": "jia", "conversation": "session-jia-bot", "text": "（示例）帮我看看这个脚本", "chars": 12 },
     { "id": 13, "role": "assistant", "seq": 7, "at": "2026-12-01T01:00:30.000Z", "botId": "jia-bot", "owner": "jia", "conversation": "session-jia-bot", "text": "（示例）脚本没问题。", "tools": "Read×2, Bash×1", "chars": 10 }
-  ], "count": 2, "next": null }
+  ], "segments": [{ "segmentId": "session-jia-bot#12", "firstAt": "2026-12-01T01:00:00.000Z", "lastAt": "2026-12-01T01:00:30.000Z", "count": 2 }], "count": 2, "next": null }
 ```
 
-按时间从旧到新（同一时间人的话在前）；assistant 记录的 `seq` = 这一轮开头那条人的话的 `seq`，两条配成一对；`tools` 只有 assistant 记录才有，是「调用了哪些工具」一行（只有工具名和次数）。`reason` 在请求体里（不进 URL 和访问日志），规则和「看正文」「看消息正文」完全一样：≥2 个字、≤300；不给 / 太短 → 400（不返回正文、不写审计；测试期开关打开时当免理由）。`limit` 1～500（默认 200）、`offset` ≥ 0，不合法 → 400；`next` 是下一页的 `offset`。**没有 GET 详情接口**（查询串里的 `reason` 不认）。会话不存在 → 404（不写审计）；`sessionId` 不合规 → 400。**每次成功查看写审计 `admin.prompts.session.viewed`**：`{ admin, reason, sessionId, bot?, offset?, count }`（没有正文）。
+每条记录还带 `segmentId`（属于哪一次聊天，见下面「按一次聊天」），`segments` 是**整个会话**每一次聊天的摘要（从旧到新，不受 `limit` / `offset` 影响），后台用它画分隔线和做「按日期跳转」。按时间从旧到新（同一时间：人的话在前，再按 `seq`、`id`）；assistant 记录的 `seq` = 这一轮开头那条人的话的 `seq`，两条配成一对；`tools` 只有 assistant 记录才有，是「调用了哪些工具」一行（只有工具名和次数）。`reason` 在请求体里（不进 URL 和访问日志），规则和「看正文」「看消息正文」完全一样：≥2 个字、≤300；不给 / 太短 → 400（不返回正文、不写审计；测试期开关打开时当免理由）。`limit` 1～500（默认 200）、`offset` ≥ 0，不合法 → 400；`next` 是下一页的 `offset`。**没有 GET 详情接口**（查询串里的 `reason` 不认）。会话不存在 → 404（不写审计）；`sessionId` 不合规 → 400。**每次成功查看写审计 `admin.prompts.session.viewed`**：`{ admin, reason, sessionId, bot?, offset?, count }`（没有正文）。
+
+### 按一次聊天（切段）
+
+DS Bot 每个 bot 只有一个持续的会话，几个月的对话会聚成一个很长的会话。「一次聊天」就是把它按时间切开：**同一个会话（同一个 bot）里，按 `at` 排序（同一时间：人的话在前、AI 回复在后，再按 `seq`、`id`），相邻两条间隔超过 N 分钟就开一个新段**。N = 后台「设置 → 会话日志 → 聊天切段间隔」，默认 30，范围 5～720，马上生效；间隔**刚好等于** N 不切，超过才切（按毫秒整数算）。**只影响后台怎么分组，不改已存的记录，也不存库**：每次查询时在 SQLite 里用窗口函数（`LAG` 找间隔、`SUM` 累计段号、`FIRST_VALUE` 取段首）现算。
+
+`segmentId` = `<sessionId>#<这一段第一条记录的 id>`。**改了切段间隔以后，段会合并或拆开，段首记录变了，编号也就变了——旧编号会 404（这是预期的，请重新从列表进入）。**没有 `session_id` 的老记录用 `conversation` 回退，和新记录并成同一个会话来切。
+
+**列表**（免理由，不含正文）`GET /admin/v1/prompts/segments?owner=&bot=&since=&until=&q=&reason=&limit=50&offset=0` → 200
+
+```json
+{ "segments": [{ "segmentId": "session-jia-bot#12", "sessionId": "session-jia-bot", "botId": "jia-bot", "owner": "jia", "ownerName": "示例成员甲",
+                 "firstAt": "2026-12-01T01:00:00.000Z", "lastAt": "2026-12-01T01:20:00.000Z", "durationMinutes": 20, "userCount": 3, "assistantCount": 3 }],
+  "next": null }
+```
+
+最近的在前。筛选条件（`owner` / `bot` / `since` / `until` / `q`）只用来找段：段里任何一条记录命中就返回这一段，条数和起止时间按整段算。**没有正文，也没有工具名**。`q`（正文关键词，人的话和 AI 回复都搜）能探测正文，所以**带 `q` 时要 `reason`**（规则同「看正文」），并写审计 `admin.prompts.segments.searched`：`{ admin, reason, hasKeyword: true, keywordChars, owner?, bot?, since?, until?, count }`（没有关键词本身）；不带 `q` 免理由、不写审计。不支持 `id` / `role` / `session` → 400。
+
+**详情**（含正文，要理由、写审计）`POST /admin/v1/prompts/segments/:segmentId/view`，请求 `{ "reason": "…", "limit"?: 200, "offset"?: 0 }`（`segmentId` 里的 `#` 在 URL 里要写成 `%23`）→ 200
+
+```json
+{ "segmentId": "session-jia-bot#12", "sessionId": "session-jia-bot", "botId": "jia-bot", "owner": "jia", "ownerName": "示例成员甲",
+  "records": [{ "id": 12, "role": "user", "seq": 7, "at": "…", "botId": "jia-bot", "owner": "jia", "conversation": "session-jia-bot", "segmentId": "session-jia-bot#12", "text": "（示例）…", "chars": 8 }],
+  "count": 1, "next": null }
+```
+
+这一段按时间从旧到新的记录（形状同会话详情）。`reason` 在请求体里，规则同「看消息正文」：≥2 个字、≤300；不给 / 太短 → 400（不返回正文、不写审计；测试期开关打开时当免理由）；`limit` 1～500、`offset` ≥ 0，不合法 → 400；段不存在（或改过间隔后编号失效）→ 404，不写审计。**每次成功查看写审计 `admin.prompts.segment.viewed`**：`{ admin, reason, sessionId, segmentId, offset?, count }`（没有正文）。
 
 ### 每周总结
 
@@ -855,17 +881,18 @@ data: {"action":"pause","reason":"排查问题","by":"lilei","scope":"bot"}
   { "key": "enabled", "label": "收集成员的会话日志（团队总开关）", "type": "boolean", "value": true, "default": true, "overridden": false },
   { "key": "retentionDays", "label": "会话日志保留天数（成员打的字）", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 90, "default": 90, "overridden": false },
   { "key": "aiReplies", "label": "保存 AI 的回复（精简版：已脱敏，不含思考过程和工具输出）", "type": "boolean", "value": true, "default": true, "overridden": false },
-  { "key": "aiRetentionDays", "label": "AI 回复保留天数", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 30, "default": 30, "overridden": false }
+  { "key": "aiRetentionDays", "label": "AI 回复保留天数", "type": "number", "unit": "天", "min": 1, "max": 3650, "value": 30, "default": 30, "overridden": false },
+  { "key": "segmentGapMinutes", "label": "聊天切段间隔（分钟）：间隔超过这个时间，就算新的一次聊天；只影响后台怎么分组，不改已存的记录", "type": "number", "unit": "分钟", "min": 5, "max": 720, "value": 30, "default": 30, "overridden": false }
 ], "summary": { "configured": false, "hour": 8 }, "updatedAt": null, "updatedBy": null }
 ```
 
 `summary.configured` = 三个模型环境变量是否都配了，`hour` = 周一几点出总结。
 
-- `PATCH /admin/v1/settings/prompt-log`，请求 `{ "values": { "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7 }, "reason"?: "…" }`（`null` = 这一项恢复默认；一批里有不合法的整批 400）→ `{ "ok": true, …同上, "changed": ["enabled"] }`。
+- `PATCH /admin/v1/settings/prompt-log`，请求 `{ "values": { "enabled": false, "retentionDays": 30, "aiReplies": false, "aiRetentionDays": 7, "segmentGapMinutes": 45 }, "reason"?: "…" }`（`null` = 这一项恢复默认；一批里有不合法的整批 400）→ `{ "ok": true, …同上, "changed": ["enabled"] }`。
 - `POST /admin/v1/settings/prompt-log/reset`，请求 `{ "keys"?: ["retentionDays"], "reason"? }`（不给 `keys` = 全部）→ 同上。
 - 真的有变化就写 `admin.settings.updated`（`section: "prompt-log"`，`before` / `after` 只含变了的项，`reason?`）。团队总开关关着时，成员的上传 → `403 prompt_log_disabled`，已有记录保留到期限。**「保存 AI 回复」关了**：上传里 `role: "assistant"` 的记录一律丢弃（响应的 `dropped` 数出来），人的话照收。**保留期分角色**：人的话按 `retentionDays`（默认 90 天），AI 回复按 `aiRetentionDays`（默认 30 天）；过了的行每小时清一次，有删除才写审计 `prompts.purged`（只记条数：`deleted`、`deletedUser`、`deletedAssistant`）。
 
-(English) Conversation log: members' own typed prompts (`role: "user"`) plus the assistant's final reply text for those turns (`role: "assistant"`, slim version: no reasoning, no tool arguments or output, just a tool-name line), uploaded by the plugin after local redaction. Only admins can read them; the list is metadata only (`GET /admin/v1/prompts`), reading the text needs a reason (`POST /admin/v1/prompts/view`, ≥ 2 characters) and writes `admin.prompts.viewed` on every call (no text, no keyword in the audit). Per-session view: `GET /admin/v1/prompts/sessions` (metadata only; `q` needs a reason and is audited) and `POST /admin/v1/prompts/sessions/:sessionId/view` with `{ reason, … }` in the body (text, reason required, audited as `admin.prompts.session.viewed`); `sessionId` is DS Bot's own session id (one session file per bot), old rows fall back to `conversation`. Weekly summaries count prompts only. Retention is per role (prompts 90 days, replies 30 days by default) and replies can be switched off (`aiReplies`). Weekly summaries (`GET /admin/v1/prompts/summaries[/:week]`, `POST …/generate`) are produced every Monday for the previous calendar week — by an OpenAI-compatible model when `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` are all set, otherwise (or on failure) as a statistical summary — and posted to the admin inbox. Settings: `GET/PATCH /admin/v1/settings/prompt-log` (team-wide switch, retention days, save-AI-replies switch, AI-reply retention days; defaults on / 90 days / on / 30 days).
+(English) Conversation log: members' own typed prompts (`role: "user"`) plus the assistant's final reply text for those turns (`role: "assistant"`, slim version: no reasoning, no tool arguments or output, just a tool-name line), uploaded by the plugin after local redaction. Only admins can read them; the list is metadata only (`GET /admin/v1/prompts`), reading the text needs a reason (`POST /admin/v1/prompts/view`, ≥ 2 characters) and writes `admin.prompts.viewed` on every call (no text, no keyword in the audit). Per-chat view (a session cut into chats wherever two neighbouring records are more than the "chat split gap" apart, 30 minutes by default, computed on the fly in SQL and never stored; chat id = `<sessionId>#<id of its first record>`, which changes when the gap is changed): `GET /admin/v1/prompts/segments` (metadata only; `q` needs a reason and is audited) and `POST /admin/v1/prompts/segments/:segmentId/view` (reason in the body, audited as `admin.prompts.segment.viewed`). Per-session view: `GET /admin/v1/prompts/sessions` (metadata only; `q` needs a reason and is audited) and `POST /admin/v1/prompts/sessions/:sessionId/view` with `{ reason, … }` in the body (text, reason required, audited as `admin.prompts.session.viewed`); `sessionId` is DS Bot's own session id (one session file per bot), old rows fall back to `conversation`. Weekly summaries count prompts only. Retention is per role (prompts 90 days, replies 30 days by default) and replies can be switched off (`aiReplies`). Weekly summaries (`GET /admin/v1/prompts/summaries[/:week]`, `POST …/generate`) are produced every Monday for the previous calendar week — by an OpenAI-compatible model when `MOTHERSHIP_SUMMARY_BASE_URL` / `_API_KEY` / `_MODEL` are all set, otherwise (or on failure) as a statistical summary — and posted to the admin inbox. Settings: `GET/PATCH /admin/v1/settings/prompt-log` (team-wide switch, retention days, save-AI-replies switch, AI-reply retention days; defaults on / 90 days / on / 30 days).
 
 
 ## 设置：新 bot 默认值（名录可见范围）
